@@ -161,7 +161,11 @@ async fn resolve_audio_path(
             }
         };
 
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
         let stream_url = format!("{}/api/tracks/{}/stream", server_url, server_track_id);
 
         let mut resp = client

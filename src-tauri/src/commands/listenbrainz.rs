@@ -88,6 +88,13 @@ pub async fn delete_listenbrainz_token(
     Ok(())
 }
 
+fn lb_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))
+}
+
 // ── Token validation ──────────────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -100,7 +107,7 @@ struct ValidateTokenResponse {
 /// success, or an error string if the token is invalid or the network fails.
 #[tauri::command]
 pub async fn verify_listenbrainz_token(token: String) -> Result<String, String> {
-    let client = reqwest::Client::new();
+    let client = lb_client()?;
     let resp = client
         .get(format!("{}/validate-token", LB_API_BASE))
         .header("Authorization", format!("Token {}", token.trim()))
@@ -179,7 +186,7 @@ pub async fn submit_listenbrainz_listen(
         })
     };
 
-    let client = reqwest::Client::new();
+    let client = lb_client()?;
     let resp = client
         .post(format!("{}/submit-listens", LB_API_BASE))
         .header("Authorization", format!("Token {}", token))
@@ -291,7 +298,7 @@ pub async fn fetch_listenbrainz_recommendations(
     }
 
     let count = limit.unwrap_or(50);
-    let client = reqwest::Client::new();
+    let client = lb_client()?;
     let url = format!(
         "{}/cf/recommendation/user/{}/recording?count={}",
         LB_API_BASE, username, count

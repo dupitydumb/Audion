@@ -119,13 +119,17 @@ pub async fn sync_logout(
 
         // Fire-and-forget: don't block logout on network issues
         tokio::spawn(async move {
-            let client = reqwest::Client::new();
-            let _ = client
-                .post(format!("{}/auth/logout", server_url))
-                .header("Content-Type", "application/json")
-                .body(body)
-                .send()
-                .await;
+            if let Ok(client) = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+            {
+                let _ = client
+                    .post(format!("{}/auth/logout", server_url))
+                    .header("Content-Type", "application/json")
+                    .body(body)
+                    .send()
+                    .await;
+            }
         });
     }
 

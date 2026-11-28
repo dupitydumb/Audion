@@ -12,6 +12,26 @@ const LASTFM_API_BASE: &str = "https://ws.audioscrobbler.com/2.0/";
 const DEFAULT_LASTFM_API_KEY: &str = "a12a4fd56a0aad267afc582c37612df0";
 const DEFAULT_LASTFM_API_SECRET: &str = "2bdb82a141465ed0b3ffd1abd7ce907b";
 
+fn lastfm_api_key() -> &'static str {
+    option_env!("LASTFM_API_KEY")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_LASTFM_API_KEY)
+}
+
+fn lastfm_api_secret() -> &'static str {
+    option_env!("LASTFM_API_SECRET")
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_LASTFM_API_SECRET)
+}
+
+fn lastfm_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("Audion/1.5.0")
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 // ── Session storage (app-data file) ──────────────────────────────────────────
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -68,7 +88,7 @@ fn create_api_signature(params: &[(String, String)], secret: &str) -> String {
 pub async fn get_lastfm_auth_url() -> Result<String, String> {
     let url = format!(
         "https://www.last.fm/api/auth/?api_key={}&cb=audion://lastfm-callback",
-        DEFAULT_LASTFM_API_KEY
+        lastfm_api_key()
     );
     Ok(url)
 }
@@ -89,18 +109,15 @@ struct LastFmSessionData {
 #[tauri::command]
 pub async fn complete_lastfm_auth(token: String, app: tauri::AppHandle) -> Result<String, String> {
     let mut params = vec![
-        ("api_key".to_string(), DEFAULT_LASTFM_API_KEY.to_string()),
+        ("api_key".to_string(), lastfm_api_key().to_string()),
         ("method".to_string(), "auth.getSession".to_string()),
         ("token".to_string(), token.trim().to_string()),
     ];
-    let sig = create_api_signature(&params, DEFAULT_LASTFM_API_SECRET);
+    let sig = create_api_signature(&params, lastfm_api_secret());
     params.push(("api_sig".to_string(), sig));
     params.push(("format".to_string(), "json".to_string()));
 
-    let client = reqwest::Client::builder()
-        .user_agent("Audion/1.5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = lastfm_client()?;
 
     let resp = client
         .get(LASTFM_API_BASE)
@@ -170,7 +187,7 @@ pub async fn submit_lastfm_now_playing(
     };
 
     let mut params = vec![
-        ("api_key".to_string(), DEFAULT_LASTFM_API_KEY.to_string()),
+        ("api_key".to_string(), lastfm_api_key().to_string()),
         ("artist".to_string(), artist),
         ("method".to_string(), "track.updateNowPlaying".to_string()),
         ("sk".to_string(), session.session_key),
@@ -188,14 +205,11 @@ pub async fn submit_lastfm_now_playing(
         }
     }
 
-    let sig = create_api_signature(&params, DEFAULT_LASTFM_API_SECRET);
+    let sig = create_api_signature(&params, lastfm_api_secret());
     params.push(("api_sig".to_string(), sig));
     params.push(("format".to_string(), "json".to_string()));
 
-    let client = reqwest::Client::builder()
-        .user_agent("Audion/1.5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = lastfm_client()?;
 
     let resp = client
         .post(LASTFM_API_BASE)
@@ -234,7 +248,7 @@ pub async fn submit_lastfm_scrobble(
     });
 
     let mut params = vec![
-        ("api_key".to_string(), DEFAULT_LASTFM_API_KEY.to_string()),
+        ("api_key".to_string(), lastfm_api_key().to_string()),
         ("artist".to_string(), artist.clone()),
         ("method".to_string(), "track.scrobble".to_string()),
         ("sk".to_string(), session.session_key),
@@ -253,14 +267,11 @@ pub async fn submit_lastfm_scrobble(
         }
     }
 
-    let sig = create_api_signature(&params, DEFAULT_LASTFM_API_SECRET);
+    let sig = create_api_signature(&params, lastfm_api_secret());
     params.push(("api_sig".to_string(), sig));
     params.push(("format".to_string(), "json".to_string()));
 
-    let client = reqwest::Client::builder()
-        .user_agent("Audion/1.5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = lastfm_client()?;
 
     let send_res = client
         .post(LASTFM_API_BASE)
@@ -331,17 +342,14 @@ pub async fn replay_cached_scrobbles(app: tauri::AppHandle) -> Result<usize, Str
         return Ok(0);
     }
 
-    let client = reqwest::Client::builder()
-        .user_agent("Audion/1.5.0")
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = lastfm_client()?;
 
     let mut replayed = 0;
 
     for item in cached {
         if item.service == "lastfm" {
             let mut params = vec![
-                ("api_key".to_string(), DEFAULT_LASTFM_API_KEY.to_string()),
+                ("api_key".to_string(), lastfm_api_key().to_string()),
                 ("artist".to_string(), item.artist.clone()),
                 ("method".to_string(), "track.scrobble".to_string()),
                 ("sk".to_string(), session.session_key.clone()),
@@ -360,7 +368,7 @@ pub async fn replay_cached_scrobbles(app: tauri::AppHandle) -> Result<usize, Str
                 }
             }
 
-            let sig = create_api_signature(&params, DEFAULT_LASTFM_API_SECRET);
+            let sig = create_api_signature(&params, lastfm_api_secret());
             params.push(("api_sig".to_string(), sig));
             params.push(("format".to_string(), "json".to_string()));
 

@@ -219,7 +219,9 @@ async fn download_file_with_progress(
     file_path: &str,
     headers: Option<&std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
-    let mut client_builder = reqwest::Client::builder();
+    let mut client_builder = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(300));
     if let Some(hdrs) = headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         for (k, v) in hdrs {

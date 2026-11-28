@@ -471,6 +471,13 @@ pub fn disable_plugin(name: String, plugin_dir: String) -> Result<bool, String> 
     }
 }
 
+fn plugin_http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))
+}
+
 #[tauri::command]
 pub async fn install_plugin(
     repo_url: String,
@@ -487,7 +494,7 @@ pub async fn install_plugin(
     let owner = parts[parts.len() - 2];
     let repo = parts[parts.len() - 1];
 
-    let client = reqwest::Client::new();
+    let client = plugin_http_client()?;
 
     // First, get repo info to find default branch
     let repo_api_url = format!("https://api.github.com/repos/{}/{}", owner, repo);
@@ -1114,7 +1121,7 @@ pub struct PluginUpdateInfo {
 pub async fn check_plugin_updates(plugin_dir: String) -> Result<Vec<PluginUpdateInfo>, String> {
     let mut updates = Vec::new();
     let dir = get_plugins_root(&plugin_dir);
-    let client = reqwest::Client::new();
+    let client = plugin_http_client()?;
 
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
@@ -1221,7 +1228,7 @@ pub async fn update_plugin(name: String, plugin_dir: String) -> Result<PluginInf
 
     let owner = parts[parts.len() - 2];
     let repo = parts[parts.len() - 1];
-    let client = reqwest::Client::new();
+    let client = plugin_http_client()?;
 
     // Get default branch
     let repo_api_url = format!("https://api.github.com/repos/{}/{}", owner, repo);

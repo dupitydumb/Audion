@@ -246,7 +246,7 @@ export async function initSync(): Promise<void> {
         const { onOpenUrl } = await import('@tauri-apps/plugin-deep-link');
 
         unlistenDeepLink = await onOpenUrl(async (urls: string[]) => {
-            console.log('[Sync] Deep link received (JS):', urls);
+            console.log('[Sync] Deep link received (JS):', urls.map(redactDeepLinkUrl));
             for (const url of urls) {
                 if (url.startsWith('audion://auth/callback')) {
                     await handleDeepLinkCallback(url);
@@ -314,10 +314,10 @@ export async function initSync(): Promise<void> {
         const { getCurrent } = await import('@tauri-apps/plugin-deep-link');
         const currentUrls = await getCurrent();
         if (currentUrls && currentUrls.length > 0) {
-            console.log('[Sync] Checking current deep link from plugin:', currentUrls);
+            console.log('[Sync] Checking current deep link from plugin:', currentUrls.map(redactDeepLinkUrl));
             for (const url of currentUrls) {
                 if (await isDeepLinkConsumed(url)) {
-                    console.log('[Sync] Skipping already consumed deep link:', url);
+                    console.log('[Sync] Skipping already consumed deep link:', redactDeepLinkUrl(url));
                     continue;
                 }
 
@@ -480,6 +480,20 @@ export async function initSync(): Promise<void> {
  * Handle a deep link callback URL from the frontend side.
  * Extracts tokens and calls the backend to process them.
  */
+function redactDeepLinkUrl(rawUrl: string): string {
+    try {
+        const parsed = new URL(rawUrl);
+        for (const key of ['access_token', 'refresh_token', 'token']) {
+            if (parsed.searchParams.has(key)) {
+                parsed.searchParams.set(key, '[REDACTED]');
+            }
+        }
+        return parsed.toString();
+    } catch {
+        return '<unparseable deep-link URL>';
+    }
+}
+
 async function handleDeepLinkCallback(url: string): Promise<void> {
     try {
         if (isAuthLoggedOut() || await isDeepLinkConsumed(url)) return;

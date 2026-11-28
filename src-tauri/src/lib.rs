@@ -247,11 +247,35 @@ fn handle_open_file(app_handle: &tauri::AppHandle, path: &str) {
     }
 }
 
+/// Redact sensitive query parameters (access_token, refresh_token, token) from deep link URLs before logging.
+fn redact_deep_link_url(url_str: &str) -> String {
+    match url::Url::parse(url_str) {
+        Ok(mut parsed) => {
+            if parsed.query().is_some() {
+                let pairs: Vec<(String, String)> = parsed
+                    .query_pairs()
+                    .map(|(k, v)| {
+                        let k_str = k.into_owned();
+                        if matches!(k_str.as_str(), "access_token" | "refresh_token" | "token") {
+                            (k_str, "[REDACTED]".to_string())
+                        } else {
+                            (k_str, v.into_owned())
+                        }
+                    })
+                    .collect();
+                parsed.query_pairs_mut().clear().extend_pairs(pairs);
+            }
+            parsed.to_string()
+        }
+        Err(_) => "<unparseable deep-link URL>".to_string(),
+    }
+}
+
 /// Handle a deep link URL — extract tokens, store them, fetch profile, trigger sync.
 /// Called from both the deep-link event listener (macOS) and the single-instance
 /// callback (Windows/Linux).
 fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
-    tracing::info!("Processing deep link: {}", url_str);
+    tracing::info!("Processing deep link: {}", redact_deep_link_url(url_str));
 
     let url = match url::Url::parse(url_str) {
         Ok(u) => u,
@@ -330,7 +354,7 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
     if url.host_str() != Some("auth") || url.path().trim_matches('/') != "callback" {
         tracing::info!(
             "Deep link is not an auth callback or plugin install, ignoring: {}",
-            url
+            redact_deep_link_url(url.as_str())
         );
         return;
     }
@@ -643,9 +667,19 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let redacted_argv: Vec<String> = argv
+                .iter()
+                .map(|arg| {
+                    if arg.starts_with("audion://") {
+                        redact_deep_link_url(arg)
+                    } else {
+                        arg.clone()
+                    }
+                })
+                .collect();
             tracing::info!(
                 "Single instance: another instance launched with args: {:?}",
-                argv
+                redacted_argv
             );
 
             // On Windows/Linux, deep links arrive as command-line arguments
@@ -982,14 +1016,17 @@ pub fn run() {
                 let app_handle = app.handle().clone();
                 app.listen("deep-link://new-url", move |event: tauri::Event| {
                     let payload_str = event.payload();
-                    tracing::info!("Deep link event received: {}", payload_str);
-
                     if let Ok(urls) = serde_json::from_str::<Vec<String>>(payload_str) {
+                        let redacted: Vec<String> =
+                            urls.iter().map(|u| redact_deep_link_url(u)).collect();
+                        tracing::info!("Deep link event received: {:?}", redacted);
                         for url_str in &urls {
                             if url_str.starts_with("audion://") {
                                 handle_deep_link_url(&app_handle, url_str);
                             }
                         }
+                    } else {
+                        tracing::info!("Deep link event received (unparsed payload)");
                     }
                 });
             }
@@ -998,7 +1035,11 @@ pub fn run() {
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
-                    tracing::info!("App started with deep link: {:?}", urls);
+                    let redacted: Vec<String> = urls
+                        .iter()
+                        .map(|u| redact_deep_link_url(u.as_str()))
+                        .collect();
+                    tracing::info!("App started with deep link: {:?}", redacted);
                     for url in &urls {
                         let url_str = url.to_string();
                         if url_str.starts_with("audion://") {
