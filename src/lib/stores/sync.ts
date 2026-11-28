@@ -10,7 +10,7 @@ import { writable, derived, readable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
-import { refreshAll, clearLibrary } from '$lib/stores/library';
+import { refreshAll, loadPlaylists, clearLibrary } from '$lib/stores/library';
 import { loadLikedTracks, likedTrackIds } from '$lib/stores/liked';
 import { isOnline } from '$lib/stores/network';
 import { loadActivityData, clearActivityData } from '$lib/stores/activity';
@@ -120,6 +120,33 @@ const defaultCustomServerStatus: CustomServerStatus = {
 
 export const customServerStatus = writable<CustomServerStatus>(defaultCustomServerStatus);
 
+export interface ServerStats {
+    total_tracks: number;
+    total_albums: number;
+    total_artists: number;
+    total_size_bytes: number;
+}
+
+export const serverStats = writable<ServerStats | null>(null);
+
+export async function refreshServerStats(): Promise<void> {
+    if (!isTauri() || !get(customServerStatus).connected) {
+        serverStats.set(null);
+        return;
+    }
+    try {
+        const stats = await invoke<ServerStats>('server_get_stats');
+        serverStats.set(stats);
+    } catch (e) {
+        console.warn('[Server] Failed to fetch server stats:', e);
+    }
+}
+
+export async function triggerServerScan(): Promise<void> {
+    if (!isTauri() || !get(customServerStatus).connected) return;
+    await invoke('server_trigger_scan');
+}
+
 // Derived convenience stores
 export const isLoggedIn = derived(authState, ($auth) => $auth.is_logged_in);
 export const isSupporter = derived(authState, ($auth) => $auth.is_supporter);
@@ -131,6 +158,7 @@ export const userAvatar = derived(authState, ($auth) => $auth.avatar_url);
 
 let unlistenAuth: UnlistenFn | null = null;
 let unlistenSync: UnlistenFn | null = null;
+let unlistenServerEvent: UnlistenFn | null = null;
 let unlistenDeepLink: UnlistenFn | null = null;
 let unlistenProgress: UnlistenFn | null = null;
 let unsubSyncStatus: (() => void) | null = null;
@@ -243,9 +271,24 @@ export async function initSync(): Promise<void> {
             console.log('[Sync] Status changed:', event.payload);
             syncStatus.set(event.payload);
             // When sync finishes, reload all data from the now-updated local DB
+            // (Custom server mode uses granular server://event updates below.)
             if (!event.payload.is_syncing) {
                 syncProgress.set(defaultSyncProgress);
-                reloadAfterSync();
+                if (!get(customServerStatus).connected) {
+                    reloadAfterSync();
+                }
+            }
+        });
+
+        unlistenServerEvent = await listen<{ id: number; event_type: string }>('server://event', (event) => {
+            const eventType = event.payload?.event_type || '';
+            if (eventType.startsWith('liked.')) {
+                loadLikedTracks();
+            } else if (eventType.startsWith('playlist.')) {
+                loadPlaylists();
+            } else {
+                refreshAll();
+                refreshServerStats();
             }
         });
 
@@ -594,6 +637,10 @@ export function destroySync(): void {
     if (unlistenSync) {
         unlistenSync();
         unlistenSync = null;
+    }
+    if (unlistenServerEvent) {
+        unlistenServerEvent();
+        unlistenServerEvent = null;
     }
     if (unlistenDeepLink) {
         unlistenDeepLink();

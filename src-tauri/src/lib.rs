@@ -1573,6 +1573,9 @@ pub fn run() {
                     commands::server_connect,
                     commands::server_disconnect,
                     commands::server_get_status,
+                    commands::server_get_track_lyrics,
+                    commands::server_trigger_scan,
+                    commands::server_get_stats,
                     // =========================================================================
                     // NATIVE AUDIO COMMANDS
                     // =========================================================================
@@ -1838,6 +1841,9 @@ pub fn run() {
                     commands::server_connect,
                     commands::server_disconnect,
                     commands::server_get_status,
+                    commands::server_get_track_lyrics,
+                    commands::server_trigger_scan,
+                    commands::server_get_stats,
                     // =========================================================================
                     // NATIVE AUDIO COMMANDS
                     // =========================================================================

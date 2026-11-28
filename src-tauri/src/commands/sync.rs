@@ -520,3 +520,53 @@ pub async fn server_get_status(
         user,
     })
 }
+
+#[tauri::command]
+pub async fn server_get_track_lyrics(
+    track_id: i64,
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<Option<String>, String> {
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode != crate::sync::provider::ProviderMode::Server {
+        return Ok(None);
+    }
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let path = format!("/api/tracks/{}/lyrics", track_id);
+    let resp = auth::authenticated_request(&db, &server_url, "GET", &path, None).await?;
+    #[derive(serde::Deserialize)]
+    struct ServerLyricsResponse {
+        lyrics: Option<String>,
+    }
+    let parsed: ServerLyricsResponse =
+        serde_json::from_str(&resp).map_err(|e| format!("Failed to parse server lyrics: {}", e))?;
+    Ok(parsed.lyrics)
+}
+
+#[tauri::command]
+pub async fn server_trigger_scan(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<(), String> {
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode != crate::sync::provider::ProviderMode::Server {
+        return Err("Not connected to a custom server".to_string());
+    }
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let _ = auth::authenticated_request(&db, &server_url, "POST", "/api/library/scan", None).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn server_get_stats(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<serde_json::Value, String> {
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode != crate::sync::provider::ProviderMode::Server {
+        return Err("Not connected to a custom server".to_string());
+    }
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let resp = auth::authenticated_request(&db, &server_url, "GET", "/api/stats", None).await?;
+    serde_json::from_str(&resp).map_err(|e| format!("Failed to parse server stats: {}", e))
+}

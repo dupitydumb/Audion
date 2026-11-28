@@ -1,6 +1,7 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, customServerStatus, disconnectCustomServer } from "$lib/stores/sync";
+  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
+  import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
@@ -16,6 +17,32 @@
   $: accountInitial = (accountDisplayName || "U").charAt(0).toUpperCase();
 
   import { confirm } from "$lib/stores/dialogs";
+
+  let scanningServer = false;
+  $: if (open && $customServerStatus.connected && !$serverStats) {
+    refreshServerStats();
+  }
+
+  function formatBytes(bytes: number): string {
+    if (!bytes) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+    return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+  }
+
+  async function handleRescanServer() {
+    if (scanningServer) return;
+    scanningServer = true;
+    try {
+      await triggerServerScan();
+      addToast($_('settings.serverScanStarted', { default: 'Server library scan started' }), 'success');
+      setTimeout(() => refreshServerStats(), 3000);
+    } catch (e) {
+      addToast(e instanceof Error ? e.message : String(e), 'error');
+    } finally {
+      scanningServer = false;
+    }
+  }
 
   function formatSupporterUntil(ts: number | null): string {
     if (ts === null) return $_('settings.activeSubscription');
@@ -38,18 +65,30 @@
               <span class="setting-title">{$_('settings.selfHostedServer')}</span>
               <span class="setting-description">{$_('settings.urlLabel')} {$customServerStatus.url}</span>
               <span class="setting-description">{$_('settings.userLabel')} {$customServerStatus.user || $_('common.unknown')}</span>
+              {#if $serverStats}
+                <span class="setting-description">
+                  {$serverStats.total_tracks} tracks · {$serverStats.total_albums} albums · {formatBytes($serverStats.total_size_bytes)}
+                </span>
+              {/if}
             </div>
-            <button
-              class="btn-outline-compact"
-              on:click={async () => {
-                const ok = await confirm(
-                  $_('settings.disconnectServerConfirm'),
-                  { title: $_('settings.disconnectServerTitle') },
-                );
-                if (ok) disconnectCustomServer();
-              }}
-              aria-label={$_('settings.disconnectServerTitle')}
-            >{$_('settings.disconnect')}</button>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button
+                class="btn-outline-compact"
+                disabled={scanningServer}
+                on:click={handleRescanServer}
+              >{scanningServer ? $_('common.scanning', { default: 'Scanning...' }) : $_('settings.rescanServer', { default: 'Rescan Library' })}</button>
+              <button
+                class="btn-outline-compact"
+                on:click={async () => {
+                  const ok = await confirm(
+                    $_('settings.disconnectServerConfirm'),
+                    { title: $_('settings.disconnectServerTitle') },
+                  );
+                  if (ok) disconnectCustomServer();
+                }}
+                aria-label={$_('settings.disconnectServerTitle')}
+              >{$_('settings.disconnect')}</button>
+            </div>
           </div>
 
           <div class="divider"></div>

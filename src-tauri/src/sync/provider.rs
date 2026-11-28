@@ -788,7 +788,11 @@ impl LibraryProvider for ServerProvider {
         Ok(true)
     }
 
-    async fn delete_album(&self, _album_id: i64) -> Result<bool, String> {
+    async fn delete_album(&self, album_id: i64) -> Result<bool, String> {
+        let tracks = self.get_tracks_by_album(album_id).await?;
+        for track in tracks {
+            self.delete_track(track.id).await?;
+        }
         Ok(true)
     }
 

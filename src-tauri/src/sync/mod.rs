@@ -1630,6 +1630,10 @@ pub fn start_sse_listener(sync_state: &SyncState, db: Database) {
                                         };
                                         if is_server {
                                             if let Some(handle) = app_handle_for_emit {
+                                                let _ = handle.emit("server://event", serde_json::json!({
+                                                    "id": event.id,
+                                                    "event_type": event.event_type,
+                                                }));
                                                 let _ = handle.emit("sync://status-changed", SyncStatus {
                                                     is_syncing: false,
                                                     last_sync_at: Some(chrono_now()),

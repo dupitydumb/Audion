@@ -366,10 +366,24 @@ pub async fn refresh_access_token(db: &Database, server_url: &str) -> Result<Str
     let refresh_token =
         get_refresh_token(db)?.ok_or_else(|| "No refresh token available".to_string())?;
 
+    let is_custom_server = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        crate::db::queries::get_sync_meta(&conn, "server_url")
+            .ok()
+            .flatten()
+            .is_some()
+    };
+
+    let refresh_path = if is_custom_server {
+        "/api/auth/refresh"
+    } else {
+        "/auth/refresh"
+    };
+
     let client = http_client()?;
     // Server reads the token from the Bearer header, not from a JSON body
     let resp = client
-        .post(format!("{}/auth/refresh", server_url))
+        .post(format!("{}{}", server_url.trim_end_matches('/'), refresh_path))
         .header("Authorization", format!("Bearer {}", refresh_token))
         .send()
         .await
@@ -390,11 +404,15 @@ pub async fn refresh_access_token(db: &Database, server_url: &str) -> Result<Str
     let data: RefreshResponse = serde_json::from_str(&body_text)
         .map_err(|e| format!("Failed to parse refresh response: {} — Raw body: {}", e, body_text))?;
 
-    // Store the new access token
+    // Store the new access token (and refresh token for custom server single-token JWT)
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, &data.token)
             .map_err(|e| e.to_string())?;
+        if is_custom_server {
+            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, &data.token)
+                .map_err(|e| e.to_string())?;
+        }
     }
 
     Ok(data.token)
@@ -406,7 +424,19 @@ pub async fn fetch_and_store_profile(
     server_url: &str,
     access_token: &str,
 ) -> Result<AuthState, String> {
-    let profile_url = format!("{}/auth/me", server_url);
+    let is_custom_server = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        crate::db::queries::get_sync_meta(&conn, "server_url")
+            .ok()
+            .flatten()
+            .is_some()
+    };
+
+    let profile_url = if is_custom_server {
+        format!("{}/api/auth/me", server_url.trim_end_matches('/'))
+    } else {
+        format!("{}/auth/me", server_url.trim_end_matches('/'))
+    };
     tracing::info!("Fetching profile from {}", profile_url);
     let client = http_client()?;
 
@@ -458,6 +488,37 @@ pub async fn fetch_and_store_profile(
 
     if !resp.status().is_success() {
         return Err(format!("Profile fetch failed: {}", resp.status()));
+    }
+
+    if is_custom_server {
+        #[derive(Debug, Deserialize)]
+        struct DockerUserResponse {
+            id: String,
+            username: String,
+        }
+        let body_text = resp.text().await.map_err(|e| format!("Failed to read profile response: {}", e))?;
+        let docker_user: DockerUserResponse = serde_json::from_str(&body_text)
+            .map_err(|e| format!("Failed to parse custom server profile: {}", e))?;
+        store_user_profile(
+            db,
+            &docker_user.id,
+            &docker_user.username,
+            Some(&docker_user.username),
+            None,
+            true,
+            None,
+            None,
+        )?;
+        return Ok(AuthState {
+            is_logged_in: true,
+            user_id: Some(docker_user.id),
+            email: Some(docker_user.username.clone()),
+            name: Some(docker_user.username),
+            avatar_url: None,
+            is_supporter: true,
+            supporter_until: None,
+            trial_started_at: None,
+        });
     }
 
     // Parse the profile — if the body fails to decode (e.g. unexpected field types),
