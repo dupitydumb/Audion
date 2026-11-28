@@ -501,6 +501,9 @@ pub async fn audio_get_stream_url(
         }
     };
 
+    // HTML5 <audio src="..."> elements cannot send custom Authorization headers,
+    // so the short-lived stream token is passed as a query parameter. Never log
+    // the returned URL or token.
     Ok(format!(
         "{}/api/tracks/{}/stream?token={}",
         server_url, server_track_id, token

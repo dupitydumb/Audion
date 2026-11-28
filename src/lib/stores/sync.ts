@@ -185,6 +185,24 @@ function isAuthLoggedOut(): boolean {
     }
 }
 
+async function handleThemeInstallDeepLink(themeUrl: string): Promise<void> {
+    if (!themeUrl.startsWith('https://')) throw new Error('Theme URL must use https://');
+    const { confirm } = await import('./dialogs');
+    const confirmed = await confirm(
+        `Do you want to install and apply the theme from:\n\n${themeUrl}?`,
+        { title: 'Install Theme', confirmLabel: 'Install & Apply', cancelLabel: 'Cancel' }
+    );
+    if (!confirmed) return;
+
+    const res = await fetch(themeUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    const raw = JSON.parse(text);
+    const { parseThemePackage, theme } = await import('./theme');
+    const pkg = parseThemePackage(raw);
+    theme.applyPackage(pkg);
+}
+
 /**
  * Initialize sync stores — call on app startup.
  * Fetches current auth state and sync status from the Rust backend.
@@ -278,21 +296,7 @@ export async function initSync(): Promise<void> {
                         const themeUrl = parsed.searchParams.get('url') || parsed.searchParams.get('theme');
                         if (themeUrl) {
                             console.log('[Sync] Deep link theme install request:', themeUrl);
-                            if (!themeUrl.startsWith('https://')) throw new Error('Theme URL must use https://');
-                            const res = await fetch(themeUrl);
-                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                            const text = await res.text();
-                            const raw = JSON.parse(text);
-                            const { parseThemePackage, theme } = await import('./theme');
-                            const pkg = parseThemePackage(raw);
-                            const { confirm } = await import('./dialogs');
-                            const confirmed = await confirm(
-                                `Do you want to install and apply theme "${pkg.name ?? 'Custom Theme'}"?`,
-                                { title: 'Install Theme', confirmLabel: 'Install & Apply', cancelLabel: 'Cancel' }
-                            );
-                            if (confirmed) {
-                                theme.applyPackage(pkg);
-                            }
+                            await handleThemeInstallDeepLink(themeUrl);
                         }
                         await markDeepLinkConsumed(url);
                     } catch (err) {
@@ -365,21 +369,7 @@ export async function initSync(): Promise<void> {
                         const themeUrl = parsed.searchParams.get('url') || parsed.searchParams.get('theme');
                         if (themeUrl) {
                             console.log('[Sync] Cold-start theme install request:', themeUrl);
-                            if (!themeUrl.startsWith('https://')) throw new Error('Theme URL must use https://');
-                            const res = await fetch(themeUrl);
-                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                            const text = await res.text();
-                            const raw = JSON.parse(text);
-                            const { parseThemePackage, theme } = await import('./theme');
-                            const pkg = parseThemePackage(raw);
-                            const { confirm } = await import('./dialogs');
-                            const confirmed = await confirm(
-                                `Do you want to install and apply theme "${pkg.name ?? 'Custom Theme'}"?`,
-                                { title: 'Install Theme', confirmLabel: 'Install & Apply', cancelLabel: 'Cancel' }
-                            );
-                            if (confirmed) {
-                                theme.applyPackage(pkg);
-                            }
+                            await handleThemeInstallDeepLink(themeUrl);
                         }
                     } catch (err) {
                         console.error('[Sync] Failed to handle cold-start theme install deep link:', err);

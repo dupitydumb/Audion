@@ -98,12 +98,128 @@ fn to_safe_name(name: &str) -> String {
     result.to_lowercase()
 }
 
+fn validate_single_segment(value: &str, label: &str) -> Result<String, String> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('\0')
+        || value.contains('/')
+        || value.contains('\\')
+        || value.contains("..")
+        || value.contains(':')
+    {
+        return Err(format!("Invalid {}: {:?}", label, value));
+    }
+
+    let mut comps = Path::new(value).components();
+    match (comps.next(), comps.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(value.to_string()),
+        _ => Err(format!("Invalid {}: {:?}", label, value)),
+    }
+}
+
+fn ensure_within_base(base_dir: &Path, target: &Path) -> Result<(), String> {
+    if !target.starts_with(base_dir) {
+        return Err(format!(
+            "Path {:?} escapes base directory {:?}",
+            target, base_dir
+        ));
+    }
+
+    if base_dir.exists() {
+        let canon_base = fs::canonicalize(base_dir)
+            .map_err(|e| format!("Failed to canonicalize base directory: {}", e))?;
+
+        let mut probe = target;
+        while !probe.exists() {
+            match probe.parent() {
+                Some(parent) => probe = parent,
+                None => break,
+            }
+        }
+        if probe.exists() {
+            let canon_probe = fs::canonicalize(probe)
+                .map_err(|e| format!("Failed to canonicalize target path: {}", e))?;
+            if !canon_probe.starts_with(&canon_base) {
+                return Err(format!(
+                    "Canonical path {:?} escapes base directory {:?}",
+                    canon_probe, canon_base
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_safe_rel_path(base_dir: &Path, rel_path: &str, label: &str) -> Result<PathBuf, String> {
+    if rel_path.is_empty()
+        || rel_path.contains('\0')
+        || rel_path.contains('\\')
+        || rel_path.contains(':')
+        || rel_path.starts_with('/')
+    {
+        return Err(format!("Invalid {}: {:?}", label, rel_path));
+    }
+
+    let rel_path_obj = Path::new(rel_path);
+    let mut has_component = false;
+    for comp in rel_path_obj.components() {
+        if !matches!(comp, std::path::Component::Normal(_)) {
+            return Err(format!(
+                "Invalid {}: {:?} contains illegal component {:?}",
+                label, rel_path, comp
+            ));
+        }
+        has_component = true;
+    }
+
+    if !has_component {
+        return Err(format!("Invalid {}: {:?}", label, rel_path));
+    }
+
+    let outpath = base_dir.join(rel_path_obj);
+    ensure_within_base(base_dir, &outpath)?;
+    Ok(outpath)
+}
+
 // Get safe name from manifest (prefers explicit safe_name, falls back to conversion)
-fn get_safe_name_from_manifest(manifest: &PluginManifest) -> String {
-    manifest
+fn get_safe_name_from_manifest(manifest: &PluginManifest) -> Result<String, String> {
+    let candidate = manifest
         .safe_name
         .clone()
-        .unwrap_or_else(|| to_safe_name(&manifest.name))
+        .unwrap_or_else(|| to_safe_name(&manifest.name));
+    validate_single_segment(&candidate, "plugin safe_name")
+}
+
+fn verify_entry_integrity(
+    entry_name: &str,
+    plugin_name: &str,
+    entry_bytes: &[u8],
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
+    if let Some(expected_hash) = expected_sha256 {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(entry_bytes);
+        let actual_hash = format!("{:x}", hasher.finalize());
+        let clean_expected = expected_hash
+            .trim()
+            .trim_start_matches("sha256-")
+            .to_lowercase();
+
+        if actual_hash != clean_expected {
+            return Err(format!(
+                "Integrity verification failed for {}: expected SHA-256 '{}', but got '{}'",
+                entry_name, clean_expected, actual_hash
+            ));
+        }
+        println!(
+            "[PluginInstall] SHA-256 verified successfully for plugin {}: {}",
+            plugin_name, actual_hash
+        );
+    }
+    Ok(())
 }
 
 fn get_state_file_path(plugin_dir: &str) -> PathBuf {
@@ -548,9 +664,24 @@ pub async fn install_plugin(
     manifest.repo = Some(repo_url.clone());
 
     // Get safe name from manifest (prefers explicit safe_name field)
-    let safe_name = get_safe_name_from_manifest(&manifest);
+    let safe_name = get_safe_name_from_manifest(&manifest)?;
     let plugin_root = get_plugins_root(&plugin_dir);
     let plugin_path = plugin_root.join(&safe_name);
+    ensure_within_base(&plugin_root, &plugin_path)?;
+
+    let entry_dest = validate_safe_rel_path(&plugin_path, &manifest.entry, "manifest.entry")?;
+    let icon_dest = if let Some(icon_path) = &manifest.icon {
+        if !icon_path.starts_with("http") && !icon_path.starts_with("data:") {
+            Some((
+                icon_path.clone(),
+                validate_safe_rel_path(&plugin_path, icon_path, "manifest.icon")?,
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     // Fetch the entry file (index.js or plugin.wasm) and verify integrity BEFORE touching disk
     let entry_url = format!(
@@ -583,25 +714,7 @@ pub async fn install_plugin(
         .as_deref()
         .or(manifest.sha256.as_deref())
         .or(manifest.integrity.as_deref());
-
-    if let Some(expected_hash) = target_sha256 {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(&entry_bytes);
-        let actual_hash = format!("{:x}", hasher.finalize());
-        let clean_expected = expected_hash
-            .trim()
-            .trim_start_matches("sha256-")
-            .to_lowercase();
-
-        if actual_hash != clean_expected {
-            return Err(format!(
-                "Integrity verification failed for {}: expected SHA-256 '{}', but got '{}'",
-                manifest.entry, clean_expected, actual_hash
-            ));
-        }
-        println!("[PluginInstall] SHA-256 verified successfully for plugin {}: {}", manifest.name, actual_hash);
-    }
+    verify_entry_integrity(&manifest.entry, &manifest.name, &entry_bytes, target_sha256)?;
 
     // Now that verification passed, safely write manifest and entry to plugin_path
     fs::create_dir_all(&plugin_path).map_err(|e| format!("Failed to create plugin dir: {}", e))?;
@@ -612,26 +725,30 @@ pub async fn install_plugin(
     fs::write(plugin_path.join("plugin.json"), &manifest_json)
         .map_err(|e| format!("Failed to save plugin.json: {}", e))?;
 
-    fs::write(plugin_path.join(&manifest.entry), &entry_bytes)
+    if let Some(parent) = entry_dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create entry dir: {}", e))?;
+    }
+    fs::write(&entry_dest, &entry_bytes)
         .map_err(|e| format!("Failed to save entry file: {}", e))?;
 
     // Fetch the icon file if it's relative
-    if let Some(icon_path) = &manifest.icon {
-        if !icon_path.starts_with("http") && !icon_path.starts_with("data:") {
-            let icon_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/{}/{}",
-                owner, repo, default_branch, icon_path
-            );
-            if let Ok(icon_resp) = client
-                .get(&icon_url)
-                .header("User-Agent", "Audion-Plugin-Manager")
-                .send()
-                .await
-            {
-                if icon_resp.status().is_success() {
-                    if let Ok(icon_bytes) = icon_resp.bytes().await {
-                        let _ = fs::write(plugin_path.join(icon_path), &icon_bytes);
+    if let Some((icon_path, icon_out)) = icon_dest {
+        let icon_url = format!(
+            "https://raw.githubusercontent.com/{}/{}/{}/{}",
+            owner, repo, default_branch, icon_path
+        );
+        if let Ok(icon_resp) = client
+            .get(&icon_url)
+            .header("User-Agent", "Audion-Plugin-Manager")
+            .send()
+            .await
+        {
+            if icon_resp.status().is_success() {
+                if let Ok(icon_bytes) = icon_resp.bytes().await {
+                    if let Some(parent) = icon_out.parent() {
+                        let _ = fs::create_dir_all(parent);
                     }
+                    let _ = fs::write(&icon_out, &icon_bytes);
                 }
             }
         }
@@ -775,8 +892,15 @@ pub async fn install_plugin_package(
             generate_default_manifest(clean_stem)
         };
 
-        let safe_name = get_safe_name_from_manifest(&manifest);
+        let safe_name = get_safe_name_from_manifest(&manifest)?;
         let dest_dir = plugin_root.join(&safe_name);
+        ensure_within_base(&plugin_root, &dest_dir)?;
+        validate_safe_rel_path(&dest_dir, &manifest.entry, "manifest.entry")?;
+        if let Some(icon_path) = &manifest.icon {
+            if !icon_path.starts_with("http") && !icon_path.starts_with("data:") {
+                validate_safe_rel_path(&dest_dir, icon_path, "manifest.icon")?;
+            }
+        }
         fs::create_dir_all(&dest_dir)
             .map_err(|e| format!("Failed to create destination dir: {}", e))?;
 
@@ -901,15 +1025,27 @@ pub async fn install_plugin_package(
         (m, content.clone())
     };
 
-    let safe_name = get_safe_name_from_manifest(&manifest);
+    let safe_name = get_safe_name_from_manifest(&manifest)?;
     let dest_dir = plugin_root.join(&safe_name);
-    fs::create_dir_all(&dest_dir)
-        .map_err(|e| format!("Failed to create destination dir: {}", e))?;
+    ensure_within_base(&plugin_root, &dest_dir)?;
 
     let entry_filename = if manifest.entry.is_empty() { "index.js".to_string() } else { manifest.entry.clone() };
     manifest.entry = entry_filename.clone();
+    let entry_dest = validate_safe_rel_path(&dest_dir, &entry_filename, "manifest.entry")?;
+    if let Some(icon_path) = &manifest.icon {
+        if !icon_path.starts_with("http") && !icon_path.starts_with("data:") {
+            validate_safe_rel_path(&dest_dir, icon_path, "manifest.icon")?;
+        }
+    }
 
-    fs::write(dest_dir.join(&entry_filename), js_code)
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("Failed to create destination dir: {}", e))?;
+
+    if let Some(parent) = entry_dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create entry dir: {}", e))?;
+    }
+    fs::write(&entry_dest, js_code)
         .map_err(|e| format!("Failed to save entry file: {}", e))?;
 
     let manifest_json = serde_json::to_string_pretty(&manifest)
@@ -1213,13 +1349,6 @@ pub async fn update_plugin(name: String, plugin_dir: String) -> Result<PluginInf
     let states = load_plugin_states(plugin_root.to_string_lossy().as_ref());
     let current_state = states.plugins.get(&name).cloned();
 
-    // Remove the old plugin files (but keep state)
-    // NOTE: This will delete the arbitrary folder it was in.
-    // The re-install below will use the safe name. This effectively "standardizes"
-    // the folder name on update, which is desirable.
-    fs::remove_dir_all(&plugin_path)
-        .map_err(|e| format!("Failed to remove old plugin files: {}", e))?;
-
     // Reinstall from repo (reuse install_plugin logic parts)
     let parts: Vec<&str> = repo_url.trim_end_matches('/').split('/').collect();
     if parts.len() < 2 {
@@ -1276,21 +1405,27 @@ pub async fn update_plugin(name: String, plugin_dir: String) -> Result<PluginInf
     // Inject repo URL into manifest for future update checks
     new_manifest.repo = Some(repo_url.clone());
 
-    // Get safe name from manifest (prefers explicit safe_name field)
-    let new_safe_name = get_safe_name_from_manifest(&new_manifest);
-    // When updating, we revert to standard naming
+    // Validate safe_name, entry, and icon BEFORE touching disk
+    let new_safe_name = get_safe_name_from_manifest(&new_manifest)?;
     let new_plugin_path = plugin_root.join(&new_safe_name);
+    ensure_within_base(&plugin_root, &new_plugin_path)?;
 
-    fs::create_dir_all(&new_plugin_path)
-        .map_err(|e| format!("Failed to create plugin dir: {}", e))?;
+    let entry_dest =
+        validate_safe_rel_path(&new_plugin_path, &new_manifest.entry, "manifest.entry")?;
+    let icon_dest = if let Some(icon_path) = &new_manifest.icon {
+        if !icon_path.starts_with("http") && !icon_path.starts_with("data:") {
+            Some((
+                icon_path.clone(),
+                validate_safe_rel_path(&new_plugin_path, icon_path, "manifest.icon")?,
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
-    // Save new plugin.json
-    let manifest_json = serde_json::to_string_pretty(&new_manifest)
-        .map_err(|e| format!("Failed to serialize manifest: {}", e))?;
-    fs::write(new_plugin_path.join("plugin.json"), &manifest_json)
-        .map_err(|e| format!("Failed to save plugin.json: {}", e))?;
-
-    // Fetch the entry file
+    // Fetch the entry file and verify SHA-256/integrity BEFORE removing old plugin files
     let entry_url = format!(
         "https://raw.githubusercontent.com/{}/{}/{}/{}",
         owner, repo, default_branch, new_manifest.entry
@@ -1316,26 +1451,54 @@ pub async fn update_plugin(name: String, plugin_dir: String) -> Result<PluginInf
         .await
         .map_err(|e| format!("Failed to read entry file: {}", e))?;
 
-    fs::write(new_plugin_path.join(&new_manifest.entry), &entry_bytes)
+    let target_sha256 = new_manifest
+        .sha256
+        .as_deref()
+        .or(new_manifest.integrity.as_deref());
+    verify_entry_integrity(
+        &new_manifest.entry,
+        &new_manifest.name,
+        &entry_bytes,
+        target_sha256,
+    )?;
+
+    // Remove the old plugin files only after download, path validation, and integrity check pass.
+    fs::remove_dir_all(&plugin_path)
+        .map_err(|e| format!("Failed to remove old plugin files: {}", e))?;
+
+    fs::create_dir_all(&new_plugin_path)
+        .map_err(|e| format!("Failed to create plugin dir: {}", e))?;
+
+    // Save new plugin.json
+    let manifest_json = serde_json::to_string_pretty(&new_manifest)
+        .map_err(|e| format!("Failed to serialize manifest: {}", e))?;
+    fs::write(new_plugin_path.join("plugin.json"), &manifest_json)
+        .map_err(|e| format!("Failed to save plugin.json: {}", e))?;
+
+    if let Some(parent) = entry_dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create entry dir: {}", e))?;
+    }
+    fs::write(&entry_dest, &entry_bytes)
         .map_err(|e| format!("Failed to save entry file: {}", e))?;
 
     // Fetch the icon file if it's relative
-    if let Some(icon_path) = &new_manifest.icon {
-        if !icon_path.starts_with("http") && !icon_path.starts_with("data:") {
-            let icon_url = format!(
-                "https://raw.githubusercontent.com/{}/{}/{}/{}",
-                owner, repo, default_branch, icon_path
-            );
-            if let Ok(icon_resp) = client
-                .get(&icon_url)
-                .header("User-Agent", "Audion-Plugin-Manager")
-                .send()
-                .await
-            {
-                if icon_resp.status().is_success() {
-                    if let Ok(icon_bytes) = icon_resp.bytes().await {
-                        let _ = fs::write(new_plugin_path.join(icon_path), &icon_bytes);
+    if let Some((icon_path, icon_out)) = icon_dest {
+        let icon_url = format!(
+            "https://raw.githubusercontent.com/{}/{}/{}/{}",
+            owner, repo, default_branch, icon_path
+        );
+        if let Ok(icon_resp) = client
+            .get(&icon_url)
+            .header("User-Agent", "Audion-Plugin-Manager")
+            .send()
+            .await
+        {
+            if icon_resp.status().is_success() {
+                if let Ok(icon_bytes) = icon_resp.bytes().await {
+                    if let Some(parent) = icon_out.parent() {
+                        let _ = fs::create_dir_all(parent);
                     }
+                    let _ = fs::write(&icon_out, &icon_bytes);
                 }
             }
         }
@@ -1430,6 +1593,23 @@ pub fn save_notification_image(data_uri: String) -> Result<String, String> {
         .map(|s| s.to_string())
 }
 
+fn resolve_plugin_storage_dir(plugin_dir: &str, plugin_name: &str) -> Result<(PathBuf, PathBuf, String), String> {
+    let safe_name = validate_single_segment(&to_safe_name(plugin_name), "plugin_name")?;
+    let root = get_plugins_root(plugin_dir);
+    let plugin_path = root.join(&safe_name);
+    ensure_within_base(&root, &plugin_path)?;
+    let storage_dir = plugin_path.join("storage");
+    ensure_within_base(&root, &storage_dir)?;
+    Ok((root, storage_dir, safe_name))
+}
+
+fn resolve_storage_file(storage_dir: &Path, key: &str) -> Result<PathBuf, String> {
+    let safe_key = validate_single_segment(key, "storage key")?;
+    let file_path = storage_dir.join(format!("{}.json", safe_key));
+    ensure_within_base(storage_dir, &file_path)?;
+    Ok(file_path)
+}
+
 #[tauri::command]
 pub async fn plugin_save_data(
     plugin_name: String,
@@ -1437,13 +1617,10 @@ pub async fn plugin_save_data(
     value: String,
     plugin_dir: String,
 ) -> Result<(), String> {
-    let safe_name = to_safe_name(&plugin_name);
-    let storage_dir = get_plugins_root(&plugin_dir)
-        .join(&safe_name)
-        .join("storage");
+    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
+    let file_path = resolve_storage_file(&storage_dir, &key)?;
     fs::create_dir_all(&storage_dir).map_err(|e| e.to_string())?;
-
-    let file_path = storage_dir.join(format!("{}.json", key));
+    ensure_within_base(&storage_dir, &file_path)?;
     fs::write(file_path, value).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1454,12 +1631,8 @@ pub async fn plugin_get_data(
     key: String,
     plugin_dir: String,
 ) -> Result<Option<String>, String> {
-    let safe_name = to_safe_name(&plugin_name);
-    let root = get_plugins_root(&plugin_dir);
-    let file_path = root
-        .join(&safe_name)
-        .join("storage")
-        .join(format!("{}.json", key));
+    let (root, storage_dir, safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
+    let file_path = resolve_storage_file(&storage_dir, &key)?;
 
     if file_path.exists() {
         let content = fs::read_to_string(file_path).map_err(|e| e.to_string())?;
@@ -1467,10 +1640,9 @@ pub async fn plugin_get_data(
     } else {
         // Fallback: check legacy directory
         if let Some(legacy_dir) = get_legacy_plugins_dir(&root) {
-            let legacy_file = legacy_dir
-                .join(&safe_name)
-                .join("storage")
-                .join(format!("{}.json", key));
+            let legacy_storage = legacy_dir.join(&safe_name).join("storage");
+            ensure_within_base(&legacy_dir, &legacy_storage)?;
+            let legacy_file = resolve_storage_file(&legacy_storage, &key)?;
             if legacy_file.exists() {
                 let content = fs::read_to_string(legacy_file).map_err(|e| e.to_string())?;
                 return Ok(Some(content));
@@ -1485,10 +1657,7 @@ pub async fn plugin_list_keys(
     plugin_name: String,
     plugin_dir: String,
 ) -> Result<Vec<String>, String> {
-    let safe_name = to_safe_name(&plugin_name);
-    let storage_dir = get_plugins_root(&plugin_dir)
-        .join(&safe_name)
-        .join("storage");
+    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
 
     if !storage_dir.exists() {
         return Ok(Vec::new());
@@ -1507,10 +1676,7 @@ pub async fn plugin_list_keys(
 
 #[tauri::command]
 pub async fn plugin_clear_data(plugin_name: String, plugin_dir: String) -> Result<usize, String> {
-    let safe_name = to_safe_name(&plugin_name);
-    let storage_dir = get_plugins_root(&plugin_dir)
-        .join(&safe_name)
-        .join("storage");
+    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
 
     if !storage_dir.exists() {
         return Ok(0);
@@ -1527,25 +1693,7 @@ pub async fn plugin_clear_data(plugin_name: String, plugin_dir: String) -> Resul
 }
 
 fn validate_archive_rel_path(dest_dir: &std::path::Path, rel_path: &str) -> Result<PathBuf, String> {
-    let rel_path_obj = std::path::Path::new(rel_path);
-    for comp in rel_path_obj.components() {
-        if !matches!(comp, std::path::Component::Normal(_)) {
-            return Err(format!(
-                "Invalid archive entry {:?}: contains illegal component {:?}",
-                rel_path, comp
-            ));
-        }
-    }
-
-    let outpath = dest_dir.join(rel_path_obj);
-    if !outpath.starts_with(dest_dir) {
-        return Err(format!(
-            "Invalid archive entry {:?}: path escapes destination directory",
-            rel_path
-        ));
-    }
-
-    Ok(outpath)
+    validate_safe_rel_path(dest_dir, rel_path, "archive entry")
 }
 
 #[cfg(test)]
@@ -1568,17 +1716,33 @@ mod tests {
     fn test_validate_archive_rel_path_traversal() {
         let dest = Path::new("/sandbox/plugin_dir");
         let invalid_paths = [
+            "",
             "../outside.txt",
             "../../outside.txt",
             "../x",
             "lib/../../x",
             "/home/user/.bashrc",
             "\\absolute\\path",
+            "assets\\icon.png",
+            "C:\\Windows\\System32\\cmd.exe",
+            "index.js\0.png",
             "/etc/passwd",
         ];
         for p in invalid_paths {
             let res = validate_archive_rel_path(dest, p);
             assert!(res.is_err(), "Expected {:?} to be rejected", p);
+        }
+    }
+
+    #[test]
+    fn test_validate_single_segment() {
+        assert!(validate_single_segment("my-plugin_1", "safe_name").is_ok());
+        for bad in ["", ".", "..", "../evil", "a/b", "a\\b", "C:drive", "key\0null", "a..b"] {
+            assert!(
+                validate_single_segment(bad, "test").is_err(),
+                "Expected {:?} to be rejected",
+                bad
+            );
         }
     }
 }
