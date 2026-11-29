@@ -109,6 +109,37 @@ const initialState: PluginStoreState = {
 function createPluginStore() {
     const { subscribe, set, update } = writable<PluginStoreState>(initialState);
 
+    const DISMISSED_UPDATES_KEY = 'audion_dismissed_plugin_updates';
+    const DISMISS_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+    type DismissedUpdatesMap = Record<string, { version: string; dismissedAt: number }>;
+
+    const loadDismissedUpdates = (): DismissedUpdatesMap => {
+        if (typeof localStorage === 'undefined') return {};
+        try {
+            const raw = localStorage.getItem(DISMISSED_UPDATES_KEY);
+            return raw ? JSON.parse(raw) : {};
+        } catch {
+            return {};
+        }
+    };
+
+    const saveDismissedUpdates = (map: DismissedUpdatesMap): void => {
+        if (typeof localStorage === 'undefined') return;
+        try {
+            localStorage.setItem(DISMISSED_UPDATES_KEY, JSON.stringify(map));
+        } catch {
+            // ignore storage errors
+        }
+    };
+
+    const isUpdateDismissed = (upd: PluginUpdateInfo, dismissed: DismissedUpdatesMap): boolean => {
+        const entry = dismissed[upd.name];
+        if (!entry) return false;
+        if (entry.version !== upd.new_version) return false;
+        return Date.now() - entry.dismissedAt < DISMISS_COOLDOWN_MS;
+    };
+
     let pluginDir: string = '';
     let runtime: PluginRuntime | null = null;
 
@@ -266,12 +297,14 @@ function createPluginStore() {
         async checkAndApplyUpdates() {
             try {
                 const updates = await invoke<PluginUpdateInfo[]>('check_plugin_updates', { pluginDir });
+                const dismissed = loadDismissedUpdates();
+                const visibleUpdates = updates.filter(u => !isUpdateDismissed(u, dismissed));
 
-                if (updates.length > 0) {
-                    console.log(`[PluginStore] Found ${updates.length} plugin update(s):`, updates);
-                    update(s => ({ ...s, pendingUpdates: updates }));
+                if (visibleUpdates.length > 0) {
+                    console.log(`[PluginStore] Found ${visibleUpdates.length} plugin update(s):`, visibleUpdates);
+                    update(s => ({ ...s, pendingUpdates: visibleUpdates }));
                 } else {
-                    console.log('[PluginStore] All plugins are up to date');
+                    console.log('[PluginStore] All plugins are up to date (or dismissed)');
                 }
             } catch (err) {
                 console.error('[PluginStore] Failed to check for updates:', err);
@@ -299,8 +332,17 @@ function createPluginStore() {
             update(s => ({ ...s, loading: false, pendingUpdates: [] }));
         },
 
-        // Clear pending updates (skip for now)
+        // Clear pending updates (skip for now) and remember dismissal for this version
         clearPendingUpdates() {
+            const current = get({ subscribe }).pendingUpdates;
+            if (current.length > 0) {
+                const dismissed = loadDismissedUpdates();
+                const now = Date.now();
+                for (const u of current) {
+                    dismissed[u.name] = { version: u.new_version, dismissedAt: now };
+                }
+                saveDismissedUpdates(dismissed);
+            }
             update(s => ({ ...s, pendingUpdates: [] }));
         },
 

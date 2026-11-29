@@ -88,6 +88,13 @@
   };
   let activeTab: PluginTab = "curated";
   let tabDirection = 1;
+  let failedIcons = new Set<string>();
+
+  function markIconFailed(name: string) {
+    if (!failedIcons.has(name)) {
+      failedIcons = new Set(failedIcons).add(name);
+    }
+  }
 
   function selectTab(next: PluginTab) {
     const prevIdx = TAB_ORDER[activeTab] ?? 0;
@@ -649,22 +656,28 @@
       <div class="plugin-grid">
         {#each $curatedPlugins as plugin}
           <div class="plugin-card" class:is-trusted={plugin.curated || plugin.verified}>
-            <div class="plugin-icon">
-              {#if getIconUrl(plugin)}
-                <img
-                  src={getIconUrl(plugin)}
-                  alt={plugin.manifest.name}
-                  on:error={(e) => ((e.currentTarget as HTMLElement).style.display = "none")}
-                />
-              {/if}
-              <Icon name="plugin" size={32} className="fallback-icon" />
+            <div class="plugin-card-header">
+              <div class="plugin-icon">
+                {#if getIconUrl(plugin) && !failedIcons.has(plugin.manifest.name)}
+                  <img
+                    src={getIconUrl(plugin)}
+                    alt={plugin.manifest.name}
+                    on:error={() => markIconFailed(plugin.manifest.name)}
+                  />
+                {:else}
+                  <Icon name="plugin" size={24} className="fallback-icon" />
+                {/if}
+              </div>
+              <div class="plugin-header-meta">
+                <span class="plugin-name" title={plugin.manifest.name}>{plugin.manifest.name}</span>
+                <span class="plugin-author truncate"
+                  >{plugin.manifest.author} · v{plugin.manifest.version}</span
+                >
+              </div>
             </div>
+
             <div class="plugin-info">
-              <span class="plugin-name truncate" title={plugin.manifest.name}>{plugin.manifest.name}</span>
-              <span class="plugin-author truncate"
-                >{plugin.manifest.author} · v{plugin.manifest.version}</span
-              >
-              <span class="plugin-desc truncate" title={plugin.manifest.description || $_('pluginManager.noDescription')}
+              <span class="plugin-desc" title={plugin.manifest.description || $_('pluginManager.noDescription')}
                 >{plugin.manifest.description || $_('pluginManager.noDescription')}</span
               >
               <div class="plugin-badges">
@@ -673,30 +686,13 @@
                     >{getCategoryLabel(plugin.manifest.category, tr)}</span
                   >
                 {/if}
-                {#each getDisplayCapabilities(plugin.manifest) as cap}
-                  <span class="badge badge-capability" title={cap}>
-                    <Icon name={getCapabilityIcon(cap)} size={11} />
-                    {getCapabilityLabel(cap, tr)}
-                  </span>
-                {/each}
                 {#if plugin.verified}
                   <span class="badge badge-verified">{$_('pluginManager.verified')}</span>
                 {/if}
-                {#if getPluginRepoUrl(plugin)}
-                  {@const cardRepoUrl = getPluginRepoUrl(plugin)}
-                  {#if cardRepoUrl}
-                    <button
-                      class="card-repo-btn"
-                      on:click|stopPropagation={() => handleOpenRepo(cardRepoUrl)}
-                      title={cardRepoUrl}
-                      aria-label="Open repository"
-                    >
-                      <Icon name="external-link" size={11} />
-                      <span class="truncate">{formatRepoDisplay(cardRepoUrl)}</span>
-                    </button>
-                  {/if}
-                {/if}
               </div>
+            </div>
+
+            <div class="plugin-card-footer">
               <div class="plugin-stats">
                 <div class="stat-item" title="Stars">
                   <Icon name="star" size={14} />
@@ -707,18 +703,18 @@
                   <span>{plugin.downloads || 0}</span>
                 </div>
               </div>
-            </div>
-            <div class="plugin-actions">
-              {#if isInstalled(plugin.manifest.name)}
-                <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
-              {:else}
-                <button
-                  class="btn-primary"
-                  on:click={() => handleInstallClick(plugin)}
-                >
-                  {$_('pluginManager.installBtn')}
-                </button>
-              {/if}
+              <div class="plugin-actions">
+                {#if isInstalled(plugin.manifest.name)}
+                  <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
+                {:else}
+                  <button
+                    class="btn-primary"
+                    on:click={() => handleInstallClick(plugin)}
+                  >
+                    {$_('pluginManager.installBtn')}
+                  </button>
+                {/if}
+              </div>
             </div>
           </div>
         {:else}
@@ -741,22 +737,28 @@
             >
               <Icon name="x" size={16} />
             </button>
-            <div class="plugin-icon">
-              {#if getIconUrl(plugin)}
-                <img
-                  src={getIconUrl(plugin)}
-                  alt={plugin.manifest.name}
-                  on:error={(e) => ((e.currentTarget as HTMLElement).style.display = "none")}
-                />
-              {/if}
-              <Icon name="plugin" size={32} className="fallback-icon" />
+            <div class="plugin-card-header">
+              <div class="plugin-icon">
+                {#if getIconUrl(plugin) && !failedIcons.has(plugin.manifest.name)}
+                  <img
+                    src={getIconUrl(plugin)}
+                    alt={plugin.manifest.name}
+                    on:error={() => markIconFailed(plugin.manifest.name)}
+                  />
+                {:else}
+                  <Icon name="plugin" size={24} className="fallback-icon" />
+                {/if}
+              </div>
+              <div class="plugin-header-meta">
+                <span class="plugin-name" title={plugin.manifest.name}>{plugin.manifest.name}</span>
+                <span class="plugin-author truncate"
+                  >{plugin.manifest.author} · v{plugin.manifest.version}</span
+                >
+              </div>
             </div>
+
             <div class="plugin-info">
-              <span class="plugin-name truncate" title={plugin.manifest.name}>{plugin.manifest.name}</span>
-              <span class="plugin-author truncate"
-                >{plugin.manifest.author} · v{plugin.manifest.version}</span
-              >
-              <span class="plugin-desc truncate" title={plugin.manifest.description || $_('pluginManager.noDescription')}
+              <span class="plugin-desc" title={plugin.manifest.description || $_('pluginManager.noDescription')}
                 >{plugin.manifest.description || $_('pluginManager.noDescription')}</span
               >
               <div class="plugin-badges">
@@ -765,30 +767,13 @@
                     >{getCategoryLabel(plugin.manifest.category, tr)}</span
                   >
                 {/if}
-                {#each getDisplayCapabilities(plugin.manifest) as cap}
-                  <span class="badge badge-capability" title={cap}>
-                    <Icon name={getCapabilityIcon(cap)} size={11} />
-                    {getCapabilityLabel(cap, tr)}
-                  </span>
-                {/each}
                 {#if plugin.verified}
                   <span class="badge badge-verified">{$_('pluginManager.verified')}</span>
                 {/if}
-                {#if getPluginRepoUrl(plugin)}
-                  {@const cardRepoUrl = getPluginRepoUrl(plugin)}
-                  {#if cardRepoUrl}
-                    <button
-                      class="card-repo-btn"
-                      on:click|stopPropagation={() => handleOpenRepo(cardRepoUrl)}
-                      title={cardRepoUrl}
-                      aria-label="Open repository"
-                    >
-                      <Icon name="external-link" size={11} />
-                      <span class="truncate">{formatRepoDisplay(cardRepoUrl)}</span>
-                    </button>
-                  {/if}
-                {/if}
               </div>
+            </div>
+
+            <div class="plugin-card-footer">
               <div class="plugin-stats">
                 <div class="stat-item" title="Stars">
                   <Icon name="star" size={14} />
@@ -799,18 +784,18 @@
                   <span>{plugin.downloads || 0}</span>
                 </div>
               </div>
-            </div>
-            <div class="plugin-actions">
-              {#if isInstalled(plugin.manifest.name)}
-                <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
-              {:else}
-                <button
-                  class="btn-primary"
-                  on:click={() => handleInstallClick(plugin)}
-                >
-                  {$_('pluginManager.installBtn')}
-                </button>
-              {/if}
+              <div class="plugin-actions">
+                {#if isInstalled(plugin.manifest.name)}
+                  <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
+                {:else}
+                  <button
+                    class="btn-primary"
+                    on:click={() => handleInstallClick(plugin)}
+                  >
+                    {$_('pluginManager.installBtn')}
+                  </button>
+                {/if}
+              </div>
             </div>
           </div>
         {:else}
@@ -1405,9 +1390,25 @@
     transform: scale(1.1);
   }
 
+  .plugin-card-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .plugin-header-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+
   .plugin-icon {
-    width: 64px;
-    height: 64px;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
     border-radius: var(--radius-md);
     background: linear-gradient(
       135deg,
@@ -1446,10 +1447,16 @@
     font-size: 0.9375rem;
     font-weight: var(--font-weight-semibold);
     color: var(--text-primary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.25;
   }
 
   .plugin-author {
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-xs);
     color: var(--text-secondary);
   }
 
@@ -1457,6 +1464,21 @@
     font-size: var(--font-size-sm);
     color: var(--text-subdued);
     line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    min-height: 2.8em;
+  }
+
+  .plugin-card-footer {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
   }
 
   .plugin-badges {
@@ -1490,9 +1512,6 @@
   .plugin-stats {
     display: flex;
     gap: var(--spacing-md);
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
   }
 
   .stat-item {
