@@ -535,30 +535,6 @@
         <Icon name="sliders" size={16} />
         Providers
       </button>
-
-      {#if activeTab !== "installed" && activeTab !== "registries"}
-        <div class="sort-selector">
-          <button
-            class="sort-btn"
-            on:click={() => (sortOpen = !sortOpen)}
-          >
-            {#if sortBy === 'stars'}{$_('pluginManager.sortStars')}
-            {:else if sortBy === 'downloads'}{$_('pluginManager.sortDownloads')}
-            {:else if sortBy === 'updated'}{$_('pluginManager.sortUpdated')}
-            {:else}{$_('pluginManager.sortName')}
-            {/if}
-            <Icon name="chevron-down" size={14} className="select-icon {sortOpen ? 'open' : ''}" />
-          </button>
-          {#if sortOpen}
-            <div class="sort-dropdown">
-              <button class="sort-option" class:active={sortBy === 'stars'} on:click={() => selectSort('stars')}>{$_('pluginManager.sortStars')}</button>
-              <button class="sort-option" class:active={sortBy === 'downloads'} on:click={() => selectSort('downloads')}>{$_('pluginManager.sortDownloads')}</button>
-              <button class="sort-option" class:active={sortBy === 'updated'} on:click={() => selectSort('updated')}>{$_('pluginManager.sortUpdated')}</button>
-              <button class="sort-option" class:active={sortBy === 'name'} on:click={() => selectSort('name')}>{$_('pluginManager.sortName')}</button>
-            </div>
-          {/if}
-        </div>
-      {/if}
     </div>
   </header>
 
@@ -617,16 +593,40 @@
   {/if}
 
   {#if activeTab !== "installed" && activeTab !== "registries"}
-    <div class="category-filters">
-      {#each categories as category}
+    <div class="filter-sort-bar">
+      <div class="category-filters">
+        {#each categories as category}
+          <button
+            class="category-chip"
+            class:active={$pluginStore.categoryFilter === category.id}
+            on:click={() => pluginStore.setCategoryFilter(category.id)}
+          >
+            {$_(category.key, { default: category.label })}
+          </button>
+        {/each}
+      </div>
+
+      <div class="sort-selector">
         <button
-          class="category-chip"
-          class:active={$pluginStore.categoryFilter === category.id}
-          on:click={() => pluginStore.setCategoryFilter(category.id)}
+          class="sort-btn"
+          on:click={() => (sortOpen = !sortOpen)}
         >
-          {$_(category.key, { default: category.label })}
+          {#if sortBy === 'stars'}{$_('pluginManager.sortStars')}
+          {:else if sortBy === 'downloads'}{$_('pluginManager.sortDownloads')}
+          {:else if sortBy === 'updated'}{$_('pluginManager.sortUpdated')}
+          {:else}{$_('pluginManager.sortName')}
+          {/if}
+          <Icon name="chevron-down" size={14} className="select-icon {sortOpen ? 'open' : ''}" />
         </button>
-      {/each}
+        {#if sortOpen}
+          <div class="sort-dropdown">
+            <button class="sort-option" class:active={sortBy === 'stars'} on:click={() => selectSort('stars')}>{$_('pluginManager.sortStars')}</button>
+            <button class="sort-option" class:active={sortBy === 'downloads'} on:click={() => selectSort('downloads')}>{$_('pluginManager.sortDownloads')}</button>
+            <button class="sort-option" class:active={sortBy === 'updated'} on:click={() => selectSort('updated')}>{$_('pluginManager.sortUpdated')}</button>
+            <button class="sort-option" class:active={sortBy === 'name'} on:click={() => selectSort('name')}>{$_('pluginManager.sortName')}</button>
+          </div>
+        {/if}
+      </div>
     </div>
   {/if}
 
@@ -1196,15 +1196,28 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: var(--spacing-lg);
+    margin-bottom: var(--spacing-md);
     flex-shrink: 0;
     gap: var(--spacing-md);
+    flex-wrap: wrap;
   }
 
   .view-header h1 {
     font-size: var(--font-size-3xl);
     font-weight: var(--font-weight-bold);
     margin: 0;
+    white-space: nowrap;
+  }
+
+  .view-header .header-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .view-header .header-actions .btn-secondary {
+    padding: 6px 12px;
+    font-size: var(--font-size-sm);
   }
 
   .error-banner {
@@ -1222,11 +1235,29 @@
 
   .tabs {
     display: flex;
-    gap: var(--spacing-xs);
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
     margin-bottom: var(--spacing-md);
     border-bottom: 1px solid var(--border-color);
     padding-bottom: var(--spacing-sm);
     flex-shrink: 0;
+  }
+
+  .filter-sort-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-md);
+    flex-shrink: 0;
+  }
+
+  .filter-sort-bar .category-filters {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+    padding-bottom: 0;
   }
 
   .tab {
