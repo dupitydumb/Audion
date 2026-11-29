@@ -12,6 +12,7 @@ pub mod opus;
 pub mod output;
 pub mod player;
 pub mod probe;
+pub mod replaygain;
 pub mod resampler;
 pub mod sources;
 pub mod symphonia;
@@ -346,16 +347,28 @@ pub fn audio_list_output_devices() -> Result<DeviceList, String> {
             let id = d.id().ok()?.to_string();
             let desc = d.description().ok()?;
             let is_default = Some(&id) == default_device_id.as_ref();
+            let name = desc.name().to_string();
+            let driver = desc.driver().map(|s| s.to_string());
+            let device_type = desc.device_type().to_string();
+            let interface_type = desc.interface_type().to_string();
+            let (is_external_dac, dac_badge) = mod_types::classify_audio_device(
+                &name,
+                &interface_type,
+                driver.as_deref(),
+                &device_type,
+            );
             Some(AudioDeviceInfo {
                 id,
-                name: desc.name().to_string(),
+                name,
                 manufacturer: desc.manufacturer().map(|s| s.to_string()),
-                driver: desc.driver().map(|s| s.to_string()),
-                device_type: desc.device_type().to_string(),
-                interface_type: desc.interface_type().to_string(),
+                driver,
+                device_type,
+                interface_type,
                 address: desc.address().map(|s| s.to_string()),
                 extended: desc.extended().to_vec(),
                 is_default,
+                is_external_dac,
+                dac_badge,
             })
         })
         .collect();

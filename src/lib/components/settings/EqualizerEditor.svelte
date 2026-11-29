@@ -17,6 +17,25 @@
   } from '$lib/stores/equalizer';
   import EqResponseCurve from './EqResponseCurve.svelte';
   import Icon from '$lib/components/Icon.svelte';
+  import { addToast } from '$lib/stores/toast';
+
+  let autoEqInput: HTMLInputElement | null = null;
+
+  async function handleAutoEqFileChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const baseName = file.name.replace(/\.[^.]+$/, '') || 'AutoEQ Import';
+      const res = equalizer.importAutoEqText(text, baseName);
+      addToast(`Imported '${res.name}' (${res.appliedBands} bands, preamp ${res.preampDb >= 0 ? '+' : ''}${res.preampDb.toFixed(1)} dB)`, 'success', 4000);
+    } catch (err) {
+      addToast(`AutoEQ import failed: ${err instanceof Error ? err.message : String(err)}`, 'error', 4500);
+    } finally {
+      input.value = '';
+    }
+  }
 
   $: allPresets = [...BUILTIN_PRESETS, ...$customEqPresets];
 
@@ -103,6 +122,16 @@
       <button class="btn-secondary-small" on:click={addBand} disabled={$equalizer.bands.length >= MAX_BANDS}>
         {$_('settings.eqAddBand')}
       </button>
+      <button class="btn-secondary-small" on:click={() => autoEqInput?.click()}>
+        Import AutoEQ (.txt)
+      </button>
+      <input
+        bind:this={autoEqInput}
+        type="file"
+        accept=".txt,text/plain"
+        style="display: none;"
+        on:change={handleAutoEqFileChange}
+      />
       <span class="eq-band-count">{$_('settings.eqBandSlash', { values: { count: $equalizer.bands.length, max: MAX_BANDS } })}</span>
     </div>
 

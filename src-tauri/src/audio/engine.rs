@@ -131,6 +131,11 @@ pub struct AudioEngine {
     pub output_label: String,
     /// id of the opened device, reused by every rebuild
     pub selected_device_id: Option<String>,
+    /// id the caller originally asked for (may differ if fallback occurred)
+    pub requested_device_id: Option<String>,
+    pub output_fallback_active: bool,
+    pub output_fallback_reason: Option<String>,
+    pub is_external_dac: bool,
     pub shared_backend: String,
     pub shared_format: Option<String>,
 }
@@ -279,16 +284,28 @@ impl AudioEngine {
                 let id = d.id().ok()?.to_string();
                 let desc = d.description().ok()?;
                 let is_default = Some(&id) == default_device_id.as_ref();
+                let name = desc.name().to_string();
+                let driver = desc.driver().map(|s| s.to_string());
+                let device_type = desc.device_type().to_string();
+                let interface_type = desc.interface_type().to_string();
+                let (is_external_dac, dac_badge) = super::mod_types::classify_audio_device(
+                    &name,
+                    &interface_type,
+                    driver.as_deref(),
+                    &device_type,
+                );
                 Some(AudioDeviceInfo {
                     id,
-                    name: desc.name().to_string(),
+                    name,
                     manufacturer: desc.manufacturer().map(|s| s.to_string()),
-                    driver: desc.driver().map(|s| s.to_string()),
-                    device_type: desc.device_type().to_string(),
-                    interface_type: desc.interface_type().to_string(),
+                    driver,
+                    device_type,
+                    interface_type,
                     address: desc.address().map(|s| s.to_string()),
                     extended: desc.extended().to_vec(),
                     is_default,
+                    is_external_dac,
+                    dac_badge,
                 })
             }).collect();
             DeviceList { devices: infos }
@@ -301,16 +318,19 @@ impl AudioEngine {
         let mut exclusive_format = None;
         let shared_backend = format!("{} (Shared)", host.id().name());
         let mut shared_format: Option<String> = None;
+        let requested_device_id = preferred_device_id.clone();
+        let mut output_fallback_reason: Option<String> = None;
 
         let (output, device_sample_rate, device_channels, selected_device_id) =
             match mode {
                 OutputMode::Shared => {
-                    let (sink, config, id) = output::shared::open_output_stream(
+                    let (sink, config, id, fallback_reason) = output::shared::open_output_stream(
                         &host,
                         preferred_device_id.as_deref(),
                         &all_devices,
                     )?;
                     shared_format = Some(cpal_sample_format_label(config.sample_format()));
+                    output_fallback_reason = fallback_reason;
                     (
                         OutputSink::Shared(sink),
                         NonZero::new(config.sample_rate()).ok_or("Device reported sample rate of 0")?,
@@ -335,13 +355,16 @@ impl AudioEngine {
                         Err(e) => {
                             tracing::warn!("[AUDIO] Exclusive open failed, falling back to shared: {}", e);
                             exclusive_requested = false;
-                            exclusive_error = Some(e);
-                            let (sink, config, id) = output::shared::open_output_stream(
+                            exclusive_error = Some(e.clone());
+                            let (sink, config, id, fallback_reason) = output::shared::open_output_stream(
                                 &host,
                                 preferred_device_id.as_deref(),
                                 &all_devices,
                             )?;
                             shared_format = Some(cpal_sample_format_label(config.sample_format()));
+                            output_fallback_reason = fallback_reason.or_else(|| {
+                                Some(format!("Exclusive mode unavailable ({}); using Shared mode.", e))
+                            });
                             (
                                 OutputSink::Shared(sink),
                                 NonZero::new(config.sample_rate()).ok_or("Device reported sample rate of 0")?,
@@ -352,6 +375,16 @@ impl AudioEngine {
                     }
                 }
             };
+
+        let output_fallback_active = output_fallback_reason.is_some()
+            || requested_device_id
+                .as_deref()
+                .is_some_and(|req| selected_device_id.as_deref() != Some(req));
+
+        let is_external_dac = selected_device_id
+            .as_deref()
+            .and_then(|id| cached_device_list.devices.iter().find(|d| d.id == id))
+            .is_some_and(|d| d.is_external_dac);
 
         let output_label = selected_device_id
             .as_deref()
@@ -460,6 +493,10 @@ impl AudioEngine {
                 output,
                 output_label,
                 selected_device_id,
+                requested_device_id,
+                output_fallback_active,
+                output_fallback_reason,
+                is_external_dac,
                 shared_backend,
                 shared_format,
             },
@@ -805,6 +842,11 @@ impl AudioEngine {
         t.device_sample_rate = self.device_sample_rate.get();
         t.device_channels = self.device_channels.get();
         t.output_device = self.output_label.clone();
+        t.output_device_id = self.selected_device_id.clone();
+        t.requested_output_device = self.requested_device_id.clone();
+        t.output_fallback_active = self.output_fallback_active;
+        t.output_fallback_reason = self.output_fallback_reason.clone();
+        t.is_external_dac = self.is_external_dac;
         t.resampler_active = t.sample_rate != t.device_sample_rate;
         t.limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
         t.exclusive_requested = self.exclusive_requested;
@@ -1102,11 +1144,13 @@ impl AudioEngine {
                 }
                 Err(e) if requested_exclusive => {
                     tracing::warn!(
-                        "[AUDIO] Exclusive rebuild failed, retrying shared: {}",
+                        "[AUDIO] Exclusive rebuild failed, retrying shared on requested device: {}",
                         e
                     );
                     let (mut engine, evt, gated, dl) =
-                        match AudioEngine::build(&eq_settings, None, OutputMode::Shared) {
+                        match AudioEngine::build(&eq_settings, device_name.clone(), OutputMode::Shared)
+                            .or_else(|_| AudioEngine::build(&eq_settings, None, OutputMode::Shared))
+                        {
                             Ok(res) => res,
                             Err(e2) => {
                                 if let Some(prev) = old_output.take() {
@@ -1119,7 +1163,14 @@ impl AudioEngine {
                     // what the UI shows, telemetry never claims `active`
                     engine.exclusive_requested = true;
                     engine.exclusive_suspended = true;
-                    engine.exclusive_error = Some(e);
+                    engine.exclusive_error = Some(e.clone());
+                    engine.output_fallback_active = true;
+                    if engine.output_fallback_reason.is_none() {
+                        engine.output_fallback_reason = Some(format!(
+                            "Exclusive mode unavailable ({}); using Shared mode.",
+                            e
+                        ));
+                    }
                     (engine, evt, gated, dl)
                 }
                 Err(e) => {

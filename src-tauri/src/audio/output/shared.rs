@@ -36,18 +36,25 @@ pub fn open_output_stream(
     host: &cpal::Host,
     preferred_device_id: Option<&str>,
     all_devices: &[cpal::Device],
-) -> Result<(rodio::MixerDeviceSink, cpal::SupportedStreamConfig, String), String> {
+) -> Result<(rodio::MixerDeviceSink, cpal::SupportedStreamConfig, String, Option<String>), String> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
     let mut candidates: Vec<(String, cpal::Device)> = Vec::new();
+    let mut requested_missing_reason: Option<String> = None;
 
     if let Some(id_str) = preferred_device_id {
         match DeviceId::from_str(id_str) {
             Ok(id) => match host.device_by_id(&id) {
                 Some(d) => candidates.push((id_str.to_string(), d)),
-                None => tracing::warn!("[AUDIO] Device id '{}' not found, using default", id_str),
+                None => {
+                    tracing::warn!("[AUDIO] Device id '{}' not found, using default", id_str);
+                    requested_missing_reason = Some("Requested output device not found; fell back to another device.".to_string());
+                }
             },
-            Err(_) => tracing::warn!("[AUDIO] Invalid device id '{}', using default", id_str),
+            Err(_) => {
+                tracing::warn!("[AUDIO] Invalid device id '{}', using default", id_str);
+                requested_missing_reason = Some("Requested output device ID is invalid; fell back to another device.".to_string());
+            }
         }
     }
 
@@ -98,13 +105,23 @@ pub fn open_output_stream(
         };
         match builder.with_supported_config(&config).open_stream() {
             Ok(stream) => {
+                let mut fallback_reason = requested_missing_reason.clone();
+                if let Some(req) = preferred_device_id {
+                    if label != req && fallback_reason.is_none() {
+                        let first_err = errors.first().cloned().unwrap_or_else(|| "unavailable".to_string());
+                        fallback_reason = Some(format!(
+                            "Requested device failed ({}); using fallback device.",
+                            first_err
+                        ));
+                    }
+                }
                 if !errors.is_empty() {
                     tracing::warn!(
                         "[AUDIO] Using fallback output device '{}' after {} failed attempt(s)",
                         label, errors.len()
                     );
                 }
-                return Ok((stream, config, label));
+                return Ok((stream, config, label, fallback_reason));
             }
             Err(e) => {
                 tracing::warn!("[AUDIO] '{}': failed to open audio output: {}", label, e);

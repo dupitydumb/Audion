@@ -4,10 +4,17 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.support.v4.media.MediaBrowserCompat.MediaItem
@@ -92,11 +99,160 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     // call from that client, so caching it here is safe
     private var browsingClientPackageName: String? = null
 
+    private lateinit var audioManager: AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var pausedByFocusLoss = false
+    private var isDucked = false
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (isDucked) {
+                    isDucked = false
+                    evaluateJs("window.__audionAudioFocus?.('unduck', 1.0)")
+                }
+                if (pausedByFocusLoss) {
+                    pausedByFocusLoss = false
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('play')")
+                    } else {
+                        AudionLibraryBridge.resume()
+                    }
+                    lastKnownIsPlaying = true
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByFocusLoss = false
+                hasAudioFocus = false
+                if (lastKnownIsPlaying) {
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('pause')")
+                    } else {
+                        AudionLibraryBridge.pause()
+                    }
+                    lastKnownIsPlaying = false
+                }
+                abandonAppAudioFocus()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (lastKnownIsPlaying) {
+                    pausedByFocusLoss = true
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('pause')")
+                    } else {
+                        AudionLibraryBridge.pause()
+                    }
+                    lastKnownIsPlaying = false
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (lastKnownIsPlaying && !isDucked) {
+                    isDucked = true
+                    evaluateJs("window.__audionAudioFocus?.('duck', 0.3)")
+                }
+            }
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                Log.i(TAG, "ACTION_AUDIO_BECOMING_NOISY received — pausing playback")
+                pausedByFocusLoss = false
+                if (lastKnownIsPlaying) {
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('pause')")
+                    } else {
+                        AudionLibraryBridge.pause()
+                    }
+                    lastKnownIsPlaying = false
+                }
+                evaluateJs("window.__audionAndroidAudioRoute?.('becoming_noisy', 'disconnect', '')")
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            for (d in addedDevices) {
+                if (!d.isSink) continue
+                val kind = classifyAndroidAudioDevice(d.type) ?: continue
+                val name = d.productName?.toString()?.replace("'", "\\'") ?: kind
+                Log.i(TAG, "Audio output device added: type=$kind name=$name")
+                evaluateJs("window.__audionAndroidAudioRoute?.('added', '$kind', '$name')")
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            for (d in removedDevices) {
+                if (!d.isSink) continue
+                val kind = classifyAndroidAudioDevice(d.type) ?: continue
+                val name = d.productName?.toString()?.replace("'", "\\'") ?: kind
+                Log.i(TAG, "Audio output device removed: type=$kind name=$name")
+                evaluateJs("window.__audionAndroidAudioRoute?.('removed', '$kind', '$name')")
+            }
+        }
+    }
+
+    private fun classifyAndroidAudioDevice(type: Int): String? {
+        return when (type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired"
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE -> "usb_dac"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth"
+            else -> null
+        }
+    }
+
+    private fun requestAppAudioFocus(): Boolean {
+        if (hasAudioFocus) return true
+        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+                .also { audioFocusRequest = it }
+            audioManager.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                focusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        return hasAudioFocus
+    }
+
+    private fun abandonAppAudioFocus() {
+        if (!hasAudioFocus) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(focusChangeListener)
+        }
+        hasAudioFocus = false
+    }
+
     // no manual onBind override => MediaBrowserServiceCompat's own implementation
     // handles the browse binding protocol auto/aaos/bluetooth avrcp clients use
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         createNotificationChannel()
         setupMediaSession()
         // exposes the session to browsing clients, required for MediaBrowserServiceCompat
@@ -287,6 +443,9 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: "Unknown Artist"
                 val album = intent?.getStringExtra(EXTRA_ALBUM) ?: ""
                 val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, false) ?: false
+                if (isPlaying) {
+                    requestAppAudioFocus()
+                }
                 lastKnownIsPlaying = isPlaying
                 val isLoved = intent?.getBooleanExtra(EXTRA_IS_LOVED, false) ?: false
                 val artUrl = intent?.getStringExtra(EXTRA_ART_URL)
@@ -664,6 +823,13 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(becomingNoisyReceiver)
+        } catch (_: IllegalArgumentException) {}
+        try {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Exception) {}
+        abandonAppAudioFocus()
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null

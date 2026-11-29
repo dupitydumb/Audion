@@ -185,6 +185,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         ("file_id", "TEXT"),
         ("mtime", "INTEGER"),
         ("size", "INTEGER"),
+        ("replay_gain_track_db", "REAL"),
+        ("replay_gain_track_peak", "REAL"),
+        ("replay_gain_album_db", "REAL"),
+        ("replay_gain_album_peak", "REAL"),
     ];
 
     for (col_name, col_def) in tracks_columns {

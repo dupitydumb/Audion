@@ -41,6 +41,9 @@ export interface AppSettings {
     showKofi: boolean;
     showPatreon: boolean;
     replayGainEnabled: boolean;
+    replayGainMode: 'track' | 'album' | 'smart';
+    replayGainPreampDb: number;
+    replayGainPreventClipping: boolean;
     /** master safety limiter after ReplayGain/volume/EQ
      * native backend only
      * off means audio is passed through untouched, so RG/EQ boosts can clip */
@@ -49,6 +52,8 @@ export interface AppSettings {
     automixEnabled: boolean;
     exclusiveMode: boolean;
     outputDevice: string | null;
+    autoSwitchDac: boolean;
+    pauseOnDisconnect: boolean;
     streamServerTracks: boolean;
     /** persisted keyboard shortcut bindings. null means use defaults. */
     keyboardBindings: ShortcutBinding[] | null;
@@ -93,11 +98,16 @@ const defaultSettings: AppSettings = {
     showKofi: true,
     showPatreon: true,
     replayGainEnabled: true,
+    replayGainMode: 'track',
+    replayGainPreampDb: 0,
+    replayGainPreventClipping: true,
     limiterEnabled: true,
     skipSilence: false,
     automixEnabled: false,
     exclusiveMode: false,
     outputDevice: null,
+    autoSwitchDac: false,
+    pauseOnDisconnect: true,
     streamServerTracks: true,
     keyboardBindings: null,
     shortcutsEnabled: true,
@@ -285,6 +295,47 @@ function createSettingsStore() {
         setOutputDevice(device: string | null) {
             update(state => {
                 const newState = { ...state, outputDevice: device };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setAutoSwitchDac(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, autoSwitchDac: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setPauseOnDisconnect(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, pauseOnDisconnect: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setReplayGainMode(mode: 'track' | 'album' | 'smart') {
+            update(state => {
+                const newState = { ...state, replayGainMode: mode };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setReplayGainPreampDb(db: number) {
+            const clamped = Math.max(-6, Math.min(6, db));
+            update(state => {
+                const newState = { ...state, replayGainPreampDb: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setReplayGainPreventClipping(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, replayGainPreventClipping: enabled };
                 saveSettings(newState);
                 return newState;
             });

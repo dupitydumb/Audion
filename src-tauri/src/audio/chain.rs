@@ -72,6 +72,8 @@ pub struct ChainInput {
     pub crossfade_seconds: u32,
     pub crossfade_active: bool,
     pub volume: f32,
+    pub output_fallback_active: bool,
+    pub output_fallback_reason: Option<String>,
 }
 
 /// Returns `Some(true)` for known lossless codecs, `Some(false)` for known
@@ -212,6 +214,15 @@ pub fn compute_verdict(input: &ChainInput) -> (ChainVerdict, bool, Vec<String>) 
         }
     }
 
+    if input.output_fallback_active {
+        reasons.push(
+            input
+                .output_fallback_reason
+                .clone()
+                .unwrap_or_else(|| "Requested output unavailable; using fallback device".to_string()),
+        );
+    }
+
     let bit_perfect = reasons.is_empty();
     let verdict = if bit_perfect {
         ChainVerdict::BitPerfect
@@ -277,6 +288,8 @@ impl AudionChain {
             crossfade_seconds: t.crossfade_seconds,
             crossfade_active: t.crossfade_active,
             volume: t.volume,
+            output_fallback_active: t.output_fallback_active,
+            output_fallback_reason: t.output_fallback_reason.clone(),
         };
 
         let (verdict, bit_perfect, reasons) = compute_verdict(&input);
@@ -588,7 +601,21 @@ mod tests {
             crossfade_seconds: 0,
             crossfade_active: false,
             volume: 1.0,
+            output_fallback_active: false,
+            output_fallback_reason: None,
         }
+    }
+
+    #[test]
+    fn verdict_reports_output_fallback_reason() {
+        let mut input = base_exclusive_flac();
+        input.exclusive_active = false;
+        input.output_fallback_active = true;
+        input.output_fallback_reason = Some("Requested DAC unplugged; using Speakers".to_string());
+        let (verdict, bit_perfect, reasons) = compute_verdict(&input);
+        assert!(!bit_perfect);
+        assert_eq!(verdict, ChainVerdict::Lossless);
+        assert!(reasons.iter().any(|r| r.contains("Requested DAC unplugged")));
     }
 
     #[test]

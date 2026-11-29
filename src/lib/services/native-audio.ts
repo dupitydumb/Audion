@@ -169,6 +169,9 @@ export type AudioEventType =
     | { type: 'TrackAdvanced'; data: { generation: number; new_path: string; duration: { secs: number; nanos: number } | null } }
     | { type: 'StateChanged'; data: { position: number } }
     | { type: 'DeviceListChanged'; data: { devices: DeviceList } }
+    | { type: 'DacConnected'; data: { device: AudioDeviceInfo } }
+    | { type: 'DacDisconnected'; data: { device_id: string; name: string } }
+    | { type: 'ActiveDeviceChanged'; data: { device_id: string | null; device_name: string } }
     | { type: 'ExclusiveStateChanged'; data: ExclusiveStatus }
     | { type: 'Error'; data: { message: string } };
 
@@ -223,6 +226,8 @@ export interface AudioDeviceInfo {
     address: string | null;
     extended: string[];
     is_default: boolean;
+    is_external_dac?: boolean;
+    dac_badge?: string | null;
 }
 
 export interface DeviceList {

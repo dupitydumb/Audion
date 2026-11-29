@@ -1360,6 +1360,11 @@ export interface AudioTelemetry {
     device_channels: number;
     resampler_active: boolean;
     output_device: string;
+    output_device_id: string | null;
+    requested_output_device: string | null;
+    output_fallback_active: boolean;
+    output_fallback_reason: string | null;
+    is_external_dac: boolean;
     replay_gain_db: number | null;
     limiter_enabled: boolean;
     /** user preference only; never proof that the stream is exclusive */
@@ -1404,6 +1409,45 @@ export async function setAudioExclusiveMode(enabled: boolean): Promise<Exclusive
 
 export async function getAudioExclusiveCapability(): Promise<ExclusiveCapability> {
     return await invoke('audio_exclusive_capability');
+}
+
+export interface TrackReplayGain {
+    track_id: number;
+    track_db: number | null;
+    track_peak: number | null;
+    album_db: number | null;
+    album_peak: number | null;
+}
+
+export interface ReplayGainStats {
+    total_local: number;
+    scanned_count: number;
+    unscanned_count: number;
+    is_scanning: boolean;
+}
+
+export async function getReplayGainStats(): Promise<ReplayGainStats> {
+    return await invoke('get_replay_gain_stats');
+}
+
+export async function getReplayGainMap(): Promise<Record<number, TrackReplayGain>> {
+    return await invoke('get_replay_gain_map');
+}
+
+export async function scanReplayGain(
+    scope: 'library' | 'album' | 'tracks',
+    options: { trackIds?: number[]; albumId?: number; rescan?: boolean } = {}
+): Promise<number> {
+    return await invoke('scan_replay_gain', {
+        scope,
+        trackIds: options.trackIds ?? null,
+        albumId: options.albumId ?? null,
+        rescan: options.rescan ?? false,
+    });
+}
+
+export async function cancelReplayGainScan(): Promise<void> {
+    return await invoke('cancel_replay_gain_scan');
 }
 
 // =============================================================================

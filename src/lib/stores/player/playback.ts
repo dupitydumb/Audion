@@ -10,6 +10,7 @@ import {
 } from '$lib/api/tauri';
 import { invoke } from '@tauri-apps/api/core';
 import { addToast } from '$lib/stores/toast';
+import { resolveTrackReplayGainDb } from '$lib/stores/replayGain';
 import { appSettings } from '$lib/stores/settings';
 import { hasCustomArtworkForTrack } from '$lib/stores/customArtwork';
 import { tracks as libraryTracks, getFullTrack, updateTrackCover } from '$lib/stores/library';
@@ -606,7 +607,7 @@ export async function playTrack(
                 }
 
                 activeBackend.set('html5');
-                await html5Play(audioPath, sliderToAudioVolume(get(volume)), startTime, (track as any).replay_gain_db ?? null);
+                await html5Play(audioPath, sliderToAudioVolume(get(volume)), startTime, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                 console.log('[Player] HTML5 streaming started:', track.title);
                 _scheduleHtml5Preload();
 
@@ -621,7 +622,7 @@ export async function playTrack(
                     console.log('[Player] Invoking nativeAudioPlay for track:', track.id);
 
                     try {
-                        await nativeAudioPlay(audioPath, track.id, (track as any).replay_gain_db ?? null);
+                        await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                         console.log('[Player] nativeAudioPlay resolved OK');
                     } catch (nativeErr) {
                         console.error('[Player] nativeAudioPlay rejected for track:', track.id, nativeErr);
@@ -641,7 +642,7 @@ export async function playTrack(
                     console.log('[Player] Native playback started:', track.title);
                 } else {
                     activeBackend.set('html5');
-                    await html5Play(convertFileSrc(audioPath), sliderToAudioVolume(get(volume)), startTime, (track as any).replay_gain_db ?? null);
+                    await html5Play(convertFileSrc(audioPath), sliderToAudioVolume(get(volume)), startTime, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                     console.log('[Player] Local playback started via HTML5:', track.title);
                     _scheduleHtml5Preload();
                 }
@@ -1214,7 +1215,7 @@ export function _schedulePreload(): void {
     // engine's own decision.next_slot (DecisionThread, rust)
     // nothing in js tracks it in parallel
     // prevents this flag going stale bug
-    nativeAudioPreload(nextPath, nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null, get(appSettings).crossfadeSeconds).catch(e => {
+    nativeAudioPreload(nextPath, nextTrackObj.id, resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null), get(appSettings).crossfadeSeconds).catch(e => {
         console.warn('[Player] Preload failed (non-fatal):', e);
     });
 }
@@ -1313,7 +1314,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
     }
 
     console.log('[Player] Preloading next HTML5 track:', nextTrackObj.title, audioPath);
-    html5Preload(audioPath, nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null).catch(e => {
+    html5Preload(audioPath, nextTrackObj.id, resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null)).catch(e => {
         console.warn('[Player] HTML5 Preload failed (non-fatal):', e);
     });
 }
