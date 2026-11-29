@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import { onMount, onDestroy } from "svelte";
-  import { fade, fly } from "svelte/transition";
+  import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "svelte/store";
   import {
@@ -101,11 +101,41 @@
   // Cover Art Resolution
   // =========================================================================
   let albumArt: string | null = null;
+  let coverAnimKey = "placeholder";
+
+  function preloadCoverUrl(url: string): Promise<void> {
+    if (typeof Image === "undefined") return Promise.resolve();
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        if (typeof img.decode === "function") {
+          img.decode().catch(() => {}).finally(() => resolve());
+        } else {
+          resolve();
+        }
+      };
+      img.onerror = () => resolve();
+      img.src = url;
+    });
+  }
 
   $: if ($currentTrack) {
     void loadCover($currentTrack, $customArtworks);
   } else {
     albumArt = null;
+    coverAnimKey = "placeholder";
+  }
+
+  // Preload next track's cover so clicking Next animates immediately
+  $: if ($isInspectorOpen && $queue.length > 0) {
+    const nextTrackObj = $queue[$queueIndex + 1];
+    if (nextTrackObj) {
+      const nextSrc = resolveTrackCover(nextTrackObj);
+      if (nextSrc) {
+        const pre = new Image();
+        pre.src = nextSrc;
+      }
+    }
   }
 
   async function loadCover(track: Track, _customs?: unknown) {
@@ -116,9 +146,16 @@
         if (get(currentTrack)?.id !== track.id) return;
         src = resolveTrackCover(track, album);
       }
+      if (src) {
+        await preloadCoverUrl(src);
+        if (get(currentTrack)?.id !== track.id) return;
+      }
       albumArt = src;
+      coverAnimKey = `${track.id}:${src || "placeholder"}`;
     } catch {
+      if (get(currentTrack)?.id !== track.id) return;
       albumArt = null;
+      coverAnimKey = `${track.id}:placeholder`;
     }
   }
 
@@ -429,22 +466,22 @@
         <div class="now-playing-content">
           <!-- Album Cover Art -->
           <div class="dock-cover-wrapper">
-            {#key albumArt || "placeholder"}
+            {#key coverAnimKey}
               {#if albumArt}
                 <img
                   src={albumArt}
                   alt={$currentTrack.album || "Album artwork"}
                   class="dock-cover-image"
                   loading="eager"
-                  in:fade={{ duration: 240 }}
-                  out:fade={{ duration: 180 }}
+                  in:scale={{ duration: 380, start: 0.92, opacity: 0, easing: cubicOut }}
+                  out:scale={{ duration: 260, start: 1.04, opacity: 0, easing: cubicOut }}
                   on:error={() => (albumArt = null)}
                 />
               {:else}
                 <div
                   class="dock-cover-placeholder"
-                  in:fade={{ duration: 200 }}
-                  out:fade={{ duration: 150 }}
+                  in:scale={{ duration: 320, start: 0.94, opacity: 0, easing: cubicOut }}
+                  out:fade={{ duration: 200 }}
                 >
                   <Icon name="music" size={48} />
                 </div>
