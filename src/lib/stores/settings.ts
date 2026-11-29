@@ -395,6 +395,9 @@ function createSettingsStore() {
                 saveSettings(newState);
                 return newState;
             });
+            import('$lib/services/native-audio').then(({ nativeAudioSetCrossfadeSeconds }) => {
+                nativeAudioSetCrossfadeSeconds(seconds).catch(() => {});
+            });
         },
         setStartupPage(page: StartupPage) {
             update(state => {

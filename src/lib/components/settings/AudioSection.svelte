@@ -46,6 +46,12 @@
   let exclusiveError: string | null = null;
   $: exclusiveUnsupported = exclusiveCapability !== null && !exclusiveCapability.supported;
   $: exclusiveDisabled = outputDeviceDisabled || exclusiveUnsupported || exclusiveBusy;
+  $: dspBypassedByExclusive =
+    !outputDeviceDisabled &&
+    $appSettings.exclusiveMode &&
+    !exclusiveUnsupported &&
+    !exclusiveError &&
+    !(telemetry && !telemetry.exclusive_active && !telemetry.exclusive_suspended);
   $: exclusiveDescription = exclusiveUnsupported
     ? (exclusiveCapability?.reason ?? 'Not supported on this platform.')
     : 'Exclusive device access, no DSP, no resample. Disables EQ, limiter, ReplayGain, crossfade and automix while active; software volume still applies. Other apps cannot use the device.';
@@ -425,6 +431,8 @@
       id="setting-crossfade"
       label={$_('settings.crossfade', { default: 'Crossfade' })}
       description={$_('settings.crossfadeDesc', { default: 'Fade out smoothly as the next track begins.' })}
+      disabled={dspBypassedByExclusive}
+      disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
     >
       <div class="crossfade-control">
         <input
@@ -433,6 +441,7 @@
           max="12"
           step="1"
           class="setting-slider"
+          disabled={dspBypassedByExclusive}
           value={$appSettings.crossfadeSeconds}
           on:input={(e) => {
             const val = parseInt(e.currentTarget.value, 10);
@@ -451,10 +460,13 @@
       id="setting-replay-gain"
       label={$_('settings.replayGain', { default: 'ReplayGain' })}
       description={$_('settings.replayGainDesc', { default: 'Normalizes track volume so loud and quiet songs sound consistent.' })}
+      disabled={dspBypassedByExclusive}
+      disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
     >
       <SettingToggle
         checked={$appSettings.replayGainEnabled}
         label={$_('settings.toggleReplayGain', { default: 'Toggle ReplayGain' })}
+        disabled={dspBypassedByExclusive}
         on:change={(e) => handleToggleReplayGain(e.detail)}
       />
     </SettingRow>
@@ -520,10 +532,13 @@
         id="setting-limiter"
         label={$_('settings.limiter', { default: 'Safety Limiter' })}
         description={$_('settings.limiterDesc', { default: 'Prevents clipping and distortion from volume boosts and EQ gains.' })}
+        disabled={dspBypassedByExclusive}
+        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
       >
         <SettingToggle
           checked={$appSettings.limiterEnabled}
           label={$_('settings.toggleLimiter', { default: 'Toggle Safety Limiter' })}
+          disabled={dspBypassedByExclusive}
           on:change={(e) => handleToggleLimiter(e.detail)}
         />
       </SettingRow>
@@ -533,10 +548,13 @@
         id="setting-skip-silence"
         label="Skip Silence"
         description="Automatically trims dead-air intro and outro silence (< -60 dBFS RMS) preserving artistic mid-song pauses."
+        disabled={dspBypassedByExclusive}
+        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
       >
         <SettingToggle
           checked={$appSettings.skipSilence}
           label="Toggle Skip Silence"
+          disabled={dspBypassedByExclusive}
           on:change={(e) => appSettings.setSkipSilence(e.detail)}
         />
       </SettingRow>
@@ -546,10 +564,15 @@
         id="setting-automix"
         label="Automix (Smart Bass Handoff)"
         description="Frequency-selective transition that swaps sub-bass (< 150 Hz) at midpoint to eliminate muddy low-end clash during crossfades."
+        disabled={dspBypassedByExclusive || $appSettings.crossfadeSeconds === 0}
+        disabledReason={dspBypassedByExclusive
+          ? 'Bypassed while Exclusive DAC Mode is active (bit-perfect)'
+          : 'Requires Crossfade > 0s to take effect'}
       >
         <SettingToggle
           checked={$appSettings.automixEnabled}
           label="Toggle Automix Bass Handoff"
+          disabled={dspBypassedByExclusive || $appSettings.crossfadeSeconds === 0}
           on:change={(e) => appSettings.setAutomix(e.detail)}
         />
       </SettingRow>
@@ -560,12 +583,15 @@
       id="setting-equalizer"
       label={$_('settings.equalizer', { default: 'Equalizer' })}
       description={$_('settings.equalizerDesc', { default: 'Fine-tune audio frequencies across customizable frequency bands.' })}
+      disabled={dspBypassedByExclusive}
+      disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
     >
       <div class="eq-control-group">
         {#if !outputDeviceDisabled}
           <button
             type="button"
             class="btn-customize-eq"
+            disabled={dspBypassedByExclusive}
             on:click={handleSaveDeviceProfile}
             title="Save current EQ preset and preamp for the active output device"
           >
@@ -575,6 +601,7 @@
         <button
           type="button"
           class="btn-customize-eq"
+          disabled={dspBypassedByExclusive}
           on:click={() => dispatch('openEqEditor')}
         >
           <Icon name="sliders" size={14} />
@@ -583,6 +610,7 @@
         <SettingToggle
           checked={$equalizer.enabled}
           label={$_('settings.toggleEqualizer', { default: 'Toggle Equalizer' })}
+          disabled={dspBypassedByExclusive}
           on:change={(e) => equalizer.setEnabled(e.detail)}
         />
       </div>

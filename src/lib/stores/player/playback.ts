@@ -119,11 +119,6 @@ async function _triggerHtml5Crossfade(): Promise<void> {
     if (!nextTrackObj) return;
     _ensureNumericId(nextTrackObj);
 
-    const streaming = isStreaming(nextTrackObj) || !!(nextTrackObj as any).stream_url || (nextTrackObj.path && (nextTrackObj.path.startsWith('http://') || nextTrackObj.path.startsWith('https://')));
-    if (!streaming) {
-        return;
-    }
-
     const settings = get(appSettings);
     const vol = sliderToAudioVolume(get(volume));
     console.log('[Player] Triggering HTML5 crossfade into next track:', nextTrackObj.title);
@@ -1274,7 +1269,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
     const streaming = isStreaming(nextTrackObj) || !!(nextTrackObj as any).stream_url || audioPath.startsWith('http://') || audioPath.startsWith('https://') || audioPath.includes('://');
 
     if (!streaming) {
-        return;
+        audioPath = convertFileSrc(audioPath);
     }
 
     const scheme = audioPath.includes('://') ? audioPath.split('://')[0] + '://' : '';
