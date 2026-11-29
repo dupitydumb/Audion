@@ -648,7 +648,7 @@
           {#if activeTab === "curated"}
       <div class="plugin-grid">
         {#each $curatedPlugins as plugin}
-          <div class="plugin-card">
+          <div class="plugin-card" class:is-trusted={plugin.curated || plugin.verified}>
             <div class="plugin-icon">
               {#if getIconUrl(plugin)}
                 <img
@@ -732,7 +732,7 @@
     {:else if activeTab === "community"}
       <div class="plugin-grid">
         {#each $communityPlugins as plugin}
-          <div class="plugin-card">
+          <div class="plugin-card" class:is-trusted={plugin.curated || plugin.verified}>
             <button
               class="remove-btn"
               on:click={() => handleRemoveCommunityUrl(plugin.repo)}
@@ -771,6 +771,9 @@
                     {getCapabilityLabel(cap, tr)}
                   </span>
                 {/each}
+                {#if plugin.verified}
+                  <span class="badge badge-verified">{$_('pluginManager.verified')}</span>
+                {/if}
                 {#if getPluginRepoUrl(plugin)}
                   {@const cardRepoUrl = getPluginRepoUrl(plugin)}
                   {#if cardRepoUrl}
@@ -1357,14 +1360,19 @@
 
   .plugin-card {
     background-color: var(--bg-elevated);
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     padding: var(--spacing-md);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
-    transition: background-color var(--transition-normal);
+    transition: background-color var(--transition-normal), border-color var(--transition-fast);
     position: relative;
     min-width: 0; /* CRITICAL: Allows flex children to truncate */
+  }
+
+  .plugin-card.is-trusted {
+    border-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.25);
   }
 
   .plugin-card:hover {
@@ -2165,8 +2173,41 @@
   }
 
   :global(html.layout-mobile) .plugin-grid {
-    grid-template-columns: 1fr;
-    gap: var(--spacing-md);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  @media (max-width: 340px) {
+    :global(html.layout-mobile) .plugin-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  :global(html.layout-mobile) .plugin-card {
+    padding: 12px;
+    gap: 8px;
+  }
+
+  :global(html.layout-mobile) .plugin-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  :global(html.layout-mobile) .plugin-name {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 0.875rem;
+    line-height: 1.25;
+  }
+
+  :global(html.layout-mobile) .plugin-desc,
+  :global(html.layout-mobile) .badge-capability,
+  :global(html.layout-mobile) .card-repo-btn {
+    display: none;
   }
 
   :global(html.layout-mobile) .remove-btn {

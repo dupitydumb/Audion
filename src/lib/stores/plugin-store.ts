@@ -867,8 +867,14 @@ export const filteredMarketplace = derived(
         // Apply category filter
         plugins = filterByCategory(plugins, $store.categoryFilter);
 
-        // Apply sorting
+        // Apply sorting (curated & verified plugins always sort first within results)
+        const trustTier = (p: MarketplacePlugin) =>
+            (p.curated ? 2 : 0) + (p.verified ? 1 : 0);
+
         plugins = [...plugins].sort((a, b) => {
+            const tierDiff = trustTier(b) - trustTier(a);
+            if (tierDiff !== 0) return tierDiff;
+
             if ($store.sortBy === 'stars') {
                 return (b.stars || 0) - (a.stars || 0);
             } else if ($store.sortBy === 'downloads') {
