@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import { onMount, onDestroy } from "svelte";
-  import { fly } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "svelte/store";
   import {
@@ -47,6 +47,8 @@
     type Track,
   } from "$lib/api/tauri";
   import { goToAlbumDetail, goToArtistDetail } from "$lib/stores/view";
+  import { likedTrackIds, toggleLike } from "$lib/stores/liked";
+  import { isStatsForNerdsOpen, toggleFullScreen } from "$lib/stores/ui";
   import { addToast } from "$lib/stores/toast";
   import Icon from "$lib/components/Icon.svelte";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
@@ -88,6 +90,9 @@
 
   $: if ($isInspectorOpen && $activeInspectorTab === "now_playing") {
     startTelemetryPolling();
+    if ($currentTrack?.id) {
+      void fetchTelemetry();
+    }
   } else {
     stopTelemetryPolling();
   }
@@ -123,6 +128,9 @@
   let mbInfo: MbArtistInfo | null = null;
   let loadingBio = false;
   let lastBioArtist = "";
+  let bioExpanded = false;
+
+  $: isCurrentLiked = $currentTrack ? $likedTrackIds.has($currentTrack.id) : false;
 
   async function fetchArtistBio(artistName?: string | null) {
     if (!artistName || !isTauri()) {
@@ -132,6 +140,7 @@
     const cleanName = artistName.trim();
     if (!cleanName || cleanName === lastBioArtist) return;
     lastBioArtist = cleanName;
+    bioExpanded = false;
     loadingBio = true;
     try {
       mbInfo = await getArtistMusicBrainzInfo(cleanName);
@@ -168,25 +177,21 @@
     "PCM",
   ]);
 
-  $: rawCodec = (telemetry?.codec || $currentTrack?.format || "").toUpperCase();
+  $: rawCodec = (telemetry?.codec && telemetry.codec !== "None" ? telemetry.codec : $currentTrack?.format || "").toUpperCase();
   $: isLossless = LOSSLESS_CODECS.has(rawCodec);
   $: bitDepthDisplay = telemetry?.bit_depth
     ? `${telemetry.bit_depth}-bit`
-    : $currentTrack?.bit_depth
-    ? `${$currentTrack.bit_depth}-bit`
-    : isLossless
-    ? "16/24-bit"
-    : "16-bit";
-  $: sampleRateDisplay = formatSampleRate(
-    telemetry?.sample_rate || $currentTrack?.sample_rate || 44100
-  );
+    : "—";
+  $: sampleRateDisplay = telemetry?.sample_rate
+    ? formatSampleRate(telemetry.sample_rate)
+    : "—";
   $: channelsDisplay = telemetry?.channels
     ? telemetry.channels === 1
       ? "Mono (1 ch)"
       : telemetry.channels === 2
       ? "Stereo (2 ch)"
       : `${telemetry.channels} ch`
-    : "Stereo";
+    : "—";
 
   // =========================================================================
   // Lyrics Handling & Source Menu
@@ -424,19 +429,27 @@
         <div class="now-playing-content">
           <!-- Album Cover Art -->
           <div class="dock-cover-wrapper">
-            {#if albumArt}
-              <img
-                src={albumArt}
-                alt={$currentTrack.album || "Album artwork"}
-                class="dock-cover-image"
-                loading="eager"
-                on:error={() => (albumArt = null)}
-              />
-            {:else}
-              <div class="dock-cover-placeholder">
-                <Icon name="music" size={48} />
-              </div>
-            {/if}
+            {#key albumArt || "placeholder"}
+              {#if albumArt}
+                <img
+                  src={albumArt}
+                  alt={$currentTrack.album || "Album artwork"}
+                  class="dock-cover-image"
+                  loading="eager"
+                  in:fade={{ duration: 240 }}
+                  out:fade={{ duration: 180 }}
+                  on:error={() => (albumArt = null)}
+                />
+              {:else}
+                <div
+                  class="dock-cover-placeholder"
+                  in:fade={{ duration: 200 }}
+                  out:fade={{ duration: 150 }}
+                >
+                  <Icon name="music" size={48} />
+                </div>
+              {/if}
+            {/key}
           </div>
 
           <!-- Track Metadata -->
@@ -464,6 +477,47 @@
                 {$currentTrack.album}
               </button>
             {/if}
+          </div>
+
+          <!-- Quick Actions -->
+          <div class="quick-actions-row" role="toolbar" aria-label="Track quick actions">
+            <button
+              type="button"
+              class="quick-action-btn"
+              class:active={isCurrentLiked}
+              on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+              title={isCurrentLiked ? "Remove from Liked Songs" : "Add to Liked Songs"}
+            >
+              <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={14} />
+              <span>{isCurrentLiked ? "Liked" : "Like"}</span>
+            </button>
+            <button
+              type="button"
+              class="quick-action-btn"
+              on:click={() => selectTab("lyrics")}
+              title="View synced lyrics"
+            >
+              <Icon name="lyrics" size={14} />
+              <span>Lyrics</span>
+            </button>
+            <button
+              type="button"
+              class="quick-action-btn"
+              class:active={$isStatsForNerdsOpen}
+              on:click={() => isStatsForNerdsOpen.update((v) => !v)}
+              title="Inspect Audio Chain"
+            >
+              <Icon name="sliders" size={14} />
+              <span>Audio Chain</span>
+            </button>
+            <button
+              type="button"
+              class="quick-action-btn"
+              on:click={() => toggleFullScreen()}
+              title="Toggle fullscreen player"
+            >
+              <Icon name="fullscreen" size={14} />
+            </button>
           </div>
 
           <!-- Audio Specifications Card -->
@@ -505,14 +559,32 @@
                   <span class="spec-value">{$currentTrack.bitrate} kbps</span>
                 </div>
               {/if}
+
+              {#if telemetry}
+                <div class="spec-tile spec-tile-wide">
+                  <span class="spec-label">Output</span>
+                  <span class="spec-value">
+                    {telemetry.output_device} ({formatSampleRate(telemetry.device_sample_rate)})
+                    {#if telemetry.exclusive_active}
+                      <span class="lossless-pill">Exclusive</span>
+                    {:else if telemetry.resampler_active}
+                      <span class="resampled-pill">Resampled</span>
+                    {/if}
+                  </span>
+                  {#if telemetry.output_fallback_active && telemetry.output_fallback_reason}
+                    <span class="spec-fallback-warn">{telemetry.output_fallback_reason}</span>
+                  {/if}
+                </div>
+              {/if}
             </div>
           </section>
 
           <!-- Artist Bio / Summary -->
           <section class="bio-card">
-            <h3 class="bio-card-title">
-              About {$currentTrack.artist || "the Artist"}
-            </h3>
+            <h3 class="bio-card-title">About the Artist</h3>
+            {#if $currentTrack.artist}
+              <div class="bio-artist-name">{$currentTrack.artist}</div>
+            {/if}
 
             {#if loadingBio}
               <div class="bio-loading">
@@ -533,7 +605,16 @@
               {/if}
 
               {#if mbInfo.bio}
-                <p class="bio-text">{mbInfo.bio}</p>
+                <p class="bio-text" class:expanded={bioExpanded}>{mbInfo.bio}</p>
+                {#if mbInfo.bio.length > 220}
+                  <button
+                    type="button"
+                    class="bio-toggle-btn"
+                    on:click={() => (bioExpanded = !bioExpanded)}
+                  >
+                    {bioExpanded ? "Show less" : "Show more"}
+                  </button>
+                {/if}
               {:else}
                 <p class="bio-empty">No biography found for this artist.</p>
               {/if}
@@ -1002,20 +1083,25 @@
   }
 
   .track-title {
-    font-size: 1.2rem;
+    font-size: 1.15rem;
     font-weight: 700;
     color: var(--text-primary);
     line-height: 1.25;
     word-break: break-word;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
 
   .track-artist-row {
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     color: var(--text-secondary);
   }
 
   :global(.inspector-artist-chip) {
-    font-size: 0.95rem !important;
+    font-size: 0.92rem !important;
     color: var(--text-secondary) !important;
   }
 
@@ -1027,7 +1113,49 @@
     padding: 0;
     text-align: left;
     cursor: pointer;
+    width: fit-content;
     transition: color 0.15s ease;
+  }
+
+  .track-album-link:hover {
+    color: var(--text-secondary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .quick-actions-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .quick-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .quick-action-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+    border-color: var(--border-color);
+  }
+
+  .quick-action-btn.active {
+    color: var(--accent-primary);
+    border-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.4);
+    background: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.12);
   }
 
   .track-album-link:hover {
@@ -1071,6 +1199,29 @@
     gap: 2px;
   }
 
+  .spec-tile-wide {
+    grid-column: 1 / -1;
+    padding-top: 4px;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .resampled-pill {
+    background: rgba(245, 158, 11, 0.15);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: var(--radius-full);
+    text-transform: uppercase;
+  }
+
+  .spec-fallback-warn {
+    font-size: 0.72rem;
+    color: #fbbf24;
+    line-height: 1.3;
+  }
+
   .spec-label {
     font-size: 0.72rem;
     color: var(--text-muted);
@@ -1082,7 +1233,9 @@
     color: var(--text-primary);
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
+    font-variant-numeric: tabular-nums;
   }
 
   .lossless-pill {
@@ -1108,9 +1261,18 @@
   }
 
   .bio-card-title {
-    font-size: 0.92rem;
+    font-size: 0.74rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+  }
+
+  .bio-artist-name {
+    font-size: 0.95rem;
     font-weight: 600;
     color: var(--text-primary);
+    margin-top: -2px;
   }
 
   .bio-disambiguation {
@@ -1128,8 +1290,8 @@
   .genre-tag {
     font-size: 0.7rem;
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
-    padding: 2px 8px;
+    border: none;
+    padding: 3px 9px;
     border-radius: var(--radius-full);
     color: var(--text-secondary);
   }
@@ -1139,9 +1301,30 @@
     line-height: 1.5;
     color: var(--text-secondary);
     display: -webkit-box;
-    -webkit-line-clamp: 7;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+
+  .bio-text.expanded {
+    display: block;
+    overflow: visible;
+  }
+
+  .bio-toggle-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    width: fit-content;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--accent-primary);
+    cursor: pointer;
+  }
+
+  .bio-toggle-btn:hover {
+    text-decoration: underline;
   }
 
   .bio-empty {
