@@ -71,8 +71,8 @@
     $: effectiveColumnsBelow = columnsBreakpoint > 0 ? columnsBelow : 2;
     $: columns = (effectiveBreakpoint > 0 && containerWidth < effectiveBreakpoint) ? effectiveColumnsBelow : autoColumns;
 
-    // Dynamic width of cards to fit exactly 1fr stretching
-    $: dynamicCardWidth = columns > 0 ? (containerWidth - (columns - 1) * gridGap) / columns : cardWidth;
+    // Dynamic width of cards to fit cleanly on whole pixels without subpixel blur
+    $: dynamicCardWidth = columns > 0 ? Math.floor((containerWidth - (columns - 1) * gridGap) / columns) : cardWidth;
 
     // Dynamically scale card height so 1:1 square cover + meta labels stay proportional
     $: dynamicCardHeight = Math.max(cardHeight, Math.round(dynamicCardWidth + (isMobileView ? 60 : 76)));
@@ -341,8 +341,8 @@
                 {#each visibleItems as {item, index, key} (key)}
                     {@const row = Math.floor(index / columns)}
                     {@const col = index % columns}
-                    {@const top = row * ROW_HEIGHT}
-                    {@const left = col * (dynamicCardWidth + gridGap)}
+                    {@const top = Math.round(row * ROW_HEIGHT)}
+                    {@const left = Math.round(col * (dynamicCardWidth + gridGap))}
                     <div
                         class="grid-card"
                         data-item-key={key}
@@ -412,12 +412,10 @@
     .grid-card {
         cursor: pointer;
         box-sizing: border-box;
-        overflow: hidden;
+        overflow: visible;
         display: flex;
         flex-direction: column;
-        transition: width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    height 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
-        will-change: transform, width, height;
+        will-change: transform;
     }
 
     .grid-card-inner {
