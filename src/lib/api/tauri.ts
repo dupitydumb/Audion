@@ -400,6 +400,19 @@ export async function updateTrackDuration(trackId: number, duration: number): Pr
     await invoke('update_track_duration', { trackId, duration: Math.round(duration) });
 }
 
+export async function updateTrackAudioInfo(
+    trackId: number,
+    format?: string | null,
+    bitrate?: number | null,
+): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('update_track_audio_info', {
+        trackId,
+        format: format ?? null,
+        bitrate: bitrate != null ? Math.round(bitrate) : null,
+    });
+}
+
 export async function deleteTrack(trackId: number): Promise<boolean> {
     return await invoke('delete_track', { trackId });
 }

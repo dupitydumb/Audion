@@ -266,7 +266,7 @@
         />
         {#if showAdvancedMetadata}
           <div class="media-metadata">
-            <span class="meta-chip">{track.format ? track.format.toUpperCase() : $_('trackList.unknownFormat')}</span>
+            <span class="meta-chip">{track.format ? track.format.toUpperCase() : (track.source_type && track.source_type !== "local" ? $_('trackList.streamFormat', { default: 'STREAM' }) : $_('trackList.unknownFormat'))}</span>
             {#if track.bitrate}
               <span class="meta-chip">{track.bitrate} kbps</span>
             {/if}

@@ -352,6 +352,24 @@ pub async fn update_track_duration(
 }
 
 #[command]
+pub async fn update_track_audio_info(
+    state: State<'_, Database>,
+    track_id: i64,
+    format: Option<String>,
+    bitrate: Option<i32>,
+) -> Result<(), String> {
+    let conn = state.conn.lock().unwrap();
+    db::tracks::update_track_audio_info(&conn, track_id, format.as_deref(), bitrate)
+        .map_err(|e| format!("Failed to update track audio info: {}", e))?;
+
+    if let Ok(Some(track)) = db::queries::get_track_by_id(&conn, track_id) {
+        let _ = db::queries::enqueue_track_sync_change(&conn, &track, "update");
+    }
+
+    Ok(())
+}
+
+#[command]
 pub async fn update_local_src(
     state: State<'_, Database>,
     track_id: i64,

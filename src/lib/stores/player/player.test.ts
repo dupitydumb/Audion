@@ -33,6 +33,7 @@ vi.mock('$lib/api/tauri', () => ({
     audioResolvePath: mocks.audioResolvePath,
     audioGetStreamUrl: mocks.audioGetStreamUrl,
     audioSetCacheLimit: mocks.audioSetCacheLimit,
+    updateTrackAudioInfo: vi.fn().mockResolvedValue(undefined),
     convertFileSrc: (p: string) => `asset://${p}`,
     getTracksByAlbum: vi.fn().mockResolvedValue([]),
     isTauri: () => true,
@@ -74,6 +75,7 @@ vi.mock('$lib/stores/library', () => {
         tracks: writable([]),
         getFullTrack: mocks.getFullTrack,
         updateTrackCover: vi.fn(),
+        updateTrackAudioInfoInMemory: vi.fn(),
     };
 });
 

@@ -6,7 +6,7 @@ import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import {
     getAudioSrc, getTrackCoverSrc, audioResolvePath, audioGetStreamUrl, convertFileSrc,
-    getTracksByAlbum, isTauri
+    getTracksByAlbum, isTauri, updateTrackAudioInfo
 } from '$lib/api/tauri';
 import { invoke } from '@tauri-apps/api/core';
 import { addToast } from '$lib/stores/toast';
@@ -14,7 +14,9 @@ import { resolveTrackReplayGainDb } from '$lib/stores/replayGain';
 import { appSettings } from '$lib/stores/settings';
 import { equalizer, toNativeBands } from '$lib/stores/equalizer';
 import { hasCustomArtworkForTrack } from '$lib/stores/customArtwork';
-import { tracks as libraryTracks, getFullTrack, updateTrackCover } from '$lib/stores/library';
+import { tracks as libraryTracks, getFullTrack, updateTrackCover, updateTrackAudioInfoInMemory } from '$lib/stores/library';
+import { inferStreamAudioInfo } from '$lib/services/stream-format';
+import type { StreamSourceResult } from '$lib/plugins/providers';
 import { fetchTrackCover } from '$lib/services/cover-fetcher';
 import { recordTrackPlay } from '$lib/stores/activity';
 import { submitListenbrainzListen, submitLastfmNowPlaying, submitLastfmScrobble } from '$lib/api/tauri';
@@ -338,6 +340,47 @@ function _looksLikePreviewUrl(p: string | null | undefined): boolean {
     return !!p && PREVIEW_URL_RE.test(p);
 }
 
+function _applyInferredStreamAudioInfo(
+    track: Track,
+    resolvedUrl: string | null | undefined,
+    streamRes?: Partial<StreamSourceResult> | null,
+): void {
+    const inferred = inferStreamAudioInfo(resolvedUrl, streamRes);
+    const nextFormat = !track.format ? inferred.format : undefined;
+    const nextBitrate = !track.bitrate ? inferred.bitrate : undefined;
+    if (!nextFormat && !nextBitrate) return;
+
+    if (nextFormat) track.format = nextFormat;
+    if (nextBitrate) track.bitrate = nextBitrate;
+
+    if (get(currentTrack)?.id === track.id) {
+        currentTrack.update(t =>
+            t
+                ? {
+                      ...t,
+                      format: t.format || nextFormat || t.format,
+                      bitrate: t.bitrate || nextBitrate || t.bitrate,
+                  }
+                : t,
+        );
+    }
+    queue.update(q =>
+        q.map(item =>
+            item.id === track.id
+                ? {
+                      ...item,
+                      format: item.format || nextFormat || item.format,
+                      bitrate: item.bitrate || nextBitrate || item.bitrate,
+                  }
+                : item,
+        ),
+    );
+    if (track.id > 0) {
+        updateTrackAudioInfoInMemory(track.id, nextFormat, nextBitrate);
+        updateTrackAudioInfo(track.id, nextFormat, nextBitrate).catch(() => { });
+    }
+}
+
 // catalog tracks (iTunes/MusicBrainz preview in `path`, or no direct resolver) may still
 // have a full-length stream from an active StreamProvider
 // reuses the in-memory `stream_url` so play + preload never query twice
@@ -381,6 +424,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
         if (fullStream && fullStream.isFullStream && fullStream.url) {
             const resolved = fullStream.rawBlobUrl || fullStream.url;
             (track as any).stream_url = resolved;
+            _applyInferredStreamAudioInfo(track, fullStream.url, fullStream);
             console.log(`[Player] Successfully resolved full-length audio stream (${fullStream.format || 'audio'}, ${fullStream.bitrate || 'adaptive'} bps)`);
             return resolved;
         }
@@ -634,14 +678,28 @@ export async function playTrack(
                     const sourceType = track.source_type;
                     const externalId = track.external_id;
                     let resolved: string | null = null;
+                    let resolvedMeta: Partial<StreamSourceResult> | null = null;
                     if (runtime && sourceType && externalId) {
                         console.log(`[Player] Resolving custom scheme via runtime: ${audioPath}`);
-                        resolved = await _withTimeout(
-                            runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins }),
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            `Stream resolver (${sourceType})`,
-                        );
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        if (typeof (runtime as any).resolveStreamInfo === 'function') {
+                            const info = await _withTimeout(
+                                (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins }) as Promise<Partial<StreamSourceResult> | null>,
+                                STREAM_RESOLVE_TIMEOUT_MS,
+                                `Stream resolver (${sourceType})`,
+                            );
+                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                            if (info?.url) {
+                                resolved = info.rawBlobUrl || info.url;
+                                resolvedMeta = info;
+                            }
+                        } else {
+                            resolved = await _withTimeout(
+                                runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins }),
+                                STREAM_RESOLVE_TIMEOUT_MS,
+                                `Stream resolver (${sourceType})`,
+                            );
+                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        }
                     }
                     if (!resolved && sourceType && externalId) {
                         console.log(`[Player] Resolving custom scheme via globalProviders: ${audioPath}`);
@@ -653,6 +711,7 @@ export async function playTrack(
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                         if (streamRes) {
                             resolved = typeof streamRes === 'string' ? streamRes : (streamRes.rawBlobUrl || streamRes.url);
+                            if (typeof streamRes !== 'string') resolvedMeta = streamRes;
                         }
                     }
                     if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
@@ -665,13 +724,17 @@ export async function playTrack(
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                         if (queryStream && queryStream.url) {
                             resolved = queryStream.rawBlobUrl || queryStream.url;
+                            resolvedMeta = queryStream;
                         }
                     }
                     if (resolved) {
+                        _applyInferredStreamAudioInfo(trackForPlugins, resolvedMeta?.url || resolved, resolvedMeta);
                         audioPath = resolved;
                     } else {
                         throw new Error(`Failed to resolve stream URL for ${sourceType}`);
                     }
+                } else {
+                    _applyInferredStreamAudioInfo(trackForPlugins, audioPath);
                 }
 
                 activeBackend.set('html5');

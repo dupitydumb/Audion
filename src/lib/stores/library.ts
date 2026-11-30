@@ -1020,6 +1020,24 @@ export function updateTrackDurationInMemory(trackId: number, durationSecs: numbe
     tracks.update(existing => existing.map(t => t.id === trackId ? { ...t, duration: durationSecs } : t));
 }
 
+export function updateTrackAudioInfoInMemory(
+    trackId: number,
+    format?: string | null,
+    bitrate?: number | null,
+): void {
+    tracks.update(existing =>
+        existing.map(t =>
+            t.id === trackId
+                ? {
+                      ...t,
+                      format: t.format || format || t.format,
+                      bitrate: t.bitrate || bitrate || t.bitrate,
+                  }
+                : t,
+        ),
+    );
+}
+
 /**
  * Load only albums and artists (tracks already populated).
  */

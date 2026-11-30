@@ -1105,8 +1105,10 @@ export class PluginRuntime {
             name: `${pluginName} (${sourceType})`,
             getStream: async (extId: string, quality?: string) => {
               const current = this.streamResolvers.get(sourceType);
-              const url = current ? await current(extId, { quality }) : null;
-              return url ? { url } : null;
+              const res: any = current ? await current(extId, { quality }) : null;
+              if (!res) return null;
+              if (typeof res === 'string') return { url: res };
+              return res.url ? res : null;
             }
           }, pluginName);
         },
@@ -1854,18 +1856,20 @@ export class PluginRuntime {
     return info ? info.url : null;
   }
 
-  // Resolve stream URL and any required request headers for downloads / playback
-  async resolveStreamInfo(sourceType: string, externalId: string, options?: any): Promise<{ url: string; headers?: Record<string, string> } | null> {
+  // Resolve stream URL and any required request headers / format metadata for downloads / playback
+  async resolveStreamInfo(sourceType: string, externalId: string, options?: any): Promise<{ url: string; headers?: Record<string, string>; format?: string; bitrate?: number; rawBlobUrl?: string } | null> {
     let resolver = this.streamResolvers.get(sourceType);
     const provider = globalProviders.getStreamProvider(sourceType);
 
-    let rawResult: { url: string; headers?: Record<string, string> } | null = null;
+    let rawResult: { url: string; headers?: Record<string, string>; format?: string; bitrate?: number; rawBlobUrl?: string } | null = null;
 
     if (provider) {
       try {
         const res = await provider.getStream(externalId, options?.quality);
         if (res) {
-          rawResult = typeof res === 'string' ? { url: res } : { url: res.url, headers: res.headers };
+          rawResult = typeof res === 'string'
+            ? { url: res }
+            : { url: res.url, headers: res.headers, format: res.format, bitrate: res.bitrate, rawBlobUrl: res.rawBlobUrl };
         }
       } catch (e) {
         console.warn(`[PluginRuntime] Provider '${sourceType}' getStream failed:`, e);
@@ -1876,7 +1880,9 @@ export class PluginRuntime {
       try {
         const res: any = await resolver(externalId, options);
         if (res) {
-          rawResult = typeof res === 'string' ? { url: res } : (res.url ? { url: res.url, headers: res.headers } : null);
+          rawResult = typeof res === 'string'
+            ? { url: res }
+            : (res.url ? { url: res.url, headers: res.headers, format: res.format, bitrate: res.bitrate, rawBlobUrl: res.rawBlobUrl } : null);
         }
       } catch (error) {
         console.error(`[PluginRuntime] Failed to resolve stream for ${sourceType}:`, error);

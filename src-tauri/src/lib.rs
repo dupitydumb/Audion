@@ -1465,6 +1465,7 @@ pub fn run() {
                     commands::update_track_cover_url,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
+                    commands::update_track_audio_info,
                     // Plugin commands
                     commands::list_plugins,
                     commands::install_plugin,
@@ -1752,6 +1753,7 @@ pub fn run() {
                     commands::update_track_cover_url,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
+                    commands::update_track_audio_info,
                     // Plugin commands
                     commands::list_plugins,
                     commands::install_plugin,
