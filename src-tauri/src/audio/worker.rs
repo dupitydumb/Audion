@@ -675,6 +675,20 @@ impl PlaybackStateSync {
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
 
+                                    if let Some(frac) = engine.pending_seek_fraction.take() {
+                                        if let Some(dur) = duration {
+                                            let pos = std::time::Duration::from_secs_f64(
+                                                dur.as_secs_f64() * frac.clamp(0.0, 1.0),
+                                            );
+                                            let _ = slot.handle.seek_tx.send(pos);
+                                            let seek_frames = (pos.as_secs_f64()
+                                                * engine.device_sample_rate.get() as f64)
+                                                .round() as u64;
+                                            let clock_now = engine.gated_clock.now();
+                                            slot.handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                        }
+                                    }
+
                                     // implement pending_paused
                                     // (set by set_output_device's device-switch snapshot restore,
                                     // or by the natural end deferred preload path below)

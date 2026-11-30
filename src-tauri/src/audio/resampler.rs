@@ -79,6 +79,11 @@ impl RubatoResampler {
         }
 
         let frames_read = self.fill_input();
+        if self.source.take_seek_flushed() {
+            self.output_interleaved.clear();
+            self.output_pos = 0;
+            self.resampler.reset();
+        }
         if frames_read == 0 {
             self.done = true;
             return false;
@@ -148,6 +153,12 @@ impl Iterator for RubatoResampler {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
+        if self.source.take_seek_flushed() {
+            self.output_interleaved.clear();
+            self.output_pos = 0;
+            self.done = false;
+            self.resampler.reset();
+        }
         loop {
             if self.output_pos < self.output_interleaved.len() {
                 let s = self.output_interleaved[self.output_pos];

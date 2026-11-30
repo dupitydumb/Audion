@@ -254,6 +254,13 @@ impl DecodedSource {
             Self::Opus(_) => Some(16),
         }
     }
+
+    pub fn take_seek_flushed(&mut self) -> bool {
+        match self {
+            Self::Symphonia(s) => std::mem::take(&mut s.seek_flushed),
+            Self::Opus(o) => std::mem::take(&mut o.seek_flushed),
+        }
+    }
 }
 
 impl Iterator for DecodedSource {

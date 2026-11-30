@@ -43,6 +43,16 @@ async fn resolve_audio_path(
     db: &Database,
     sync_state: &SyncState,
 ) -> Result<String, String> {
+    resolve_audio_path_with_seq(path, track_id, db, sync_state, None).await
+}
+
+async fn resolve_audio_path_with_seq(
+    path: &str,
+    track_id: Option<i64>,
+    db: &Database,
+    sync_state: &SyncState,
+    expected_seq: Option<u64>,
+) -> Result<String, String> {
     use rusqlite::OptionalExtension;
 
     let track_opt = {
@@ -184,23 +194,64 @@ async fn resolve_audio_path(
             ));
         }
 
+        let expected_len = resp.content_length();
+        let part_path = cache_path.with_extension("part");
+
         use tokio::io::AsyncWriteExt;
-        let mut file: tokio::fs::File = tokio::fs::File::create(&cache_path)
+        let mut file: tokio::fs::File = tokio::fs::File::create(&part_path)
             .await
             .map_err(|e: std::io::Error| format!("Failed to create cache file: {}", e))?;
 
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e: reqwest::Error| e.to_string())?
-        {
-            file.write_all(&chunk)
+        let mut written: u64 = 0;
+        let download_res: Result<(), String> = async {
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e: reqwest::Error| e.to_string())?
+            {
+                if let Some(seq) = expected_seq {
+                    if AUDIO_PLAY_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
+                        return Err("Download superseded by newer playback request".to_string());
+                    }
+                }
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e: std::io::Error| e.to_string())?;
+                written += chunk.len() as u64;
+            }
+            file.flush()
                 .await
                 .map_err(|e: std::io::Error| e.to_string())?;
+            if written == 0 {
+                return Err("Downloaded empty audio file from server".to_string());
+            }
+            if let Some(expected) = expected_len {
+                if written != expected {
+                    return Err(format!(
+                        "Incomplete download: expected {} bytes, got {}",
+                        expected, written
+                    ));
+                }
+            }
+            Ok(())
         }
-        file.flush()
+        .await;
+
+        drop(file);
+        if let Err(e) = download_res {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(e);
+        }
+
+        tokio::fs::rename(&part_path, &cache_path)
             .await
-            .map_err(|e: std::io::Error| e.to_string())?;
+            .map_err(|e| {
+                let part_clone = part_path.clone();
+                tokio::spawn(async move {
+                    let _ = tokio::fs::remove_file(part_clone).await;
+                });
+                format!("Failed to finalize cache file: {}", e)
+            })?;
 
         if let Some(local_id) = tid {
             let cache_path_str = cache_path.to_string_lossy().to_string();
@@ -216,6 +267,8 @@ async fn resolve_audio_path(
     Ok(cache_path.to_string_lossy().to_string())
 }
 
+static AUDIO_PLAY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[tauri::command]
 pub async fn audio_play(
     path: String,
@@ -225,7 +278,19 @@ pub async fn audio_play(
     db: State<'_, Database>,
     sync_state: State<'_, SyncState>,
 ) -> Result<(), String> {
-    let resolved_path = resolve_audio_path(&path, track_id, &db, &sync_state).await?;
+    let seq = AUDIO_PLAY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let resolved_path = match resolve_audio_path_with_seq(&path, track_id, &db, &sync_state, Some(seq)).await {
+        Ok(p) => p,
+        Err(_) if AUDIO_PLAY_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq => {
+            tracing::debug!("[AUDIO] Discarding superseded audio_play download for {}", path);
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    if AUDIO_PLAY_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
+        tracing::debug!("[AUDIO] Discarding superseded audio_play for {}", path);
+        return Ok(());
+    }
     state.send(AudioCommand::Play(resolved_path, replay_gain_db))
 }
 

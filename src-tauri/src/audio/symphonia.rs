@@ -496,6 +496,7 @@ pub struct SymphoniaSource {
     pub bits_per_sample: Option<u16>,
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub intro_silence_trimmed: bool,
+    pub seek_flushed: bool,
 }
 
 impl SymphoniaSource {
@@ -610,11 +611,13 @@ impl SymphoniaSource {
             bits_per_sample,
             skip_silence_enabled,
             intro_silence_trimmed: false,
+            seek_flushed: false,
         })
     }
 
     pub fn seek(&mut self, pos: Duration) {
         self.intro_silence_trimmed = true;
+        self.seek_flushed = true;
         let secs = pos.as_secs_f64();
         let Some(time) = symphonia::core::units::Time::try_from_secs_f64(secs) else {
             tracing::warn!("[AUDIO] seek: invalid position {:?}", pos);

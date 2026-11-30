@@ -183,6 +183,7 @@ pub struct OpusSource {
     pub repeat_one: bool,
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
+    pub seek_flushed: bool,
 }
 
 impl OpusSource {
@@ -304,10 +305,12 @@ impl OpusSource {
             repeat_one: false,
             event_tx,
             generation,
+            seek_flushed: false,
         })
     }
 
     pub fn seek(&mut self, pos: Duration) {
+        self.seek_flushed = true;
         let secs = pos.as_secs_f64();
         let Some(time) = symphonia::core::units::Time::try_from_secs_f64(secs) else {
             tracing::warn!("[AUDIO] opus seek: invalid position {:?}", pos);
@@ -323,12 +326,18 @@ impl OpusSource {
             Ok(_) => {}
             Err(e) => tracing::warn!("[AUDIO] opus seek error: {}", e),
         }
-        self.decoder = AnyOpusDecoder::new(
+        match AnyOpusDecoder::new(
             OPUS_DECODE_RATE as i32,
             self.channels.get() as u8,
             self.channel_mapping.as_ref(),
-        )
-        .expect("Opus decoder rebuild after seek should never fail (same params as initial open)");
+        ) {
+            Ok(d) => self.decoder = d,
+            Err(e) => {
+                tracing::error!("[AUDIO] opus decoder rebuild after seek failed: {}", e);
+                self.done = true;
+                return;
+            }
+        }
         self.sample_buf.clear();
         self.sample_pos = 0;
         self.done = false;
@@ -353,15 +362,20 @@ impl OpusSource {
                     // a new internal decoder state (e.g. a chained Ogg stream) 
                     // doesn't end the track, it just means the next packet needs a fresh decoder
                     // rebuild with the same params and keep pulling packets instead of surfacing this as track-end
-                    self.decoder = AnyOpusDecoder::new(
+                    match AnyOpusDecoder::new(
                         OPUS_DECODE_RATE as i32,
                         self.channels.get() as u8,
                         self.channel_mapping.as_ref(),
-                    )
-                    .expect(
-                        "Opus decoder rebuild after ResetRequired should never fail (same params as initial open)",
-                    );
-                    continue;
+                    ) {
+                        Ok(d) => {
+                            self.decoder = d;
+                            continue;
+                        }
+                        Err(e) => {
+                            tracing::error!("[AUDIO] opus decoder rebuild after ResetRequired failed: {}", e);
+                            return false;
+                        }
+                    }
                 }
                 Err(_) => return false,
             };

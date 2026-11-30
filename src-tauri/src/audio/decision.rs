@@ -147,6 +147,10 @@ impl DecisionThread {
         (current, next)
     }
 
+    pub fn clear_next(&mut self) -> Option<TrackSlot> {
+        self.next.take()
+    }
+
     /// the one mechanism behind both automatic crossfade timing and instant skip
     /// writes "start right now" into the next slot's target frame
     /// returns 'false' if there's nothing preloaded to fire into yet

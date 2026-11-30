@@ -19,11 +19,35 @@ export interface Html5Callbacks {
     onBufferingChange?: (isBuffering: boolean) => void;
 }
 
+let html5PlaySeq = 0;
+let stallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+const STALL_TIMEOUT_MS = 20000;
+
+function clearStallWatchdog(): void {
+    if (stallWatchdogTimer) {
+        clearTimeout(stallWatchdogTimer);
+        stallWatchdogTimer = null;
+    }
+}
+
+function armStallWatchdog(audio: HTMLAudioElement): void {
+    clearStallWatchdog();
+    stallWatchdogTimer = setTimeout(() => {
+        stallWatchdogTimer = null;
+        if (audio === html5Audio && !audio.paused && audio.getAttribute('src')) {
+            console.warn('[Html5Audio] Stream stall watchdog timed out after 20s');
+            registeredCallbacks?.onBufferingChange?.(false);
+            registeredCallbacks?.onError('Stream stalled (connection timed out)');
+        }
+    }, STALL_TIMEOUT_MS);
+}
+
 export function html5SetCallbacks(callbacks: Html5Callbacks): void {
     registeredCallbacks = callbacks;
 }
 
 export async function html5Play(path: string, volume: number, startTime = 0, replayGainDb: number | null = null): Promise<void> {
+    const seq = ++html5PlaySeq;
     html5ClearPreload();
     cleanupFadeout();
     activeTargetVolume = volume;
@@ -43,9 +67,11 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
     const finalKind = classifyAudioPath(path);
 
     const isDash = finalKind === 'blob' && (await isDashManifest(path));
+    if (seq !== html5PlaySeq) return;
 
     if (isDash) {
         audio = await prepareHtml5AudioForPath(audio, path);
+        if (seq !== html5PlaySeq) return;
         audio.volume = volume;
 
         // startTime is forwarded to playWithDash so dash.js can seek to the
@@ -55,10 +81,12 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
     } else {
         // Resolve playlist-format URLs (.m3u, .pls, .m3u8) to direct stream URLs
         const resolvedPath = await resolvePlaylistUrl(path);
+        if (seq !== html5PlaySeq) return;
         if (!resolvedPath) {
             throw new Error('Cannot play stream: resolved stream URL is empty');
         }
         audio = await prepareHtml5AudioForPath(audio, resolvedPath);
+        if (seq !== html5PlaySeq) return;
 
         audio.src = resolvedPath;
         audio.volume = volume;
@@ -620,7 +648,8 @@ async function playWithDash(blobUrl: string, audioElement: HTMLAudioElement, sta
 
     dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e: any) => {
         console.error('[Html5Audio] dash.js error:', e);
-        addToast(`Hi-Res playback error: ${e.error?.message || 'Unknown error'}`, 'error');
+        registeredCallbacks?.onBufferingChange?.(false);
+        registeredCallbacks?.onError(e.error?.message || 'DASH playback error');
     });
 }
 
@@ -663,6 +692,7 @@ function cleanupHtml5EqGraph(): void {
 
 /** Pause and detach media source without triggering an empty-src MEDIA_ELEMENT_ERROR. */
 function clearAudioElementSource(audio: HTMLAudioElement): void {
+    clearStallWatchdog();
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
@@ -684,12 +714,14 @@ function recreateHtml5AudioElement(): HTMLAudioElement {
 function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
     audio.addEventListener('ended', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onEnded();
     });
 
     audio.addEventListener('error', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
         // Ignore spurious error events fired when source was intentionally detached.
         if (!audio.getAttribute('src')) return;
         console.error('[Html5Audio] Audio error:', audio.error);
@@ -704,26 +736,31 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
 
     audio.addEventListener('playing', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
     });
 
     audio.addEventListener('canplay', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
     });
 
     audio.addEventListener('waiting', () => {
         if (audio !== html5Audio || audio.paused) return;
+        armStallWatchdog(audio);
         registeredCallbacks?.onBufferingChange?.(true);
     });
 
     audio.addEventListener('stalled', () => {
         if (audio !== html5Audio || audio.paused) return;
+        armStallWatchdog(audio);
         registeredCallbacks?.onBufferingChange?.(true);
     });
 
     audio.addEventListener('pause', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onPlayStateChange(false);
     });

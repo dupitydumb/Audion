@@ -118,6 +118,7 @@ pub struct GatedTrackHandle {
     /// (crossfade timing, instant skip => same primitive either way), starts at UNSCHEDULED
     pub target_frame: Arc<AtomicU64>,
     pub paused: Arc<AtomicBool>,
+    pub retired: Arc<AtomicBool>,
     /// fade envelope handles
     /// same 'Arc's the GatedSource this handle controls was built with
     /// (see GatedSource::fade_handles)
@@ -137,6 +138,13 @@ pub struct GatedTrackHandle {
 }
 
 impl GatedTrackHandle {
+    /// Retire this source so rodio::mixer::Mixer drops it (closing the file handle, decoder, and resampler)
+    pub fn retire(&self) {
+        self.retired.store(true, Ordering::Release);
+        self.target_frame.store(UNSCHEDULED, Ordering::Release);
+        let _ = self.seek_tx.send(Duration::MAX);
+    }
+
     /// needed by engine.rs::set_output_device to re-dispatch a discarded preload against the rebuilt engine with the same replay-gain adjustment it was originally opened with
     /// preload()'s caller normally sources this from library metadata, which isn't available from inside a device switch, so it has to come from the discarded handle instead
     pub fn replay_gain_db(&self) -> Option<f32> {
@@ -246,6 +254,7 @@ pub fn open_gated_track(
     let gated = GatedSource::new(ready, clock, Arc::clone(&target_frame))
         .with_pause(Arc::clone(&paused))
         .with_automix(automix_enabled);
+    let retired = gated.retired_handle();
     let (fade_in_frames, fade_out_at, fade_out_frames) = gated.fade_handles();
 
     let handle = GatedTrackHandle {
@@ -255,6 +264,7 @@ pub fn open_gated_track(
         replay_gain_db,
         target_frame,
         paused,
+        retired,
         fade_in_frames,
         fade_out_at,
         fade_out_frames,

@@ -106,8 +106,17 @@ export async function initAudioBackend(): Promise<void> {
 
     // Wire up HTML5 backend callbacks
     html5SetCallbacks({
-        onEnded: () => handleTrackEnd(),
-        onError: (message) => addToast(`Streaming playback failed: ${message}`, 'error'),
+        onEnded: () => {
+            if (get(activeBackend) === 'html5') handleTrackEnd();
+        },
+        onError: (message) => {
+            if (get(activeBackend) === 'html5') {
+                isPlaying.set(false);
+                isTrackLoading.set(false);
+                _stopHtml5Ticker();
+                addToast(`Streaming playback failed: ${message}`, 'error');
+            }
+        },
         onTimeUpdate: (position, dur) => {
             if (dur > 0 && !isNaN(dur) && isFinite(dur)) {
                 duration.set(dur);
@@ -148,7 +157,7 @@ export async function initAudioBackend(): Promise<void> {
                     preDuckVolume = get(volume);
                 }
                 const ducked = preDuckVolume * Math.max(0.05, Math.min(1, factor));
-                if (nativeUsed) {
+                if (getPlayerNativeAudioUsed() && get(activeBackend) === 'native') {
                     nativeAudioSetVolume(sliderToAudioVolume(ducked)).catch(() => {});
                 } else {
                     html5SetVolume(sliderToAudioVolume(ducked));
@@ -156,7 +165,7 @@ export async function initAudioBackend(): Promise<void> {
             } else if (action === 'unduck' && preDuckVolume !== null) {
                 const restore = preDuckVolume;
                 preDuckVolume = null;
-                if (nativeUsed) {
+                if (getPlayerNativeAudioUsed() && get(activeBackend) === 'native') {
                     nativeAudioSetVolume(sliderToAudioVolume(restore)).catch(() => {});
                 } else {
                     html5SetVolume(sliderToAudioVolume(restore));
@@ -189,14 +198,17 @@ export async function initAudioBackend(): Promise<void> {
     if (nativeUsed) {
         listen<AudioEventType>('audio://event', ({ payload: event }) => {
             if (event.type === 'TrackFinished') {
+                if (get(activeBackend) !== 'native') return;
                 _stopReckoning(get(currentTime));
             } else if (event.type === 'TrackAdvanced') {
+                if (get(activeBackend) !== 'native') return;
                 _startReckoning(0);
                 if (event.data.duration != null) {
                     const secs = event.data.duration.secs + (event.data.duration.nanos ?? 0) / 1e9;
                     if (secs > 0 && !isNaN(secs)) duration.set(secs);
                 }
             } else if (event.type === 'StateChanged') {
+                if (get(activeBackend) !== 'native') return;
                 _correctReckoning(event.data.position);
                 if (event.data.position === 0) {
                     isPlaying.set(true);
@@ -246,6 +258,7 @@ export async function initAudioBackend(): Promise<void> {
                     addToast(`Exclusive output unavailable: ${s.reason}`, 'warning');
                 }
             } else if (event.type === 'Error') {
+                if (get(activeBackend) !== 'native') return;
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
                 const errCount = incrementPlayerNativeErrorCount();

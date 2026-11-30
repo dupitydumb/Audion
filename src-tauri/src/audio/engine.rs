@@ -563,8 +563,7 @@ impl AudioEngine {
         // decoding via the same Duration::MAX seek sentinel stop() uses
         let (old_current, old_next) = self.decision.clear();
         for slot in old_current.into_iter().chain(old_next) {
-            let _ = slot.handle.seek_tx.send(Duration::MAX);
-            slot.handle.target_frame.store(UNSCHEDULED, Ordering::Release);
+            slot.handle.retire();
         }
 
         self.current_info = Some(TrackInfo {
@@ -606,6 +605,10 @@ impl AudioEngine {
             path,
             self.decision.next_slot().map(|slot| slot.handle.path.clone())
         );
+
+        if let Some(old_next) = self.decision.clear_next() {
+            old_next.handle.retire();
+        }
 
         self.preload_abort.store(true, Ordering::Relaxed);
         let new_preload_abort = Arc::new(AtomicBool::new(false));
@@ -770,8 +773,7 @@ impl AudioEngine {
 
         let (old_current, old_next) = self.decision.clear();
         for slot in old_current.into_iter().chain(old_next) {
-            let _ = slot.handle.seek_tx.send(Duration::MAX);
-            slot.handle.target_frame.store(UNSCHEDULED, Ordering::Release);
+            slot.handle.retire();
         }
 
         self.play_abort.store(true, Ordering::Relaxed);
