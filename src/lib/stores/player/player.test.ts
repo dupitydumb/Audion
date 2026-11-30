@@ -115,6 +115,20 @@ vi.mock('./reckoning', () => ({
     registerHtml5CrossfadeCallback: vi.fn(),
 }));
 
+vi.mock('./player', async () => {
+    let handler: ((d: any) => void) | null = null;
+    return {
+        registerPlayerDirectiveHandler: vi.fn((fn: (d: any) => void) => { handler = fn; }),
+        emitTestDirective: (d: any) => handler?.(d),
+        playerSyncQueue: vi.fn().mockResolvedValue(undefined),
+        playerAdvance: vi.fn().mockResolvedValue(undefined),
+        playerSetCurrent: vi.fn().mockResolvedValue(undefined),
+        playerNativeStarted: vi.fn().mockResolvedValue(undefined),
+        playerHtml5CrossfadeCommitted: vi.fn().mockResolvedValue(undefined),
+        playerHtml5Ended: vi.fn().mockResolvedValue(undefined),
+    };
+});
+
 import {
     classifyAudioPath,
     isStreaming,
@@ -267,5 +281,18 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(mocks.audioResolvePath).toHaveBeenCalledWith('music/12.flac', 12);
         expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith('/cache/redownloaded_12.flac', 12, null);
         expect(get(isPlaying)).toBe(true);
+    });
+
+    it('stops active audio backend on QueueExhausted when repeat is off and autoplay is off', async () => {
+        await playTrack(makeTrack({ id: 20, path: '/music/last.flac' }));
+        expect(get(activeBackend)).toBe('native');
+        expect(get(isPlaying)).toBe(true);
+
+        const playerBridge = await import('./player') as any;
+        playerBridge.emitTestDirective({ type: 'QueueExhausted' });
+
+        expect(mocks.nativeAudioStop).toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('none');
+        expect(get(isPlaying)).toBe(false);
     });
 });

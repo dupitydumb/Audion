@@ -213,6 +213,24 @@ export function syncPlayerQueue(): void {
     }).catch(e => console.warn('[Player] syncPlayerQueue failed:', e));
 }
 
+function _stopAtQueueEnd(): void {
+    ++_currentSessionId;
+    _activeLoadAbort?.abort();
+    const backend = get(activeBackend);
+    activeBackend.set('none');
+    isTrackLoading.set(false);
+    isPlaying.set(false);
+    currentTime.set(0);
+    if (backend === 'html5') {
+        html5Stop();
+    } else if (backend === 'native') {
+        nativeAudioStop().catch(() => { });
+    }
+    updateMediaSessionPlaybackState('paused');
+    updateSmtcPlaybackState('paused');
+    broadcastState(true);
+}
+
 registerPlayerDirectiveHandler((directive: PlayerDirective) => {
     if (directive.type === 'QueueExhausted') {
         const lastTrack = get(currentTrack);
@@ -224,7 +242,7 @@ registerPlayerDirectiveHandler((directive: PlayerDirective) => {
         if (settings.autoplay) {
             playRandomFromLibrary();
         } else {
-            isPlaying.set(false);
+            _stopAtQueueEnd();
         }
         return;
     }
@@ -949,7 +967,7 @@ export function nextTrack(): void {
         } else if (settings.autoplay) {
             playRandomFromLibrary();
         } else {
-            isPlaying.set(false);
+            _stopAtQueueEnd();
         }
         return;
     }
@@ -1274,7 +1292,7 @@ export function handleTrackEnd(): void {
         } else if (get(appSettings).autoplay) {
             playRandomFromLibrary();
         } else {
-            isPlaying.set(false);
+            _stopAtQueueEnd();
         }
         return;
     }
