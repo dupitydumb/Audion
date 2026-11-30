@@ -269,6 +269,12 @@
         border-bottom-color: var(--border-subtle, var(--border-color));
     }
 
+    :global(html.platform-android) .sticky-top-bar.scrolled {
+        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .sticky-left,
     .sticky-right {
         display: flex;

@@ -14,6 +14,8 @@
  * The script runs only when ThemeState.allowCustomJs === true.
  */
 
+import { isAndroid } from '$lib/api/tauri';
+
 let _cleanup: (() => void) | null = null;
 let _pendingEffect: { js: string; accent: string } | null = null;
 let _retryRaf: number | null = null;
@@ -108,8 +110,9 @@ export function startEffect(js: string, accent: string): void {
         return;
     }
 
-    // Fit canvas to viewport with DPR scaling
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Fit canvas to viewport with DPR scaling (capped lower on Android to save GPU fill-rate)
+    const maxDpr = isAndroid() ? 1.5 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     canvas.width  = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     canvas.style.width = `${width}px`;

@@ -1,6 +1,7 @@
 import { writable, derived, get } from 'svelte/store';
 import { fly, scale } from 'svelte/transition';
 import { isMiniPlayer } from '$lib/stores/ui';
+import { isAndroid } from '$lib/api/tauri';
 
 /**
  * Mobile detection and responsive state management.
@@ -173,7 +174,16 @@ isMobile.subscribe(($mobile) => {
 // @media blocks in component styles) can key off the same override-aware,
 // OS-based decision instead of independently re-deriving "mobile" from
 // window size
+export function syncAndroidPlatformClass(): boolean {
+    const android = isAndroid();
+    if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('platform-android', android);
+    }
+    return android;
+}
+
 if (typeof document !== 'undefined') {
+    syncAndroidPlatformClass();
     isMobile.subscribe(($mobile) => {
         const root = document.documentElement;
         root.classList.toggle('layout-mobile', $mobile);

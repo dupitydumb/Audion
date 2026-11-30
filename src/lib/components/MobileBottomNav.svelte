@@ -200,6 +200,12 @@
         user-select: none;
     }
 
+    :global(html.platform-android) .bottom-nav {
+        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .active-pill-slider {
         position: absolute;
         top: 8px;

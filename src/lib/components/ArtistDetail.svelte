@@ -697,6 +697,7 @@
                                                     src={item.cover_url}
                                                     alt={item.title}
                                                     loading="lazy"
+                                                    decoding="async"
                                                     on:error={() =>
                                                         handleCoverError(
                                                             item.mbid,
@@ -853,6 +854,12 @@
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
         border-bottom-color: var(--border-subtle, var(--border-color));
+    }
+
+    :global(html.platform-android) .sticky-action-bar.visible {
+        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
     }
 
     .sticky-left,

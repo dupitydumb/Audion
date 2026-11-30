@@ -790,6 +790,17 @@ html.layout-mobile .mobile-menu-sheet {
   transition: transform var(--dur-enter, 320ms) var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
+html.platform-android .mobile-menu-sheet {
+  background: color-mix(in srgb, var(--bg-elevated) 97%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html.platform-android .mobile-menu-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
 html.layout-mobile .mobile-menu-sheet::-webkit-scrollbar {
   display: none;
 }

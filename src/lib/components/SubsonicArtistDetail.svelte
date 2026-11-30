@@ -91,6 +91,7 @@
                   alt={album.name}
                   class="cover-img"
                   loading="lazy"
+                  decoding="async"
                 />
               {:else}
                 <div class="cover-placeholder">

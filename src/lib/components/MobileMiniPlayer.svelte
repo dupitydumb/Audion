@@ -522,6 +522,12 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  :global(html.platform-android) .mobile-mini-player {
+    background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 96%, transparent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
   .mobile-mini-player:focus-visible {
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;

@@ -431,6 +431,12 @@
     transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
+  :global(html.platform-android) .mobile-menu-sheet {
+    background: color-mix(in srgb, var(--bg-elevated) 97%, transparent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
   .mobile-menu-sheet::-webkit-scrollbar {
     display: none;
   }

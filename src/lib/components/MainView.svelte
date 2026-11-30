@@ -1151,6 +1151,12 @@
         padding: var(--spacing-xl);
     }
 
+    :global(html.platform-android) .drop-overlay {
+        background: rgba(0, 0, 0, 0.65);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .drop-overlay::after {
         content: "";
         position: absolute;
