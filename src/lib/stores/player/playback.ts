@@ -521,12 +521,12 @@ export async function playTrack(
     }
 
     try {
-        let audioPath = track.local_src || track.path;
+        let audioPath = (!skipLocalSrc ? track.local_src : null) || track.path;
 
         // Subsonic streams: direct URL — html5-audio sets crossOrigin='anonymous' for all stream URLs
 
         // Resolve server tracks before checking/preparing backends
-        if (track.source_type === 'server' && !track.local_src) {
+        if (track.source_type === 'server' && (skipLocalSrc || !track.local_src)) {
             if (get(appSettings).streamServerTracks) {
                 try {
                     audioPath = await audioGetStreamUrl(audioPath, track.id);
@@ -738,6 +738,13 @@ export async function playTrack(
     } catch (err) {
         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
             console.log('[Player] Ignoring error from superseded playback session');
+            return;
+        }
+        // If a cached local_src file was deleted/unmounted, retry once without local_src so server/stream tracks recover
+        if (!skipLocalSrc && track.local_src && track.path && track.path !== track.local_src) {
+            console.warn('[Player] Cached local_src failed, retrying from source path:', track.local_src);
+            track.local_src = undefined;
+            await playTrack(track, true, startTime, direction);
             return;
         }
         console.error('[Player] Playback failed:', err);

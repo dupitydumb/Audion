@@ -55,6 +55,8 @@ export interface AppSettings {
     autoSwitchDac: boolean;
     pauseOnDisconnect: boolean;
     streamServerTracks: boolean;
+    /** Max ephemeral audio cache size in MB (0 = unlimited). */
+    audioCacheMaxMb: number;
     /** persisted keyboard shortcut bindings. null means use defaults. */
     keyboardBindings: ShortcutBinding[] | null;
     /** master toggle for keyboard shortcuts (including showHelp / Shift+/) */
@@ -109,6 +111,7 @@ const defaultSettings: AppSettings = {
     autoSwitchDac: false,
     pauseOnDisconnect: true,
     streamServerTracks: true,
+    audioCacheMaxMb: 2048,
     keyboardBindings: null,
     shortcutsEnabled: true,
     alphabeticalJump: false,
@@ -360,6 +363,14 @@ function createSettingsStore() {
         setStreamServerTracks(enabled: boolean) {
             update(state => {
                 const newState = { ...state, streamServerTracks: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setAudioCacheMaxMb(maxMb: number) {
+            update(state => {
+                const newState = { ...state, audioCacheMaxMb: maxMb };
                 saveSettings(newState);
                 return newState;
             });

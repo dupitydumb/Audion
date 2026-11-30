@@ -1662,6 +1662,32 @@ export async function audioGetStreamUrl(path: string, trackId?: number | null): 
     return await invoke('audio_get_stream_url', { path, trackId });
 }
 
+export interface AudioCacheStats {
+    total_bytes: number;
+    entry_count: number;
+    max_mb: number;
+}
+
+export interface AudioCacheClearResult {
+    removed_count: number;
+    freed_bytes: number;
+}
+
+export async function audioGetCacheStats(): Promise<AudioCacheStats> {
+    if (!isTauri()) return { total_bytes: 0, entry_count: 0, max_mb: 2048 };
+    return await invoke('audio_get_cache_stats');
+}
+
+export async function audioClearCache(): Promise<AudioCacheClearResult> {
+    if (!isTauri()) return { removed_count: 0, freed_bytes: 0 };
+    return await invoke('audio_clear_cache');
+}
+
+export async function audioSetCacheLimit(maxMb: number): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('audio_set_cache_limit', { maxMb });
+}
+
 // ====================================================================
 // autostart (launch on startup) => desktop only
 // ====================================================================

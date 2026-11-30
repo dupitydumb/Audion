@@ -503,3 +503,71 @@ pub fn player_html5_crossfade_committed(state: State<'_, PlayerStateSync>) -> Re
 pub fn player_html5_ended(state: State<'_, PlayerStateSync>) -> Result<(), String> {
     state.send(PlayerCommand::Html5Ended)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_tracks(n: usize) -> Vec<TrackRef> {
+        (0..n)
+            .map(|i| TrackRef {
+                id: (i + 1) as i64,
+                path: format!("/music/track_{}.flac", i + 1),
+                duration_secs: Some(180.0),
+                is_streaming: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn advance_next_and_prev_respects_repeat_modes() {
+        let mut s = PlayerState::new();
+        s.tracks = sample_tracks(3);
+        s.index = 0;
+        s.repeat = RepeatMode::Off;
+
+        // Backward at start with RepeatMode::Off returns None
+        assert!(s.advance(false).is_none());
+
+        // Forward to end
+        assert_eq!(s.advance(true).unwrap().0, 1);
+        assert_eq!(s.advance(true).unwrap().0, 2);
+        assert!(s.advance(true).is_none());
+
+        // RepeatMode::All wraps both ways
+        s.repeat = RepeatMode::All;
+        assert_eq!(s.advance(true).unwrap().0, 0);
+        assert_eq!(s.advance(false).unwrap().0, 2);
+    }
+
+    #[test]
+    fn advance_shuffle_follows_shuffled_indices_and_wraps() {
+        let mut s = PlayerState::new();
+        s.tracks = sample_tracks(3);
+        s.shuffle = true;
+        s.shuffled_indices = vec![2, 0, 1];
+        s.shuffled_index = 0;
+        s.index = 2;
+        s.repeat = RepeatMode::All;
+
+        assert_eq!(s.advance(true).unwrap().0, 0);
+        assert_eq!(s.shuffled_index, 1);
+        assert_eq!(s.advance(true).unwrap().0, 1);
+        assert_eq!(s.shuffled_index, 2);
+        assert_eq!(s.advance(true).unwrap().0, 2);
+        assert_eq!(s.shuffled_index, 0);
+        assert_eq!(s.advance(false).unwrap().0, 1);
+        assert_eq!(s.shuffled_index, 2);
+    }
+
+    #[test]
+    fn reshuffle_keeps_current_track_index_aligned() {
+        let mut s = PlayerState::new();
+        s.tracks = sample_tracks(5);
+        s.index = 3;
+        s.regenerate_shuffle();
+
+        assert_eq!(s.shuffled_indices.len(), 5);
+        assert_eq!(s.shuffled_indices[s.shuffled_index], 3);
+    }
+}

@@ -1,7 +1,7 @@
 // All writable/derived store declarations, shared types, and pure helpers.
 // No side-effects. Import this from every sub-module.
 import { writable, derived, get } from 'svelte/store';
-import type { Track } from '$lib/api/tauri';
+import { audioSetCacheLimit, type Track } from '$lib/api/tauri';
 import { EventEmitter, type PluginEvents } from '$lib/plugins/event-emitter';
 import { equalizer } from '$lib/stores/equalizer';
 import { appSettings } from '$lib/stores/settings';
@@ -170,8 +170,13 @@ equalizer.subscribe((state) => {
     }, 200);
 });
 
-// Sync replayGain + crossfade to native when settings change
+// Sync replayGain + crossfade + cache limit when settings change
+let _lastSyncedCacheMaxMb: number | null = null;
 appSettings.subscribe((settings) => {
+    if (_lastSyncedCacheMaxMb !== settings.audioCacheMaxMb) {
+        _lastSyncedCacheMaxMb = settings.audioCacheMaxMb;
+        audioSetCacheLimit(settings.audioCacheMaxMb).catch(() => {});
+    }
     if (get(activeBackend) === 'native') {
         nativeAudioSetReplayGainEnabled(settings.replayGainEnabled).catch(console.error);
         nativeAudioSetCrossfadeSeconds(settings.crossfadeSeconds).catch(console.error);

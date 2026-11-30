@@ -37,6 +37,110 @@ use tauri::{Manager, State};
 
 use worker::AudioCommand;
 
+static AUDIO_CACHE_MAX_BYTES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(2048 * 1024 * 1024);
+
+fn audio_cache_dir(app_handle: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let base = app_handle
+        .path()
+        .app_cache_dir()
+        .or_else(|_| app_handle.path().app_data_dir())
+        .map_err(|e| format!("Failed to get app cache dir: {}", e))?;
+    let cache_dir = base.join("audio_cache");
+    if !cache_dir.exists() {
+        std::fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("Failed to create cache dir: {}", e))?;
+    }
+    Ok(cache_dir)
+}
+
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn touch_cache_entry(db: &Database, track_id: i64) {
+    if let Ok(conn) = db.conn.lock() {
+        let _ = conn.execute(
+            "UPDATE audio_cache_entries SET last_accessed = ?1 WHERE track_id = ?2",
+            rusqlite::params![unix_now_secs(), track_id],
+        );
+    }
+}
+
+fn clear_stale_local_src(db: &Database, track_id: i64) {
+    if let Ok(conn) = db.conn.lock() {
+        let _ = conn.execute(
+            "UPDATE tracks SET local_src = NULL WHERE id = ?1",
+            rusqlite::params![track_id],
+        );
+        let _ = conn.execute(
+            "DELETE FROM audio_cache_entries WHERE track_id = ?1",
+            rusqlite::params![track_id],
+        );
+    }
+}
+
+fn upsert_cache_entry(db: &Database, track_id: i64, file_path: &str, size_bytes: u64) {
+    let now = unix_now_secs();
+    if let Ok(conn) = db.conn.lock() {
+        let _ = conn.execute(
+            "INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at, pinned)
+             VALUES (?1, ?2, ?3, ?4, ?4, 0)
+             ON CONFLICT(track_id) DO UPDATE SET
+               file_path = excluded.file_path,
+               size_bytes = excluded.size_bytes,
+               last_accessed = excluded.last_accessed",
+            rusqlite::params![track_id, file_path, size_bytes as i64, now],
+        );
+    }
+}
+
+fn evict_audio_cache_if_needed(db: &Database, protect_track_id: Option<i64>) {
+    let max_bytes = AUDIO_CACHE_MAX_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+    if max_bytes == 0 {
+        return;
+    }
+
+    loop {
+        let candidate: Option<(i64, String)> = {
+            let Ok(conn) = db.conn.lock() else { return; };
+            let total: i64 = conn
+                .query_row(
+                    "SELECT COALESCE(SUM(size_bytes), 0) FROM audio_cache_entries WHERE pinned = 0",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            if total as u64 <= max_bytes {
+                return;
+            }
+            use rusqlite::OptionalExtension;
+            conn.query_row(
+                "SELECT track_id, file_path FROM audio_cache_entries
+                 WHERE pinned = 0 AND (?1 IS NULL OR track_id != ?1)
+                 ORDER BY last_accessed ASC
+                 LIMIT 1",
+                rusqlite::params![protect_track_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        };
+
+        let Some((evict_id, evict_path)) = candidate else {
+            return;
+        };
+
+        let _ = std::fs::remove_file(&evict_path);
+        clear_stale_local_src(db, evict_id);
+        tracing::info!("[CACHE] Evicted track {} ({}) via LRU", evict_id, evict_path);
+    }
+}
+
 async fn resolve_audio_path(
     path: &str,
     track_id: Option<i64>,
@@ -93,7 +197,12 @@ async fn resolve_audio_path_with_seq(
 
     if let Some(ref local_path) = local_src {
         if std::path::Path::new(local_path).exists() {
+            if let Some(local_id) = tid {
+                touch_cache_entry(db, local_id);
+            }
             return Ok(local_path.clone());
+        } else if let Some(local_id) = tid {
+            clear_stale_local_src(db, local_id);
         }
     }
 
@@ -102,16 +211,7 @@ async fn resolve_audio_path_with_seq(
         .as_ref()
         .ok_or_else(|| "App handle not found in SyncState".to_string())?;
 
-    let app_dir = app_handle
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("Failed to get app data dir: {}", e))?;
-
-    let cache_dir = app_dir.join("cache");
-    if !cache_dir.exists() {
-        std::fs::create_dir_all(&cache_dir)
-            .map_err(|e| format!("Failed to create cache dir: {}", e))?;
-    }
+    let cache_dir = audio_cache_dir(app_handle)?;
 
     let ext = std::path::Path::new(&track_path)
         .extension()
@@ -195,7 +295,9 @@ async fn resolve_audio_path_with_seq(
         }
 
         let expected_len = resp.content_length();
-        let part_path = cache_path.with_extension("part");
+        static PART_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let part_seq = PART_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part_path = cache_dir.join(format!("{}.{}.part", cache_id, part_seq));
 
         use tokio::io::AsyncWriteExt;
         let mut file: tokio::fs::File = tokio::fs::File::create(&part_path)
@@ -255,13 +357,20 @@ async fn resolve_audio_path_with_seq(
 
         if let Some(local_id) = tid {
             let cache_path_str = cache_path.to_string_lossy().to_string();
-            let conn = db.conn.lock().map_err(|e| e.to_string())?;
-            conn.execute(
-                "UPDATE tracks SET local_src = ?1 WHERE id = ?2",
-                rusqlite::params![cache_path_str, local_id],
-            )
-            .ok();
+            if let Ok(conn) = db.conn.lock() {
+                conn.execute(
+                    "UPDATE tracks SET local_src = ?1 WHERE id = ?2",
+                    rusqlite::params![cache_path_str, local_id],
+                )
+                .ok();
+            }
+            upsert_cache_entry(db, local_id, &cache_path_str, written);
         }
+        evict_audio_cache_if_needed(db, tid);
+    } else if let Some(local_id) = tid {
+        let cache_path_str = cache_path.to_string_lossy().to_string();
+        let size = std::fs::metadata(&cache_path).map(|m| m.len()).unwrap_or(0);
+        upsert_cache_entry(db, local_id, &cache_path_str, size);
     }
 
     Ok(cache_path.to_string_lossy().to_string())
@@ -586,4 +695,245 @@ pub async fn audio_get_stream_url(
         "{}/api/tracks/{}/stream?token={}",
         server_url, server_track_id, token
     ))
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AudioCacheStats {
+    pub total_bytes: u64,
+    pub entry_count: u64,
+    pub max_mb: u64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AudioCacheClearResult {
+    pub removed_count: u64,
+    pub freed_bytes: u64,
+}
+
+fn scan_dir_bytes(dir: &std::path::Path) -> (u64, u64) {
+    let mut total_bytes: u64 = 0;
+    let mut count: u64 = 0;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Ok(meta) = entry.metadata() {
+                    total_bytes += meta.len();
+                    count += 1;
+                }
+            }
+        }
+    }
+    (total_bytes, count)
+}
+
+#[tauri::command]
+pub fn audio_get_cache_stats(
+    db: State<'_, Database>,
+    app: tauri::AppHandle,
+) -> Result<AudioCacheStats, String> {
+    let max_bytes = AUDIO_CACHE_MAX_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+    let max_mb = max_bytes / (1024 * 1024);
+
+    let mut total_bytes: u64 = 0;
+    let mut entry_count: u64 = 0;
+
+    if let Ok(dir) = audio_cache_dir(&app) {
+        let (b, c) = scan_dir_bytes(&dir);
+        total_bytes += b;
+        entry_count += c;
+    }
+    if let Ok(app_dir) = app.path().app_data_dir() {
+        let legacy_dir = app_dir.join("cache");
+        if legacy_dir.exists() {
+            let (b, c) = scan_dir_bytes(&legacy_dir);
+            total_bytes += b;
+            entry_count += c;
+        }
+    }
+
+    // Reconcile DB index count if needed (best-effort)
+    let _ = &db;
+
+    Ok(AudioCacheStats {
+        total_bytes,
+        entry_count,
+        max_mb,
+    })
+}
+
+#[tauri::command]
+pub fn audio_clear_cache(
+    db: State<'_, Database>,
+    app: tauri::AppHandle,
+) -> Result<AudioCacheClearResult, String> {
+    let mut removed_count: u64 = 0;
+    let mut freed_bytes: u64 = 0;
+
+    let mut clear_dir = |dir: &std::path::Path| {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    if std::fs::remove_file(&path).is_ok() {
+                        removed_count += 1;
+                        freed_bytes += size;
+                    }
+                }
+            }
+        }
+    };
+
+    if let Ok(dir) = audio_cache_dir(&app) {
+        clear_dir(&dir);
+    }
+    if let Ok(app_dir) = app.path().app_data_dir() {
+        let legacy_dir = app_dir.join("cache");
+        if legacy_dir.exists() {
+            clear_dir(&legacy_dir);
+        }
+    }
+
+    if let Ok(conn) = db.conn.lock() {
+        let _ = conn.execute(
+            "UPDATE tracks SET local_src = NULL
+             WHERE id IN (SELECT track_id FROM audio_cache_entries WHERE pinned = 0)",
+            [],
+        );
+        let _ = conn.execute("DELETE FROM audio_cache_entries WHERE pinned = 0", []);
+        // Also clear any legacy server cache local_src entries not yet tracked in audio_cache_entries
+        let _ = conn.execute(
+            "UPDATE tracks SET local_src = NULL
+             WHERE source_type = 'server' AND local_src IS NOT NULL",
+            [],
+        );
+    }
+
+    Ok(AudioCacheClearResult {
+        removed_count,
+        freed_bytes,
+    })
+}
+
+#[tauri::command]
+pub fn audio_set_cache_limit(max_mb: u64, db: State<'_, Database>) -> Result<(), String> {
+    let max_bytes = max_mb.saturating_mul(1024 * 1024);
+    AUDIO_CACHE_MAX_BYTES.store(max_bytes, std::sync::atomic::Ordering::Relaxed);
+    evict_audio_cache_if_needed(&db, None);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    static CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn make_temp_db(name: &str) -> (std::path::PathBuf, Database) {
+        let dir = std::env::temp_dir().join(format!("audion_cache_test_{}_{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::new(&dir).unwrap();
+        (dir, db)
+    }
+
+    fn insert_server_track(db: &Database, id: i64, local_src: &str) {
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, path, title, source_type, local_src, content_hash)
+             VALUES (?1, ?2, ?3, 'server', ?4, ?5)",
+            rusqlite::params![
+                id,
+                format!("music/{}.flac", id),
+                format!("Track {}", id),
+                local_src,
+                format!("hash_{}", id)
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn lru_eviction_removes_oldest_unpinned_and_protects_active_and_pinned() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap();
+        let prev = AUDIO_CACHE_MAX_BYTES.swap(250, std::sync::atomic::Ordering::Relaxed);
+        let (dir, db) = make_temp_db("lru");
+
+        let f1 = dir.join("1.flac");
+        let f2 = dir.join("2.flac");
+        let f3 = dir.join("3.flac");
+        std::fs::write(&f1, vec![1u8; 100]).unwrap();
+        std::fs::write(&f2, vec![2u8; 100]).unwrap();
+        std::fs::write(&f3, vec![3u8; 100]).unwrap();
+
+        insert_server_track(&db, 1, f1.to_str().unwrap());
+        insert_server_track(&db, 2, f2.to_str().unwrap());
+        insert_server_track(&db, 3, f3.to_str().unwrap());
+
+        {
+            let conn = db.conn.lock().unwrap();
+            // Track 1: oldest, pinned (must NOT be evicted)
+            conn.execute(
+                "INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at, pinned)
+                 VALUES (1, ?1, 100, 10, 10, 1)",
+                rusqlite::params![f1.to_str().unwrap()],
+            ).unwrap();
+            // Track 2: oldest unpinned (MUST be evicted)
+            conn.execute(
+                "INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at, pinned)
+                 VALUES (2, ?1, 100, 20, 20, 0)",
+                rusqlite::params![f2.to_str().unwrap()],
+            ).unwrap();
+            // Track 3: newest unpinned + protected as active (total unpinned = 200 <= 250? Wait: 200 <= 250 so set limit 150)
+            conn.execute(
+                "INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at, pinned)
+                 VALUES (3, ?1, 100, 30, 30, 0)",
+                rusqlite::params![f3.to_str().unwrap()],
+            ).unwrap();
+        }
+        AUDIO_CACHE_MAX_BYTES.store(150, std::sync::atomic::Ordering::Relaxed);
+
+        evict_audio_cache_if_needed(&db, Some(3));
+
+        assert!(f1.exists(), "pinned track 1 should remain");
+        assert!(!f2.exists(), "oldest unpinned track 2 should be evicted");
+        assert!(f3.exists(), "protected track 3 should remain");
+
+        let conn = db.conn.lock().unwrap();
+        let ls2: Option<String> = conn
+            .query_row("SELECT local_src FROM tracks WHERE id = 2", [], |r| r.get(0))
+            .unwrap();
+        assert!(ls2.is_none(), "evicted track 2 local_src should be cleared");
+
+        AUDIO_CACHE_MAX_BYTES.store(prev, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_local_src_cleanup_resets_db_and_cache_index() {
+        let _guard = CACHE_TEST_LOCK.lock().unwrap();
+        let (dir, db) = make_temp_db("stale");
+        insert_server_track(&db, 42, "/missing/path/42.mp3");
+        upsert_cache_entry(&db, 42, "/missing/path/42.mp3", 1024);
+
+        clear_stale_local_src(&db, 42);
+
+        let conn = db.conn.lock().unwrap();
+        let ls: Option<String> = conn
+            .query_row("SELECT local_src FROM tracks WHERE id = 42", [], |r| r.get(0))
+            .unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audio_cache_entries WHERE track_id = 42",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(ls.is_none());
+        assert_eq!(count, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

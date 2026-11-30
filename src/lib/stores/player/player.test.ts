@@ -1,0 +1,271 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { get } from 'svelte/store';
+
+// ── Mocks for Tauri / native / html5 / library / plugins ────────────────────
+const mocks = vi.hoisted(() => ({
+    nativeAudioPlay: vi.fn().mockResolvedValue(undefined),
+    nativeAudioPreload: vi.fn().mockResolvedValue(undefined),
+    nativeAudioStop: vi.fn().mockResolvedValue(undefined),
+    nativeAudioSetVolume: vi.fn().mockResolvedValue(undefined),
+    nativeAudioSeek: vi.fn().mockResolvedValue(undefined),
+    nativeAudioSetEq: vi.fn().mockResolvedValue(undefined),
+    nativeAudioSetReplayGainEnabled: vi.fn().mockResolvedValue(undefined),
+    nativeAudioSetCrossfadeSeconds: vi.fn().mockResolvedValue(undefined),
+    nativeAudioSetRepeatOne: vi.fn().mockResolvedValue(undefined),
+    html5Play: vi.fn().mockResolvedValue(undefined),
+    html5Stop: vi.fn(),
+    html5SwapPreload: vi.fn().mockResolvedValue(false),
+    html5Preload: vi.fn().mockResolvedValue(undefined),
+    html5SetVolume: vi.fn(),
+    html5SetReplayGainEnabled: vi.fn(),
+    audioGetStreamUrl: vi.fn(),
+    audioResolvePath: vi.fn(),
+    audioSetCacheLimit: vi.fn().mockResolvedValue(undefined),
+    getFullTrack: vi.fn().mockResolvedValue(null),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn().mockResolvedValue(null) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn().mockResolvedValue(() => {}) }));
+
+vi.mock('$lib/api/tauri', () => ({
+    getAudioSrc: (p: string) => p,
+    getTrackCoverSrc: () => null,
+    audioResolvePath: mocks.audioResolvePath,
+    audioGetStreamUrl: mocks.audioGetStreamUrl,
+    audioSetCacheLimit: mocks.audioSetCacheLimit,
+    convertFileSrc: (p: string) => `asset://${p}`,
+    getTracksByAlbum: vi.fn().mockResolvedValue([]),
+    isTauri: () => true,
+    submitListenbrainzListen: vi.fn().mockResolvedValue(undefined),
+    submitLastfmNowPlaying: vi.fn().mockResolvedValue(undefined),
+    submitLastfmScrobble: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('$lib/services/native-audio', () => ({
+    nativeAudioPlay: mocks.nativeAudioPlay,
+    nativeAudioPreload: mocks.nativeAudioPreload,
+    nativeAudioPause: vi.fn().mockResolvedValue(undefined),
+    nativeAudioResume: vi.fn().mockResolvedValue(undefined),
+    nativeAudioStop: mocks.nativeAudioStop,
+    nativeAudioSetVolume: mocks.nativeAudioSetVolume,
+    nativeAudioSeek: mocks.nativeAudioSeek,
+    nativeAudioSetEq: mocks.nativeAudioSetEq,
+    nativeAudioSetReplayGainEnabled: mocks.nativeAudioSetReplayGainEnabled,
+    nativeAudioSetCrossfadeSeconds: mocks.nativeAudioSetCrossfadeSeconds,
+    nativeAudioSetRepeatOne: mocks.nativeAudioSetRepeatOne,
+}));
+
+vi.mock('$lib/services/html5-audio', () => ({
+    html5Play: mocks.html5Play,
+    html5Pause: vi.fn(),
+    html5Resume: vi.fn().mockResolvedValue(undefined),
+    html5Stop: mocks.html5Stop,
+    html5Seek: vi.fn(),
+    html5SetVolume: mocks.html5SetVolume,
+    html5SetReplayGainEnabled: mocks.html5SetReplayGainEnabled,
+    html5SwapPreload: mocks.html5SwapPreload,
+    html5Preload: mocks.html5Preload,
+    html5StartCrossfade: vi.fn().mockResolvedValue(false),
+}));
+
+vi.mock('$lib/stores/library', () => {
+    const { writable } = require('svelte/store');
+    return {
+        tracks: writable([]),
+        getFullTrack: mocks.getFullTrack,
+        updateTrackCover: vi.fn(),
+    };
+});
+
+vi.mock('$lib/stores/toast', () => ({ addToast: vi.fn() }));
+vi.mock('$lib/stores/replayGain', () => ({ resolveTrackReplayGainDb: () => null }));
+vi.mock('$lib/stores/customArtwork', () => ({ hasCustomArtworkForTrack: () => false }));
+vi.mock('$lib/services/cover-fetcher', () => ({ fetchTrackCover: vi.fn().mockResolvedValue(null) }));
+vi.mock('$lib/stores/activity', () => ({ recordTrackPlay: vi.fn() }));
+vi.mock('$lib/stores/websocket', () => {
+    const { writable } = require('svelte/store');
+    return {
+        activeRemoteDevice: writable(null),
+        wsStore: { send: vi.fn() },
+    };
+});
+vi.mock('$lib/stores/plugin-store', () => ({
+    pluginStore: { getRuntime: () => null },
+}));
+vi.mock('$lib/plugins/providers', () => ({
+    globalProviders: {
+        getStreamProvider: () => null,
+        getAllStreamProviders: () => [],
+        resolveStream: vi.fn(),
+        resolveTrackStream: vi.fn(),
+    },
+}));
+vi.mock('./media-session', () => ({
+    updateMediaSessionMetadata: vi.fn().mockResolvedValue(undefined),
+    updateMediaSessionPlaybackState: vi.fn(),
+    updateMediaSessionPosition: vi.fn(),
+    updateSmtcMetadata: vi.fn().mockResolvedValue(undefined),
+    updateSmtcPlaybackState: vi.fn(),
+}));
+vi.mock('./reckoning', () => ({
+    _startReckoning: vi.fn(),
+    _stopReckoning: vi.fn(),
+    _correctReckoning: vi.fn(),
+    resetCrossfadeFlags: vi.fn(),
+    registerHtml5CrossfadeCallback: vi.fn(),
+}));
+
+import {
+    classifyAudioPath,
+    isStreaming,
+    queue,
+    queueIndex,
+    userQueueCount,
+    shuffle,
+    shuffledIndices,
+    shuffledIndex,
+    repeat,
+    activeBackend,
+    currentTrack,
+    isPlaying,
+} from './stores';
+import { _advanceQueueIndex } from './queue';
+import { playTrack, setPlayerNativeAudioUsed } from './playback';
+import type { Track } from '$lib/api/tauri';
+
+function makeTrack(overrides: Partial<Track> & { id: number }): Track {
+    return {
+        title: `Track ${overrides.id}`,
+        artist: 'Artist',
+        album: 'Album',
+        path: `/music/track_${overrides.id}.flac`,
+        duration: 180,
+        ...overrides,
+    } as Track;
+}
+
+describe('stores: classifyAudioPath & isStreaming', () => {
+    it('classifies local URIs, streams, blobs, and custom schemes accurately', () => {
+        expect(classifyAudioPath('/music/song.flac')).toBe('local');
+        expect(classifyAudioPath('C:\\Music\\song.mp3')).toBe('local');
+        expect(classifyAudioPath('file:///music/song.flac')).toBe('local');
+        expect(classifyAudioPath('asset://localhost/song.flac')).toBe('local');
+        expect(classifyAudioPath('tauri://localhost/song.flac')).toBe('local');
+        expect(classifyAudioPath('https://example.com/stream.mp3')).toBe('stream');
+        expect(classifyAudioPath('http://127.0.0.1:8080/track')).toBe('stream');
+        expect(classifyAudioPath('blob:http://localhost/123')).toBe('blob');
+        expect(classifyAudioPath('tidal://track/999')).toBe('custom-scheme');
+    });
+
+    it('detects streaming vs local tracks properly', () => {
+        expect(isStreaming(makeTrack({ id: 1, path: '/music/a.flac' }))).toBe(false);
+        expect(isStreaming(makeTrack({ id: 2, path: 'file:///music/a.flac', source_type: 'plugin' as any }))).toBe(false);
+        expect(isStreaming(makeTrack({ id: 3, path: 'music/3.flac', source_type: 'server' as any }))).toBe(false);
+        expect(isStreaming(makeTrack({ id: 4, path: 'https://cdn.example.com/4.mp3' }))).toBe(true);
+        expect(isStreaming(makeTrack({ id: 5, path: 'tidal://5', source_type: 'tidal' as any }))).toBe(true);
+        expect(isStreaming(makeTrack({ id: 6, path: 'tidal://6', source_type: 'tidal' as any, local_src: '/cache/6.flac' }))).toBe(false);
+    });
+});
+
+describe('queue: _advanceQueueIndex', () => {
+    beforeEach(() => {
+        queue.set([makeTrack({ id: 1 }), makeTrack({ id: 2 }), makeTrack({ id: 3 })]);
+        queueIndex.set(0);
+        userQueueCount.set(0);
+        shuffle.set(false);
+        shuffledIndices.set([]);
+        shuffledIndex.set(0);
+        repeat.set('none');
+    });
+
+    it('advances sequentially and respects repeat modes without mutating on dry=true', () => {
+        expect(_advanceQueueIndex(true)).toBe(1);
+        expect(get(queueIndex)).toBe(0);
+
+        queueIndex.set(2);
+        expect(_advanceQueueIndex(false)).toBeNull();
+
+        repeat.set('all');
+        expect(_advanceQueueIndex(false)).toBe(0);
+    });
+
+    it('follows shuffledIndices when shuffle is active and decrements userQueueCount on dry=false', () => {
+        shuffle.set(true);
+        shuffledIndices.set([2, 0, 1]);
+        shuffledIndex.set(0);
+        userQueueCount.set(1);
+
+        expect(_advanceQueueIndex(false)).toBe(0);
+        expect(get(shuffledIndex)).toBe(1);
+        expect(get(userQueueCount)).toBe(0);
+    });
+});
+
+describe('playback: rapid skipping, mixed routing & stale local_src recovery', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        setPlayerNativeAudioUsed(true);
+        activeBackend.set('none');
+        isPlaying.set(false);
+        currentTrack.set(null);
+    });
+
+    it('cancels slow stream track when user rapidly skips to a local track', async () => {
+        let resolveSlowStream: ((url: string) => void) | null = null;
+        mocks.audioGetStreamUrl.mockImplementationOnce(
+            () => new Promise<string>(res => { resolveSlowStream = res; }),
+        );
+
+        const slowServerTrack = makeTrack({
+            id: 10,
+            path: 'music/10.mp3',
+            source_type: 'server' as any,
+        });
+        const fastLocalTrack = makeTrack({
+            id: 11,
+            path: 'file:///music/11.flac',
+        });
+
+        const slowPromise = playTrack(slowServerTrack);
+        // Let slowServerTrack reach audioGetStreamUrl before skipping to fastLocalTrack
+        while (!resolveSlowStream) {
+            await new Promise(r => setTimeout(r, 0));
+        }
+
+        const fastPromise = playTrack(fastLocalTrack);
+        await fastPromise;
+
+        // Now the slow stream URL resolves late — must NOT hijack playback
+        resolveSlowStream!('https://server.local/api/tracks/10/stream?token=abc');
+        await slowPromise;
+
+        expect(get(currentTrack)?.id).toBe(11);
+        expect(get(activeBackend)).toBe('native');
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith('file:///music/11.flac', 11, null);
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+    });
+
+    it('retries without stale local_src when cached local file fails to open', async () => {
+        mocks.nativeAudioPlay
+            .mockRejectedValueOnce(new Error('No such file or directory'))
+            .mockResolvedValueOnce(undefined);
+        mocks.audioResolvePath.mockResolvedValueOnce('/cache/redownloaded_12.flac');
+
+        const serverTrackWithStaleCache = makeTrack({
+            id: 12,
+            path: 'music/12.flac',
+            source_type: 'server' as any,
+            local_src: '/missing/cache/12.flac',
+        });
+
+        // Turn off streamServerTracks so native resolves via audioResolvePath
+        const { appSettings } = await import('$lib/stores/settings');
+        appSettings.setStreamServerTracks(false);
+
+        await playTrack(serverTrackWithStaleCache);
+
+        expect(mocks.audioResolvePath).toHaveBeenCalledWith('music/12.flac', 12);
+        expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith('/cache/redownloaded_12.flac', 12, null);
+        expect(get(isPlaying)).toBe(true);
+    });
+});

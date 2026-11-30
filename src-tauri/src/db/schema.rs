@@ -288,6 +288,18 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_sync_id_map_server
             ON sync_id_map(server_id, entity_type);
+
+        -- Audio cache index: tracks cached remote audio for bounded LRU eviction
+        CREATE TABLE IF NOT EXISTS audio_cache_entries (
+            track_id INTEGER PRIMARY KEY,
+            file_path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            last_accessed INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            pinned INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_audio_cache_lru
+            ON audio_cache_entries(pinned, last_accessed ASC);
         ",
     )?;
 
