@@ -122,6 +122,7 @@ jobs:
           fi
 
       - name: Verify and package AAB
+        id: verify_aab
         env:
           PLAYSTORE: ${{ inputs.playstore }}
         run: |
@@ -161,11 +162,25 @@ jobs:
           OUT="aab-out/audion_${VER}_android${SUFFIX}.aab"
           cp "$AAB" "$OUT"
           ls -lh "$OUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload AAB artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-aab
-          path: aab-out/*.aab
-          if-no-files-found: error
-          retention-days: 14
+      - name: Upload AAB to Cloudflare R2
+        id: upload_r2
+        env:
+          VER: ${{ steps.verify_aab.outputs.version }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::error::Missing R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY repository secrets"
+            exit 1
+          fi
+          for f in aab-out/*.aab; do
+            test -f "$f" || continue
+            NAME=$(basename "$f")
+            aws s3 cp "$f" "s3://audion/beta/${VER}/${NAME}" --endpoint-url "$R2_ENDPOINT" --no-progress
+            echo "Uploaded to R2: beta/${VER}/${NAME}"
+          done

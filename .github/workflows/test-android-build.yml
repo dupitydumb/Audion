@@ -284,10 +284,22 @@ jobs:
             echo "Verified AAB: $AAB"
           fi
 
-      - name: Upload test Android artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-android-${{ matrix.abi }}
-          path: android-test-out/*
-          if-no-files-found: error
-          retention-days: 3
+      - name: Upload test Android builds to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
+        run: |
+          set -euo pipefail
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::error::Missing R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY repository secrets"
+            exit 1
+          fi
+          VER=$(jq -r '.version' src-tauri/tauri.conf.json)
+          for f in android-test-out/*; do
+            test -f "$f" || continue
+            NAME=$(basename "$f")
+            aws s3 cp "$f" "s3://audion/beta/${VER}/${NAME}" --endpoint-url "$R2_ENDPOINT" --no-progress
+            echo "Uploaded to R2: beta/${VER}/${NAME}"
+          done
