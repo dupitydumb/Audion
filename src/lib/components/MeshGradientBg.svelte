@@ -3,6 +3,7 @@
   import { meshColors } from "$lib/stores/palette";
   import { meshSettings } from "$lib/stores/meshSettings";
   import { isPlaying } from "$lib/stores/player";
+  import { isWindowHidden } from "$lib/stores/offstage";
 
   export let lite = false; // pass true for android-lite path
 
@@ -60,17 +61,22 @@
 
     handleVisibility = () => {
       if (!initialized || !worker) return;
-      worker.postMessage({ type: "visibility", visible: !document.hidden });
+      worker.postMessage({ type: "visibility", visible: !document.hidden && !$isWindowHidden });
     };
     document.addEventListener("visibilitychange", handleVisibility);
+    unsubHidden = isWindowHidden.subscribe(() => {
+      handleVisibility?.();
+    });
   });
 
   let handleVisibility: (() => void) | null = null;
+  let unsubHidden: (() => void) | null = null;
 
   onDestroy(() => {
     if (handleVisibility) {
       document.removeEventListener("visibilitychange", handleVisibility);
     }
+    unsubHidden?.();
     unsubColors?.();
     unsubSettings?.();
     unsubPlaying?.();

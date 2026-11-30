@@ -2,6 +2,7 @@
 import { get } from 'svelte/store';
 import { currentTime, duration, isPlaying, activeBackend, pluginEvents } from './stores';
 import { appSettings } from '$lib/stores/settings';
+import { isWindowHidden } from '$lib/stores/offstage';
 
 // How often to push position into Svelte stores (ms).
 // 50ms (20fps update rate) ensures smooth word-by-word lyrics sync without UI jitter.
@@ -40,7 +41,7 @@ export function _startReckoning(offsetSecs: number): void {
     _reckoningStartedAt = performance.now();
     _reckoningActive = true;
     _reckoningLastStoreUpdate = 0;
-    if (_reckoningRafId === null) {
+    if (_reckoningRafId === null && !get(isWindowHidden)) {
         _reckoningRafId = requestAnimationFrame(_reckoningTick);
     }
 }
@@ -74,7 +75,7 @@ export function _correctReckoning(confirmedSecs: number): void {
 // HTML5 only
 
 function _reckoningTick(): void {
-    if (!_reckoningActive) {
+    if (!_reckoningActive || get(isWindowHidden)) {
         _reckoningRafId = null;
         return;
     }
@@ -105,6 +106,7 @@ import {
 } from '$lib/services/html5-audio';
 
 let _html5RafId: number | null = null;
+let _html5HiddenTimer: ReturnType<typeof setTimeout> | null = null;
 let _html5LastStoreUpdate: number = 0;
 let _onHtml5CrossfadeThreshold: (() => void) | null = null;
 export function registerHtml5CrossfadeCallback(cb: () => void): void {
@@ -117,13 +119,80 @@ export function registerPositionUpdateCallback(cb: () => void): void {
     _onPositionUpdate = cb;
 }
 
+function clearHtml5HiddenTimer(): void {
+    if (_html5HiddenTimer !== null) {
+        clearTimeout(_html5HiddenTimer);
+        _html5HiddenTimer = null;
+    }
+}
+
+function scheduleHtml5HiddenCheck(): void {
+    clearHtml5HiddenTimer();
+    if (!get(isWindowHidden) || !get(isPlaying) || get(activeBackend) !== 'html5') return;
+    const settings = get(appSettings);
+    if (settings.crossfadeSeconds <= 0 || _hasCrossfaded) return;
+    _html5HiddenTimer = setTimeout(() => {
+        _html5HiddenTimer = null;
+        if (!get(isWindowHidden) || !get(isPlaying) || get(activeBackend) !== 'html5') return;
+        const state = html5GetState();
+        const curSettings = get(appSettings);
+        if (
+            curSettings.crossfadeSeconds > 0 &&
+            isFinite(state.duration) &&
+            state.duration > curSettings.crossfadeSeconds + 1 &&
+            !_hasCrossfaded &&
+            state.position >= state.duration - curSettings.crossfadeSeconds
+        ) {
+            _hasCrossfaded = true;
+            _onHtml5CrossfadeThreshold?.();
+            return;
+        }
+        scheduleHtml5HiddenCheck();
+    }, 500);
+}
+
+isWindowHidden.subscribe((hidden) => {
+    if (hidden) {
+        if (_reckoningRafId !== null) {
+            cancelAnimationFrame(_reckoningRafId);
+            _reckoningRafId = null;
+        }
+        if (_html5RafId !== null) {
+            cancelAnimationFrame(_html5RafId);
+            _html5RafId = null;
+        }
+        scheduleHtml5HiddenCheck();
+    } else {
+        clearHtml5HiddenTimer();
+        if (_reckoningActive && _reckoningRafId === null) {
+            const elapsed = (performance.now() - _reckoningStartedAt) / 1000;
+            const dur = get(duration);
+            const pos = _reckoningOffset + elapsed;
+            currentTime.set(dur > 0 ? Math.min(pos, dur) : pos);
+            _reckoningLastStoreUpdate = 0;
+            _reckoningRafId = requestAnimationFrame(_reckoningTick);
+        }
+        if (get(isPlaying) && get(activeBackend) === 'html5' && _html5RafId === null) {
+            const state = html5GetState();
+            currentTime.set(state.position);
+            _html5LastStoreUpdate = 0;
+            _html5RafId = requestAnimationFrame(_html5Tick);
+        }
+    }
+});
+
 export function _startHtml5Ticker(): void {
     if (_html5RafId !== null) return;
     _html5LastStoreUpdate = 0;
+    if (get(isWindowHidden)) {
+        scheduleHtml5HiddenCheck();
+        return;
+    }
     _html5RafId = requestAnimationFrame(_html5Tick);
 }
 
 export function _stopHtml5Ticker(): void {
+    clearHtml5HiddenTimer();
     if (_html5RafId !== null) {
         cancelAnimationFrame(_html5RafId);
         _html5RafId = null;
@@ -133,6 +202,11 @@ export function _stopHtml5Ticker(): void {
 function _html5Tick(): void {
     if (!get(isPlaying) || get(activeBackend) !== 'html5') {
         _html5RafId = null;
+        return;
+    }
+    if (get(isWindowHidden)) {
+        _html5RafId = null;
+        scheduleHtml5HiddenCheck();
         return;
     }
     const now = performance.now();

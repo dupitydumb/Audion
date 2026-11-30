@@ -326,12 +326,16 @@
       `  [LAYOUT] Cover migration: ${(performance.now() - migrationStart).toFixed(2)}ms`,
     );
 
-    // handle page visibility
+    // handle page visibility & window minimize
+    const { initWindowVisibilityTracking } = await import("$lib/stores/offstage");
+    const stopVisibilityTracking = initWindowVisibilityTracking();
+
     handleVisibilityChange = () => {
       if (document.hidden) {
         // Tab hidden - we could pause here if desired
         // But DON'T call cleanupPlayer() - too aggressive
       }
+      void stopVisibilityTracking;
     };
 
     document.addEventListener("visibilitychange", handleVisibilityChange);

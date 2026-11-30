@@ -70,16 +70,17 @@ class MockAudio {
 describe('html5-audio raw blob URL lifecycle', () => {
     let revokeSpy: ReturnType<typeof vi.fn>;
 
-    beforeEach(() => {
-        revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    beforeEach(async () => {
         vi.stubGlobal('window', globalThis);
         vi.stubGlobal('Audio', MockAudio);
+        const mod = await import('./html5-audio');
+        mod.html5Stop();
+        revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     });
 
     afterEach(() => {
         revokeSpy.mockRestore();
         vi.unstubAllGlobals();
-        vi.resetModules();
     });
 
     it('revokes tracked raw blob URLs on html5Stop and only revokes once', async () => {

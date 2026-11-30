@@ -23,6 +23,7 @@
     } from "$lib/stores/player";
     import { getAlbum, formatDuration, isTauri } from "$lib/api/tauri";
     import { resolveTrackCover } from "$lib/stores/library";
+    import { isBackgroundFrozen } from "$lib/stores/offstage";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { albumPalette } from "$lib/stores/palette";
     import { pickVibrantColor } from "$lib/stores/theme";
@@ -190,12 +191,16 @@
             animFrame = 0;
             return;
         }
+        if ($isBackgroundFrozen || (typeof document !== 'undefined' && document.hidden)) {
+            animFrame = 0;
+            return;
+        }
         barHeights = [...barHeights];
         animFrame = requestAnimationFrame(updateVisualizer);
     }
 
-    // Resume visualizer loop on playback start
-    $: if ($isPlaying && !animFrame) {
+    // Resume visualizer loop on playback start or window restore
+    $: if ($isPlaying && !$isBackgroundFrozen && !animFrame) {
         animFrame = requestAnimationFrame(updateVisualizer);
     }
 

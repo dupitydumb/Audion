@@ -835,3 +835,12 @@ html.layout-tv :focus-visible {
   outline: 2px solid var(--accent-primary);
   outline-offset: 2px;
 }
+
+/* Pause all infinite CSS animations & transitions while window is minimized/hidden
+   so WebView2 does not keep compositing blur/backdrop-filter layers in the background. */
+html.window-frozen *,
+html.window-frozen *::before,
+html.window-frozen *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}

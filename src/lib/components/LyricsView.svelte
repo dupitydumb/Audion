@@ -40,6 +40,7 @@
     } from "$lib/stores/lyrics";
     import type { WordTiming, SyllableTiming } from "$lib/lyrics";
     import { currentTime, duration, seek, isPlaying } from "$lib/stores/player";
+    import { isBackgroundFrozen } from "$lib/stores/offstage";
 
     export let transparent = false;
     export let reducedMotion = false;
@@ -171,7 +172,7 @@
         }
     }
 
-    $: if (hasWordOrSyllableSync && $isPlaying && !reducedMotion) {
+    $: if (hasWordOrSyllableSync && $isPlaying && !reducedMotion && !$isBackgroundFrozen) {
         startCatchUpClock();
     } else {
         stopCatchUpClock();
@@ -199,7 +200,7 @@
 
     function tickCatchUpClock(now: number) {
         clockRafId = null;
-        if (!$isPlaying || !hasWordOrSyllableSync) return;
+        if (!$isPlaying || !hasWordOrSyllableSync || $isBackgroundFrozen) return;
 
         if (lastClockRafTime !== null) {
             // Delta time since last frame in seconds (clamped to 100ms max to prevent jumps)
