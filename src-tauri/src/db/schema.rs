@@ -103,8 +103,12 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_scrobble_cache_service ON scrobble_cache(service);
 
         -- Composite index
-        -- This single index covers: ORDER BY artist, album, track_number, title
+        -- Covers: ORDER BY artist, album, track_number, title and disc_number variants
         CREATE INDEX IF NOT EXISTS idx_tracks_sort ON tracks(artist, album, track_number, title);
+        CREATE INDEX IF NOT EXISTS idx_tracks_sort_disc ON tracks(artist, album, disc_number, track_number, title);
+        CREATE INDEX IF NOT EXISTS idx_tracks_path_nocase ON tracks(path COLLATE NOCASE);
+        CREATE INDEX IF NOT EXISTS idx_tracks_album_order ON tracks(album_id, disc_number, track_number, title);
+        CREATE INDEX IF NOT EXISTS idx_albums_name ON albums(name);
         
 
         -- Create indexes for faster queries (except content_hash which needs migration first)
@@ -316,6 +320,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     let _ = conn.execute("ALTER TABLE playlists ADD COLUMN folder_path TEXT", []);
     let _ = conn.execute("ALTER TABLE playlists ADD COLUMN cover_url TEXT", []);
     let _ = conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_playlists_folder_path ON playlists(folder_path)",
+        [],
+    );
+    let _ = conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_playlists_server_id ON playlists(server_id)",
         [],
     );
@@ -391,3 +399,72 @@ fn column_exists(conn: &Connection, table_name: &str, column_name: &str) -> Resu
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn init_schema_creates_performance_indexes() {
+        let conn = Connection::open_in_memory().expect("in-memory sqlite");
+        init_schema(&conn).expect("init_schema succeeds");
+
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .expect("prepare index list");
+        let index_names: HashSet<String> = stmt
+            .query_map([], |row| row.get(0))
+            .expect("query index list")
+            .collect::<Result<HashSet<_>>>()
+            .expect("collect index names");
+
+        for expected in [
+            "idx_tracks_sort",
+            "idx_tracks_sort_disc",
+            "idx_tracks_path_nocase",
+            "idx_tracks_album_order",
+            "idx_albums_name",
+            "idx_playlists_folder_path",
+        ] {
+            assert!(
+                index_names.contains(expected),
+                "missing expected SQLite index: {}",
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn explain_query_plan_uses_albums_and_nocase_path_indexes() {
+        let conn = Connection::open_in_memory().expect("in-memory sqlite");
+        init_schema(&conn).expect("init_schema succeeds");
+
+        let album_plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id, name FROM albums ORDER BY name",
+                [],
+                |row| row.get::<_, String>(3),
+            )
+            .expect("explain album sort");
+        assert!(
+            album_plan.contains("idx_albums_name"),
+            "expected idx_albums_name in plan, got: {}",
+            album_plan
+        );
+
+        let path_plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT id FROM tracks WHERE path = '/music/test.flac' COLLATE NOCASE",
+                [],
+                |row| row.get::<_, String>(3),
+            )
+            .expect("explain path nocase lookup");
+        assert!(
+            path_plan.contains("idx_tracks_path_nocase"),
+            "expected idx_tracks_path_nocase in plan, got: {}",
+            path_plan
+        );
+    }
+}
+

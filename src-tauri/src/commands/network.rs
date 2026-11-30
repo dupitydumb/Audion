@@ -388,7 +388,9 @@ pub async fn proxy_fetch_bytes(url: String) -> Result<String, String> {
 
     let bytes = read_body_limited(response).await?;
 
-    Ok(STANDARD.encode(bytes))
+    tokio::task::spawn_blocking(move || STANDARD.encode(bytes))
+        .await
+        .map_err(|e| format!("Failed to encode response: {}", e))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 // Library store - manages music library state
 import { writable, derived, get } from 'svelte/store';
 import type { Track, Album, Artist, Playlist, ScanBatchEvent } from '$lib/api/tauri';
-import { getLibrary, getPlaylists, getPlaylistTracks, getPlaylistTrackCounts, getAlbumCoverSrc, getAlbumArtSrc, getTracksPaginated, getAlbumsPaginated, searchLibrary, convertFileSrc } from '$lib/api/tauri';
+import { getLibrary, getLibrarySummary, getPlaylists, getPlaylistTracks, getPlaylistTrackCounts, getAlbumCoverSrc, getAlbumArtSrc, getTracksPaginated, getAlbumsPaginated, searchLibrary, convertFileSrc } from '$lib/api/tauri';
 import { customArtworks, getCustomArtworkSync, notifyCoverChange } from './customArtwork';
 import { playlistCovers, getPlaylistCoverSync } from './playlistCovers';
 
@@ -378,26 +378,31 @@ function ingestTracks(incoming: Track[]): Track[] {
         }
         // Priority 2: Use base64 (fallback, expensive)
         else if (track.track_cover) {
+            const fingerprint = `${track.track_cover.length}:${track.track_cover.slice(0, 16)}`;
             const currentRaw = rawTrackCoverMap.get(track.id);
-            if (currentRaw !== track.track_cover || !trackCoverCache.has(track.id)) {
+            if (currentRaw !== fingerprint || !trackCoverCache.has(track.id)) {
                 const oldUrl = trackCoverCache.get(track.id);
                 if (oldUrl && oldUrl.startsWith('blob:')) {
                     revokeBlobUrl(oldUrl);
                 }
                 const blobUrl = convertBase64ToBlobUrl(track.track_cover);
                 trackCoverCache.set(track.id, blobUrl);
-                rawTrackCoverMap.set(track.id, track.track_cover);
+                rawTrackCoverMap.set(track.id, fingerprint);
             }
         }
 
-        // Build bidirectional album ↔ track mapping
+        // Build bidirectional album ↔ track mapping (deduplicated)
         if (track.album_id) {
             trackToAlbumMap.set(track.id, track.album_id);
 
-            if (!albumToTracksMap.has(track.album_id)) {
-                albumToTracksMap.set(track.album_id, []);
+            let list = albumToTracksMap.get(track.album_id);
+            if (!list) {
+                list = [];
+                albumToTracksMap.set(track.album_id, list);
             }
-            albumToTracksMap.get(track.album_id)!.push(track.id);
+            if (!list.includes(track.id)) {
+                list.push(track.id);
+            }
         }
 
         // Lightweight copy for the store 
@@ -842,34 +847,31 @@ export async function loadLibrary(): Promise<void> {
 
     try {
         console.time('[Library] IPC load initial');
-        const [library, initialTracks, initialAlbums] = await Promise.all([
-            getLibrary(),
+        const [summary, initialTracks, initialAlbums] = await Promise.all([
+            getLibrarySummary(),
             getTracksPaginated(CACHE_CONFIG.TRACK_BATCH_SIZE, 0),
             getAlbumsPaginated(CACHE_CONFIG.TRACK_BATCH_SIZE, 0)  // Paginated albums
-        ]);    
+        ]);
 
         console.timeEnd('[Library] IPC load initial');
 
-        // counts
-        // library.tracks.length is the TOTAL track count
-        // library.albums.length is the TOTAL album count
-        totalTrackCount = library.tracks.length;
-        totalAlbumCount = library.albums.length;  //this is the total, not loaded count
-        totalArtistCount = library.artists.length;
+        totalTrackCount = summary.track_count;
+        totalAlbumCount = summary.album_count;
+        totalArtistCount = summary.artists.length;
 
         trackCount.set(totalTrackCount);
         albumCount.set(totalAlbumCount);
         artistCount.set(totalArtistCount);
 
-        // tracks (first batch) 
+        // tracks (first batch)
         const lightTracks = ingestTracks(initialTracks);
 
-        // albums (first batch) 
+        // albums (first batch)
         const lightAlbums = ingestAlbums(initialAlbums);
 
-        // commit to stores 
+        // commit to stores
         albums.set(lightAlbums);
-        artists.set(library.artists);
+        artists.set(summary.artists);
         tracks.set(lightTracks);
 
     } catch (error) {
@@ -1009,6 +1011,25 @@ export function removeTracksByIds(ids: number[]): void {
     if (ids.length === 0) return;
     const idSet = new Set(ids);
 
+    for (const id of ids) {
+        trackMetadataCache.delete(id);
+        const cover = trackCoverCache.get(id);
+        if (cover && cover.startsWith('blob:')) revokeBlobUrl(cover);
+        trackCoverCache.delete(id);
+        rawTrackCoverMap.delete(id);
+        fullTrackCache.delete(id);
+        const albumId = trackToAlbumMap.get(id);
+        if (albumId !== undefined) {
+            trackToAlbumMap.delete(id);
+            const albumTracks = albumToTracksMap.get(albumId);
+            if (albumTracks) {
+                const filtered = albumTracks.filter(tid => !idSet.has(tid));
+                if (filtered.length === 0) albumToTracksMap.delete(albumId);
+                else albumToTracksMap.set(albumId, filtered);
+            }
+        }
+    }
+
     tracks.update(existing => {
         return existing.filter(t => !idSet.has(t.id));
     });
@@ -1017,7 +1038,13 @@ export function removeTracksByIds(ids: number[]): void {
 }
 
 export function updateTrackDurationInMemory(trackId: number, durationSecs: number): void {
-    tracks.update(existing => existing.map(t => t.id === trackId ? { ...t, duration: durationSecs } : t));
+    tracks.update(existing => {
+        const idx = existing.findIndex(t => t.id === trackId);
+        if (idx === -1 || existing[idx].duration === durationSecs) return existing;
+        const copy = existing.slice();
+        copy[idx] = { ...copy[idx], duration: durationSecs };
+        return copy;
+    });
 }
 
 export function updateTrackAudioInfoInMemory(
@@ -1025,17 +1052,17 @@ export function updateTrackAudioInfoInMemory(
     format?: string | null,
     bitrate?: number | null,
 ): void {
-    tracks.update(existing =>
-        existing.map(t =>
-            t.id === trackId
-                ? {
-                      ...t,
-                      format: t.format || format || t.format,
-                      bitrate: t.bitrate || bitrate || t.bitrate,
-                  }
-                : t,
-        ),
-    );
+    tracks.update(existing => {
+        const idx = existing.findIndex(t => t.id === trackId);
+        if (idx === -1) return existing;
+        const cur = existing[idx];
+        const nextFormat = cur.format || format || cur.format;
+        const nextBitrate = cur.bitrate || bitrate || cur.bitrate;
+        if (nextFormat === cur.format && nextBitrate === cur.bitrate) return existing;
+        const copy = existing.slice();
+        copy[idx] = { ...cur, format: nextFormat, bitrate: nextBitrate };
+        return copy;
+    });
 }
 
 /**

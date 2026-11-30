@@ -119,13 +119,12 @@ pub async fn sync_logout(
 
         // Fire-and-forget: don't block logout on network issues
         tokio::spawn(async move {
-            if let Ok(client) = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
+            if let Ok(client) = auth::http_client()
             {
                 let _ = client
                     .post(format!("{}/auth/logout", server_url))
                     .header("Content-Type", "application/json")
+                    .timeout(std::time::Duration::from_secs(10))
                     .body(body)
                     .send()
                     .await;
@@ -367,10 +366,7 @@ pub async fn server_test_connection(
 ) -> Result<(), String> {
     let url = url.trim_end_matches('/').to_string();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = auth::http_client()?;
 
     let login_url = format!("{}/api/auth/login", url);
     let payload = serde_json::json!({
@@ -379,6 +375,7 @@ pub async fn server_test_connection(
     });
 
     let resp = client.post(&login_url)
+        .timeout(std::time::Duration::from_secs(10))
         .json(&payload)
         .send()
         .await
@@ -417,10 +414,7 @@ pub async fn server_connect(
 ) -> Result<(), String> {
     let url = url.trim_end_matches('/').to_string();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = auth::http_client()?;
     let login_url = format!("{}/api/auth/login", url);
     let payload = serde_json::json!({
         "username": username,
@@ -428,6 +422,7 @@ pub async fn server_connect(
     });
 
     let resp = client.post(&login_url)
+        .timeout(std::time::Duration::from_secs(10))
         .json(&payload)
         .send()
         .await

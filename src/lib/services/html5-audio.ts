@@ -88,6 +88,11 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         audio = await prepareHtml5AudioForPath(audio, resolvedPath);
         if (seq !== html5PlaySeq) return;
 
+        const prevSrc = audio.getAttribute('src') || audio.src;
+        if (prevSrc && prevSrc !== resolvedPath) {
+            revokeRawBlobUrlIfTracked(prevSrc);
+        }
+
         audio.src = resolvedPath;
         audio.volume = volume;
 
@@ -541,6 +546,16 @@ export function html5RegisterRawBlobUrl(url: string): void {
     rawAudioBlobUrls.add(url);
 }
 
+function revokeRawBlobUrlIfTracked(url: string | null | undefined): void {
+    if (!url || !url.startsWith('blob:') || !rawAudioBlobUrls.has(url)) return;
+    rawAudioBlobUrls.delete(url);
+    try {
+        URL.revokeObjectURL(url);
+    } catch {
+        // ignore
+    }
+}
+
 /**
  * Check whether a blob URL points to a DASH manifest (application/dash+xml / <MPD)
  * vs raw audio (audio/mp4, audio/webm, audio/flac, etc.)
@@ -693,9 +708,11 @@ function cleanupHtml5EqGraph(): void {
 /** Pause and detach media source without triggering an empty-src MEDIA_ELEMENT_ERROR. */
 function clearAudioElementSource(audio: HTMLAudioElement): void {
     clearStallWatchdog();
+    const prevSrc = audio.getAttribute('src') || audio.src;
     audio.pause();
     audio.removeAttribute('src');
     audio.load();
+    revokeRawBlobUrlIfTracked(prevSrc);
 }
 
 function recreateHtml5AudioElement(): HTMLAudioElement {

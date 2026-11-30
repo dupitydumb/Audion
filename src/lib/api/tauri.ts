@@ -331,6 +331,16 @@ export async function resplitAllArtists(): Promise<number> {
     return await invoke('resplit_all_artists');
 }
 
+export interface LibrarySummary {
+    track_count: number;
+    album_count: number;
+    artists: Artist[];
+}
+
+export async function getLibrarySummary(): Promise<LibrarySummary> {
+    return await invoke('get_library_summary');
+}
+
 export async function getLibrary(): Promise<Library> {
     return await invoke('get_library');
 }

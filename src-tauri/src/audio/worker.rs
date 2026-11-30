@@ -194,70 +194,86 @@ impl PlaybackStateSync {
                 }
             };
 
-            // drives AudioEngine::maybe_auto_crossfade
-            // 100ms is cheap enough to run unconditionally even when nothing is playing
-            let crossfade_tick = crossbeam::channel::tick(std::time::Duration::from_millis(100));
-            let mut device_poll_counter: u32 = 0;
-
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { loop {
-                crossbeam::select! {
-                    recv(crossfade_tick) -> _ => {
-                        device_poll_counter = device_poll_counter.wrapping_add(1);
-                        if device_poll_counter % 25 == 0 {
+            // Offload periodic CPAL output device enumeration from the audio command thread
+            // so slow OS driver queries never stall transport commands or auto-crossfades.
+            let (device_watch_tx, device_watch_rx) = crossbeam::channel::bounded::<DeviceList>(1);
+            {
+                let device_list_bg = Arc::clone(&device_list_clone);
+                let _ = std::thread::Builder::new()
+                    .name("audion-device-watch".to_string())
+                    .spawn(move || {
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_millis(2500));
                             if let Ok(new_list) = crate::audio::audio_list_output_devices() {
                                 let changed = {
-                                    if let Ok(mut guard) = device_list_clone.lock() {
+                                    if let Ok(guard) = device_list_bg.lock() {
                                         let prev_ids: Vec<(&str, bool)> = guard.devices.iter().map(|d| (d.id.as_str(), d.is_default)).collect();
                                         let next_ids: Vec<(&str, bool)> = new_list.devices.iter().map(|d| (d.id.as_str(), d.is_default)).collect();
-                                        if prev_ids != next_ids {
-                                            for d in &new_list.devices {
-                                                if d.is_external_dac && !guard.devices.iter().any(|p| p.id == d.id) {
-                                                    emit(AudioEvent::DacConnected { device: d.clone() });
-                                                }
-                                            }
-                                            for p in &guard.devices {
-                                                if p.is_external_dac && !new_list.devices.iter().any(|d| d.id == p.id) {
-                                                    emit(AudioEvent::DacDisconnected {
-                                                        device_id: p.id.clone(),
-                                                        name: p.name.clone(),
-                                                    });
-                                                }
-                                            }
-                                            *guard = new_list.clone();
-                                            true
-                                        } else {
-                                            false
-                                        }
+                                        prev_ids != next_ids
                                     } else {
                                         false
                                     }
                                 };
                                 if changed {
-                                    emit(AudioEvent::DeviceListChanged { devices: new_list.clone() });
-                                    if let Some(engine) = engine_opt.as_mut() {
-                                        if let Some(ref active_id) = engine.selected_device_id {
-                                            if !new_list.devices.iter().any(|d| &d.id == active_id) {
-                                                let old_name = engine.output_label.clone();
-                                                if let Err(e) = engine.set_output_device(None, &mut event_rx, &mut gated_open_result_rx) {
-                                                    tracing::warn!("[AUDIO] Fallback after device disconnect failed: {}", e);
-                                                } else {
-                                                    engine.output_fallback_active = true;
-                                                    engine.output_fallback_reason = Some(format!(
-                                                        "Output '{}' disconnected; fell back to '{}'.",
-                                                        old_name, engine.output_label
-                                                    ));
-                                                    publish_engine_telemetry(engine);
-                                                    emit(AudioEvent::ActiveDeviceChanged {
-                                                        device_id: engine.selected_device_id.clone(),
-                                                        device_name: engine.output_label.clone(),
-                                                    });
-                                                }
-                                            }
+                                    if device_watch_tx.try_send(new_list).is_err() {
+                                        // audio command thread exited or channel full
+                                    }
+                                }
+                            }
+                        }
+                    });
+            }
+
+            // drives AudioEngine::maybe_auto_crossfade
+            // 100ms is cheap enough to run unconditionally even when nothing is playing
+            let crossfade_tick = crossbeam::channel::tick(std::time::Duration::from_millis(100));
+
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { loop {
+                crossbeam::select! {
+                    recv(device_watch_rx) -> msg => {
+                        if let Ok(new_list) = msg {
+                            if let Ok(mut guard) = device_list_clone.lock() {
+                                for d in &new_list.devices {
+                                    if d.is_external_dac && !guard.devices.iter().any(|p| p.id == d.id) {
+                                        emit(AudioEvent::DacConnected { device: d.clone() });
+                                    }
+                                }
+                                for p in &guard.devices {
+                                    if p.is_external_dac && !new_list.devices.iter().any(|d| d.id == p.id) {
+                                        emit(AudioEvent::DacDisconnected {
+                                            device_id: p.id.clone(),
+                                            name: p.name.clone(),
+                                        });
+                                    }
+                                }
+                                *guard = new_list.clone();
+                            }
+                            emit(AudioEvent::DeviceListChanged { devices: new_list.clone() });
+                            if let Some(engine) = engine_opt.as_mut() {
+                                if let Some(ref active_id) = engine.selected_device_id {
+                                    if !new_list.devices.iter().any(|d| &d.id == active_id) {
+                                        let old_name = engine.output_label.clone();
+                                        if let Err(e) = engine.set_output_device(None, &mut event_rx, &mut gated_open_result_rx) {
+                                            tracing::warn!("[AUDIO] Fallback after device disconnect failed: {}", e);
+                                        } else {
+                                            engine.output_fallback_active = true;
+                                            engine.output_fallback_reason = Some(format!(
+                                                "Output '{}' disconnected; fell back to '{}'.",
+                                                old_name, engine.output_label
+                                            ));
+                                            publish_engine_telemetry(engine);
+                                            emit(AudioEvent::ActiveDeviceChanged {
+                                                device_id: engine.selected_device_id.clone(),
+                                                device_name: engine.output_label.clone(),
+                                            });
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+
+                    recv(crossfade_tick) -> _ => {
 
                         if let Some(engine) = engine_opt.as_mut() {
                             engine.maybe_auto_crossfade();

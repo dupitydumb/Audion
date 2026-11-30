@@ -10,6 +10,7 @@
     closeInspector,
     type InspectorTab,
   } from "$lib/stores/inspector";
+  import { isBackgroundFrozen } from "$lib/stores/offstage";
   import {
     currentTrack,
     isPlaying,
@@ -75,10 +76,15 @@
     }
   }
 
+  function fetchIfVisible() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    void fetchTelemetry();
+  }
+
   function startTelemetryPolling() {
     if (telemetryInterval) return;
-    fetchTelemetry();
-    telemetryInterval = setInterval(fetchTelemetry, 3000);
+    fetchIfVisible();
+    telemetryInterval = setInterval(fetchIfVisible, 3000);
   }
 
   function stopTelemetryPolling() {
@@ -88,13 +94,16 @@
     }
   }
 
-  $: if ($isInspectorOpen && $activeInspectorTab === "now_playing") {
+  $: if ($isInspectorOpen && $activeInspectorTab === "now_playing" && $isPlaying && !$isBackgroundFrozen) {
     startTelemetryPolling();
     if ($currentTrack?.id) {
-      void fetchTelemetry();
+      fetchIfVisible();
     }
   } else {
     stopTelemetryPolling();
+    if ($isInspectorOpen && $activeInspectorTab === "now_playing" && $currentTrack?.id && !$isBackgroundFrozen) {
+      fetchIfVisible();
+    }
   }
 
   // =========================================================================

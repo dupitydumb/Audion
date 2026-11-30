@@ -77,10 +77,14 @@
     }
   }
 
-  $: if (open) {
+  $: if (open && activeTab === "audio" && (typeof document === "undefined" || !document.hidden)) {
     updateTelemetry();
     if (!intervalId) {
-      intervalId = setInterval(updateTelemetry, 1000);
+      intervalId = setInterval(() => {
+        if (typeof document === "undefined" || !document.hidden) {
+          updateTelemetry();
+        }
+      }, 1000);
     }
   } else {
     if (intervalId) {

@@ -84,13 +84,13 @@
     const barW = (w / barCount) * 0.7;
     const gap = (w / barCount) * 0.3;
 
+    ctx.fillStyle = color;
     for (let i = 0; i < barCount; i++) {
       const val = freqBuf[i * step] / 255;
       const barH = Math.max(2, val * h);
       const x = i * (barW + gap);
       const y = h - barH;
 
-      ctx.fillStyle = color;
       ctx.globalAlpha = 0.4 + val * 0.6;
       ctx.beginPath();
       if (ctx.roundRect) {
@@ -282,18 +282,13 @@
     const reduced = $theme.animation.reducedMotion;
     const playing = $isPlaying;
 
-    if (!canvas || !ctx2d || mode === 'none' || reduced || !playing || $isBackgroundFrozen || (typeof document !== 'undefined' && document.hidden)) {
+    if (!canvas || !ctx2d || mode === 'none' || reduced || !playing || $volume === 0 || $isBackgroundFrozen || (typeof document !== 'undefined' && document.hidden)) {
       if (ctx2d && canvas) ctx2d.clearRect(0, 0, width, height);
       rafId = null;
       return;
     }
 
     rafId = requestAnimationFrame(draw);
-
-    if ($volume === 0) {
-      ctx2d.clearRect(0, 0, width, height);
-      return;
-    }
 
     const analyser = getHtml5Analyser();
     const w = width;

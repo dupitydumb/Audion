@@ -401,7 +401,10 @@ let _taskbarProgressInterval: ReturnType<typeof setInterval> | null = null;
 
 function _startTaskbarProgressInterval(): void {
     if (_taskbarProgressInterval !== null) return;
-    _taskbarProgressInterval = setInterval(_pushTaskbarProgress, 1000);
+    _taskbarProgressInterval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        _pushTaskbarProgress();
+    }, 1000);
 }
 
 function _stopTaskbarProgressInterval(): void {
@@ -438,6 +441,9 @@ export function updateSmtcPlaybackState(
     if (state === 'none') {
         _stopTaskbarProgressInterval();
         invoke('windows_clear_taskbar_progress', {}).catch(() => { });
+    } else if (state === 'paused') {
+        _stopTaskbarProgressInterval();
+        _pushTaskbarProgress();
     } else {
         _pushTaskbarProgress();
         _startTaskbarProgressInterval();

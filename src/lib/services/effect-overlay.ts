@@ -90,22 +90,41 @@ export function startEffect(js: string, accent: string): void {
         _retryRaf = null;
     }
 
-    // Fit canvas to viewport
-    canvas.width  = width;
-    canvas.height = height;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+        canvas.style.display = 'none';
+        return;
+    }
+
+    if (typeof document !== 'undefined' && document.hidden) {
+        const onVisible = () => {
+            if (!document.hidden) {
+                document.removeEventListener('visibilitychange', onVisible);
+                if (_pendingEffect && _pendingEffect.js === js) {
+                    startEffect(js, accent);
+                }
+            }
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return;
+    }
+
+    // Fit canvas to viewport with DPR scaling
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width  = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
     canvas.style.display = 'block';
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     let resizeHandle: (() => void) | null = null;
+    let visHandle: (() => void) | null = null;
     let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 
     try {
-        // Wrap in a function that receives (canvas, ctx, accent) and returns cleanup.
-        // New Function is intentional — this is a user-authored creative script,
-        // gated behind the allowCustomJs toggle the user explicitly enables.
-        // ponytail: no iframe sandbox; upgrade to sandboxed worker when needed.
         const factory = new Function('canvas', 'ctx', 'accent', js) as
             (canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, accent: string) => (() => void) | undefined;
 
@@ -116,8 +135,11 @@ export function startEffect(js: string, accent: string): void {
             const newW = window.innerWidth || document.documentElement.clientWidth || 0;
             const newH = window.innerHeight || document.documentElement.clientHeight || 0;
             if (newW > 0 && newH > 0) {
-                canvas.width = newW;
-                canvas.height = newH;
+                const newDpr = Math.min(window.devicePixelRatio || 1, 2);
+                canvas.width = Math.round(newW * newDpr);
+                canvas.height = Math.round(newH * newDpr);
+                canvas.style.width = `${newW}px`;
+                canvas.style.height = `${newH}px`;
             }
             if (resizeTimer) clearTimeout(resizeTimer);
             resizeTimer = setTimeout(() => {
@@ -128,15 +150,30 @@ export function startEffect(js: string, accent: string): void {
         };
         window.addEventListener('resize', resizeHandle, { passive: true });
 
+        visHandle = () => {
+            if (document.hidden) {
+                if (_cleanup) {
+                    const prevCleanup = _cleanup;
+                    _cleanup = null;
+                    prevCleanup();
+                }
+            } else if (_pendingEffect && _pendingEffect.js === js) {
+                startEffect(js, accent);
+            }
+        };
+        document.addEventListener('visibilitychange', visHandle);
+
         _cleanup = () => {
             if (resizeTimer) clearTimeout(resizeTimer);
             if (resizeHandle) window.removeEventListener('resize', resizeHandle);
+            if (visHandle) document.removeEventListener('visibilitychange', visHandle);
             if (typeof userCleanup === 'function') userCleanup();
         };
     } catch (e) {
         console.error('[EffectOverlay] Error in custom effect script:', e);
         if (resizeTimer) clearTimeout(resizeTimer);
         if (resizeHandle) window.removeEventListener('resize', resizeHandle);
+        if (visHandle) document.removeEventListener('visibilitychange', visHandle);
         canvas.style.display = 'none';
     }
 }

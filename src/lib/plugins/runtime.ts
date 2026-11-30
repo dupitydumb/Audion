@@ -520,8 +520,9 @@ export class PluginRuntime {
         resolve();
       };
 
-      script.onerror = (event) => {
+      script.onerror = () => {
         URL.revokeObjectURL(blobUrl);
+        script.remove();
         reject(new Error(`Failed to execute plugin script: ${pluginName}`));
       };
 
@@ -1667,7 +1668,8 @@ export class PluginRuntime {
 
       // 7. Remove script tag for JS plugins
       if (plugin.manifest.type === 'js') {
-        const script = document.getElementById(`plugin-${name}`);
+        const scriptId = `plugin-${name.replace(/\s+/g, '-')}`;
+        const script = document.getElementById(scriptId) || document.getElementById(`plugin-${name}`);
         if (script) {
           script.remove();
         }
@@ -1741,9 +1743,12 @@ export class PluginRuntime {
     let cleaned = 0;
 
     // Clean up orphaned script tags
+    const normalizedLoadedNames = new Set(
+      Array.from(this.plugins.keys()).map((n) => n.replace(/\s+/g, '-')),
+    );
     document.querySelectorAll('script[id^="plugin-"]').forEach(script => {
       const pluginName = script.id.replace('plugin-', '');
-      if (!this.plugins.has(pluginName)) {
+      if (!this.plugins.has(pluginName) && !normalizedLoadedNames.has(pluginName)) {
         script.remove();
         cleaned++;
       }
@@ -1788,7 +1793,7 @@ export class PluginRuntime {
   }
 
   // fan a search query out to all registered search sources.
-  // returns a Promise that resolves with all results once every source has reported back.
+  // returns a Promise that resolves with all results once every source has reported back (or after 15s timeout).
   resolveSearch(query: SearchQuery): Promise<SearchResult[]> {
     return new Promise((resolve) => {
       const collected: SearchResult[] = [];
@@ -1800,12 +1805,27 @@ export class PluginRuntime {
         return;
       }
 
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve(collected);
+      };
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          console.warn(`[PluginRuntime] resolveSearch timed out waiting for:`, Array.from(pending));
+          finish();
+        }
+      }, 15000);
+
       for (const [sourceId, handler] of this.searchSources) {
         const wrappedOnResult = (result: SearchResult) => {
+          if (settled || !pending.has(sourceId)) return;
           result.sourceId = sourceId;
           collected.push(result);
           pending.delete(sourceId);
-          if (pending.size === 0) resolve(collected);
+          if (pending.size === 0) finish();
         };
 
         try {
@@ -1819,7 +1839,7 @@ export class PluginRuntime {
   }
 
   // fan a cover query out to all registered cover sources
-  // returns a Promise that resolves with all results once every source has reported back
+  // returns a Promise that resolves with all results once every source has reported back (or after 15s timeout)
   resolveCover(query: CoverQuery): Promise<CoverResult[]> {
     return new Promise((resolve) => {
       const collected: CoverResult[] = [];
@@ -1831,12 +1851,27 @@ export class PluginRuntime {
         return;
       }
 
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve(collected);
+      };
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          console.warn(`[PluginRuntime] resolveCover timed out waiting for:`, Array.from(pending));
+          finish();
+        }
+      }, 15000);
+
       for (const [sourceId, handler] of this.coverSources) {
         const wrappedOnResult = (result: CoverResult) => {
+          if (settled || !pending.has(sourceId)) return;
           result.sourceId = sourceId;
           collected.push(result);
           pending.delete(sourceId);
-          if (pending.size === 0) resolve(collected);
+          if (pending.size === 0) finish();
         };
 
         try {
