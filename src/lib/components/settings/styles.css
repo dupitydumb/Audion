@@ -769,19 +769,21 @@ html.layout-mobile .view-header h1 {
 }
 
 .btn-text-small {
-  background: none;
-  border: none;
-  color: var(--text-subdued);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-semibold);
-  padding: 4px 8px;
+  padding: 5px 10px;
   cursor: pointer;
-  transition: color 0.2s;
-  text-decoration: underline;
+  transition: all 0.2s;
 }
 
 .btn-text-small:hover {
-  color: var(--accent-primary);
+  background: var(--bg-highlight);
+  color: var(--text-primary);
+  border-color: var(--text-subdued);
 }
 
 .btn-primary-compact {
@@ -1142,35 +1144,48 @@ html.layout-mobile .accordion-title {
   line-height: 1.4;
 }
 
-/* Path Selector Minimal */
+/* Path Selector */
 .path-selector {
   display: flex;
   gap: var(--spacing-sm);
   align-items: center;
   width: 100%;
+  margin-top: 6px;
 }
 
 .path-display {
   flex: 1;
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding: 8px 0;
-  font-family: monospace;
-  opacity: 0.8;
+  padding: 8px 12px;
+  background-color: var(--bg-base);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 .selector-btn {
-  background: none;
-  border: none;
-  color: var(--accent-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-bold);
+  font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  padding: 8px;
-  text-decoration: underline;
+  padding: 8px 14px;
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+}
+
+.selector-btn:hover {
+  background-color: var(--bg-highlight);
+  border-color: var(--text-subdued);
 }
 
 .settings-section {
@@ -3267,17 +3282,20 @@ html.layout-mobile .device-info-popover {
 
 .lyrics-priority-clear {
   align-self: flex-start;
-  margin-top: 6px;
-  background: none;
-  border: none;
-  color: var(--text-subdued);
+  margin-top: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
   font-size: 0.75rem;
-  text-decoration: underline;
+  font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  padding: 0;
+  padding: 5px 10px;
+  transition: all var(--transition-fast);
 }
 
 .lyrics-priority-clear:hover {
+  background: var(--bg-highlight);
   color: var(--text-primary);
 }
 

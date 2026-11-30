@@ -412,48 +412,7 @@
           on:change={(e) => appSettings.setAutoSwitchDac(e.detail)}
         />
       </SettingRow>
-
-      <SettingRow
-        id="setting-pause-disconnect"
-        label="Pause on Output Disconnect"
-        description="Automatically pause playback when your active DAC or headphones disconnect."
-      >
-        <SettingToggle
-          checked={$appSettings.pauseOnDisconnect}
-          label="Toggle Pause on Output Disconnect"
-          on:change={(e) => appSettings.setPauseOnDisconnect(e.detail)}
-        />
-      </SettingRow>
     {/if}
-
-    <!-- 3. Crossfade -->
-    <SettingRow
-      id="setting-crossfade"
-      label={$_('settings.crossfade', { default: 'Crossfade' })}
-      description={$_('settings.crossfadeDesc', { default: 'Fade out smoothly as the next track begins.' })}
-      disabled={dspBypassedByExclusive}
-      disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
-    >
-      <div class="crossfade-control">
-        <input
-          type="range"
-          min="0"
-          max="12"
-          step="1"
-          class="setting-slider"
-          disabled={dspBypassedByExclusive}
-          value={$appSettings.crossfadeSeconds}
-          on:input={(e) => {
-            const val = parseInt(e.currentTarget.value, 10);
-            appSettings.setCrossfadeSeconds(val);
-          }}
-          aria-label={$_('settings.crossfadeDuration', { default: 'Crossfade duration' })}
-        />
-        <span class="slider-value-display">
-          {$appSettings.crossfadeSeconds === 0 ? $_('settings.off', { default: 'Off' }) : `${$appSettings.crossfadeSeconds} s`}
-        </span>
-      </div>
-    </SettingRow>
 
     <!-- 4. ReplayGain -->
     <SettingRow
@@ -540,40 +499,6 @@
           label={$_('settings.toggleLimiter', { default: 'Toggle Safety Limiter' })}
           disabled={dspBypassedByExclusive}
           on:change={(e) => handleToggleLimiter(e.detail)}
-        />
-      </SettingRow>
-
-      <!-- 5b. Skip Silence (Intro/Outro RMS Dead-Air Trimming) -->
-      <SettingRow
-        id="setting-skip-silence"
-        label="Skip Silence"
-        description="Automatically trims dead-air intro and outro silence (< -60 dBFS RMS) preserving artistic mid-song pauses."
-        disabled={dspBypassedByExclusive}
-        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
-      >
-        <SettingToggle
-          checked={$appSettings.skipSilence}
-          label="Toggle Skip Silence"
-          disabled={dspBypassedByExclusive}
-          on:change={(e) => appSettings.setSkipSilence(e.detail)}
-        />
-      </SettingRow>
-
-      <!-- 5c. Automix (Frequency-Selective Bass Handoff) -->
-      <SettingRow
-        id="setting-automix"
-        label="Automix (Smart Bass Handoff)"
-        description="Frequency-selective transition that swaps sub-bass (< 150 Hz) at midpoint to eliminate muddy low-end clash during crossfades."
-        disabled={dspBypassedByExclusive || $appSettings.crossfadeSeconds === 0}
-        disabledReason={dspBypassedByExclusive
-          ? 'Bypassed while Exclusive DAC Mode is active (bit-perfect)'
-          : 'Requires Crossfade > 0s to take effect'}
-      >
-        <SettingToggle
-          checked={$appSettings.automixEnabled}
-          label="Toggle Automix Bass Handoff"
-          disabled={dspBypassedByExclusive || $appSettings.crossfadeSeconds === 0}
-          on:change={(e) => appSettings.setAutomix(e.detail)}
         />
       </SettingRow>
     {/if}
