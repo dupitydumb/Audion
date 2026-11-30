@@ -577,7 +577,7 @@
                     {#if $isTrackLoading}
                         <span class="play-btn-spinner" aria-hidden="true"></span>
                     {:else}
-                        <Icon name={$isPlaying ? "pause" : "play"} size={24} />
+                        <Icon name={$isPlaying ? "pause" : "play"} size={24} fill="currentColor" />
                     {/if}
                 </button>
                 <button class="icon-btn" on:click={nextTrack} title={$_('player.next')}>
@@ -1363,7 +1363,7 @@
         position: relative;
         border-radius: var(--radius-full);
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #fff);
+        color: #ffffff;
         display: flex;
         align-items: center;
         justify-content: center;

@@ -2,12 +2,17 @@
     import { onMount, onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
     import { registerBackHandler } from "$lib/stores/mobile";
-    import type { Track } from "$lib/api/tauri";
+    import { getTrackCoverSrc, type Track } from "$lib/api/tauri";
+    import { addToast } from "$lib/stores/toast";
+    import Icon from "$lib/components/Icon.svelte";
 
     export let track: Track;
     export let onClose: () => void;
 
     let unregisterBackHandler: (() => void) | null = null;
+    let copiedPath = false;
+
+    $: coverSrc = getTrackCoverSrc(track);
 
     onMount(() => {
         unregisterBackHandler = registerBackHandler(() => {
@@ -22,6 +27,18 @@
             unregisterBackHandler = null;
         }
     });
+
+    async function copyPath() {
+        if (!track.path) return;
+        try {
+            await navigator.clipboard.writeText(track.path);
+            copiedPath = true;
+            addToast($_('common.copiedToClipboard', { default: 'Path copied to clipboard' }), 'success', 2000);
+            setTimeout(() => { copiedPath = false; }, 1500);
+        } catch {
+            addToast($_('common.copyFailed', { default: 'Failed to copy path' }), 'error');
+        }
+    }
 
     // Parse metadata_json into a display-friendly object
     $: metadata = (() => {
@@ -84,6 +101,13 @@
         aria-label="Track metadata"
     >
         <header class="modal-header">
+            <div class="cover-thumb">
+                {#if coverSrc}
+                    <img src={coverSrc} alt={track.album ?? track.title ?? ''} />
+                {:else}
+                    <Icon name="music" size={22} />
+                {/if}
+            </div>
             <div class="modal-title">
                 <h2>{track.title ?? $_('common.unknownTrack')}</h2>
                 <p class="subtitle">
@@ -91,59 +115,61 @@
                         ? " · " + track.album
                         : ""}
                 </p>
+                {#if track.format || track.bitrate || track.duration}
+                    <div class="spec-pills">
+                        {#if track.format}
+                            <span class="spec-pill">{track.format.toUpperCase()}</span>
+                        {/if}
+                        {#if track.bitrate}
+                            <span class="spec-pill">{track.bitrate} kbps</span>
+                        {/if}
+                        {#if track.duration}
+                            <span class="spec-pill">
+                                {Math.floor(track.duration / 60)}:{String(Math.floor(track.duration % 60)).padStart(2, "0")}
+                            </span>
+                        {/if}
+                    </div>
+                {/if}
             </div>
-            <button class="close-btn" on:click={onClose} aria-label="Close"
-                >✕</button
-            >
+            <button class="close-btn" on:click={onClose} aria-label="Close">
+                <Icon name="x" size={18} />
+            </button>
         </header>
 
         <div class="modal-body">
             <!-- Core info always shown -->
-            <section class="metadata-section">
-                <h3 class="section-label">{$_('metadata.fileInfo')}</h3>
-                <div class="metadata-grid">
-                    {#if track.format}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('metadata.format')}</span>
-                            <span class="meta-value"
-                                >{track.format.toUpperCase()}</span
-                            >
-                        </div>
-                    {/if}
-                    {#if track.bitrate}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('metadata.bitrate')}</span>
-                            <span class="meta-value">{track.bitrate} kbps</span>
-                        </div>
-                    {/if}
-                    {#if track.duration}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('trackList.duration')}</span>
-                            <span class="meta-value"
-                                >{Math.floor(track.duration / 60)}:{String(
-                                    Math.floor(track.duration % 60),
-                                ).padStart(2, "0")}</span
-                            >
-                        </div>
-                    {/if}
-                    {#if track.date_added}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('trackList.dateAdded')}</span>
-                            <span class="meta-value"
-                                >{new Date(
-                                    track.date_added,
-                                ).toLocaleDateString()}</span
-                            >
-                        </div>
-                    {/if}
-                    {#if track.path}
-                        <div class="metadata-row file-path-row">
-                            <span class="meta-key">{$_('metadata.path')}</span>
-                            <span class="meta-value path">{track.path}</span>
-                        </div>
-                    {/if}
-                </div>
-            </section>
+            {#if track.date_added || track.path}
+                <section class="metadata-section">
+                    <h3 class="section-label">{$_('metadata.fileInfo')}</h3>
+                    <div class="metadata-grid">
+                        {#if track.date_added}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_('trackList.dateAdded')}</span>
+                                <span class="meta-value">
+                                    {new Date(track.date_added).toLocaleDateString()}
+                                </span>
+                            </div>
+                        {/if}
+                        {#if track.path}
+                            <div class="metadata-row file-path-row">
+                                <span class="meta-key">{$_('metadata.path')}</span>
+                                <div class="path-value-wrap">
+                                    <span class="meta-value path">{track.path}</span>
+                                    <button
+                                        type="button"
+                                        class="copy-path-btn"
+                                        on:click={copyPath}
+                                        title={$_('common.copy', { default: 'Copy path' })}
+                                        aria-label={$_('common.copy', { default: 'Copy path' })}
+                                    >
+                                        <Icon name={copiedPath ? "check" : "copy"} size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        {/if}
+                    </div>
+                </section>
+            {/if}
 
             <!-- Embedded tags -->
             {#if metadata && Object.keys(metadata).length > 0}
@@ -201,13 +227,13 @@
         display: flex;
         flex-direction: column;
         box-shadow: var(--shadow-lg);
-        animation: modal-in 0.22s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+        animation: modal-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
 
     @keyframes modal-in {
         from {
             opacity: 0;
-            transform: scale(0.9) translateY(12px);
+            transform: scale(0.96) translateY(8px);
         }
         to {
             opacity: 1;
@@ -215,14 +241,41 @@
         }
     }
 
+    @media (prefers-reduced-motion: reduce) {
+        .modal {
+            animation: none;
+        }
+    }
+
     .modal-header {
         display: flex;
-        align-items: flex-start;
-        gap: 1rem;
-        padding: 1.25rem 1.25rem 0.9rem;
+        align-items: center;
+        gap: 0.9rem;
+        padding: 1.15rem 1.25rem 1rem;
         border-bottom: 1px solid var(--border-color);
         flex-shrink: 0;
         position: relative;
+    }
+
+    .cover-thumb {
+        width: 54px;
+        height: 54px;
+        border-radius: var(--radius-md);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-subdued);
+        flex-shrink: 0;
+    }
+
+    .cover-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
     }
 
     .modal-title {
@@ -232,7 +285,7 @@
 
     .modal-title h2 {
         margin: 0;
-        font-size: 1.1rem;
+        font-size: 1.05rem;
         font-weight: var(--font-weight-bold);
         color: var(--text-primary);
         white-space: nowrap;
@@ -241,7 +294,7 @@
     }
 
     .subtitle {
-        margin: 0.2rem 0 0;
+        margin: 0.15rem 0 0;
         font-size: 0.82rem;
         color: var(--text-secondary);
         white-space: nowrap;
@@ -249,9 +302,27 @@
         text-overflow: ellipsis;
     }
 
+    .spec-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-top: 0.45rem;
+    }
+
+    .spec-pill {
+        font-size: 0.7rem;
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-secondary);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        padding: 0.12rem 0.45rem;
+        line-height: 1.3;
+    }
+
     .close-btn {
         background: var(--bg-surface);
-        border: none;
+        border: 1px solid var(--border-color);
         color: var(--text-secondary);
         cursor: pointer;
         border-radius: 50%;
@@ -262,7 +333,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 0.85rem;
+        align-self: flex-start;
         flex-shrink: 0;
         transition:
             background var(--transition-fast),
@@ -301,10 +372,11 @@
     }
 
     .metadata-row {
-        display: flex;
+        display: grid;
+        grid-template-columns: minmax(115px, 32%) 1fr;
         align-items: baseline;
         gap: 0.75rem;
-        padding: 0.5rem 0.85rem;
+        padding: 0.52rem 0.85rem;
         border-bottom: 1px solid var(--border-color);
         transition: background var(--transition-fast);
     }
@@ -320,8 +392,6 @@
     .meta-key {
         font-size: 0.78rem;
         color: var(--text-secondary);
-        min-width: 110px;
-        flex-shrink: 0;
     }
 
     .meta-value {
@@ -329,17 +399,48 @@
         color: var(--text-primary);
         word-break: break-word;
         min-width: 0;
+        user-select: text;
     }
 
     .file-path-row {
-        align-items: flex-start;
+        align-items: center;
+    }
+
+    .path-value-wrap {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
     }
 
     .path {
-        font-family: "Courier New", monospace;
+        flex: 1;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 0.73rem;
         color: var(--text-secondary);
         word-break: break-all;
+    }
+
+    .copy-path-btn {
+        background: transparent;
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        border-radius: var(--radius-sm);
+        width: 26px;
+        height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+            background var(--transition-fast),
+            color var(--transition-fast);
+    }
+
+    .copy-path-btn:hover {
+        background: var(--bg-highlight);
+        color: var(--text-primary);
     }
 
     .lyrics-block {
@@ -351,6 +452,7 @@
         color: var(--text-secondary);
         line-height: 1.7;
         white-space: pre-wrap;
+        user-select: text;
         margin: 0;
         max-height: 200px;
         overflow-y: auto;
@@ -439,6 +541,7 @@
     }
 
     :global(html.layout-mobile) .metadata-row {
+        grid-template-columns: minmax(90px, 35%) 1fr;
         padding: 0.55rem 0.75rem;
         gap: 0.5rem;
     }
