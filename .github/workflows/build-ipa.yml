@@ -81,7 +81,20 @@ jobs:
           $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
           $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
+          # Custom URL scheme for OAuth / plugin / track deep links (audion://)
+          $PB -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :CFBundleURLTypes array" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.audionplayer.audion" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string audion" "$PLIST"
+          $PB -c "Print :CFBundleURLTypes" "$PLIST"
+
       - name: Build Rust static library for iOS (aarch64-apple-ios)
+        env:
+          TAURI_IOS_PROJECT_PATH: ${{ github.workspace }}/src-tauri/gen/apple
+          TAURI_IOS_APP_NAME: audion
         run: cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features tauri/custom-protocol
 
       - name: Build unsigned iOS .app via Xcode
