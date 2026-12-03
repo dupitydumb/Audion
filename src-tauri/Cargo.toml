@@ -32,7 +32,7 @@ tauri-build = { version = "~2.6.0", features = [] }
 # pure-rust opus decode (Symphonia has no built-in opus decoder)
 # demuxed by symphonia's existing "ogg"/"mkv" container support (see src/audio/opus.rs)
 opus-rs = { git = "https://github.com/restsend/opus-rs", rev = "ba7d023" }
-tauri = { version = "~2.11.0", features = ["protocol-asset", "devtools", "tray-icon", "image-png"] }
+tauri = { version = "~2.11.0", features = ["protocol-asset", "devtools", "tray-icon", "image-png", "rustls-tls"] }
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
