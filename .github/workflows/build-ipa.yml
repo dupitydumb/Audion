@@ -131,11 +131,25 @@ jobs:
 
           patched = 0
           for obj in pbx.get("objects", {}).values():
-              if isinstance(obj, dict) and obj.get("isa") == "PBXShellScriptBuildPhase":
+              if not isinstance(obj, dict):
+                  continue
+              if obj.get("isa") == "PBXShellScriptBuildPhase":
                   script = obj.get("shellScript", "")
                   if "tauri ios xcode-script" in script:
                       obj["shellScript"] = "echo 'Skipping xcode-script (Rust prebuilt)'\n"
                       patched += 1
+              elif obj.get("isa") == "XCBuildConfiguration":
+                  bs = obj.get("buildSettings", {})
+                  if isinstance(bs, dict) and ("PRODUCT_BUNDLE_IDENTIFIER" in bs or "INFOPLIST_FILE" in bs):
+                      ldflags = bs.get("OTHER_LDFLAGS", ["$(inherited)"])
+                      if isinstance(ldflags, str):
+                          ldflags = ldflags.split()
+                      elif not isinstance(ldflags, list):
+                          ldflags = ["$(inherited)"]
+                      for fw in ("MediaPlayer", "AVFoundation"):
+                          if fw not in ldflags:
+                              ldflags.extend(["-framework", fw])
+                      bs["OTHER_LDFLAGS"] = ldflags
 
           if patched == 0:
               print("::warning::No PBXShellScriptBuildPhase referencing 'tauri ios xcode-script' found")
