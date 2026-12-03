@@ -80,6 +80,9 @@ jobs:
           $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
           $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
+      - name: Build Rust static library for iOS (aarch64-apple-ios)
+        run: cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release
+
       - name: Build unsigned iOS .app via Xcode
         run: |
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
@@ -87,6 +90,14 @@ jobs:
           CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Build Configurations:/{flag=1; next} flag && /^[ \t]*$/{exit} flag{gsub(/^[ \t]+|[ \t]+$/, ""); if (tolower($0)=="release") {print; exit}}')
           CONFIG=${CONFIG:-release}
           echo "Using project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
+
+          # Place prebuilt Rust staticlib where Xcode links it, and bypass tauri ios xcode-script
+          # (xcode-script requires a parent `tauri ios build` RPC server-addr file, which isn't
+          # present when invoking xcodebuild directly for unsigned builds).
+          mkdir -p "src-tauri/gen/apple/Externals/arm64/$CONFIG"
+          cp "src-tauri/target/aarch64-apple-ios/release/libaudion_lib.a" "src-tauri/gen/apple/Externals/arm64/$CONFIG/libapp.a"
+          sed -i '' 's|npm run -- tauri ios xcode-script|echo "Skipping xcode-script (Rust prebuilt)" #|g' "$XCODEPROJ/project.pbxproj"
+
           BUILD_OUT="$PWD/build-ios"
           rm -rf "$BUILD_OUT"
           xcodebuild \
