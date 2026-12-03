@@ -11,7 +11,8 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::audio::{AudioCommand, PlaybackStateSync};
+use crate::audio::worker::AudioCommand;
+use crate::audio::PlaybackStateSync;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 
