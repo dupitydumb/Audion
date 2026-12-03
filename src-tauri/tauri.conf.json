@@ -61,6 +61,9 @@
     "android": {
       "minSdkVersion": 26
     },
+    "iOS": {
+      "minimumSystemVersion": "14.0"
+    },
     "linux": {
       "deb": {
         "desktopTemplate": "../packaging/linux/audion.desktop.hbs",
