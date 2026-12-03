@@ -68,9 +68,10 @@ export function audioVolumeToSlider(audioVolume: number): number {
     return Math.cbrt(audioVolume);
 }
 
-// Current time and duration
+// Current time, duration, and stream download buffer ratio (0-1)
 export const currentTime = writable(0);
 export const duration = writable(0);
+export const bufferedProgress = writable(0);
 
 // Shuffle and repeat
 export const shuffle = writable(false);

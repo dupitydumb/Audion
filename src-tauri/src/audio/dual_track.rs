@@ -45,10 +45,7 @@ fn open_decoded_source(
     skip_silence_enabled: Arc<AtomicBool>,
     device_channels: NonZero<u16>,
 ) -> Result<DecodedSource, String> {
-    let ext = std::path::Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase());
+    let ext = super::stream_source::infer_url_extension(path);
 
     // .opus is unambiguous per RFC 7845
     // for that extension skip straight to OpusSource rather than doing a doomed SymphoniaSource attempt first

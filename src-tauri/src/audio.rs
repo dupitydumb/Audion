@@ -15,6 +15,7 @@ pub mod probe;
 pub mod replaygain;
 pub mod resampler;
 pub mod sources;
+pub mod stream_source;
 pub mod symphonia;
 pub mod worker;
 
@@ -70,8 +71,11 @@ fn touch_cache_entry(db: &Database, track_id: i64) {
     }
 }
 
-fn clear_stale_local_src(db: &Database, track_id: i64) {
-    if let Ok(conn) = db.conn.lock() {
+fn clear_stale_local_src_conn(
+    conn_mutex: &std::sync::Mutex<rusqlite::Connection>,
+    track_id: i64,
+) {
+    if let Ok(conn) = conn_mutex.lock() {
         let _ = conn.execute(
             "UPDATE tracks SET local_src = NULL WHERE id = ?1",
             rusqlite::params![track_id],
@@ -83,9 +87,18 @@ fn clear_stale_local_src(db: &Database, track_id: i64) {
     }
 }
 
-fn upsert_cache_entry(db: &Database, track_id: i64, file_path: &str, size_bytes: u64) {
+fn clear_stale_local_src(db: &Database, track_id: i64) {
+    clear_stale_local_src_conn(&db.conn, track_id);
+}
+
+fn upsert_cache_entry_conn(
+    conn_mutex: &std::sync::Mutex<rusqlite::Connection>,
+    track_id: i64,
+    file_path: &str,
+    size_bytes: u64,
+) {
     let now = unix_now_secs();
-    if let Ok(conn) = db.conn.lock() {
+    if let Ok(conn) = conn_mutex.lock() {
         let _ = conn.execute(
             "INSERT INTO audio_cache_entries (track_id, file_path, size_bytes, last_accessed, created_at, pinned)
              VALUES (?1, ?2, ?3, ?4, ?4, 0)
@@ -98,7 +111,14 @@ fn upsert_cache_entry(db: &Database, track_id: i64, file_path: &str, size_bytes:
     }
 }
 
-fn evict_audio_cache_if_needed(db: &Database, protect_track_id: Option<i64>) {
+fn upsert_cache_entry(db: &Database, track_id: i64, file_path: &str, size_bytes: u64) {
+    upsert_cache_entry_conn(&db.conn, track_id, file_path, size_bytes);
+}
+
+fn evict_audio_cache_if_needed_conn(
+    conn_mutex: &std::sync::Mutex<rusqlite::Connection>,
+    protect_track_id: Option<i64>,
+) {
     let max_bytes = AUDIO_CACHE_MAX_BYTES.load(std::sync::atomic::Ordering::Relaxed);
     if max_bytes == 0 {
         return;
@@ -106,7 +126,7 @@ fn evict_audio_cache_if_needed(db: &Database, protect_track_id: Option<i64>) {
 
     loop {
         let candidate: Option<(i64, String)> = {
-            let Ok(conn) = db.conn.lock() else { return; };
+            let Ok(conn) = conn_mutex.lock() else { return; };
             let total: i64 = conn
                 .query_row(
                     "SELECT COALESCE(SUM(size_bytes), 0) FROM audio_cache_entries WHERE pinned = 0",
@@ -136,9 +156,13 @@ fn evict_audio_cache_if_needed(db: &Database, protect_track_id: Option<i64>) {
         };
 
         let _ = std::fs::remove_file(&evict_path);
-        clear_stale_local_src(db, evict_id);
+        clear_stale_local_src_conn(conn_mutex, evict_id);
         tracing::info!("[CACHE] Evicted track {} ({}) via LRU", evict_id, evict_path);
     }
+}
+
+fn evict_audio_cache_if_needed(db: &Database, protect_track_id: Option<i64>) {
+    evict_audio_cache_if_needed_conn(&db.conn, protect_track_id);
 }
 
 async fn resolve_audio_path(
@@ -150,6 +174,15 @@ async fn resolve_audio_path(
     resolve_audio_path_with_seq(path, track_id, db, sync_state, None).await
 }
 
+fn fnv1a_64(input: &str) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in input.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 async fn resolve_audio_path_with_seq(
     path: &str,
     track_id: Option<i64>,
@@ -157,6 +190,64 @@ async fn resolve_audio_path_with_seq(
     sync_state: &SyncState,
     expected_seq: Option<u64>,
 ) -> Result<String, String> {
+    if stream_source::is_http_url(path) {
+        if let Some(app_handle) = sync_state.app_handle.as_ref() {
+            if let Ok(cache_dir) = audio_cache_dir(app_handle) {
+                // First check DB cache entry by track_id (handles rotating signed URLs)
+                if let Some(tid) = track_id {
+                    let cached_db_path: Option<String> = {
+                        use rusqlite::OptionalExtension;
+                        db.conn.lock().ok().and_then(|conn| {
+                            conn.query_row(
+                                "SELECT file_path FROM audio_cache_entries WHERE track_id = ?1",
+                                rusqlite::params![tid],
+                                |row| row.get::<_, String>(0),
+                            )
+                            .optional()
+                            .ok()
+                            .flatten()
+                        })
+                    };
+                    if let Some(existing) = cached_db_path {
+                        if std::path::Path::new(&existing).exists() {
+                            touch_cache_entry(db, tid);
+                            return Ok(existing);
+                        }
+                        clear_stale_local_src(db, tid);
+                    }
+                }
+
+                let ext = stream_source::infer_url_extension(path)
+                    .unwrap_or_else(|| "audio".to_string());
+                let cache_key = match track_id {
+                    Some(tid) => format!("stream_{}", tid),
+                    None => format!("url_{:016x}", fnv1a_64(path)),
+                };
+                let dest_path = cache_dir.join(format!("{}.{}", cache_key, ext));
+                if dest_path.exists() {
+                    if let Some(tid) = track_id {
+                        touch_cache_entry(db, tid);
+                    }
+                    return Ok(dest_path.to_string_lossy().into_owned());
+                }
+
+                let conn_arc = std::sync::Arc::clone(&db.conn);
+                stream_source::register_cache_target(
+                    path,
+                    stream_source::CachePersistTarget {
+                        dest_path,
+                        on_persisted: Box::new(move |saved_path, size_bytes| {
+                            if let Some(tid) = track_id {
+                                upsert_cache_entry_conn(&conn_arc, tid, &saved_path, size_bytes);
+                                evict_audio_cache_if_needed_conn(&conn_arc, Some(tid));
+                            }
+                        }),
+                    },
+                );
+            }
+        }
+        return Ok(path.to_string());
+    }
     use rusqlite::OptionalExtension;
 
     let track_opt = {

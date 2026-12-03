@@ -12,6 +12,7 @@
         volume,
         currentTime,
         duration,
+        bufferedProgress,
         progress,
         shuffle,
         repeat,
@@ -650,6 +651,12 @@
                             </div>
                         {/if}
                         <div class="progress-track" class:loading={$isTrackLoading}>
+                            {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
+                                <div
+                                    class="progress-buffered"
+                                    style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+                                ></div>
+                            {/if}
                             <div
                                 class="progress-fill"
                                 style="width: {displayProgress * 100}%"
@@ -1506,6 +1513,17 @@
     .progress-bar:not(.live-bar):hover .progress-track,
     .progress-bar:not(.live-bar).seeking .progress-track {
         height: 8px;
+    }
+
+    .progress-buffered {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        background-color: color-mix(in srgb, var(--text-primary) 26%, transparent);
+        border-radius: var(--radius-full);
+        pointer-events: none;
+        transition: width 180ms linear;
     }
 
     .automix-cue-zone {

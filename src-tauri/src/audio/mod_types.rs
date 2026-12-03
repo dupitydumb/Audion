@@ -211,6 +211,7 @@ pub enum AudioEvent {
     DacDisconnected { device_id: String, name: String },
     ActiveDeviceChanged { device_id: Option<String>, device_name: String },
     ExclusiveStateChanged { status: ExclusiveStatus },
+    BufferProgress { ratio: f32 },
     Error { message: String },
 }
 

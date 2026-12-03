@@ -3,10 +3,68 @@
   import { appSettings } from "$lib/stores/settings";
   import { audioChain } from "$lib/stores/audioChain";
   import { getPlayerNativeAudioUsed } from "$lib/stores/player/playback";
+  import {
+    audioGetCacheStats,
+    audioClearCache,
+    audioSetCacheLimit,
+    type AudioCacheStats,
+  } from "$lib/api/tauri";
+  import { addToast } from "$lib/stores/toast";
+  import { confirm } from "$lib/stores/dialogs";
   import SettingRow from "./SettingRow.svelte";
   import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = true;
+
+  let cacheStats: AudioCacheStats | null = null;
+  let clearingCache = false;
+
+  $: if (open) {
+    refreshCacheStats();
+  }
+
+  async function refreshCacheStats() {
+    try {
+      cacheStats = await audioGetCacheStats();
+    } catch {
+      cacheStats = null;
+    }
+  }
+
+  function formatCacheBytes(bytes: number): string {
+    if (!bytes) return "0 MB";
+    const mb = bytes / (1024 * 1024);
+    return mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`;
+  }
+
+  async function handleCacheLimitChange(e: Event) {
+    const val = Number((e.currentTarget as HTMLSelectElement).value);
+    appSettings.setAudioCacheMaxMb(val);
+    try {
+      await audioSetCacheLimit(val);
+      await refreshCacheStats();
+    } catch (err) {
+      addToast(`Failed to update cache limit: ${err}`, "error");
+    }
+  }
+
+  async function handleClearCache() {
+    const ok = await confirm(
+      "Clear cached tracks? Unpinned cached audio files will be removed.",
+      { title: "Clear Audio Cache", confirmLabel: "Clear", danger: true },
+    );
+    if (!ok) return;
+    clearingCache = true;
+    try {
+      const res = await audioClearCache();
+      addToast(`Cleared ${res.removed_count} cached track(s)`, "success");
+      await refreshCacheStats();
+    } catch (err) {
+      addToast(`Failed to clear cache: ${err}`, "error");
+    } finally {
+      clearingCache = false;
+    }
+  }
 
   $: isNativeSelected =
     $appSettings.audioBackend === "native" ||
@@ -106,6 +164,37 @@
         />
       </SettingRow>
     {/if}
+
+    <SettingRow
+      id="setting-audio-cache"
+      label={$_('settings.audioCacheLimit', { default: 'Stream & Server Audio Cache' })}
+      description={cacheStats
+        ? `Using ${formatCacheBytes(cacheStats.total_bytes)} (${cacheStats.entry_count} cached track${cacheStats.entry_count === 1 ? '' : 's'})`
+        : 'Maximum disk space for cached streams before oldest unpinned tracks are evicted.'}
+    >
+      <div class="cache-controls">
+        <select
+          class="setting-select"
+          value={$appSettings.audioCacheMaxMb}
+          on:change={handleCacheLimitChange}
+          aria-label={$_('settings.audioCacheLimit', { default: 'Audio cache limit' })}
+        >
+          <option value={512}>512 MB</option>
+          <option value={1024}>1 GB</option>
+          <option value={2048}>2 GB</option>
+          <option value={5120}>5 GB</option>
+          <option value={10240}>10 GB</option>
+          <option value={0}>{$_('settings.unlimited', { default: 'Unlimited' })}</option>
+        </select>
+        <button
+          class="btn-secondary"
+          on:click={handleClearCache}
+          disabled={clearingCache}
+        >
+          {clearingCache ? $_('settings.clearing', { default: 'Clearing...' }) : $_('settings.clearCache', { default: 'Clear' })}
+        </button>
+      </div>
+    </SettingRow>
   </div>
 </section>
 
@@ -128,6 +217,12 @@
     display: flex;
     align-items: center;
     gap: 12px;
+  }
+
+  .cache-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .setting-slider {

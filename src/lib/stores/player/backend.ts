@@ -2,7 +2,7 @@
 import { get } from 'svelte/store';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
-    activeBackend, isPlaying, isTrackLoading, currentTrack, currentTime, duration, volume,
+    activeBackend, isPlaying, isTrackLoading, currentTrack, currentTime, duration, bufferedProgress, volume,
     shuffle, repeat, queue, queueIndex,
     sliderToAudioVolume, pluginEvents,
 } from './stores';
@@ -256,6 +256,11 @@ export async function initAudioBackend(): Promise<void> {
                 console.log('[Player] Exclusive state:', s);
                 if (s.reason && !s.active && !s.suspended) {
                     addToast(`Exclusive output unavailable: ${s.reason}`, 'warning');
+                }
+            } else if (event.type === 'BufferProgress') {
+                const ratio = Number(event.data?.ratio ?? 0);
+                if (Number.isFinite(ratio)) {
+                    bufferedProgress.set(Math.max(0, Math.min(1, ratio)));
                 }
             } else if (event.type === 'Error') {
                 if (get(activeBackend) !== 'native') return;

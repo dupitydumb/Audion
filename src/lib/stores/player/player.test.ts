@@ -297,4 +297,56 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(get(activeBackend)).toBe('none');
         expect(get(isPlaying)).toBe(false);
     });
+
+    it('routes progressive HTTP/HTTPS streams to nativeAudioPlay while keeping radio and .m3u8 on html5Play', async () => {
+        const httpTrack: Track = {
+            id: 30,
+            path: 'https://cdn.example.com/tracks/30.m4a',
+            title: 'Stream 30',
+            artist: 'Artist 30',
+            album: 'Album 30',
+            track_number: 1,
+            disc_number: 1,
+            duration: 200,
+            album_id: 30,
+            format: 'AAC',
+            bitrate: 256,
+            cover_url: null,
+        };
+
+        await playTrack(httpTrack);
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(
+            'https://cdn.example.com/tracks/30.m4a',
+            30,
+            null,
+        );
+        expect(get(activeBackend)).toBe('native');
+
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const radioTrack: Track = {
+            ...httpTrack,
+            id: 31,
+            path: 'https://radio.example.com/live',
+            source_type: 'radio',
+        };
+        await playTrack(radioTrack);
+        expect(mocks.html5Play).toHaveBeenCalled();
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('html5');
+
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const hlsTrack: Track = {
+            ...httpTrack,
+            id: 32,
+            path: 'https://cdn.example.com/stream/playlist.m3u8',
+        };
+        await playTrack(hlsTrack);
+        expect(mocks.html5Play).toHaveBeenCalled();
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('html5');
+    });
 });

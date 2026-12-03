@@ -33,7 +33,7 @@ import {
 } from '$lib/services/html5-audio';
 import { detectIsIOS } from '$lib/services/ios-audio';
 import {
-    activeBackend, currentTrack, currentTime, duration, isPlaying, isTrackLoading,
+    activeBackend, currentTrack, currentTime, duration, bufferedProgress, isPlaying, isTrackLoading,
     queue, queueIndex, userQueueCount, volume, shuffle, repeat,
     shuffledIndices, shuffledIndex, playbackContext, pluginEvents,
     classifyAudioPath, isStreaming, sliderToAudioVolume,
@@ -652,6 +652,7 @@ export async function playTrack(
         const runtime = pluginStore.getRuntime();
         const pathKind = audioPath ? classifyAudioPath(audioPath) : 'local';
         const streaming = isStreaming(track) || !!(track as any).stream_url || pathKind === 'stream' || pathKind === 'custom-scheme';
+        bufferedProgress.set(streaming ? 0 : 1);
 
         let swapped = false;
         if (startTime === 0 && (streaming || !_nativeAudioUsed)) {
@@ -690,9 +691,9 @@ export async function playTrack(
                             );
                             if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                             if (info?.url) {
-                                const onIOS = await detectIsIOS();
+                                const preferHttp = _nativeAudioUsed || (await detectIsIOS());
                                 const isHttpUrl = info.url.startsWith('http://') || info.url.startsWith('https://');
-                                resolved = (onIOS && isHttpUrl) ? info.url : (info.rawBlobUrl || info.url);
+                                resolved = (preferHttp && isHttpUrl) ? info.url : (info.rawBlobUrl || info.url);
                                 resolvedMeta = info;
                             }
                         } else {
@@ -716,9 +717,9 @@ export async function playTrack(
                             if (typeof streamRes === 'string') {
                                 resolved = streamRes;
                             } else {
-                                const onIOS = await detectIsIOS();
+                                const preferHttp = _nativeAudioUsed || (await detectIsIOS());
                                 const isHttpUrl = !!streamRes.url && (streamRes.url.startsWith('http://') || streamRes.url.startsWith('https://'));
-                                resolved = (onIOS && isHttpUrl) ? streamRes.url! : (streamRes.rawBlobUrl || streamRes.url);
+                                resolved = (preferHttp && isHttpUrl) ? streamRes.url! : (streamRes.rawBlobUrl || streamRes.url);
                                 resolvedMeta = streamRes;
                             }
                         }
@@ -732,9 +733,9 @@ export async function playTrack(
                         );
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                         if (queryStream && queryStream.url) {
-                            const onIOS = await detectIsIOS();
+                            const preferHttp = _nativeAudioUsed || (await detectIsIOS());
                             const isHttpUrl = queryStream.url.startsWith('http://') || queryStream.url.startsWith('https://');
-                            resolved = (onIOS && isHttpUrl) ? queryStream.url : (queryStream.rawBlobUrl || queryStream.url);
+                            resolved = (preferHttp && isHttpUrl) ? queryStream.url : (queryStream.rawBlobUrl || queryStream.url);
                             resolvedMeta = queryStream;
                         }
                     }
@@ -748,14 +749,59 @@ export async function playTrack(
                     _applyInferredStreamAudioInfo(trackForPlugins, audioPath);
                 }
 
-                activeBackend.set('html5');
-                await html5Play(audioPath, sliderToAudioVolume(get(volume)), startTime, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
-                    html5Stop();
-                    return;
+                const isRadio = track.source_type === 'radio';
+                const cleanStreamPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
+                const isManifestOrBlob =
+                    audioPath.startsWith('blob:') ||
+                    cleanStreamPath.endsWith('.m3u') ||
+                    cleanStreamPath.endsWith('.m3u8') ||
+                    cleanStreamPath.endsWith('.pls') ||
+                    cleanStreamPath.endsWith('.mpd');
+                const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+
+                let playedViaNative = false;
+                if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob) {
+                    try {
+                        html5Stop();
+                        await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        activeBackend.set('native');
+
+                        const eqState = get(equalizer);
+                        nativeAudioSetEq({
+                            enabled: eqState.enabled,
+                            bands: toNativeBands(eqState.bands),
+                            preamp_db: eqState.preampDb,
+                        }).catch(() => { });
+
+                        const vol = sliderToAudioVolume(get(volume));
+                        await nativeAudioSetVolume(vol);
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+
+                        if (startTime > 0 && track.duration) {
+                            await nativeAudioSeek(startTime / track.duration);
+                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        }
+
+                        _schedulePreload();
+                        _nativeErrCount = 0;
+                        playedViaNative = true;
+                        console.log('[Player] Unified native stream playback started:', track.title);
+                    } catch (nativeStreamErr) {
+                        console.warn('[Player] Native stream playback failed, falling back to HTML5:', nativeStreamErr);
+                    }
                 }
-                console.log('[Player] HTML5 streaming started:', track.title);
-                _scheduleHtml5Preload();
+
+                if (!playedViaNative) {
+                    activeBackend.set('html5');
+                    await html5Play(audioPath, sliderToAudioVolume(get(volume)), startTime, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                        html5Stop();
+                        return;
+                    }
+                    console.log('[Player] HTML5 streaming started:', track.title);
+                    _scheduleHtml5Preload();
+                }
 
             } else {
                 if (!audioPath) {

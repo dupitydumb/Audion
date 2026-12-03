@@ -78,6 +78,7 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 
 # HTTP client for API requests (rustls = pure-Rust TLS, no OpenSSL needed, works on Android)
 reqwest = { version = "0.12", default-features = false, features = ["json", "cookies", "stream", "rustls-tls", "gzip", "brotli", "multipart"] }
+stream-download = { version = "0.23", default-features = false, features = ["reqwest-rustls", "temp-storage"] }
 futures = "0.3"
 
 # Error handling

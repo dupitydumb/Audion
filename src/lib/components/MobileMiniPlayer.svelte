@@ -15,6 +15,7 @@
     progress,
     currentTime,
     duration,
+    bufferedProgress,
     seek,
     volume,
     setVolume,
@@ -316,6 +317,12 @@
       {#if isLive}
         <div class="mini-progress-fill live"></div>
       {:else}
+        {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
+          <div
+            class="mini-progress-buffered"
+            style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+          ></div>
+        {/if}
         <div class="mini-progress-fill" style="width: {$progress * 100}%"></div>
       {/if}
     </div>
@@ -586,7 +593,19 @@
     }
   }
 
+  .mini-progress-buffered {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--text-primary) 26%, transparent);
+    transition: width 180ms linear;
+    border-radius: 0 2px 2px 0;
+    pointer-events: none;
+  }
+
   .mini-progress-fill {
+    position: relative;
     height: 100%;
     background: var(--accent-primary);
     transition: width 100ms linear;

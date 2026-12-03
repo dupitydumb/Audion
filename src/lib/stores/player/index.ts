@@ -3,7 +3,7 @@
 // Stores and types
 export type { ActiveBackend, PlaybackContext } from './stores';
 export {
-    activeBackend, currentTrack, currentTrackId, currentTime, duration,
+    activeBackend, currentTrack, currentTrackId, currentTime, duration, bufferedProgress,
     isPlaying, isTrackLoading, queue, queueIndex, userQueueCount, volume, shuffle, repeat,
     shuffledIndices, shuffledIndex, playbackContext, currentPlaylistId,
     currentAlbumId, currentArtistName, pluginEvents,

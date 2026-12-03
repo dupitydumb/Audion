@@ -198,12 +198,15 @@ impl OpusSource {
         replay_gain_enabled: Arc<AtomicBool>,
         device_channels: NonZero<u16>,
     ) -> Result<Self, String> {
-        let file = File::open(path).map_err(|e| format!("Failed to open {}: {}", path, e))?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
+        let media_src = super::stream_source::open_media_source_with_progress(
+            path,
+            Some(event_tx.clone()),
+        )?;
+        let mss = MediaSourceStream::new(media_src, Default::default());
 
         let mut hint = Hint::new();
-        if let Some(ext) = PathBuf::from(path).extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
+        if let Some(ext) = super::stream_source::infer_url_extension(path) {
+            hint.with_extension(&ext);
         }
 
         let mut format =
