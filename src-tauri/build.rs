@@ -9,6 +9,7 @@ fn main() {
         cc::Build::new()
             .file("src/integrations/ios_audio.m")
             .flag("-fobjc-arc")
+            .flag("-miphoneos-version-min=14.0")
             .compile("ios_audio");
         println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=MediaPlayer");
