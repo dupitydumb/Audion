@@ -33,7 +33,7 @@ jobs:
           cache_key: ios-ipa
 
       - name: Verify Rust compiles for aarch64-apple-ios
-        run: cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios
+        run: cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --features tauri/custom-protocol
 
       - name: Build frontend
         run: npm run build
@@ -43,6 +43,7 @@ jobs:
           if [ ! -d "src-tauri/gen/apple" ]; then
             npx tauri ios init --ci
           fi
+          npx tauri icon src-tauri/icons/icon.png --ios-color "#121212"
 
       - name: Configure iOS Info.plist permissions (background audio, files, local network, photos)
         run: |
@@ -81,7 +82,7 @@ jobs:
           $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
 
       - name: Build Rust static library for iOS (aarch64-apple-ios)
-        run: cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release
+        run: cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features tauri/custom-protocol
 
       - name: Build unsigned iOS .app via Xcode
         run: |
