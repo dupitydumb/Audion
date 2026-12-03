@@ -400,11 +400,10 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
     let _ = sync::auth::get_or_create_device_id(&db);
     sync::start_sse_listener(&sync_state, db.inner().clone());
 
-    // Fetch profile and trigger sync in background
+    // Fetch profile and trigger sync in background using the managed SyncState
     let db_clone = db.inner().clone();
-    let server_url_str = sync_state.server_url.lock().unwrap().clone();
-    let server_url_arc = sync_state.server_url.clone();
-    let is_syncing = sync_state.is_syncing.clone();
+    let sync_state_clone = sync_state.inner().clone();
+    let server_url_str = sync_state_clone.server_url.lock().unwrap().clone();
     let handle = app_handle.clone();
     let at_clone = at.clone();
 
@@ -421,22 +420,16 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
         }
 
         // Initial full sync
-        let temp_state = sync::SyncState {
-            is_syncing,
-            server_url: server_url_arc,
-            app_handle: Some(handle.clone()),
-            provider_mode: std::sync::Arc::new(std::sync::Mutex::new(sync::provider::ProviderMode::Local)),
-            sse_join_handle: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            is_connected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            db: db_clone.clone(),
-        };
-        match sync::perform_full_sync(&db_clone, &temp_state).await {
+        match sync::perform_full_sync(&db_clone, &sync_state_clone).await {
             Ok(status) => {
                 tracing::info!("Initial sync completed");
                 let _ = handle.emit("sync://status-changed", &status);
             }
             Err(e) => {
                 tracing::error!("Initial sync failed: {}", e);
+                if let Ok(status) = sync::get_sync_status(&db_clone, &sync_state_clone) {
+                    let _ = handle.emit("sync://status-changed", &status);
+                }
             }
         }
     });

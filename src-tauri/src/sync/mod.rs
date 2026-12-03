@@ -53,6 +53,8 @@ struct SyncPushRequest {
     cursor: i64,
     #[serde(rename = "deviceId")]
     device_id: String,
+    #[serde(rename = "idempotencyKey", skip_serializing_if = "Option::is_none")]
+    idempotency_key: Option<String>,
     changes: Vec<ClientChange>,
 }
 
@@ -70,10 +72,13 @@ struct ClientChange {
 struct SyncPushResponse {
     #[serde(rename = "newCursor")]
     new_cursor: i64,
-    #[serde(rename = "serverChanges")]
+    #[serde(rename = "serverChanges", default)]
     server_changes: Vec<ServerChange>,
+    #[serde(default)]
     conflicts: Vec<ServerChange>,
     errors: Option<Vec<serde_json::Value>>,
+    #[serde(rename = "cursorExpired", alias = "cursor_expired", default)]
+    cursor_expired: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -230,6 +235,224 @@ pub async fn perform_sync(db: &Database, sync_state: &SyncState) -> Result<SyncS
     Ok(status)
 }
 
+#[derive(Debug, Clone)]
+struct CoalescedQueueItem {
+    entity_type: String,
+    entity_id: String,
+    operation: String,
+    payload: Option<String>,
+    queue_ids: Vec<i64>,
+}
+
+struct CoalescedQueueResult {
+    items: Vec<CoalescedQueueItem>,
+    dropped_queue_ids: Vec<i64>,
+}
+
+fn entity_sync_priority(entity_type: &str) -> u8 {
+    match entity_type {
+        "playlist" => 0,
+        "library_track" => 1,
+        "playlist_track" => 2,
+        "liked_track" => 3,
+        "settings" => 4,
+        "play_history" => 5,
+        _ => 6,
+    }
+}
+
+fn merge_json_payloads(base: Option<&str>, overlay: Option<&str>) -> Option<String> {
+    match (base, overlay) {
+        (_, None) => base.map(|s| s.to_string()),
+        (None, Some(o)) => Some(o.to_string()),
+        (Some(b), Some(o)) => {
+            if let (Ok(serde_json::Value::Object(mut base_map)), Ok(serde_json::Value::Object(overlay_map))) =
+                (serde_json::from_str::<serde_json::Value>(b), serde_json::from_str::<serde_json::Value>(o))
+            {
+                for (k, v) in overlay_map {
+                    base_map.insert(k, v);
+                }
+                serde_json::to_string(&serde_json::Value::Object(base_map)).ok().or_else(|| Some(o.to_string()))
+            } else {
+                Some(o.to_string())
+            }
+        }
+    }
+}
+
+fn is_entity_previously_synced(
+    conn: &rusqlite::Connection,
+    entity_type: &str,
+    local_entity_id: &str,
+) -> bool {
+    match entity_type {
+        "playlist" => {
+            let raw_id = local_entity_id.strip_prefix("local_").unwrap_or(local_entity_id);
+            queries::get_server_id(conn, raw_id, "playlist")
+                .ok()
+                .flatten()
+                .is_some()
+        }
+        "playlist_track" => {
+            let stripped = local_entity_id.strip_prefix("local_").unwrap_or(local_entity_id);
+            queries::get_server_id(conn, stripped, "playlist_track")
+                .ok()
+                .flatten()
+                .is_some()
+        }
+        "liked_track" => {
+            let stripped = local_entity_id
+                .strip_prefix("local_liked_")
+                .unwrap_or_else(|| local_entity_id.strip_prefix("local_").unwrap_or(local_entity_id));
+            let key = format!("liked_{}", stripped);
+            queries::get_server_id(conn, &key, "liked_track")
+                .ok()
+                .flatten()
+                .is_some()
+        }
+        "library_track" => {
+            let stripped = local_entity_id
+                .strip_prefix("local_lib_")
+                .unwrap_or_else(|| local_entity_id.strip_prefix("local_").unwrap_or(local_entity_id));
+            let key = format!("lib_{}", stripped);
+            queries::get_server_id(conn, &key, "library_track")
+                .ok()
+                .flatten()
+                .is_some()
+        }
+        _ => true,
+    }
+}
+
+/// Coalesce sync_queue entries while preserving queue order and parent-before-child ordering.
+/// - `create` + `update` -> `create` (with merged payload)
+/// - `create` + `delete` -> dropped if the entity was never synced to the server
+/// - Parent `playlist` is stably ordered before child `playlist_track`
+fn coalesce_sync_queue(
+    entries: &[SyncQueueEntry],
+    synced_keys: &std::collections::HashSet<(String, String)>,
+) -> CoalescedQueueResult {
+    let mut items: Vec<Option<CoalescedQueueItem>> = Vec::new();
+    let mut index_by_key: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    let mut dropped_queue_ids: Vec<i64> = Vec::new();
+
+    for entry in entries {
+        let key = (entry.entity_type.clone(), entry.entity_id.clone());
+        if let Some(&idx) = index_by_key.get(&key) {
+            if let Some(existing) = items[idx].as_mut() {
+                existing.queue_ids.push(entry.id);
+                match (existing.operation.as_str(), entry.operation.as_str()) {
+                    ("create", "update") => {
+                        existing.payload =
+                            merge_json_payloads(existing.payload.as_deref(), entry.payload.as_deref());
+                    }
+                    ("create", "delete") => {
+                        if !synced_keys.contains(&key) {
+                            dropped_queue_ids.extend(existing.queue_ids.iter().copied());
+                            items[idx] = None;
+                            index_by_key.remove(&key);
+                        } else {
+                            existing.operation = "delete".to_string();
+                            existing.payload = entry.payload.clone();
+                        }
+                    }
+                    ("update", "update") => {
+                        existing.payload =
+                            merge_json_payloads(existing.payload.as_deref(), entry.payload.as_deref());
+                    }
+                    (_, op) => {
+                        existing.operation = op.to_string();
+                        if entry.payload.is_some() {
+                            existing.payload = entry.payload.clone();
+                        }
+                    }
+                }
+                continue;
+            }
+        }
+
+        let idx = items.len();
+        index_by_key.insert(key, idx);
+        items.push(Some(CoalescedQueueItem {
+            entity_type: entry.entity_type.clone(),
+            entity_id: entry.entity_id.clone(),
+            operation: entry.operation.clone(),
+            payload: entry.payload.clone(),
+            queue_ids: vec![entry.id],
+        }));
+    }
+
+    let mut coalesced: Vec<CoalescedQueueItem> = items.into_iter().flatten().collect();
+    // Stable sort ensures parent `playlist` precedes child `playlist_track` while preserving queue order.
+    coalesced.sort_by_key(|item| entity_sync_priority(&item.entity_type));
+
+    CoalescedQueueResult {
+        items: coalesced,
+        dropped_queue_ids,
+    }
+}
+
+fn compute_batch_idempotency_key(
+    device_id: &str,
+    cursor: i64,
+    queue_ids: &[i64],
+    changes: &[ClientChange],
+) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(device_id.as_bytes());
+    hasher.update(b":");
+    hasher.update(cursor.to_le_bytes());
+    for id in queue_ids {
+        hasher.update(b":");
+        hasher.update(id.to_le_bytes());
+    }
+    if queue_ids.is_empty() {
+        if let Ok(json) = serde_json::to_vec(changes) {
+            hasher.update(&json);
+        }
+    }
+    let digest = hasher.finalize();
+    format!("{}-{:x}", device_id, digest)
+}
+
+fn partition_batch_errors(
+    batch_items: &[(CoalescedQueueItem, ClientChange)],
+    errors: Option<&[serde_json::Value]>,
+) -> (Vec<i64>, Vec<i64>) {
+    let mut failed_indices = std::collections::HashSet::new();
+    if let Some(errs) = errors {
+        for err in errs {
+            if let Some(idx) = err.get("index").and_then(|v| v.as_u64()) {
+                if (idx as usize) < batch_items.len() {
+                    failed_indices.insert(idx as usize);
+                }
+            } else if let (Some(et), Some(eid)) = (
+                err.get("entityType").and_then(|v| v.as_str()),
+                err.get("entityId").and_then(|v| v.as_str()),
+            ) {
+                for (i, (_, change)) in batch_items.iter().enumerate() {
+                    if change.entity_type == et && change.entity_id == eid {
+                        failed_indices.insert(i);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut confirmed_ids = Vec::new();
+    let mut failed_ids = Vec::new();
+    for (i, (item, _)) in batch_items.iter().enumerate() {
+        if failed_indices.contains(&i) {
+            failed_ids.extend(item.queue_ids.iter().copied());
+        } else {
+            confirmed_ids.extend(item.queue_ids.iter().copied());
+        }
+    }
+    (confirmed_ids, failed_ids)
+}
+
 async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<SyncStatus, String> {
     let server_url = sync_state.server_url.lock().unwrap().clone();
 
@@ -242,97 +465,156 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
     };
 
     // Filter out entries that have exceeded max retries
-    let (sendable, _skipped): (Vec<&SyncQueueEntry>, Vec<&SyncQueueEntry>) = queue_entries
-        .iter()
-        .partition(|e| e.retry_count < MAX_RETRY_COUNT);
+    let sendable: Vec<SyncQueueEntry> = queue_entries
+        .into_iter()
+        .filter(|e| e.retry_count < MAX_RETRY_COUNT)
+        .collect();
 
-    // 2. Build the push request — deduplicate by (entity_type, entity_id)
-    //    Keep the LAST operation for each entity (latest state wins)
-    let cursor = auth::get_sync_cursor(db)?;
+    // 2. Coalesce in queue order (create+update -> create, create+delete -> drop if never synced,
+    //    parent playlist before child playlist_track)
+    let coalesced = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let mut synced_keys = std::collections::HashSet::new();
+        for entry in &sendable {
+            if is_entity_previously_synced(&conn, &entry.entity_type, &entry.entity_id) {
+                synced_keys.insert((entry.entity_type.clone(), entry.entity_id.clone()));
+            }
+        }
+        let result = coalesce_sync_queue(&sendable, &synced_keys);
+        if !result.dropped_queue_ids.is_empty() {
+            queries::delete_sync_queue_entries(&conn, &result.dropped_queue_ids)
+                .map_err(|e| e.to_string())?;
+        }
+        result.items
+    };
+
     let device_id = auth::get_or_create_device_id(db)?;
 
-    let mut deduped: std::collections::HashMap<(String, String), &SyncQueueEntry> =
-        std::collections::HashMap::new();
-    for entry in &sendable {
-        let key = (entry.entity_type.clone(), entry.entity_id.clone());
-        deduped.insert(key, entry);
-    }
-
     // Translate local IDs to server UUIDs
-    let changes: Vec<ClientChange> = {
+    let prepared_items: Vec<(CoalescedQueueItem, ClientChange)> = {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        deduped
-            .values()
-            .map(|entry| {
-                let mut payload: serde_json::Value = entry
+        coalesced
+            .into_iter()
+            .map(|item| {
+                let mut payload: serde_json::Value = item
                     .payload
                     .as_ref()
                     .and_then(|p| serde_json::from_str(p).ok())
                     .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
 
-                // Translate entity_id and payload references from local IDs to server UUIDs
                 let server_entity_id =
-                    translate_entity_id(&conn, &entry.entity_type, &entry.entity_id, &mut payload);
+                    translate_entity_id(&conn, &item.entity_type, &item.entity_id, &mut payload);
 
-                ClientChange {
-                    entity_type: entry.entity_type.clone(),
+                let change = ClientChange {
+                    entity_type: item.entity_type.clone(),
                     entity_id: server_entity_id,
-                    operation: entry.operation.clone(),
+                    operation: item.operation.clone(),
                     payload,
-                }
+                };
+                (item, change)
             })
             .collect()
     };
 
-    let push_body = SyncPushRequest {
-        cursor,
-        device_id,
-        changes,
+    // 3. Push in chunks (or send a single pull-only push if there are no local changes)
+    let total_changes = prepared_items.len();
+    let batches: Vec<&[(CoalescedQueueItem, ClientChange)]> = if prepared_items.is_empty() {
+        vec![&[]]
+    } else {
+        prepared_items.chunks(PUSH_CHUNK_SIZE).collect()
     };
-
-    let body_json =
-        serde_json::to_string(&push_body).map_err(|e| format!("Failed to serialize: {}", e))?;
-
-    // 3. Send to server
-    emit_progress(
-        sync_state,
-        "sync",
-        &format!("Pushing {} changes to server...", sendable.len()),
-        0,
-        sendable.len(),
-    );
-
-    let resp_body = auth::authenticated_request(db, &server_url, "POST", "/sync/push", Some(&body_json)).await?;
-    let response: SyncPushResponse = serde_json::from_str(&resp_body)
-        .map_err(|e| format!("Failed to parse sync push response: {} — Raw body: {}", e, resp_body))?;
+    let total_batches = batches.len();
 
     emit_progress(
         sync_state,
         "sync",
-        &format!("Applying {} server changes...", response.server_changes.len()),
+        &format!("Pushing {} changes to server...", total_changes),
         0,
-        response.server_changes.len().max(1),
+        total_changes,
     );
 
-    // 4. On success — delete ALL processed queue entries (including duplicates)
-    {
-        let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        let processed_ids: Vec<i64> = sendable.iter().map(|e| e.id).collect();
-        queries::delete_sync_queue_entries(&conn, &processed_ids).map_err(|e| e.to_string())?;
-    }
+    let mut sent_changes = 0usize;
+    for (batch_idx, batch) in batches.into_iter().enumerate() {
+        let cursor = auth::get_sync_cursor(db)?;
+        let changes: Vec<ClientChange> = batch.iter().map(|(_, c)| c.clone()).collect();
+        let batch_queue_ids: Vec<i64> = batch
+            .iter()
+            .flat_map(|(item, _)| item.queue_ids.iter().copied())
+            .collect();
+        let idempotency_key =
+            compute_batch_idempotency_key(&device_id, cursor, &batch_queue_ids, &changes);
 
-    // 5. Update cursor
-    auth::set_sync_cursor(db, response.new_cursor)?;
+        let push_body = SyncPushRequest {
+            cursor,
+            device_id: device_id.clone(),
+            idempotency_key: Some(idempotency_key),
+            changes,
+        };
 
-    // 6. Apply server changes to local DB
-    apply_server_changes(db, &response.server_changes)?;
+        let body_json = serde_json::to_string(&push_body)
+            .map_err(|e| format!("Failed to serialize batch {}: {}", batch_idx + 1, e))?;
 
-    // 7. Handle conflicts (log them for now; Phase 5 adds UI)
-    if !response.conflicts.is_empty() {
-        tracing::warn!(
-            "Sync returned {} conflicts (auto-resolved with server-wins)",
-            response.conflicts.len()
+        let resp_body =
+            auth::authenticated_request(db, &server_url, "POST", "/sync/push", Some(&body_json))
+                .await?;
+        let response: SyncPushResponse = serde_json::from_str(&resp_body).map_err(|e| {
+            format!(
+                "Failed to parse sync push response (batch {}/{}): {} — Raw body: {}",
+                batch_idx + 1,
+                total_batches,
+                e,
+                resp_body
+            )
+        })?;
+
+        if response.cursor_expired == Some(true) {
+            tracing::warn!("Server reported cursor_expired=true — triggering full sync");
+            return Box::pin(perform_full_sync_inner(db, sync_state)).await;
+        }
+
+        if let Some(ref errs) = response.errors {
+            if !errs.is_empty() {
+                tracing::warn!(
+                    "Sync push batch {}/{} reported {} item errors: {:?}",
+                    batch_idx + 1,
+                    total_batches,
+                    errs.len(),
+                    errs
+                );
+            }
+        }
+
+        let (confirmed_ids, failed_ids) =
+            partition_batch_errors(batch, response.errors.as_deref());
+
+        emit_progress(
+            sync_state,
+            "sync",
+            &format!("Applying {} server changes...", response.server_changes.len()),
+            sent_changes,
+            total_changes.max(1),
         );
+
+        // Apply confirmed deletions, retry increments, cursor update, and server changes atomically
+        {
+            let conn = db.conn.lock().map_err(|e| e.to_string())?;
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            queries::delete_sync_queue_entries(&tx, &confirmed_ids).map_err(|e| e.to_string())?;
+            queries::increment_sync_retry(&tx, &failed_ids).map_err(|e| e.to_string())?;
+            queries::set_sync_meta(&tx, "sync_cursor", &response.new_cursor.to_string())
+                .map_err(|e| e.to_string())?;
+            apply_server_changes_with_conn(&tx, &response.server_changes)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        if !response.conflicts.is_empty() {
+            tracing::warn!(
+                "Sync returned {} conflicts (auto-resolved with server-wins)",
+                response.conflicts.len()
+            );
+        }
+
+        sent_changes += batch.len();
     }
 
     get_sync_status(db, sync_state)
@@ -646,9 +928,13 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
     for (chunk_idx, chunk) in changes.chunks(PUSH_CHUNK_SIZE).enumerate() {
         let cursor = auth::get_sync_cursor(db)?;
 
+        let idempotency_key =
+            compute_batch_idempotency_key(&device_id, cursor, &[], chunk);
+
         let push_body = SyncPushRequest {
             cursor,
             device_id: device_id.clone(),
+            idempotency_key: Some(idempotency_key),
             changes: chunk.to_vec(),
         };
 
@@ -1121,9 +1407,12 @@ fn apply_full_sync_library_tracks(
 
 // ─── Apply server changes ───────────────────────────────────────────────────
 
-fn apply_server_changes(db: &Database, changes: &[ServerChange]) -> Result<(), String> {
+fn apply_server_changes_with_conn(
+    conn: &rusqlite::Connection,
+    changes: &[ServerChange],
+) -> Result<(), String> {
     for change in changes {
-        if let Err(e) = apply_single_server_change(db, change) {
+        if let Err(e) = apply_single_server_change_with_conn(conn, change) {
             tracing::error!(
                 "Failed to apply server change ({} {} {}): {}",
                 change.entity_type,
@@ -1137,13 +1426,13 @@ fn apply_server_changes(db: &Database, changes: &[ServerChange]) -> Result<(), S
     Ok(())
 }
 
-fn apply_single_server_change(db: &Database, change: &ServerChange) -> Result<(), String> {
-    let conn = db.conn.lock().map_err(|e| e.to_string())?;
-
+fn apply_single_server_change_with_conn(
+    conn: &rusqlite::Connection,
+    change: &ServerChange,
+) -> Result<(), String> {
     match change.entity_type.as_str() {
         "settings" => {
-            drop(conn); // release lock before calling the method that re-acquires it
-            apply_settings_from_server(db, &change.payload)?;
+            tracing::info!("Received settings from server (not yet applied — Phase 2)");
         }
         "playlist" => {
             match change.operation.as_str() {
@@ -1225,123 +1514,149 @@ fn apply_single_server_change(db: &Database, change: &ServerChange) -> Result<()
                 .unwrap_or("");
 
             if !playlist_server_id.is_empty() && !track_hash.is_empty() {
-                // 1. Find local playlist ID
                 if let Ok(Some(local_playlist_id)) =
-                    queries::find_playlist_by_server_id(&conn, playlist_server_id)
+                    queries::find_playlist_by_server_id(conn, playlist_server_id)
                 {
-                    // 2. Find local track ID
                     let parts: Vec<&str> = track_hash.splitn(3, '|').collect();
-                    if parts.len() == 3 {
-                        if let (Some(t), Some(a)) = (Some(parts[0]), Some(parts[1])) {
-                            if !t.is_empty() && !a.is_empty() {
+                    let hash_title = parts.first().copied().filter(|s| !s.is_empty());
+                    let hash_artist = parts.get(1).copied().filter(|s| !s.is_empty());
+                    let hash_album = parts.get(2).copied().filter(|s| !s.is_empty());
+
+                    let title = change
+                        .payload
+                        .get("title")
+                        .and_then(|v| v.as_str())
+                        .or(hash_title);
+                    let artist = change
+                        .payload
+                        .get("artist")
+                        .and_then(|v| v.as_str())
+                        .or(hash_artist);
+                    let album = change
+                        .payload
+                        .get("album")
+                        .and_then(|v| v.as_str())
+                        .or(hash_album);
+                    let duration = change
+                        .payload
+                        .get("duration")
+                        .and_then(|v| v.as_i64())
+                        .map(|d| d as i32);
+                    let source_type = change.payload.get("sourceType").and_then(|v| v.as_str());
+                    let external_id = change.payload.get("externalId").and_then(|v| v.as_str());
+                    let cover_url = change.payload.get("coverUrl").and_then(|v| v.as_str());
+
+                    match change.operation.as_str() {
+                        "create" | "update" => {
+                            if let Some(local_track_id) = find_or_create_synced_track(
+                                conn,
+                                track_hash,
+                                title,
+                                artist,
+                                album,
+                                duration,
+                                source_type,
+                                external_id,
+                                cover_url,
+                            )? {
+                                let _ = queries::add_track_to_playlist(
+                                    conn,
+                                    local_playlist_id,
+                                    local_track_id,
+                                );
+                                tracing::info!(
+                                    "Added track {} to playlist {} via sync",
+                                    local_track_id,
+                                    local_playlist_id
+                                );
+                            }
+                        }
+                        "delete" => {
+                            if let (Some(t), Some(a)) = (title, artist) {
                                 if let Ok(local_track_id) =
-                                    find_local_track_by_metadata(&conn, t, a)
+                                    find_local_track_by_metadata(conn, t, a)
                                 {
-                                    match change.operation.as_str() {
-                                        "create" | "update" => {
-                                            let _ = queries::add_track_to_playlist(
-                                                &conn,
-                                                local_playlist_id,
-                                                local_track_id,
-                                            );
-                                            tracing::info!(
-                                                "Added track {} to playlist {} via sync",
-                                                local_track_id,
-                                                local_playlist_id
-                                            );
-                                        }
-                                        "delete" => {
-                                            let _ = queries::remove_track_from_playlist(
-                                                &conn,
-                                                local_playlist_id,
-                                                local_track_id,
-                                            );
-                                            tracing::info!(
-                                                "Removed track {} from playlist {} via sync",
-                                                local_track_id,
-                                                local_playlist_id
-                                            );
-                                        }
-                                        _ => {}
-                                    }
+                                    let _ = queries::remove_track_from_playlist(
+                                        conn,
+                                        local_playlist_id,
+                                        local_track_id,
+                                    );
+                                    tracing::info!(
+                                        "Removed track {} from playlist {} via sync",
+                                        local_track_id,
+                                        local_playlist_id
+                                    );
                                 }
                             }
                         }
+                        _ => {}
                     }
                 }
             }
         }
         "liked_track" => {
-            match change.operation.as_str() {
-                "create" => {
-                    // Try to find a matching local track by the track hash
-                    let track_hash = change
-                        .payload
-                        .get("trackHash")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if !track_hash.is_empty() {
-                        // Search for a local track matching this hash
-                        // The hash format is "title|artist|album"
-                        let parts: Vec<&str> = track_hash.splitn(3, '|').collect();
-                        if parts.len() == 3 {
-                            let title = if parts[0].is_empty() {
-                                None
-                            } else {
-                                Some(parts[0])
-                            };
-                            let artist = if parts[1].is_empty() {
-                                None
-                            } else {
-                                Some(parts[1])
-                            };
+            let track_hash = change
+                .payload
+                .get("trackHash")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !track_hash.is_empty() {
+                let parts: Vec<&str> = track_hash.splitn(3, '|').collect();
+                let hash_title = parts.first().copied().filter(|s| !s.is_empty());
+                let hash_artist = parts.get(1).copied().filter(|s| !s.is_empty());
+                let hash_album = parts.get(2).copied().filter(|s| !s.is_empty());
 
-                            // Try to find a matching track in the local DB
-                            if let (Some(t), Some(a)) = (title, artist) {
-                                if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
-                                    let _ = queries::like_track(&conn, track_id);
-                                    tracing::info!(
-                                        "Liked local track {} from server sync",
-                                        track_id
-                                    );
-                                }
+                let title = change
+                    .payload
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .or(hash_title);
+                let artist = change
+                    .payload
+                    .get("artist")
+                    .and_then(|v| v.as_str())
+                    .or(hash_artist);
+                let album = change
+                    .payload
+                    .get("album")
+                    .and_then(|v| v.as_str())
+                    .or(hash_album);
+                let duration = change
+                    .payload
+                    .get("duration")
+                    .and_then(|v| v.as_i64())
+                    .map(|d| d as i32);
+                let source_type = change.payload.get("sourceType").and_then(|v| v.as_str());
+                let external_id = change.payload.get("externalId").and_then(|v| v.as_str());
+                let cover_url = change.payload.get("coverUrl").and_then(|v| v.as_str());
+
+                match change.operation.as_str() {
+                    "create" => {
+                        if let Some(track_id) = find_or_create_synced_track(
+                            conn,
+                            track_hash,
+                            title,
+                            artist,
+                            album,
+                            duration,
+                            source_type,
+                            external_id,
+                            cover_url,
+                        )? {
+                            let _ = queries::like_track(conn, track_id);
+                            tracing::info!("Liked local track {} from server sync", track_id);
+                        }
+                    }
+                    "delete" => {
+                        if let (Some(t), Some(a)) = (title, artist) {
+                            if let Ok(track_id) = find_local_track_by_metadata(conn, t, a) {
+                                let _ = queries::unlike_track(conn, track_id);
+                                tracing::info!("Unliked local track {} from server sync", track_id);
                             }
                         }
                     }
+                    _ => {}
                 }
-                "delete" => {
-                    let track_hash = change
-                        .payload
-                        .get("trackHash")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    if !track_hash.is_empty() {
-                        let parts: Vec<&str> = track_hash.splitn(3, '|').collect();
-                        if parts.len() == 3 {
-                            let title = if parts[0].is_empty() {
-                                None
-                            } else {
-                                Some(parts[0])
-                            };
-                            let artist = if parts[1].is_empty() {
-                                None
-                            } else {
-                                Some(parts[1])
-                            };
-
-                            if let (Some(t), Some(a)) = (title, artist) {
-                                if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
-                                    let _ = queries::unlike_track(&conn, track_id);
-                                    tracing::info!(
-                                        "Unliked local track {} from server sync",
-                                        track_id
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
             }
         }
         "library_track" => {
@@ -1399,14 +1714,14 @@ fn apply_single_server_change(db: &Database, change: &ServerChange) -> Result<()
     Ok(())
 }
 
-/// Find a local track by title and artist metadata.
+/// Find a local track by title and artist metadata (case-insensitive).
 fn find_local_track_by_metadata(
     conn: &rusqlite::Connection,
     title: &str,
     artist: &str,
 ) -> Result<i64, String> {
     conn.query_row(
-        "SELECT id FROM tracks WHERE title = ?1 AND artist = ?2 LIMIT 1",
+        "SELECT id FROM tracks WHERE title = ?1 COLLATE NOCASE AND artist = ?2 COLLATE NOCASE LIMIT 1",
         rusqlite::params![title, artist],
         |row| row.get(0),
     )
@@ -1615,10 +1930,6 @@ pub fn start_sse_listener(sync_state: &SyncState, db: Database) {
                                 }
 
                                 if let Ok(event) = serde_json::from_str::<SseEvent>(data_content) {
-                                    if let Err(e) = auth::set_sync_cursor(&db_clone, event.id) {
-                                        tracing::error!("SSE listener: failed to set sync cursor: {}", e);
-                                    }
-
                                     tracing::info!("SSE listener triggering delta sync due to event: {}", event.event_type);
                                     let db_for_sync = db_clone.clone();
                                     let state_for_sync = sync_state_for_task.clone();
@@ -1678,5 +1989,125 @@ pub fn stop_sse_listener(sync_state: &SyncState) {
     let mut handle_guard = sync_state.sse_join_handle.lock().unwrap();
     if let Some(handle) = handle_guard.take() {
         handle.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn make_entry(id: i64, entity_type: &str, entity_id: &str, operation: &str, payload: Option<&str>) -> SyncQueueEntry {
+        SyncQueueEntry {
+            id,
+            entity_type: entity_type.to_string(),
+            entity_id: entity_id.to_string(),
+            operation: operation.to_string(),
+            payload: payload.map(|s| s.to_string()),
+            created_at: Some("2026-01-01T00:00:00Z".to_string()),
+            retry_count: 0,
+        }
+    }
+
+    #[test]
+    fn coalesce_preserves_order_merges_create_update_drops_unsynced_create_delete_and_orders_parent_first() {
+        let entries = vec![
+            // Child playlist_track appears before parent playlist in queue
+            make_entry(1, "playlist_track", "local_10_5", "create", Some(r#"{"playlistId":"local_10"}"#)),
+            // Parent playlist: create + update -> create with merged payload
+            make_entry(2, "playlist", "local_10", "create", Some(r#"{"name":"Old","coverUrl":"c.jpg"}"#)),
+            make_entry(3, "playlist", "local_10", "update", Some(r#"{"name":"New"}"#)),
+            // Never-synced entity: create + delete -> dropped
+            make_entry(4, "playlist", "local_99", "create", Some(r#"{"name":"Temp"}"#)),
+            make_entry(5, "playlist", "local_99", "delete", None),
+            // Previously-synced entity: create + delete -> kept as delete
+            make_entry(6, "liked_track", "local_liked_7", "create", Some(r#"{"trackHash":"a|b|c"}"#)),
+            make_entry(7, "liked_track", "local_liked_7", "delete", Some(r#"{"trackHash":"a|b|c"}"#)),
+            // Second playlist to verify relative order among playlists
+            make_entry(8, "playlist", "local_11", "create", Some(r#"{"name":"Second"}"#)),
+        ];
+
+        let mut synced = HashSet::new();
+        synced.insert(("liked_track".to_string(), "local_liked_7".to_string()));
+
+        let res = coalesce_sync_queue(&entries, &synced);
+
+        assert_eq!(res.dropped_queue_ids, vec![4, 5]);
+        assert_eq!(res.items.len(), 4);
+
+        // Parent playlists come first, in their original queue order
+        assert_eq!(res.items[0].entity_type, "playlist");
+        assert_eq!(res.items[0].entity_id, "local_10");
+        assert_eq!(res.items[0].operation, "create");
+        assert_eq!(res.items[0].queue_ids, vec![2, 3]);
+        let merged: serde_json::Value = serde_json::from_str(res.items[0].payload.as_deref().unwrap()).unwrap();
+        assert_eq!(merged["name"], "New");
+        assert_eq!(merged["coverUrl"], "c.jpg");
+
+        assert_eq!(res.items[1].entity_type, "playlist");
+        assert_eq!(res.items[1].entity_id, "local_11");
+
+        // Child playlist_track follows parent playlists
+        assert_eq!(res.items[2].entity_type, "playlist_track");
+        assert_eq!(res.items[2].entity_id, "local_10_5");
+
+        // Previously-synced delete is preserved
+        assert_eq!(res.items[3].entity_type, "liked_track");
+        assert_eq!(res.items[3].operation, "delete");
+        assert_eq!(res.items[3].queue_ids, vec![6, 7]);
+    }
+
+    #[test]
+    fn idempotency_key_is_deterministic_and_partition_errors_handles_failed_items() {
+        let item1 = CoalescedQueueItem {
+            entity_type: "playlist".to_string(),
+            entity_id: "local_1".to_string(),
+            operation: "create".to_string(),
+            payload: None,
+            queue_ids: vec![10, 11],
+        };
+        let item2 = CoalescedQueueItem {
+            entity_type: "liked_track".to_string(),
+            entity_id: "local_liked_2".to_string(),
+            operation: "create".to_string(),
+            payload: None,
+            queue_ids: vec![12],
+        };
+        let change1 = ClientChange {
+            entity_type: "playlist".to_string(),
+            entity_id: "srv-1".to_string(),
+            operation: "create".to_string(),
+            payload: serde_json::json!({}),
+        };
+        let change2 = ClientChange {
+            entity_type: "liked_track".to_string(),
+            entity_id: "srv-2".to_string(),
+            operation: "create".to_string(),
+            payload: serde_json::json!({}),
+        };
+
+        let k1 = compute_batch_idempotency_key("dev-1", 5, &[10, 11, 12], &[change1.clone(), change2.clone()]);
+        let k2 = compute_batch_idempotency_key("dev-1", 5, &[10, 11, 12], &[change1.clone(), change2.clone()]);
+        assert_eq!(k1, k2);
+
+        let batch = vec![(item1, change1), (item2, change2)];
+        let errs = vec![serde_json::json!({ "entityType": "playlist", "entityId": "srv-1", "error": "boom" })];
+        let (confirmed, failed) = partition_batch_errors(&batch, Some(&errs));
+        assert_eq!(confirmed, vec![12]);
+        assert_eq!(failed, vec![10, 11]);
+    }
+
+    #[test]
+    fn find_local_track_by_metadata_is_case_insensitive() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist) VALUES ('/music/a.mp3', 'Bohemian Rhapsody', 'Queen')",
+            [],
+        )
+        .unwrap();
+
+        let id = find_local_track_by_metadata(&conn, "bohemian rhapsody", "QUEEN").unwrap();
+        assert!(id > 0);
     }
 }

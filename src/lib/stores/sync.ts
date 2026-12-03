@@ -475,6 +475,7 @@ export async function initSync(): Promise<void> {
         const canSync =
             $status.pending_changes > 0 &&
             !$status.is_syncing &&
+            !$status.last_error &&
             get(isOnline) &&
             get(isLoggedIn) &&
             cooldownRemaining <= 0 &&
@@ -766,15 +767,15 @@ export async function triggerSync(forced = true): Promise<void> {
 
     try {
         console.log(`[Sync] Starting ${forced ? 'manual' : 'scheduled'} sync...`);
-        
-        // Reset the cooldown timer immediately to prevent loops if this attempt fails
-        localStorage.setItem(LAST_SYNC_KEY, now.toString());
 
-        syncStatus.update((s) => ({ ...s, is_syncing: true }));
+        syncStatus.update((s) => ({ ...s, is_syncing: true, last_error: null }));
         syncProgress.set({ phase: 'sync', message: 'Starting sync...', current: 0, total: 0 });
         
         const status = await invoke<SyncStatus>('sync_trigger');
         console.log('[Sync] Sync completed locally:', status);
+
+        // Only update cooldown timestamp after sync actually succeeds
+        localStorage.setItem(LAST_SYNC_KEY, Date.now().toString());
         
         syncStatus.set(status);
         syncProgress.set(defaultSyncProgress);
@@ -802,7 +803,7 @@ export async function enqueueChange(
     operation: string,
     payload?: Record<string, unknown>,
 ): Promise<void> {
-    if (!isTauri()) return;
+    if (!isTauri() || !get(isLoggedIn)) return;
 
     try {
         await invoke('sync_enqueue_change', {
@@ -812,11 +813,13 @@ export async function enqueueChange(
             payload: payload ? JSON.stringify(payload) : null,
         });
 
-        // Update pending count optimistically
-        syncStatus.update((s) => ({
-            ...s,
-            pending_changes: s.pending_changes + 1,
-        }));
+        // Update pending count optimistically only while still logged in
+        if (get(isLoggedIn)) {
+            syncStatus.update((s) => ({
+                ...s,
+                pending_changes: s.pending_changes + 1,
+            }));
+        }
     } catch (error) {
         // Don't throw — sync queue failures shouldn't break the app
         console.warn('[Sync] Failed to enqueue change:', error);
