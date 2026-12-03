@@ -1,0 +1,123 @@
+name: Build iOS IPA (Unsigned / Sideload)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag, or SHA to build (leave empty to use the selected workflow branch)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Setup Node, Rust (aarch64-apple-ios), and cache
+        uses: ./.github/actions/setup
+        with:
+          platform: macos
+          rust_targets: aarch64-apple-ios
+          cache_key: ios-ipa
+
+      - name: Verify Rust compiles for aarch64-apple-ios
+        run: cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Initialize Tauri iOS project
+        run: |
+          if [ ! -d "src-tauri/gen/apple" ]; then
+            npx tauri ios init --ci
+          fi
+
+      - name: Configure iOS Info.plist permissions (background audio, files, local network, photos)
+        run: |
+          PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | grep -E "_iOS/Info\.plist$" | head -n 1)
+          if [ -z "$PLIST" ]; then
+            PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | head -n 1)
+          fi
+          echo "Patching Info.plist: $PLIST"
+          PB="/usr/libexec/PlistBuddy"
+
+          # Background audio playback (equivalent to Android FOREGROUND_SERVICE_MEDIA_PLAYBACK + WAKE_LOCK)
+          $PB -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :UIBackgroundModes array" "$PLIST"
+          $PB -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
+
+          # Media / Music library access (equivalent to READ_MEDIA_AUDIO / READ_EXTERNAL_STORAGE)
+          $PB -c "Delete :NSAppleMusicUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSAppleMusicUsageDescription string 'Audion needs access to your media library to play and organize your music.'" "$PLIST"
+
+          # Files app sharing & document access
+          $PB -c "Delete :UIFileSharingEnabled" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :UIFileSharingEnabled bool true" "$PLIST"
+          $PB -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
+
+          # Save cover art / lyric cards to Photos
+          $PB -c "Delete :NSPhotoLibraryAddUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSPhotoLibraryAddUsageDescription string 'Audion needs permission to save cover art and lyric cards to your Photos library.'" "$PLIST"
+
+          # LAN / self-hosted servers & cleartext HTTP streams (equivalent to INTERNET + usesCleartextTraffic)
+          $PB -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSLocalNetworkUsageDescription string 'Audion uses your local network to connect to self-hosted music servers and audio devices.'" "$PLIST"
+          $PB -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
+          $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+
+      - name: Build unsigned iOS .app via Xcode
+        run: |
+          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
+          echo "Using project=$XCODEPROJ scheme=$SCHEME"
+          BUILD_OUT="$PWD/build-ios"
+          rm -rf "$BUILD_OUT"
+          xcodebuild \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            build
+
+      - name: Package unsigned .ipa for sideloading
+        id: package
+        run: |
+          VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
+          APP_PATH=$(find "$PWD/build-ios" -maxdepth 2 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No .app bundle found in $PWD/build-ios"
+            exit 1
+          fi
+          mkdir -p "$PWD/ipa-staging/Payload"
+          cp -R "$APP_PATH" "$PWD/ipa-staging/Payload/"
+          IPA_NAME="Audion-${VERSION}-unsigned.ipa"
+          (cd "$PWD/ipa-staging" && zip -r -y "$PWD/$IPA_NAME" Payload)
+          echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+          ls -lh "$PWD/$IPA_NAME"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.ipa_name }}
+          path: ${{ steps.package.outputs.ipa_name }}
+          retention-days: 30
