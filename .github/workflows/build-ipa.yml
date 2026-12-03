@@ -32,11 +32,11 @@ jobs:
           rust_targets: aarch64-apple-ios
           cache_key: ios-ipa
 
-      - name: Verify Rust compiles for aarch64-apple-ios
-        run: cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --features tauri/custom-protocol
-
       - name: Build frontend
         run: npm run build
+
+      - name: Verify Rust compiles for aarch64-apple-ios
+        run: cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --features tauri/custom-protocol
 
       - name: Initialize Tauri iOS project
         run: |
