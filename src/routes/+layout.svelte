@@ -237,6 +237,15 @@
   }
 
   onMount(async () => {
+    // Suppress benign Chromium ResizeObserver loop warning during Android minimize/resize
+    const ignoreResizeObserverLoop = (e: ErrorEvent) => {
+      if (e.message && e.message.includes("ResizeObserver loop")) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("error", ignoreResizeObserverLoop, true);
+
     theme.initialize();
     appSettings.initialize();
 

@@ -73,7 +73,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // needed because ACTION_PLAY_PAUSE (unlike MediaSessionCompat.Callback's onPlay()/onPause())
         // doesn't know which direction to flip without this
         // note: the very first notification tap after a cold play could pick the wrong direction
-        private var lastKnownIsPlaying = false
+        @Volatile
+        var lastKnownIsPlaying = false
     }
 
     private var mediaSession: MediaSessionCompat? = null
