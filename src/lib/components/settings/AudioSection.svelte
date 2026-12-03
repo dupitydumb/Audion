@@ -33,11 +33,12 @@
   export let open: boolean = true;
   const dispatch = createEventDispatcher();
 
-  // Audio Backend state
-  let initialAudioBackend = $appSettings.audioBackend;
+  // Audio Backend state (unified native rodio engine by default; optional HTML5 compatibility fallback)
+  let initialCompatibilityMode = $appSettings.audioBackend === 'html5';
   let showRefreshNotice = false;
-  $: showRefreshNotice = $appSettings.audioBackend !== initialAudioBackend;
-  $: outputDeviceDisabled = $appSettings.audioBackend === 'html5';
+  $: compatibilityMode = $appSettings.audioBackend === 'html5';
+  $: showRefreshNotice = compatibilityMode !== initialCompatibilityMode;
+  $: outputDeviceDisabled = compatibilityMode;
 
   // Exclusive DAC mode
   let exclusiveCapability: ExclusiveCapability | null = null;
@@ -220,53 +221,7 @@
 
 <section class="settings-section" aria-labelledby="audio-heading">
   <div class="settings-card">
-    <!-- 1. Output Driver -->
-    <SettingRow
-      id="setting-output-driver"
-      label={$_('settings.outputDriver', { default: 'Output driver' })}
-      description={$_('settings.outputDriverDesc', { default: 'Select playback engine. Native uses direct OS audio buffers.' })}
-    >
-      <div class="driver-control-wrap">
-        <div class="segmented-pill">
-          <button
-            type="button"
-            class="segment-btn"
-            class:active={$appSettings.audioBackend === 'auto'}
-            on:click={() => appSettings.setAudioBackend('auto')}
-          >
-            {$_('settings.auto', { default: 'Auto' })}
-          </button>
-          <button
-            type="button"
-            class="segment-btn"
-            class:active={$appSettings.audioBackend === 'native'}
-            on:click={() => appSettings.setAudioBackend('native')}
-          >
-            {$_('settings.native', { default: 'Native' })}
-          </button>
-          <button
-            type="button"
-            class="segment-btn"
-            class:active={$appSettings.audioBackend === 'html5'}
-            on:click={() => appSettings.setAudioBackend('html5')}
-          >
-            {$_('settings.html5', { default: 'HTML5' })}
-          </button>
-        </div>
-        {#if showRefreshNotice}
-          <div class="refresh-notice">
-            <Icon name="info" size="xs" />
-            <span>{$_('settings.restartRequired', { default: 'Restart required' })}</span>
-            <button type="button" class="refresh-btn" on:click={handleRefresh}>
-              <Icon name="refresh" size="sm" />
-              <span>{$_('settings.refresh', { default: 'Reload' })}</span>
-            </button>
-          </div>
-        {/if}
-      </div>
-    </SettingRow>
-
-    <!-- 2. Output Device -->
+    <!-- 1. Output Device -->
     <SettingRow
       id="setting-output-device"
       label={$_('settings.outputDevice', { default: 'Output device' })}
@@ -553,6 +508,30 @@
       >
         {$_('audionChain.openButton', { default: 'Inspect Chain' })}
       </button>
+    </SettingRow>
+
+    <SettingRow
+      id="setting-compatibility-mode"
+      label={$_('settings.compatibilityMode', { default: 'Compatibility mode (HTML5 fallback)' })}
+      description={$_('settings.compatibilityModeDesc', { default: 'Force WebView HTML5 audio instead of the native engine. Disables exclusive mode, EQ, device selection, and stream caching.' })}
+    >
+      <div class="driver-control-wrap">
+        <SettingToggle
+          checked={compatibilityMode}
+          label={$_('settings.compatibilityMode', { default: 'Compatibility mode (HTML5 fallback)' })}
+          on:change={(e) => appSettings.setAudioBackend(e.detail ? 'html5' : 'auto')}
+        />
+        {#if showRefreshNotice}
+          <div class="refresh-notice">
+            <Icon name="info" size="xs" />
+            <span>{$_('settings.restartRequired', { default: 'Restart required' })}</span>
+            <button type="button" class="refresh-btn" on:click={handleRefresh}>
+              <Icon name="refresh" size="sm" />
+              <span>{$_('settings.refresh', { default: 'Reload' })}</span>
+            </button>
+          </div>
+        {/if}
+      </div>
     </SettingRow>
   </div>
 </section>
