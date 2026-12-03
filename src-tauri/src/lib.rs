@@ -4,7 +4,7 @@
 mod commands;
 mod db;
 mod android_auto;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "ios"))]
 mod integrations;
 mod scanner;
 mod security;
