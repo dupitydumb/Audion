@@ -86,7 +86,15 @@ jobs:
       - name: Build unsigned iOS .app via Xcode
         run: |
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
+          if [ -z "$XCODEPROJ" ]; then
+            echo "::error::No .xcodeproj found in src-tauri/gen/apple"
+            exit 1
+          fi
           SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
+          if [ -z "$SCHEME" ]; then
+            echo "::error::Could not determine Xcode scheme from $XCODEPROJ"
+            exit 1
+          fi
           CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Build Configurations:/{flag=1; next} flag && /^[ \t]*$/{exit} flag{gsub(/^[ \t]+|[ \t]+$/, ""); if (tolower($0)=="release") {print; exit}}')
           CONFIG=${CONFIG:-release}
           echo "Using project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
@@ -96,7 +104,34 @@ jobs:
           # present when invoking xcodebuild directly for unsigned builds).
           mkdir -p "src-tauri/gen/apple/Externals/arm64/$CONFIG"
           cp "src-tauri/target/aarch64-apple-ios/release/libaudion_lib.a" "src-tauri/gen/apple/Externals/arm64/$CONFIG/libapp.a"
-          sed -i '' 's|npm run -- tauri ios xcode-script|echo "Skipping xcode-script (Rust prebuilt)" #|g' "$XCODEPROJ/project.pbxproj"
+
+          python3 - "$XCODEPROJ/project.pbxproj" <<'PY'
+          import plistlib
+          import subprocess
+          import sys
+
+          pbx_path = sys.argv[1]
+          subprocess.run(["plutil", "-convert", "xml1", pbx_path], check=True)
+          with open(pbx_path, "rb") as f:
+              pbx = plistlib.load(f)
+
+          patched = 0
+          for obj in pbx.get("objects", {}).values():
+              if isinstance(obj, dict) and obj.get("isa") == "PBXShellScriptBuildPhase":
+                  script = obj.get("shellScript", "")
+                  if "tauri ios xcode-script" in script:
+                      obj["shellScript"] = "echo 'Skipping xcode-script (Rust prebuilt)'\n"
+                      patched += 1
+
+          if patched == 0:
+              print("::warning::No PBXShellScriptBuildPhase referencing 'tauri ios xcode-script' found")
+          else:
+              print(f"Patched {patched} PBXShellScriptBuildPhase(s)")
+
+          with open(pbx_path, "wb") as f:
+              plistlib.dump(pbx, f)
+          PY
+          plutil -lint "$XCODEPROJ/project.pbxproj"
 
           BUILD_OUT="$PWD/build-ios"
           rm -rf "$BUILD_OUT"
@@ -109,24 +144,26 @@ jobs:
             CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_IDENTITY="" \
+            CODE_SIGN_IDENTITY="" \
             build
 
       - name: Package unsigned .ipa for sideloading
         id: package
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
-          APP_PATH=$(find "$PWD/build-ios" -maxdepth 2 -name "*.app" | head -n 1)
+          OUT_DIR="$PWD"
+          APP_PATH=$(find "$OUT_DIR/build-ios" -maxdepth 2 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
-            echo "::error::No .app bundle found in $PWD/build-ios"
+            echo "::error::No .app bundle found in $OUT_DIR/build-ios"
             exit 1
           fi
-          mkdir -p "$PWD/ipa-staging/Payload"
-          cp -R "$APP_PATH" "$PWD/ipa-staging/Payload/"
+          rm -rf "$OUT_DIR/ipa-staging"
+          mkdir -p "$OUT_DIR/ipa-staging/Payload"
+          cp -R "$APP_PATH" "$OUT_DIR/ipa-staging/Payload/"
           IPA_NAME="Audion-${VERSION}-unsigned.ipa"
-          (cd "$PWD/ipa-staging" && zip -r -y "$PWD/$IPA_NAME" Payload)
+          (cd "$OUT_DIR/ipa-staging" && zip -r -y "$OUT_DIR/$IPA_NAME" Payload)
           echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
-          ls -lh "$PWD/$IPA_NAME"
+          ls -lh "$OUT_DIR/$IPA_NAME"
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
