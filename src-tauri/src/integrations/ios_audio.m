@@ -18,6 +18,7 @@ static uint64_t gAvSessionSeq = 0;
 static double gAvCachedPos = 0.0;
 static double gAvCachedDur = 0.0;
 static int32_t gAvCachedPlaying = 0;
+static BOOL gAvShouldBePlaying = NO;
 static NSLock *gAvStateLock = nil;
 
 static void audion_ensure_state_lock(void) {
@@ -101,13 +102,19 @@ void audion_ios_audio_init(void) {
         }];
 
         // Re-assert AVAudioSession when entering background so WKWebView resignation
-        // cannot deactivate the shared playback session.
+        // cannot deactivate the shared playback session, and keep AVPlayer playing
+        // if the user did not pause it.
         [center addObserverForName:UIApplicationDidEnterBackgroundNotification
                             object:nil
-                             queue:nil
+                             queue:[NSOperationQueue mainQueue]
                         usingBlock:^(NSNotification * _Nonnull note) {
             (void)note;
             audion_configure_and_activate_session();
+            if (gAvPlayer && gAvShouldBePlaying && gAvPlayer.currentItem && gAvPlayer.rate <= 0.01f) {
+                [gAvPlayer play];
+                audion_update_cached_state(gAvCachedPos, gAvCachedDur, 1);
+                audion_ios_avplayer_event(3, gAvCachedPos, gAvCachedDur, "playing");
+            }
         }];
 
         [center addObserverForName:UIApplicationWillEnterForegroundNotification
@@ -228,9 +235,16 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
         if (!gAvPlayer) {
             gAvPlayer = [[AVPlayer alloc] initWithPlayerItem:item];
             gAvPlayer.automaticallyWaitsToMinimizeStalling = YES;
+            if (@available(iOS 15.0, *)) {
+                gAvPlayer.audiovisualBackgroundPlaybackPolicy = AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;
+            }
         } else {
             [gAvPlayer replaceCurrentItemWithPlayerItem:item];
+            if (@available(iOS 15.0, *)) {
+                gAvPlayer.audiovisualBackgroundPlaybackPolicy = AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;
+            }
         }
+        gAvShouldBePlaying = YES;
 
         float clampedVol = (float)fmax(0.0, fmin(1.0, volume));
         gAvPlayer.volume = clampedVol;
@@ -242,6 +256,7 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
                                          usingBlock:^(NSNotification * _Nonnull note) {
             (void)note;
             if (seq != gAvSessionSeq) return;
+            gAvShouldBePlaying = NO;
             audion_update_cached_state(gAvCachedDur, gAvCachedDur, 0);
             audion_ios_avplayer_event(1, gAvCachedDur, gAvCachedDur, "ended");
         }];
@@ -292,6 +307,7 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
 
 void audion_ios_avplayer_pause(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        gAvShouldBePlaying = NO;
         if (!gAvPlayer) return;
         [gAvPlayer pause];
         double pos = CMTimeGetSeconds(gAvPlayer.currentTime);
@@ -303,6 +319,7 @@ void audion_ios_avplayer_pause(void) {
 
 void audion_ios_avplayer_resume(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        gAvShouldBePlaying = YES;
         audion_configure_and_activate_session();
         if (!gAvPlayer) return;
         [gAvPlayer play];
@@ -315,6 +332,7 @@ void audion_ios_avplayer_resume(void) {
 
 void audion_ios_avplayer_stop(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        gAvShouldBePlaying = NO;
         gAvSessionSeq += 1;
         audion_cleanup_avplayer_locked_main();
     });
