@@ -1,8 +1,10 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
-    import { isQueueVisible, toggleQueue, isFullScreen, closeFullScreen } from "$lib/stores/ui";
+    import { isQueueVisible, toggleQueue, isFullScreen, closeFullScreen, contextMenu } from "$lib/stores/ui";
     import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
+    import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
     import { get } from "svelte/store";
     import {
         queue,
@@ -237,6 +239,50 @@
         removeFromQueue(index);
     }
 
+    function handleTrackContextMenu(
+        e: MouseEvent,
+        track: Track,
+        trackIndex: number,
+        list: Track[],
+    ) {
+        e.preventDefault();
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: buildTrackContextMenu({
+                track,
+                trackIndex,
+                sortedTracks: list,
+                isUnavailable: isTrackUnavailable(track),
+                variant: "full",
+                t: $_,
+            }),
+        });
+    }
+
+    function handleTrackLongPress(
+        { clientX, clientY, target }: { clientX: number; clientY: number; target: EventTarget | null },
+        track: Track,
+        trackIndex: number,
+        list: Track[],
+    ) {
+        if (target instanceof HTMLElement && target.closest(".drag-handle, .remove-btn")) {
+            return;
+        }
+        handleTrackContextMenu(
+            new MouseEvent("contextmenu", {
+                clientX,
+                clientY,
+                bubbles: true,
+                cancelable: true,
+            }),
+            track,
+            trackIndex,
+            list,
+        );
+    }
+
     // Pointer-based drag and drop (works better in Tauri webview)
     let draggedIndex: number | null = null;
     let dragOverIndex: number | null = null;
@@ -449,6 +495,12 @@
                         <div class="queue-track current"
                             on:mouseenter={() => (hoveredCurrentTrack = true)}
                             on:mouseleave={() => (hoveredCurrentTrack = false)}
+                            on:contextmenu={(e) =>
+                                $currentTrack && handleTrackContextMenu(e, $currentTrack, 0, [$currentTrack])}
+                            use:longpress={{
+                                onLongPress: (detail) =>
+                                    $currentTrack && handleTrackLongPress(detail, $currentTrack, 0, [$currentTrack]),
+                            }}
                         >
                             <div class="track-art">
                                 {#if getTrackArt($currentTrack)}
@@ -524,6 +576,22 @@
                                         on:mouseenter={() =>
                                             (hoveredQueueKey = item.track.id + "-next-" + item.index)}
                                         on:mouseleave={() => (hoveredQueueKey = null)}
+                                        on:contextmenu={(e) =>
+                                            handleTrackContextMenu(
+                                                e,
+                                                item.track,
+                                                upcomingVirtualState.startIndex + i,
+                                                upcomingTracks.map((t) => t.track),
+                                            )}
+                                        use:longpress={{
+                                            onLongPress: (detail) =>
+                                                handleTrackLongPress(
+                                                    detail,
+                                                    item.track,
+                                                    upcomingVirtualState.startIndex + i,
+                                                    upcomingTracks.map((t) => t.track),
+                                                ),
+                                        }}
                                     >
                                         <div
                                             class="drag-handle"
@@ -614,6 +682,22 @@
                                         on:mouseenter={() =>
                                             (hoveredQueueKey = item.track.id + "-history-" + item.index)}
                                         on:mouseleave={() => (hoveredQueueKey = null)}
+                                        on:contextmenu={(e) =>
+                                            handleTrackContextMenu(
+                                                e,
+                                                item.track,
+                                                historyVirtualState.startIndex + i,
+                                                historyTracks.map((t) => t.track),
+                                            )}
+                                        use:longpress={{
+                                            onLongPress: (detail) =>
+                                                handleTrackLongPress(
+                                                    detail,
+                                                    item.track,
+                                                    historyVirtualState.startIndex + i,
+                                                    historyTracks.map((t) => t.track),
+                                                ),
+                                        }}
                                     >
                                         <button
                                             class="track-btn"
@@ -861,6 +945,7 @@
             transform 180ms var(--ease-spring-gentle),
             opacity var(--transition-fast);
         box-sizing: border-box;
+        -webkit-touch-callout: none;
     }
 
     .queue-track:hover {
@@ -1123,10 +1208,20 @@
     }
 
     /* On mobile, always show drag handles and remove buttons since hover doesn't exist */
+    .queue-panel.mobile .clear-btn {
+        min-height: 44px;
+        min-width: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
     .queue-panel.mobile .drag-handle {
         opacity: 1;
-        width: 32px;
+        width: 44px;
         height: 44px;
+        min-width: 44px;
+        min-height: 44px;
     }
 
     .queue-panel.mobile .remove-btn {
@@ -1135,5 +1230,14 @@
         height: 44px;
         min-width: 44px;
         min-height: 44px;
+    }
+
+    @media (hover: none), (pointer: coarse) {
+        .drag-handle,
+        .remove-btn {
+            opacity: 1;
+            min-width: 44px;
+            min-height: 44px;
+        }
     }
 </style>

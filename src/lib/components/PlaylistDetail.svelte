@@ -16,6 +16,7 @@
     import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
     import { goToPlaylists, goToTracksMultiSelect, activeHeroKey } from "$lib/stores/view";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import { loadPlaylists, playlists, playlistPendingTracks, drainPendingTracks } from "$lib/stores/library";
     import { multiSelect } from "$lib/stores/multiselect";
     import TrackList from "./track-list/TrackList.svelte";
@@ -527,6 +528,17 @@
         <header
             class="playlist-header"
             on:contextmenu={handleHeaderContextMenu}
+            use:longpress={{
+                onLongPress: ({ clientX, clientY }) =>
+                    handleHeaderContextMenu(
+                        new MouseEvent("contextmenu", {
+                            clientX,
+                            clientY,
+                            bubbles: true,
+                            cancelable: true,
+                        }),
+                    ),
+            }}
             role="region"
             aria-label="Playlist header"
             bind:this={headerElement}
@@ -1162,6 +1174,10 @@
     }
 
     /* ── Mobile ── */
+    .playlist-header {
+        -webkit-touch-callout: none;
+    }
+
     :global(html.layout-mobile) .playlist-header {
         flex-direction: column;
         align-items: center;
@@ -1209,6 +1225,13 @@
     :global(html.layout-mobile) .btn-secondary {
         padding: var(--spacing-sm) var(--spacing-lg);
         font-size: var(--font-size-base);
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
         min-height: 44px;
     }
 </style>

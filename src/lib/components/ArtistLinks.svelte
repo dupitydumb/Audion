@@ -239,6 +239,22 @@
     color: var(--text-subdued);
   }
 
+  :global(html.layout-mobile) .artist-chip {
+    min-height: 28px;
+    padding: 5px 4px;
+    margin: -5px -4px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  :global(html.layout-mobile) .artist-links-ellipsis.tappable {
+    min-height: 28px;
+    padding: 5px 6px;
+    margin: -5px -2px;
+    display: inline-flex;
+    align-items: center;
+  }
+
   .artist-links-sep {
     opacity: 0.5;
     flex-shrink: 0;

@@ -376,5 +376,15 @@
     flex-shrink: 0;
     margin-left: 4px;
   }
+
+  :global(html.layout-mobile) .reorder-item {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  :global(html.layout-mobile) .arrow-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
 </style>
 

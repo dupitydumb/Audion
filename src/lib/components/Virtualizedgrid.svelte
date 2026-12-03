@@ -1,5 +1,6 @@
 <script lang="ts" generics="T">
     import { onMount, onDestroy, tick } from 'svelte';
+    import { longpress } from '$lib/actions/longpress';
     import { isMobile } from '$lib/stores/mobile';
     import Icon from '$lib/components/Icon.svelte';
     import SkeletonCard from '$lib/components/common/SkeletonCard.svelte';
@@ -180,6 +181,31 @@
         }
     }
 
+    function handleBodyLongPress({
+        clientX,
+        clientY,
+        target,
+    }: {
+        clientX: number;
+        clientY: number;
+        target: EventTarget | null;
+    }) {
+        if (!onItemContextMenu) return;
+        const el = target instanceof HTMLElement ? target : null;
+        if (!el) return;
+        const item = resolveItem({ target: el } as unknown as MouseEvent);
+        if (item) {
+            const syntheticEvent = new MouseEvent('contextmenu', {
+                clientX,
+                clientY,
+                bubbles: true,
+                cancelable: true,
+            });
+            try { onItemContextMenu(item, syntheticEvent); }
+            catch (err) { console.error('[VirtualizedGrid] onItemContextMenu longpress error:', err); }
+        }
+    }
+
     function handleScroll(e: Event) {
         if (externalScroll) return;
         scrollTop = (e.target as HTMLElement).scrollTop;
@@ -331,6 +357,7 @@
         on:scroll={handleScroll}
         on:click={handleBodyClick}
         on:contextmenu={handleBodyContextMenu}
+        use:longpress={{ onLongPress: handleBodyLongPress }}
         bind:this={containerElement}
     >
         <div
@@ -385,6 +412,7 @@
         scroll-behavior: auto;
         -webkit-overflow-scrolling: touch;
         overscroll-behavior-y: contain;
+        -webkit-touch-callout: none;
     }
 
     .virtualized-grid-container.external-scroll {

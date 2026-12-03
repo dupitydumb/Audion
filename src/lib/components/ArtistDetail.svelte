@@ -39,6 +39,7 @@
     import { resolveArtistPicture } from "$lib/plugins/artist-picture";
     import { _, locale } from "svelte-i18n";
     import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
 
     export let artistName: string;
@@ -462,6 +463,17 @@
             class:light-hero={heroIsLight}
             style="--hero-accent-color: {heroAccentColor || 'var(--bg-surface)'};"
             on:contextmenu={handleContextMenu}
+            use:longpress={{
+                onLongPress: ({ clientX, clientY }) =>
+                    handleContextMenu(
+                        new MouseEvent("contextmenu", {
+                            clientX,
+                            clientY,
+                            bubbles: true,
+                            cancelable: true,
+                        }),
+                    ),
+            }}
             role="banner"
             bind:this={headerElement}
         >
@@ -1483,6 +1495,10 @@
         gap: var(--spacing-md);
     }
 
+    .artist-header {
+        -webkit-touch-callout: none;
+    }
+
     :global(html.layout-mobile) .skeleton-cards-grid,
     :global(html.layout-mobile) .similar-list,
     :global(html.layout-mobile) .disco-grid {
@@ -1537,5 +1553,19 @@
     :global(html.layout-mobile) .tab {
         min-height: 44px;
         white-space: nowrap;
+    }
+
+    :global(html.layout-mobile) .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .disco-toggle-btn,
+    :global(html.layout-mobile) .wiki-link {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
     }
 </style>

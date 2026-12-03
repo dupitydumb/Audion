@@ -2743,8 +2743,28 @@ html.layout-mobile .reset-btn,
 html.layout-mobile .preset-select,
 html.layout-mobile .btn-outline-compact,
 html.layout-mobile .btn-primary-compact,
-html.layout-mobile .btn-folder-action {
+html.layout-mobile .btn-folder-action,
+html.layout-mobile .preset-pill,
+html.layout-mobile .btn-secondary-small,
+html.layout-mobile .btn-restart-compact,
+html.layout-mobile .logout-btn,
+html.layout-mobile .device-dropdown-trigger,
+html.layout-mobile .device-dropdown-item,
+html.layout-mobile .segment-btn {
   min-height: 44px;
+}
+
+html.layout-mobile .preset-delete-btn {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 0;
+}
+
+html.layout-mobile .segmented-pill {
+  flex-wrap: wrap;
 }
 
 /* Mode buttons – allow wrapping and ensure touchable */

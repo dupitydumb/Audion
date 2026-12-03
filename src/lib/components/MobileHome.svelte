@@ -983,7 +983,7 @@
     /* ===== Quick Play Grid (Spotify 2-col compact cards) ===== */
     .quick-play-grid {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         gap: 8px;
         padding: 0 var(--home-pad-x) var(--spacing-lg);
     }
@@ -1121,6 +1121,13 @@
     .spotify-card:active .card-play-btn {
         opacity: 1;
         transform: translateY(0);
+    }
+
+    @media (hover: none), (pointer: coarse) {
+        .card-play-btn {
+            opacity: 0.92;
+            transform: translateY(0);
+        }
     }
 
     .art-placeholder {
@@ -1704,12 +1711,12 @@
     }
 
     :global(html.layout-wide-mobile) .quick-play-grid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 10px;
     }
 
     :global(html.layout-tv) .quick-play-grid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 12px;
     }
 

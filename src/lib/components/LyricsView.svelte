@@ -27,7 +27,7 @@
                           properties
 -->
 <script lang="ts">
-    import { onDestroy } from "svelte";
+    import { onMount, onDestroy, tick } from "svelte";
     import {
         lyricsData,
         activeLine,
@@ -77,6 +77,9 @@
         return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
     }
 
+    let resizeObserver: ResizeObserver | null = null;
+    let lastObservedHeight = 0;
+
     $: if (
         !isUnsynced &&
         $activeLine >= 0 &&
@@ -84,25 +87,46 @@
         lyricsContainer &&
         $activeLine !== prevActiveLine
     ) {
+        const isFirstSync = prevActiveLine === -1;
         prevActiveLine = $activeLine;
         if (!isAutoScrollSuspended) {
-            smoothScrollToActive();
+            smoothScrollToActive(isFirstSync);
         }
     }
 
-    function smoothScrollToActive() {
+    function computeActiveTargetScroll(targetLine: number): number | null {
+        if (!lyricsContainer) return null;
+        const element = lineElements[targetLine];
+        if (!element) return null;
+        const containerHeight = lyricsContainer.clientHeight;
+        if (containerHeight <= 0) return null;
+
+        const containerRect = lyricsContainer.getBoundingClientRect();
+        const elRect = element.getBoundingClientRect();
+        const rawTarget =
+            lyricsContainer.scrollTop +
+            (elRect.top - containerRect.top) -
+            (containerHeight - elRect.height) / 2;
+        return Math.max(0, rawTarget);
+    }
+
+    function smoothScrollToActive(instant = false) {
         if (!lyricsContainer) return;
         const targetLine = prevActiveLine >= 0 ? prevActiveLine : $activeLine;
-        const element = lineElements[targetLine];
-        if (!element) return;
+        if (targetLine < 0) return;
+
+        const targetScroll = computeActiveTargetScroll(targetLine);
+        if (targetScroll === null) return;
 
         if (scrollAnimationId) {
             cancelAnimationFrame(scrollAnimationId);
             scrollAnimationId = null;
         }
 
-        const containerHeight = lyricsContainer.clientHeight;
-        const targetScroll = element.offsetTop - containerHeight / 2 + element.clientHeight / 2;
+        if (instant) {
+            lyricsContainer.scrollTop = targetScroll;
+            return;
+        }
 
         const startScroll = lyricsContainer.scrollTop;
         const distance = targetScroll - startScroll;
@@ -123,6 +147,27 @@
 
         scrollAnimationId = requestAnimationFrame(step);
     }
+
+    onMount(async () => {
+        await tick();
+        if (!isUnsynced && $activeLine >= 0 && lyricsContainer) {
+            prevActiveLine = $activeLine;
+            smoothScrollToActive(true);
+            requestAnimationFrame(() => smoothScrollToActive(true));
+        }
+        if (typeof ResizeObserver !== "undefined" && lyricsContainer) {
+            lastObservedHeight = lyricsContainer.clientHeight;
+            resizeObserver = new ResizeObserver((entries) => {
+                const h = entries[0]?.contentRect.height ?? 0;
+                if (lastObservedHeight <= 0 && h > 0 && !isUnsynced && $activeLine >= 0 && !isAutoScrollSuspended) {
+                    prevActiveLine = $activeLine;
+                    smoothScrollToActive(true);
+                }
+                lastObservedHeight = h;
+            });
+            resizeObserver.observe(lyricsContainer);
+        }
+    });
 
     function handleUserScrollOrTouch() {
         if (scrollAnimationId) {
@@ -363,6 +408,10 @@
         if (switchModeTimeout) clearTimeout(switchModeTimeout);
         if (gracePeriodTimeout) clearTimeout(gracePeriodTimeout);
         if (scrollAnimationId) cancelAnimationFrame(scrollAnimationId);
+        if (resizeObserver) {
+            resizeObserver.disconnect();
+            resizeObserver = null;
+        }
         stopCatchUpClock();
     });
 
@@ -597,6 +646,7 @@
      * whatever wraps <LyricsView> (or via the 'style' prop)
      */
     .lyrics-content {
+        position: relative;
         flex: 1;
         overflow-y: auto;
         overflow-anchor: none;
@@ -810,7 +860,7 @@
     }
 
     .lyric-line.active {
-        color: var(--text-primary);
+        color: var(--lyrics-active, var(--text-primary, #ffffff));
         font-size: var(--lyrics-active-font-size, var(--lyrics-font-size, 1.15rem));
         font-weight: 800;
         filter: blur(0px);
@@ -916,8 +966,8 @@
     .lyric-line.word-sync .lyric-word.highlighted {
         background-image: linear-gradient(
             to right,
-            var(--text-primary)     0%,
-            var(--text-primary)     calc(var(--smooth-word-progress, var(--word-progress, 0%)) - 4%),
+            var(--lyrics-active, var(--text-primary, #ffffff)) 0%,
+            var(--lyrics-active, var(--text-primary, #ffffff)) calc(var(--smooth-word-progress, var(--word-progress, 0%)) - 4%),
             var(--lyrics-inactive)  calc(var(--smooth-word-progress, var(--word-progress, 0%)) + 4%),
             var(--lyrics-inactive)  100%
         );
@@ -929,8 +979,8 @@
     .lyric-line.word-sync .bg-vocal .lyric-word.highlighted {
         background-image: linear-gradient(
             to right,
-            var(--text-primary)     0%,
-            var(--text-primary)     calc(var(--smooth-bg-word-progress, var(--word-progress, 0%)) - 4%),
+            var(--lyrics-active, var(--text-primary, #ffffff)) 0%,
+            var(--lyrics-active, var(--text-primary, #ffffff)) calc(var(--smooth-bg-word-progress, var(--word-progress, 0%)) - 4%),
             var(--lyrics-inactive)  calc(var(--smooth-bg-word-progress, var(--word-progress, 0%)) + 4%),
             var(--lyrics-inactive)  100%
         );
@@ -938,13 +988,15 @@
 
     .lyric-line.word-sync .lyric-word.past {
         background-image: linear-gradient(
-            to right, var(--text-primary) 0%, var(--text-primary) 100%
+            to right, var(--lyrics-active, var(--text-primary, #ffffff)) 0%, var(--lyrics-active, var(--text-primary, #ffffff)) 100%
         );
     }
 
     .lyric-line.word-sync .lyric-word.future {
         background-image: linear-gradient(
-            to right, var(--lyrics-inactive) 0%, var(--lyrics-inactive) 100%
+            to right,
+            var(--lyrics-active-future, var(--lyrics-inactive)) 0%,
+            var(--lyrics-active-future, var(--lyrics-inactive)) 100%
         );
     }
 
@@ -977,8 +1029,8 @@
     .lyric-line.word-sync .lyric-syllable.highlighted {
         background-image: linear-gradient(
             to right,
-            var(--text-primary)     0%,
-            var(--text-primary)     calc(var(--smooth-syl-progress, var(--syl-progress, 0%)) - 4%),
+            var(--lyrics-active, var(--text-primary, #ffffff)) 0%,
+            var(--lyrics-active, var(--text-primary, #ffffff)) calc(var(--smooth-syl-progress, var(--syl-progress, 0%)) - 4%),
             var(--lyrics-inactive)  calc(var(--smooth-syl-progress, var(--syl-progress, 0%)) + 4%),
             var(--lyrics-inactive)  100%
         );
@@ -987,8 +1039,8 @@
     .lyric-line.word-sync .bg-vocal .lyric-syllable.highlighted {
         background-image: linear-gradient(
             to right,
-            var(--text-primary)     0%,
-            var(--text-primary)     calc(var(--smooth-bg-syl-progress, var(--syl-progress, 0%)) - 4%),
+            var(--lyrics-active, var(--text-primary, #ffffff)) 0%,
+            var(--lyrics-active, var(--text-primary, #ffffff)) calc(var(--smooth-bg-syl-progress, var(--syl-progress, 0%)) - 4%),
             var(--lyrics-inactive)  calc(var(--smooth-bg-syl-progress, var(--syl-progress, 0%)) + 4%),
             var(--lyrics-inactive)  100%
         );
@@ -1000,13 +1052,15 @@
 
     .lyric-line.word-sync .lyric-syllable.past {
         background-image: linear-gradient(
-            to right, var(--text-primary) 0%, var(--text-primary) 100%
+            to right, var(--lyrics-active, var(--text-primary, #ffffff)) 0%, var(--lyrics-active, var(--text-primary, #ffffff)) 100%
         );
     }
 
     .lyric-line.word-sync .lyric-syllable:not(.past):not(.highlighted) {
         background-image: linear-gradient(
-            to right, var(--lyrics-inactive) 0%, var(--lyrics-inactive) 100%
+            to right,
+            var(--lyrics-active-future, var(--lyrics-inactive)) 0%,
+            var(--lyrics-active-future, var(--lyrics-inactive)) 100%
         );
     }
 

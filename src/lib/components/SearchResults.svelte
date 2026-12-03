@@ -38,6 +38,7 @@
     import { contextMenu } from "$lib/stores/ui";
     import { confirm } from "$lib/stores/dialogs";
     import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import { playlistCovers } from "$lib/stores/playlistCovers";
     import {
         buildTrackContextMenu,
@@ -346,6 +347,19 @@
                                         )}
                                     on:contextmenu={(e) =>
                                         handleTrackContextMenu(e, track, index)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handleTrackContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                track,
+                                                index,
+                                            ),
+                                    }}
                                     on:mouseenter={() => (hoveredTrackIndex = index)}
                                     on:mouseleave={() => (hoveredTrackIndex = null)}
                                     on:focusin={() => (hoveredTrackIndex = index)}
@@ -439,6 +453,18 @@
                                         )}
                                     on:contextmenu={(e) =>
                                         handleAlbumContextMenu(e, album)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handleAlbumContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                album,
+                                            ),
+                                    }}
                                     on:mouseenter={() => (hoveredAlbumId = album.id)}
                                     on:mouseleave={() => (hoveredAlbumId = null)}
                                     on:focusin={() => (hoveredAlbumId = album.id)}
@@ -508,6 +534,18 @@
                                     on:click={() => handleArtistClick(artist.name)}
                                     on:contextmenu={(e) =>
                                         handleArtistContextMenu(e, artist)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handleArtistContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                artist,
+                                            ),
+                                    }}
                                 >
                                     <div
                                         class="artist-avatar"
@@ -562,6 +600,18 @@
                                             handlePlaylistClick(playlist.id, playlist.name),
                                         )}
                                     on:contextmenu={(e) => handlePlaylistContextMenu(e, playlist)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handlePlaylistContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                playlist,
+                                            ),
+                                    }}
                                 >
                                     <div
                                         class="playlist-cover"
@@ -713,6 +763,7 @@
         transition: background-color var(--transition-fast),
                     transform 120ms var(--ease-spring-snappy);
         text-align: left;
+        -webkit-touch-callout: none;
     }
 
     .track-item:hover {
@@ -862,6 +913,7 @@
         padding: var(--spacing-sm);
         transition: background-color var(--transition-normal), transform var(--transition-fast);
         text-align: left;
+        -webkit-touch-callout: none;
     }
 
     .album-card:hover {
@@ -941,6 +993,7 @@
         flex-direction: column;
         align-items: center;
         gap: var(--spacing-sm);
+        -webkit-touch-callout: none;
     }
 
     .artist-card:hover {
@@ -1006,6 +1059,7 @@
         transition: background-color var(--transition-normal);
         text-align: left;
         cursor: pointer;
+        -webkit-touch-callout: none;
     }
 
     .playlist-card:hover {
@@ -1050,6 +1104,12 @@
     :global(html.layout-mobile) .playlists-grid {
         grid-template-columns: repeat(2, 1fr);
         gap: 12px;
+    }
+
+    :global(html.layout-mobile) .load-more {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
     }
 
     :global(html.layout-wide-mobile) .albums-grid,

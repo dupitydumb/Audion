@@ -2179,14 +2179,17 @@
 
   /* ── Mobile ── */
   :global(html.layout-mobile) .plugin-view {
-    padding: var(--spacing-md);
+    padding: 12px var(--spacing-md) calc(var(--bottom-chrome-inset, 80px) + 16px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
   }
 
   :global(html.layout-mobile) .view-header {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--spacing-sm);
-    margin-bottom: var(--spacing-md);
+    gap: 8px;
+    margin-bottom: 10px;
   }
 
   :global(html.layout-mobile) .view-header h1 {
@@ -2195,17 +2198,24 @@
 
   :global(html.layout-mobile) .header-actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-sm);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
     width: 100%;
+    padding-bottom: 2px;
+  }
+
+  :global(html.layout-mobile) .header-actions::-webkit-scrollbar {
+    display: none;
   }
 
   :global(html.layout-mobile) .header-actions > button {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     min-width: 0;
-    min-height: 44px;
+    min-height: 38px;
     height: auto;
-    padding: 8px var(--spacing-sm);
+    padding: 6px 10px;
     font-size: var(--font-size-xs);
     justify-content: center;
     white-space: nowrap;
@@ -2213,30 +2223,32 @@
   }
 
   :global(html.layout-mobile) .sort-selector {
-    flex: 1 1 100%;
+    flex: 0 0 auto;
     min-width: 0;
     width: 100%;
   }
 
   :global(html.layout-mobile) .sort-btn {
     width: 100%;
-    min-height: 44px;
+    min-height: 40px;
     justify-content: space-between;
   }
 
   :global(html.layout-mobile) .plugin-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
     gap: 10px;
+    overflow: visible;
+    flex: none;
   }
 
-  @media (max-width: 340px) {
+  @media (min-width: 600px) {
     :global(html.layout-mobile) .plugin-grid {
-      grid-template-columns: 1fr;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
 
   :global(html.layout-mobile) .plugin-card {
-    padding: 12px;
+    padding: 12px 14px;
     gap: 8px;
   }
 
@@ -2252,11 +2264,19 @@
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
     line-height: 1.25;
   }
 
-  :global(html.layout-mobile) .plugin-desc,
+  :global(html.layout-mobile) .plugin-desc {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: var(--font-size-xs);
+  }
+
   :global(html.layout-mobile) .badge-capability,
   :global(html.layout-mobile) .card-repo-btn {
     display: none;
@@ -2284,17 +2304,23 @@
   }
 
   :global(html.layout-mobile) .tabs {
-    flex-wrap: wrap;
-    overflow-x: visible;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
     border-bottom: none;
-    padding-bottom: 0;
-    margin-bottom: var(--spacing-md);
+    padding-bottom: 2px;
+    margin-bottom: 10px;
     gap: 6px;
   }
 
+  :global(html.layout-mobile) .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
   :global(html.layout-mobile) .tab {
+    flex: 0 0 auto;
     min-width: 0;
-    min-height: 44px;
+    min-height: 38px;
     padding: 6px 12px;
     border-radius: var(--radius-full);
     background-color: var(--bg-elevated);

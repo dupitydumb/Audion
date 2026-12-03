@@ -23,6 +23,7 @@
   } from "$lib/stores/player";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
   import { openFullScreen } from "$lib/stores/ui";
+  import { isWideMobile, isTV } from "$lib/stores/mobile";
   import { formatDuration, getAlbum } from "$lib/api/tauri";
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
@@ -353,14 +354,18 @@
               <span class="live-badge">{$_('player.live')}</span>
             {/if}
           </div>
-          <ArtistLinks
-            artist={$currentTrack.artist}
-            artists={$currentTrack.artists}
-            compact
-            tapMenu
-            chipClass="track-artist truncate"
-            on:select={(e) => goToArtistDetail(e.detail)}
-          />
+          {#if $isWideMobile || $isTV}
+            <ArtistLinks
+              artist={$currentTrack.artist}
+              artists={$currentTrack.artists}
+              compact
+              tapMenu
+              chipClass="track-artist truncate"
+              on:select={(e) => goToArtistDetail(e.detail)}
+            />
+          {:else}
+            <span class="track-artist truncate">{$currentTrack.artist || $_('player.unknownArtist')}</span>
+          {/if}
         </div>
       </div>
 
@@ -701,7 +706,7 @@
   }
 
   .track-title {
-    font-size: var(--font-size-base);
+    font-size: 0.9375rem;
     font-weight: var(--font-weight-semibold);
     color: var(--player-text, var(--text-on-player, var(--text-primary)));
     min-width: 0;
@@ -722,10 +727,19 @@
     flex-shrink: 0;
   }
 
-  .track-artist {
-    font-size: var(--font-size-xs);
-    color: color-mix(in srgb, var(--player-text, var(--text-on-player, var(--text-secondary))) 75%, transparent);
-    margin-top: 2px;
+  :global(.mobile-mini-player .track-artist) {
+    font-size: 0.8125rem;
+    color: color-mix(in srgb, var(--player-text, var(--text-on-player, var(--text-secondary))) 78%, transparent);
+    margin-top: 1px;
+  }
+
+  :global(html.layout-wide-mobile .mobile-mini-player .artist-chip),
+  :global(html.layout-tv .mobile-mini-player .artist-chip),
+  :global(html.layout-wide-mobile .mobile-mini-player .artist-links-ellipsis.tappable),
+  :global(html.layout-tv .mobile-mini-player .artist-links-ellipsis.tappable) {
+    min-height: 44px;
+    padding: 10px 4px;
+    margin: -10px -4px;
   }
 
   .mini-controls {
@@ -888,7 +902,8 @@
 
   .wide-slider {
     position: relative;
-    height: 28px;
+    height: 44px;
+    min-height: 44px;
     display: flex;
     align-items: center;
     cursor: pointer;

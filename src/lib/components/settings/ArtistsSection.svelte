@@ -288,6 +288,7 @@
 
   .delimiter-input {
     flex: 1;
+    min-width: 0;
     padding: 6px 10px;
     border-radius: 8px;
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
@@ -297,5 +298,12 @@
 
   .error-text {
     color: var(--error-color, #e5484d);
+  }
+
+  :global(html.layout-mobile) .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 </style>

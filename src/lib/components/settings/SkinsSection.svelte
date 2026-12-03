@@ -1047,4 +1047,24 @@
     color: var(--text-secondary);
     line-height: 1.4;
   }
+
+  :global(html.layout-mobile) .btn-tool,
+  :global(html.layout-mobile) .scheme-pill,
+  :global(html.layout-mobile) .btn-reset-skin,
+  :global(html.layout-mobile) .btn-apply-card,
+  :global(html.layout-mobile) .btn-pkg,
+  :global(html.layout-mobile) .community-toggle-header {
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .btn-icon-subtle {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .scheme-pill-group {
+    flex-wrap: wrap;
+  }
 </style>

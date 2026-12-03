@@ -235,9 +235,9 @@
         align-items: stretch;
         gap: 12px;
         padding-top: calc(var(--spacing-lg, 24px) + var(--safe-area-top, 0px));
-        padding-left: 0;
+        padding-left: var(--safe-area-left, 0px);
         padding-right: 0;
-        padding-bottom: var(--spacing-md, 16px);
+        padding-bottom: calc(var(--spacing-md, 16px) + var(--safe-area-bottom, 0px));
         border-top: none;
         border-right: 1px solid var(--border-subtle);
         border-radius: 0;

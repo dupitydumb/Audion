@@ -103,6 +103,8 @@
    */
   const lyricsDarkPalette =
     "--text-primary: #ffffff; " +
+    "--lyrics-active: #ffffff; " +
+    "--lyrics-active-future: rgba(255, 255, 255, 0.48); " +
     "--text-secondary: rgba(255, 255, 255, 0.7); " +
     "--text-subdued: rgba(255, 255, 255, 0.4); " +
     "--lyrics-inactive: rgba(255, 255, 255, 0.22); " +
@@ -1743,12 +1745,16 @@
     transform: scale(0.9);
   }
 
-  .mobile-view .track-artist {
+  .mobile-view :global(.track-artist) {
     font-size: 1.05rem;
     color: var(--fs-text-muted);
     background: none;
     border: none;
-    padding: 0;
+    min-height: 40px;
+    padding: 6px 4px;
+    margin: -4px -4px;
+    display: inline-flex;
+    align-items: center;
   }
 
   .mobile-view .track-album {
@@ -1757,13 +1763,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
     color: var(--fs-text-subdued);
     background: none;
     border: none;
-    padding: 0;
-    margin-top: 2px;
+    min-height: 40px;
+    line-height: 40px;
+    padding: 0 4px;
+    margin: -4px -4px 0;
     cursor: pointer;
+    text-align: left;
   }
 
   .mobile-view .track-album--static {
@@ -2075,6 +2084,8 @@
   .compact-line.current {
     font-size: 1.2rem;
     font-weight: var(--font-weight-bold);
+    color: #ffffff;
+    opacity: 1;
     margin: 0.3rem 0;
   }
 

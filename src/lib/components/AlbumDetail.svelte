@@ -30,6 +30,7 @@
     import { goto } from "$app/navigation";
     import { _, locale } from "svelte-i18n";
     import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
 
     export let albumId: number;
@@ -405,6 +406,17 @@
             class:light-hero={heroIsLight}
             style="--hero-accent-color: {heroAccentColor || 'var(--bg-surface)'};"
             on:contextmenu={handleContextMenu}
+            use:longpress={{
+                onLongPress: ({ clientX, clientY }) =>
+                    handleContextMenu(
+                        new MouseEvent("contextmenu", {
+                            clientX,
+                            clientY,
+                            bubbles: true,
+                            cancelable: true,
+                        }),
+                    ),
+            }}
             aria-label="Album Header"
             bind:this={headerElement}
         >
@@ -615,6 +627,7 @@
         overflow: hidden;
         transition: background 0.4s ease;
         flex-shrink: 0;
+        -webkit-touch-callout: none;
     }
 
     .album-header > * {
@@ -1249,6 +1262,13 @@
     :global(html.layout-mobile) .btn-secondary {
         padding: var(--spacing-sm) var(--spacing-lg);
         font-size: var(--font-size-base);
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
         min-height: 44px;
     }
 </style>

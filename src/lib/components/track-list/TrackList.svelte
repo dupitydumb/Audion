@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import type { Track } from "$lib/api/tauri";
+  import { longpress } from "$lib/actions/longpress";
   import {
     formatDuration,
     getAlbumArtSrc,
@@ -767,6 +768,42 @@
     if (!track) return;
 
     openTrackContextMenu(e.clientX, e.clientY, track, trackIndex);
+  }
+
+  function handleBodyLongPress({
+    clientX,
+    clientY,
+    target,
+  }: {
+    clientX: number;
+    clientY: number;
+    target: EventTarget | null;
+  }) {
+    if (effectiveMultiSelectMode || isDragging) return;
+    const el = target instanceof HTMLElement ? target : null;
+    if (!el || el.closest(".drag-handle") || el.closest(".track-overflow-btn")) return;
+
+    const row = el.closest(".track-row");
+    if (!row) return;
+
+    const trackId = parseInt(row.getAttribute("data-track-id") || "0");
+    const trackIndex = trackIndexMap.get(trackId);
+    if (trackIndex === undefined) return;
+
+    const track = sortedTracks[trackIndex];
+    if (!track) return;
+
+    // Cancel any in-progress horizontal swipe when long-press triggers
+    if (swipingRow) {
+      swipingRow.classList.remove("swiping", "swipe-queue-ready");
+      if (swipingInner) swipingInner.style.transform = "";
+      swipingRow = null;
+      swipingInner = null;
+    }
+    swipeTrackId = null;
+    swipeDeltaX = 0;
+
+    openTrackContextMenu(clientX, clientY, track, trackIndex);
   }
 
   function handleImageError(albumArt: string) {
@@ -1541,6 +1578,7 @@
       on:click={handleBodyClick}
       on:dblclick={handleBodyDoubleClick}
       on:contextmenu={handleBodyContextMenu}
+      use:longpress={{ onLongPress: handleBodyLongPress }}
       on:touchstart={handleSwipeTouchStart}
       on:touchmove={handleSwipeTouchMove}
       on:touchend={handleSwipeTouchEnd}
@@ -1855,7 +1893,7 @@
   :global(.sort-icon) { color: var(--accent-primary); font-size: var(--font-size-xs); }
 
   /* pan-y => vertical scroll stays on the compositor, only horizontal swipes reach the touch handlers */
-  .list-body { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; overscroll-behavior-y: contain; touch-action: pan-y; }
+  .list-body { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; overscroll-behavior-y: contain; touch-action: pan-y; -webkit-touch-callout: none; }
   .virtual-spacer { position: relative; width: 100%; }
   .virtual-content { position: absolute; top: 0; left: 0; right: 0; }
 

@@ -238,10 +238,20 @@ body {
   background-color: var(--bg-base);
   color: var(--text-primary);
   overflow: hidden;
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Prevent iOS WKWebView / Safari auto-zoom on form input focus (< 16px) */
+html.layout-mobile input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.layout-mobile textarea,
+html.layout-mobile select {
+  font-size: 16px;
 }
 
 /* Island MiniPlayer transparency (miniplayer.md §14.2) */

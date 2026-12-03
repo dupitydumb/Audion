@@ -857,10 +857,14 @@
     min-width: 72px;
   }
   :global(html.layout-mobile) .color-swatch-sm {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  :global(html.layout-mobile) .btn-reset-token {
+    min-width: 44px;
+    min-height: 44px;
   }
   :global(html.layout-mobile) .btn-add-color,
   :global(html.layout-mobile) .btn-pick-file,
