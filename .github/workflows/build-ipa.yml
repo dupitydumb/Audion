@@ -84,13 +84,15 @@ jobs:
         run: |
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
           SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
-          echo "Using project=$XCODEPROJ scheme=$SCHEME"
+          CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Build Configurations:/{flag=1; next} flag && /^[ \t]*$/{exit} flag{gsub(/^[ \t]+|[ \t]+$/, ""); if (tolower($0)=="release") {print; exit}}')
+          CONFIG=${CONFIG:-release}
+          echo "Using project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
           BUILD_OUT="$PWD/build-ios"
           rm -rf "$BUILD_OUT"
           xcodebuild \
             -project "$XCODEPROJ" \
             -scheme "$SCHEME" \
-            -configuration Release \
+            -configuration "$CONFIG" \
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
