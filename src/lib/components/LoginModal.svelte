@@ -6,6 +6,7 @@
     import { modalBackdropTransition } from "$lib/motion";
     import { fade, slide } from "svelte/transition";
     import Icon from "$lib/components/Icon.svelte";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
     let unregisterBackHandler: (() => void) | null = null;
 
@@ -131,6 +132,7 @@
         <div
             class="modal"
             class:mobile-menu-sheet={$isMobile}
+            use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
             transition:modalSheetTransition
             on:click|stopPropagation
             role="dialog"

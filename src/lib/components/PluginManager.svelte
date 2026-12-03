@@ -3,6 +3,7 @@
   import { fade, fly, scale, slide } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { _ } from "svelte-i18n";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import {
     pluginStore,
     curatedPlugins,
@@ -982,6 +983,7 @@
     <div
       class="modal"
       class:mobile-menu-sheet={$isMobile}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose: closePermissionModal }}
       on:click|stopPropagation
       transition:modalSheetTransition
       role="document"

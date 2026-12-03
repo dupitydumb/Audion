@@ -10,6 +10,7 @@
   import { isMobile, registerBackHandler, modalSheetTransition } from "$lib/stores/mobile";
   import { modalBackdropTransition } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
   export let open: boolean = false;
   export let onClose: () => void = () => { open = false; };
@@ -902,6 +903,7 @@
     <div
       class="lyric-card-modal"
       class:mobile-menu-sheet={$isMobile}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
       transition:modalSheetTransition
       role="dialog"
       aria-modal="true"

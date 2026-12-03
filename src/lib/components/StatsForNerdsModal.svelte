@@ -9,6 +9,7 @@
   import { currentTrack, activeBackend, isPlaying, currentTime, duration } from "$lib/stores/player";
   import { isStatsForNerdsOpen } from "$lib/stores/ui";
   import Icon from "$lib/components/Icon.svelte";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import AudionChain from "$lib/components/AudionChain.svelte";
   import { providerTelemetryStore, globalProviders, type ProviderTelemetryEntry } from "$lib/plugins/providers";
 
@@ -195,6 +196,7 @@
     <div
       class="stats-hud-card"
       class:mobile-menu-sheet={$isMobile}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose: handleClose }}
       on:click|stopPropagation
       transition:modalSheetTransition
       role="dialog"

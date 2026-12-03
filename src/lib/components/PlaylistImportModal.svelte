@@ -3,6 +3,7 @@
   import { fade, scale } from "svelte/transition";
   import { modalBackdropTransition } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { isMobile, registerBackHandler, modalSheetTransition } from "$lib/stores/mobile";
   import { addToast } from "$lib/stores/toast";
   import {
@@ -233,6 +234,7 @@
     <div
       class="modal-container"
       class:mobile-menu-sheet={$isMobile}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose: handleClose }}
       transition:modalSheetTransition
       role="dialog"
       aria-modal="true"
