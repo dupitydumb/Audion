@@ -2313,6 +2313,18 @@
     color: var(--accent-primary);
   }
 
+  :global(html.layout-mobile) .filter-sort-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-sm);
+  }
+
+  :global(html.layout-mobile) .filter-sort-bar .category-filters {
+    width: 100%;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
   :global(html.layout-mobile) .category-filters {
     padding-left: var(--spacing-sm);
     padding-right: var(--spacing-sm);
