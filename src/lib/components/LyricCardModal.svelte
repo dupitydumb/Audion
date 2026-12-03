@@ -1303,7 +1303,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: min(42vh, 340px);
+    max-height: min(42dvh, 340px);
     overflow-y: auto;
     padding-right: 2px;
     overscroll-behavior: contain;
@@ -1470,7 +1470,7 @@
   }
 
   :global(html.layout-mobile) .lines-list {
-    max-height: 34vh;
+    max-height: 34dvh;
   }
 
   :global(html.layout-mobile) .action-bar {

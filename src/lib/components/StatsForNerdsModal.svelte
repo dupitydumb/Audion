@@ -724,6 +724,8 @@
   .provider-card-stats {
     display: flex;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
     background: var(--bg-base);
     border-radius: 6px;
     padding: 6px 10px;
@@ -822,20 +824,30 @@
     max-height: none;
   }
 
-  :global(html.layout-mobile) .hud-label,
-  :global(html.layout-mobile) .hud-val {
+  :global(html.layout-mobile) .hud-label {
+    flex-shrink: 0;
     font-size: 0.8125rem;
   }
 
+  :global(html.layout-mobile) .hud-val {
+    font-size: 0.8125rem;
+    min-width: 0;
+    flex: 1;
+  }
+
+  :global(html.layout-mobile) .truncate {
+    max-width: none;
+  }
+
   :global(html.layout-mobile) .btn-ping-all {
-    min-height: 38px;
+    min-height: 44px;
     padding: 6px 12px;
     font-size: 0.75rem;
   }
 
   :global(html.layout-mobile) .btn-ping {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   :global(html.layout-mobile) .hud-footer {

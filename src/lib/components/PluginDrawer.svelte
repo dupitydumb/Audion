@@ -258,6 +258,7 @@
     .drawer-body {
         flex: 1;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: var(--spacing-md, 12px);
         -webkit-overflow-scrolling: touch;
     }
@@ -344,5 +345,10 @@
 
     :global(html.layout-mobile) .drawer-body {
         padding-bottom: calc(var(--spacing-md, 12px) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .slot-container :global(button),
+    :global(html.layout-mobile) .slot-container :global(a) {
+        min-height: 44px;
     }
 </style>

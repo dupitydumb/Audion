@@ -1879,7 +1879,7 @@
   .mobile-nav-header {
     display: flex;
     align-items: center;
-    padding: 12px 16px;
+    padding: 12px calc(16px + var(--safe-area-right, 0px)) 12px calc(16px + var(--safe-area-left, 0px));
     border-bottom: 1px solid var(--border-color);
     background: var(--bg-surface);
     flex-shrink: 0;
@@ -1942,16 +1942,34 @@
   }
 
   .mobile-search-bar {
-    padding: 10px 14px;
+    padding: 10px calc(14px + var(--safe-area-right, 0px)) 10px calc(14px + var(--safe-area-left, 0px));
     border-bottom: 1px solid var(--border-color);
     background: var(--bg-base);
     flex-shrink: 0;
   }
 
+  .settings-mobile-layout .settings-search-input {
+    min-height: 44px;
+    padding-right: 44px;
+  }
+
+  .settings-mobile-layout .search-clear-btn {
+    right: 0;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    background: transparent;
+  }
+
+  .settings-mobile-layout .search-result-item {
+    min-height: 44px;
+  }
+
   .mobile-search-dropdown {
     left: 10px;
     right: 10px;
-    max-height: 280px;
+    max-height: min(280px, 45dvh);
   }
 
   .mobile-body-container {
@@ -1971,6 +1989,7 @@
     height: 100%;
     min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     background: var(--bg-base);
     -webkit-overflow-scrolling: touch;
   }
@@ -1979,7 +1998,7 @@
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 8px 12px var(--spacing-lg, 24px);
+    padding: 8px calc(12px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(12px + var(--safe-area-left, 0px));
     gap: 6px;
   }
 
@@ -2042,7 +2061,7 @@
   }
 
   .mobile-detail-pane {
-    padding: 16px 14px var(--spacing-lg, 24px);
+    padding: 16px calc(14px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(14px + var(--safe-area-left, 0px));
   }
 
   /* Glow highlight animation when navigating directly to setting item */

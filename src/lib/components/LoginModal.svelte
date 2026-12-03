@@ -525,6 +525,7 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
+        overscroll-behavior: contain;
     }
 
     .tab-panel {
@@ -923,8 +924,30 @@
         padding-bottom: 0;
     }
 
+    :global(html.layout-mobile) .modal-top-bar {
+        padding: 4px var(--spacing-md) var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .segmented-tabs {
+        margin: 0 var(--spacing-md) var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .tab-btn {
+        min-width: 0;
+        flex-wrap: wrap;
+        padding: 8px;
+    }
+
+    :global(html.layout-mobile) .modal-body {
+        padding: 0 var(--spacing-md);
+    }
+
+    :global(html.layout-mobile) .form-actions-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     :global(html.layout-mobile) .modal-footer {
-        padding-bottom: calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
+        padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
     }
 
     :global(html.layout-mobile) .close-btn {

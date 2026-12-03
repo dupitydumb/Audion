@@ -139,8 +139,10 @@
     z-index: 9000;
     overflow: hidden;
     min-width: 280px;
-    max-height: 400px;
+    max-width: 100%;
+    max-height: min(400px, 60dvh);
     overflow-y: auto;
+    overscroll-behavior: contain;
     transform-origin: top center;
     animation: popoverIn 0.18s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
   }
@@ -295,4 +297,39 @@
 
   .history-item:hover .remove-btn { opacity: 1; }
   .remove-btn:hover { color: var(--text-primary); }
+
+  @media (hover: none), (pointer: coarse) {
+    .remove-btn {
+      opacity: 0.75;
+    }
+  }
+
+  :global(html.layout-mobile) .search-history-dropdown {
+    min-width: 0;
+    max-width: 100%;
+    max-height: min(400px, 55dvh);
+  }
+
+  :global(html.layout-mobile) .clear-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :global(html.layout-mobile) .history-item-btn {
+    min-height: 48px;
+    padding: 10px 14px;
+  }
+
+  :global(html.layout-mobile) .remove-btn {
+    opacity: 0.75;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 4px;
+  }
 </style>

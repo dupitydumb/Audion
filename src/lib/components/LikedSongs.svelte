@@ -5,6 +5,7 @@
     import { contextMenu } from "$lib/stores/ui";
     import { addToast } from "$lib/stores/toast";
     import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import { goBack, goToHome, navigationHistory } from "$lib/stores/view";
     import { buildLikedSongsContextMenu } from "$lib/menus/contextMenus";
     import { _ } from "svelte-i18n";
@@ -159,6 +160,17 @@
         style:opacity={headerOpacity}
         style:transform="scale({headerScale})"
         on:contextmenu={handleHeaderContextMenu}
+        use:longpress={{
+            onLongPress: ({ clientX, clientY }) =>
+                handleHeaderContextMenu(
+                    new MouseEvent("contextmenu", {
+                        clientX,
+                        clientY,
+                        bubbles: true,
+                        cancelable: true,
+                    }),
+                ),
+        }}
         aria-label="Liked Songs header"
     >
         <div class="liked-gradient-bg">
@@ -567,6 +579,18 @@
         align-items: center;
         text-align: center;
         padding: calc(56px + var(--spacing-sm)) var(--spacing-md) var(--spacing-sm);
+        -webkit-touch-callout: none;
+    }
+
+    :global(html.layout-mobile) .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .liked-body {
+        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
     }
 
     :global(html.layout-mobile) .liked-gradient-bg {

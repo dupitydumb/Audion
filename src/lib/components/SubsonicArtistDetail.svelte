@@ -123,6 +123,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
     background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
@@ -222,6 +223,8 @@
     cursor: pointer;
     text-align: left;
     padding: 0;
+    width: 100%;
+    min-width: 0;
     border-radius: 8px;
     transition: transform 0.15s;
   }
@@ -272,6 +275,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 0 2px;
+    min-width: 0;
   }
 
   .card-title {
@@ -306,14 +310,28 @@
 
   :global(html.layout-mobile) .meta-title {
     font-size: 1.35rem;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
   }
 
   :global(html.layout-mobile) .content {
-    padding: 0 12px 16px;
+    padding: 0 12px calc(16px + var(--safe-area-bottom, 0px));
   }
 
   :global(html.layout-mobile) .album-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .album-card:hover {
+      transform: none;
+    }
+
+    .album-card:hover .card-play-overlay {
+      opacity: 0;
+    }
   }
 </style>

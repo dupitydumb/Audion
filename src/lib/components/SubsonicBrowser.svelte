@@ -220,6 +220,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
     background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
@@ -236,6 +237,7 @@
 
   .sb-title {
     flex: 1;
+    min-width: 0;
     font-weight: 600;
     font-size: 1rem;
     overflow: hidden;
@@ -313,6 +315,7 @@
 
   .sb-name {
     flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -350,12 +353,22 @@
     justify-content: center;
   }
 
+  :global(html.layout-mobile) .sb-list {
+    padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
+  }
+
   :global(html.layout-mobile) .sb-row {
     min-height: 48px;
     padding: 10px 12px;
   }
 
   :global(html.layout-mobile) .song-row :global(svg) {
-    opacity: 0.7;
+    opacity: 0.75;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .song-row :global(svg) {
+      opacity: 0.75;
+    }
   }
 </style>

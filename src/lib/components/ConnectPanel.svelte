@@ -280,12 +280,13 @@
   .connect-overlay {
     position: fixed;
     inset: 0;
+    padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     background: rgba(0, 0, 0, 0.4);
     backdrop-filter: blur(12px);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 2000;
+    z-index: var(--z-panel, 2100);
   }
 
   .glass {
@@ -299,13 +300,14 @@
 
   .connect-panel {
     width: 480px;
-    max-width: 92vw;
+    max-width: 100%;
     border-radius: var(--radius-xl);
     padding: var(--spacing-lg);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-lg);
-    max-height: 85vh;
+    max-height: 85dvh;
+    overflow: hidden;
   }
 
   header {
@@ -475,11 +477,21 @@
     background: linear-gradient(to right, #222, transparent);
   }
 
+  .device-section {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+
   .device-grid {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-sm);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    min-height: 0;
+    flex: 1;
     padding-right: 4px;
   }
 
@@ -713,5 +725,37 @@
       padding-top: 8px;
       border-top: 1px solid rgba(255, 255, 255, 0.03);
     }
+  }
+
+  :global(html.layout-mobile) .connect-overlay {
+    padding: var(--safe-area-top, 16px) 0 0;
+    align-items: flex-end;
+  }
+
+  :global(html.layout-mobile) .connect-panel {
+    width: 100%;
+    max-width: 560px;
+    max-height: 90dvh;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-bottom: none;
+    padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
+    gap: var(--spacing-md);
+  }
+
+  :global(html.layout-mobile) .close-btn,
+  :global(html.layout-mobile) .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .btn,
+  :global(html.layout-mobile) .text-btn {
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .text-btn {
+    padding: 0 8px;
   }
 </style>

@@ -221,23 +221,21 @@
 <style>
     .modal-overlay {
         position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
+        inset: 0;
         background-color: rgba(0, 0, 0, 0.75);
         display: flex;
         align-items: center;
         justify-content: center;
-        z-index: 1000;
+        z-index: var(--z-modal, 4000);
         backdrop-filter: blur(4px);
-        padding: var(--spacing-md);
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
     .modal-content {
         background-color: var(--bg-surface);
         width: 100%;
         max-width: 500px;
+        max-height: 90dvh;
         border-radius: var(--radius-lg);
         border: 1px solid var(--border-color);
         display: flex;
@@ -282,8 +280,10 @@
     .modal-body {
         padding: var(--spacing-lg);
         overflow-y: auto;
-        max-height: 60vh;
-        overscroll-behavior-y: contain
+        flex: 1;
+        min-height: 0;
+        max-height: 60dvh;
+        overscroll-behavior-y: contain;
     }
 
     .description {
@@ -456,5 +456,65 @@
                 rotate(720deg) scale(0);
             opacity: 0;
         }
+    }
+
+    :global(html.layout-mobile) .modal-overlay {
+        padding: var(--safe-area-top, 16px) 0 0;
+        align-items: flex-end;
+    }
+
+    :global(html.layout-mobile) .modal-content {
+        max-width: 560px;
+        max-height: 90dvh;
+        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+        border-bottom: none;
+    }
+
+    :global(html.layout-mobile) .modal-header {
+        padding: var(--spacing-md);
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    :global(html.layout-mobile) .modal-body {
+        padding: var(--spacing-md);
+        max-height: none;
+    }
+
+    :global(html.layout-mobile) .update-item {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .item-actions {
+        justify-content: space-between;
+    }
+
+    :global(html.layout-mobile) .changelog-link,
+    :global(html.layout-mobile) .btn-update-one {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    :global(html.layout-mobile) .modal-footer {
+        padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .btn-primary,
+    :global(html.layout-mobile) .btn-secondary {
+        min-height: 44px;
+        flex: 1;
     }
 </style>

@@ -201,24 +201,21 @@
 <style>
     .modal-overlay {
         position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
+        inset: 0;
         background-color: rgba(0, 0, 0, 0.75);
         display: flex;
         align-items: center;
         justify-content: center;
-        z-index: 1000;
+        z-index: var(--z-modal, 4000);
         backdrop-filter: blur(4px);
-        padding: var(--spacing-md);
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
     .modal-content {
         background-color: var(--bg-surface);
         width: 100%;
         max-width: 600px;
-        max-height: 85vh;
+        max-height: 85dvh;
         border-radius: var(--radius-lg);
         border: 1px solid var(--border-color);
         display: flex;
@@ -235,7 +232,14 @@
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
+        gap: var(--spacing-md);
         background-color: var(--bg-surface);
+        flex-shrink: 0;
+    }
+
+    .header-info {
+        min-width: 0;
+        flex: 1;
     }
 
     .header-info h2 {
@@ -245,11 +249,13 @@
         color: var(--text-primary);
         line-height: var(--line-height-tight);
         margin-bottom: var(--spacing-xs);
+        overflow-wrap: anywhere;
     }
 
     .meta {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: var(--spacing-sm);
     }
 
@@ -546,4 +552,65 @@
         transition: width 0.2s ease;
     }
 
+    :global(html.layout-mobile) .modal-overlay {
+        padding: var(--safe-area-top, 16px) 0 0;
+        align-items: flex-end;
+    }
+
+    :global(html.layout-mobile) .modal-content {
+        max-width: 560px;
+        max-height: 90dvh;
+        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+        border-bottom: none;
+    }
+
+    :global(html.layout-mobile) .modal-header {
+        padding: var(--spacing-md);
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .header-info h2 {
+        font-size: 1.2rem;
+    }
+
+    :global(html.layout-mobile) .close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    :global(html.layout-mobile) .modal-body {
+        padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .asset-item {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .asset-name {
+        word-break: break-word;
+    }
+
+    :global(html.layout-mobile) .download-btn {
+        min-height: 44px;
+        justify-content: center;
+    }
+
+    :global(html.layout-mobile) .ota-buttons {
+        flex-direction: column;
+    }
+
+    :global(html.layout-mobile) .btn-restart,
+    :global(html.layout-mobile) .btn-later,
+    :global(html.layout-mobile) .btn-skip {
+        min-height: 44px;
+        width: 100%;
+    }
 </style>

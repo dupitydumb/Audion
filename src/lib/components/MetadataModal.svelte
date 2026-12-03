@@ -226,6 +226,7 @@
         max-height: 90dvh;
         display: flex;
         flex-direction: column;
+        overflow: hidden;
         box-shadow: var(--shadow-lg);
         animation: modal-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
     }
@@ -348,6 +349,7 @@
     .modal-body {
         padding: 1rem 1.25rem 1.25rem;
         overflow-y: auto;
+        overscroll-behavior: contain;
         display: flex;
         flex-direction: column;
         gap: 1.25rem;
@@ -532,8 +534,15 @@
     }
 
     :global(html.layout-mobile) .meta-key {
-        min-width: 80px;
+        min-width: 0;
         font-size: var(--font-size-xs);
+    }
+
+    :global(html.layout-mobile) .copy-path-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
     }
 
     :global(html.layout-mobile) .meta-value {

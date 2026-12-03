@@ -494,7 +494,12 @@
         font-size: var(--font-size-sm);
         font-weight: var(--font-weight-semibold);
         color: var(--accent-primary);
-        padding: var(--spacing-sm) var(--spacing-md);
+        padding: var(--spacing-xs) var(--spacing-md);
+        min-height: 44px;
+        min-width: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         border-radius: var(--radius-full);
         -webkit-tap-highlight-color: transparent;
     }
@@ -553,6 +558,10 @@
 
     .filter-clear:active {
         color: var(--text-primary);
+    }
+
+    .multiselect-container.mobile .tracklist-container :global(.list-body) {
+        padding-bottom: calc(var(--bottom-chrome-inset, 76px) + 76px + var(--safe-area-bottom, 0px));
     }
 
     /* Mobile floating action button */

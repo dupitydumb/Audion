@@ -2106,6 +2106,7 @@
         display: flex;
         flex-direction: column;
         height: 100%;
+        max-width: 100%;
         overflow: hidden;
         position: relative;
         background: transparent;
@@ -2222,6 +2223,7 @@
 
     .search-input {
         flex: 1;
+        min-width: 0;
         background: none;
         border: none;
         color: var(--text-primary);
@@ -2994,17 +2996,24 @@
 
     /* ── Mobile ── */
     :global(html.layout-mobile) .discover-header {
-        padding: var(--spacing-md) var(--spacing-md) 0;
+        padding: var(--spacing-sm) var(--spacing-md) 0;
     }
 
     :global(html.layout-mobile) .header-row {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: var(--spacing-sm);
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: var(--spacing-sm);
     }
 
     :global(html.layout-mobile) .discover-header h1 {
         font-size: var(--font-size-xl);
+    }
+
+    :global(html.layout-mobile) .header-subtitle {
+        display: none;
     }
 
     :global(html.layout-mobile) .search-composite {
@@ -3013,12 +3022,19 @@
         gap: var(--spacing-sm);
     }
 
-    :global(html.layout-mobile) .search-composite select {
+    :global(html.layout-mobile) .search-bar,
+    :global(html.layout-mobile) .provider-select-wrapper {
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .search-composite select,
+    :global(html.layout-mobile) .provider-select {
         width: 100%;
+        min-height: 44px;
     }
 
     :global(html.layout-mobile) .discover-content {
-        padding: var(--spacing-md);
+        padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-bottom, 0px));
     }
 
     :global(html.layout-mobile) .tab-bar {
@@ -3051,6 +3067,12 @@
         padding: 8px 10px;
     }
 
+    :global(html.layout-mobile) .song-col-play,
+    :global(html.layout-mobile) .song-col-love {
+        width: 44px;
+        min-width: 44px;
+    }
+
     :global(html.layout-mobile) .play-icon-btn,
     :global(html.layout-mobile) .love-btn {
         opacity: 1;
@@ -3065,13 +3087,13 @@
     }
 
     :global(html.layout-mobile) .song-row {
-        gap: 10px;
+        gap: 8px;
         min-height: 52px;
         padding: 8px 10px;
     }
 
     :global(html.layout-mobile) .card-grid {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
     }
 
@@ -3080,25 +3102,44 @@
         align-items: center;
         text-align: center;
         padding: var(--spacing-md);
-        gap: var(--spacing-md);
+        gap: 10px;
     }
 
     :global(html.layout-mobile) .hero-cover,
     :global(html.layout-mobile) .hero-avatar {
-        width: 160px;
-        height: 160px;
+        width: 128px;
+        height: 128px;
     }
 
-    :global(html.layout-mobile) .hero-meta-line {
+    :global(html.layout-mobile) .hero-eyebrow,
+    :global(html.layout-mobile) .hero-meta-line,
+    :global(html.layout-mobile) .hero-actions,
+    :global(html.layout-mobile) .genre-pills {
         justify-content: center;
     }
 
     :global(html.layout-mobile) .hero-title {
         font-size: var(--font-size-2xl);
+        overflow-wrap: anywhere;
+        word-break: break-word;
     }
 
-    :global(html.layout-mobile) .header-subtitle {
-        font-size: var(--font-size-xs);
+    :global(html.layout-mobile) .artist-pill-btn,
+    :global(html.layout-mobile) .view-all-link,
+    :global(html.layout-mobile) .filter-toggle-btn {
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .hero-actions :global(.btn-primary),
+    :global(html.layout-mobile) .hero-actions :global(.btn-secondary) {
+        min-height: 44px;
+    }
+
+    @media (hover: none), (pointer: coarse) {
+        .play-icon-btn,
+        .love-btn {
+            opacity: 1;
+        }
     }
 
     /* ── Focus-Visible for D-Pad & Keyboard ── */

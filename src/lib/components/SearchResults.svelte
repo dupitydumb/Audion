@@ -1099,11 +1099,25 @@
         min-width: 0;
     }
 
+    :global(html.layout-mobile) .search-results {
+        padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+        overflow-x: hidden;
+    }
+
     :global(html.layout-mobile) .albums-grid,
     :global(html.layout-mobile) .artists-grid,
     :global(html.layout-mobile) .playlists-grid {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
+    }
+
+    :global(html.layout-mobile) .artist-card {
+        padding: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .artist-avatar {
+        width: 64px;
+        height: 64px;
     }
 
     :global(html.layout-mobile) .load-more {

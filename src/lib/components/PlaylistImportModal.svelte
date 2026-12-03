@@ -1088,6 +1088,31 @@
     min-height: 44px;
   }
 
+  :global(html.layout-mobile) .btn-text-link {
+    min-height: 44px;
+    padding: 8px 12px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  :global(html.layout-mobile) .search-input-wrap {
+    flex-wrap: wrap;
+  }
+
+  :global(html.layout-mobile) .search-input-wrap input {
+    min-height: 44px;
+    flex-basis: 100%;
+  }
+
+  :global(html.layout-mobile) .result-item {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+
+  :global(html.layout-mobile) .paste-actions > button {
+    flex: 1;
+  }
+
   :global(html.layout-mobile) .modal-footer {
     padding: 0.85rem 1rem calc(0.85rem + var(--safe-area-bottom, 0px));
   }

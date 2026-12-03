@@ -1217,7 +1217,7 @@
         height: 100dvh;
         display: flex;
         flex-direction: column;
-        padding: var(--spacing-md) var(--spacing-lg);
+        padding: var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-right, 0px)) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-left, 0px));
         position: relative;
         overflow: hidden;
         color: #ffffff;
@@ -1305,11 +1305,17 @@
         min-height: 0;
         display: flex;
         flex-direction: column;
-        justify-content: center;
+        justify-content: safe center;
         position: relative;
         z-index: 10;
-        overflow: hidden;
+        overflow-y: auto;
+        overflow-x: hidden;
+        scrollbar-width: none;
         padding: var(--spacing-sm) 0;
+    }
+
+    .content-view::-webkit-scrollbar {
+        display: none;
     }
 
     .recap-empty-state {
@@ -1621,6 +1627,8 @@
         color: var(--accent-primary);
         margin: var(--spacing-md) 0 var(--spacing-xs);
         text-align: center;
+        overflow-wrap: anywhere;
+        word-break: break-word;
     }
 
     .genre-label {
@@ -1755,6 +1763,8 @@
         border: none;
         padding: 0 24px;
         height: 52px;
+        min-width: 0;
+        max-width: 100%;
         border-radius: var(--radius-full);
         font-weight: 800;
         font-size: var(--font-size-base);
@@ -1764,6 +1774,8 @@
         gap: 8px;
         cursor: pointer;
         white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
         transition: transform 0.16s var(--ease-spring-snappy), background-color var(--transition-fast);
         box-shadow: var(--shadow-md);
     }
@@ -1774,5 +1786,28 @@
 
     .share-btn:active {
         transform: scale(0.95);
+    }
+
+    :global(html.layout-mobile) .recap-pill-btn {
+        min-height: 44px;
+        padding: 8px 14px;
+    }
+
+    @media (hover: none), (pointer: coarse) {
+        .recap-pill-btn {
+            min-height: 44px;
+            padding: 8px 14px;
+        }
+    }
+
+    @media (max-width: 430px) {
+        .wrapped-container {
+            padding: var(--spacing-sm) calc(var(--spacing-md) + var(--safe-area-right, 0px)) var(--spacing-sm) calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        }
+
+        .share-btn {
+            padding: 0 16px;
+            font-size: var(--font-size-sm);
+        }
     }
 </style>

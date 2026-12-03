@@ -122,6 +122,8 @@
         max-width: 400px;
         max-height: 90dvh;
         overflow-y: auto;
+        overscroll-behavior: contain;
+        box-sizing: border-box;
         box-shadow: var(--shadow-lg);
         display: flex;
         flex-direction: column;
@@ -166,12 +168,23 @@
     .dialog-actions {
         display: flex;
         justify-content: flex-end;
+        flex-wrap: wrap;
         gap: var(--spacing-sm);
         margin-top: var(--spacing-sm);
     }
 
-    :global(html.layout-mobile) .prompt-input,
+    :global(html.layout-mobile) .dialog-box {
+        padding: 20px;
+        border-radius: var(--radius-lg);
+    }
+
+    :global(html.layout-mobile) .prompt-input {
+        min-height: 44px;
+        font-size: 1rem;
+    }
+
     :global(html.layout-mobile) .dialog-actions button {
         min-height: 44px;
+        flex: 1 1 auto;
     }
 </style>

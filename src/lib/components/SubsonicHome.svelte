@@ -297,6 +297,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
     background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
@@ -388,6 +389,8 @@
     cursor: pointer;
     text-align: left;
     padding: 0;
+    width: 100%;
+    min-width: 0;
     border-radius: 8px;
     transition: transform 0.15s;
   }
@@ -438,6 +441,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 0 2px;
+    min-width: 0;
   }
 
   .card-title {
@@ -502,6 +506,7 @@
 
   .artist-name {
     flex: 1;
+    min-width: 0;
     font-size: 0.875rem;
     font-weight: 500;
     overflow: hidden;
@@ -543,11 +548,25 @@
   :global(html.layout-mobile) .album-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
-    padding: 12px;
+    padding: 12px 12px calc(16px + var(--safe-area-bottom, 0px));
+  }
+
+  :global(html.layout-mobile) .artist-list {
+    padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
   }
 
   :global(html.layout-mobile) .artist-row {
     min-height: 56px;
     padding: 10px 12px;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .album-card:hover {
+      transform: none;
+    }
+
+    .album-card:hover .card-play-overlay {
+      opacity: 0;
+    }
   }
 </style>

@@ -130,6 +130,7 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
     background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
@@ -278,15 +279,15 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    gap: 12px;
-    padding: 16px 16px 14px;
+    gap: 8px;
+    padding: 12px 16px;
     position: relative;
   }
 
   :global(html.layout-mobile) .back-btn {
     position: absolute;
-    top: 10px;
-    left: 10px;
+    top: 8px;
+    left: 8px;
     width: 44px;
     height: 44px;
     min-width: 44px;
@@ -296,9 +297,9 @@
   }
 
   :global(html.layout-mobile) .header-art {
-    width: 148px;
-    height: 148px;
-    margin-top: 8px;
+    width: 120px;
+    height: 120px;
+    margin-top: 4px;
   }
 
   :global(html.layout-mobile) .header-meta {
@@ -306,11 +307,15 @@
   }
 
   :global(html.layout-mobile) .meta-title {
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
+  }
+
+  :global(html.layout-mobile) .meta-info {
+    margin: 0 0 10px;
   }
 
   :global(html.layout-mobile) .header-actions {
@@ -320,6 +325,6 @@
 
   :global(html.layout-mobile) .play-all-btn {
     min-height: 44px;
-    padding: 10px 24px;
+    padding: 10px 28px;
   }
 </style>

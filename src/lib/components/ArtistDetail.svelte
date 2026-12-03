@@ -1530,12 +1530,15 @@
 
     :global(html.layout-mobile) .artist-meta {
         flex-wrap: wrap;
+        justify-content: center;
         margin-bottom: var(--spacing-md);
     }
 
     :global(html.layout-mobile) .artist-actions {
         flex-wrap: wrap;
         justify-content: center;
+        gap: var(--spacing-sm);
+        width: 100%;
     }
 
     :global(html.layout-mobile) .play-all-btn,
@@ -1543,11 +1546,24 @@
         padding: var(--spacing-sm) var(--spacing-lg);
         font-size: var(--font-size-base);
         min-height: 44px;
+        flex: 1 1 auto;
+        justify-content: center;
+        max-width: 220px;
     }
 
     :global(html.layout-mobile) .tabs {
         overflow-x: auto;
         -webkit-overflow-scrolling: touch;
+        justify-content: space-around;
+        padding: 0 var(--spacing-xs);
+    }
+
+    :global(html.layout-mobile) .artist-content {
+        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .about-panel {
+        padding: var(--spacing-md);
     }
 
     :global(html.layout-mobile) .tab {

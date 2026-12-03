@@ -1250,12 +1250,15 @@
 
     :global(html.layout-mobile) .album-meta {
         flex-wrap: wrap;
+        justify-content: center;
         margin-bottom: var(--spacing-md);
     }
 
     :global(html.layout-mobile) .album-actions {
         flex-wrap: wrap;
         justify-content: center;
+        gap: var(--spacing-sm);
+        width: 100%;
     }
 
     :global(html.layout-mobile) .play-all-btn,
@@ -1263,6 +1266,22 @@
         padding: var(--spacing-sm) var(--spacing-lg);
         font-size: var(--font-size-base);
         min-height: 44px;
+        flex: 1 1 auto;
+        justify-content: center;
+        max-width: 220px;
+    }
+
+    :global(html.layout-mobile) .mb-info-bar {
+        padding: var(--spacing-sm) var(--spacing-md);
+    }
+
+    :global(html.layout-mobile) .disc-header {
+        padding: var(--spacing-sm) var(--spacing-md);
+        margin-top: var(--spacing-md);
+    }
+
+    :global(html.layout-mobile) .track-list-section {
+        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
     }
 
     :global(html.layout-mobile) .sticky-play-btn {

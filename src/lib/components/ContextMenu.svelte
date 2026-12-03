@@ -320,6 +320,8 @@
 
     .menu-item-label {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     .menu-item:hover {
@@ -394,7 +396,8 @@
         top: auto;
         margin: 0 auto;
         min-width: 0;
-        padding: 0 var(--spacing-sm) calc(16px + var(--safe-area-bottom, 0px));
+        max-width: min(560px, 100vw);
+        padding: 0 max(var(--spacing-sm), var(--safe-area-right, 0px)) calc(16px + var(--safe-area-bottom, 0px)) max(var(--spacing-sm), var(--safe-area-left, 0px));
     }
 
     :global(html.layout-mobile) .menu-item,

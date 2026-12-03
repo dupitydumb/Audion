@@ -2213,9 +2213,9 @@
   :global(html.layout-mobile) .header-actions > button {
     flex: 0 0 auto;
     min-width: 0;
-    min-height: 38px;
+    min-height: 44px;
     height: auto;
-    padding: 6px 10px;
+    padding: 6px 12px;
     font-size: var(--font-size-xs);
     justify-content: center;
     white-space: nowrap;
@@ -2230,7 +2230,7 @@
 
   :global(html.layout-mobile) .sort-btn {
     width: 100%;
-    min-height: 40px;
+    min-height: 44px;
     justify-content: space-between;
   }
 
@@ -2320,8 +2320,8 @@
   :global(html.layout-mobile) .tab {
     flex: 0 0 auto;
     min-width: 0;
-    min-height: 38px;
-    padding: 6px 12px;
+    min-height: 44px;
+    padding: 6px 14px;
     border-radius: var(--radius-full);
     background-color: var(--bg-elevated);
     border: 1px solid transparent;
@@ -2359,9 +2359,9 @@
   }
 
   :global(html.layout-mobile) .category-chip {
-    min-height: 36px;
+    min-height: 44px;
     min-width: unset;
-    padding: 6px var(--spacing-sm);
+    padding: 6px 12px;
     font-size: var(--font-size-xs);
   }
 
@@ -2440,7 +2440,7 @@
   }
 
   :global(html.layout-mobile) .modal-full-desc {
-    max-height: 30vh;
+    max-height: 30dvh;
     padding: var(--spacing-sm) var(--spacing-md);
   }
 
@@ -2553,6 +2553,7 @@
     font-size: var(--font-size-xs);
     color: var(--text-subdued);
     font-family: monospace;
+    overflow-wrap: anywhere;
   }
 
   .registry-actions {

@@ -490,11 +490,21 @@
 
     :global(html.layout-mobile) .view-header {
         justify-content: flex-start;
+        padding: var(--spacing-sm) var(--spacing-md) 0;
     }
 
     :global(html.layout-mobile) .header-actions {
         width: 100%;
         gap: var(--spacing-xs);
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        padding-bottom: 2px;
+    }
+
+    :global(html.layout-mobile) .header-actions::-webkit-scrollbar {
+        display: none;
     }
 
     :global(html.layout-mobile) .header-actions .btn-secondary {
