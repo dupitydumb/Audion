@@ -1,10 +1,11 @@
-//! iOS AVAudioSession + MPNowPlayingInfoCenter / MPRemoteCommandCenter bridge.
+//! iOS AVAudioSession + AVPlayer + MPNowPlayingInfoCenter / MPRemoteCommandCenter bridge.
 //!
-//! Configures `AVAudioSessionCategoryPlayback` so coreaudio/cpal keeps playing
-//! when switching apps or locking the screen, handles interruptions/headphone
-//! disconnects, and exposes lock-screen & Control Center media controls.
+//! Configures `AVAudioSessionCategoryPlayback` so both CoreAudio/cpal (local files)
+//! and native `AVPlayer` (HTTP/HTTPS/HLS streams) continue playing when switching
+//! apps or locking the screen, handles interruptions/headphone disconnects, and
+//! exposes lock-screen & Control Center media controls.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::sync::OnceLock;
 
@@ -27,6 +28,22 @@ enum RemoteEvent {
     SetPosition { secs: f64 },
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", content = "data")]
+enum AvPlayerEvent {
+    Ended { position: f64, duration: f64 },
+    Error { message: String },
+    PlayState { playing: bool, position: f64, duration: f64 },
+    TimeUpdate { position: f64, duration: f64 },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IosAvPlayerState {
+    pub position: f64,
+    pub duration: f64,
+    pub playing: bool,
+}
+
 unsafe extern "C" {
     fn audion_ios_audio_init();
     fn audion_ios_audio_activate();
@@ -38,6 +55,13 @@ unsafe extern "C" {
         cover_path: *const c_char,
     );
     fn audion_ios_now_playing_set_playback(is_playing: i32, position_secs: f64);
+    fn audion_ios_avplayer_play(url: *const c_char, volume: f64, start_secs: f64);
+    fn audion_ios_avplayer_pause();
+    fn audion_ios_avplayer_resume();
+    fn audion_ios_avplayer_stop();
+    fn audion_ios_avplayer_seek(secs: f64);
+    fn audion_ios_avplayer_set_volume(volume: f64);
+    fn audion_ios_avplayer_get_state(out_pos: *mut f64, out_dur: *mut f64, out_playing: *mut i32);
 }
 
 /// Initialize the iOS AVAudioSession (.playback) and remote command handlers.
@@ -59,6 +83,12 @@ pub fn ensure_session_active() {
 fn emit_remote(event: RemoteEvent) {
     if let Some(app) = APP_HANDLE.get() {
         let _ = app.emit("smtc://event", event);
+    }
+}
+
+fn emit_avplayer(event: AvPlayerEvent) {
+    if let Some(app) = APP_HANDLE.get() {
+        let _ = app.emit("ios://audio-event", event);
     }
 }
 
@@ -97,9 +127,106 @@ pub extern "C" fn audion_ios_interruption_event(kind: i32) {
     }
 
     match kind {
-        1 => emit_remote(RemoteEvent::Pause),
-        2 => emit_remote(RemoteEvent::Play),
+        1 => {
+            avplayer_pause();
+            emit_remote(RemoteEvent::Pause);
+        }
+        2 => {
+            ensure_session_active();
+            avplayer_resume();
+            emit_remote(RemoteEvent::Play);
+        }
         _ => {}
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn audion_ios_avplayer_event(
+    kind: i32,
+    pos_secs: f64,
+    dur_secs: f64,
+    msg: *const c_char,
+) {
+    let text = if msg.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(msg) }.to_string_lossy().into_owned()
+    };
+
+    match kind {
+        1 => emit_avplayer(AvPlayerEvent::Ended {
+            position: pos_secs,
+            duration: dur_secs,
+        }),
+        2 => emit_avplayer(AvPlayerEvent::Error {
+            message: if text.is_empty() {
+                "AVPlayer playback error".to_string()
+            } else {
+                text
+            },
+        }),
+        3 => emit_avplayer(AvPlayerEvent::PlayState {
+            playing: text == "playing",
+            position: pos_secs,
+            duration: dur_secs,
+        }),
+        4 => emit_avplayer(AvPlayerEvent::TimeUpdate {
+            position: pos_secs,
+            duration: dur_secs,
+        }),
+        _ => {}
+    }
+}
+
+pub fn avplayer_play(url: &str, volume: f64, start_secs: f64) -> Result<(), String> {
+    let c_url = CString::new(url).map_err(|_| "Stream URL contains invalid NUL byte".to_string())?;
+    unsafe {
+        audion_ios_avplayer_play(c_url.as_ptr(), volume, start_secs);
+    }
+    Ok(())
+}
+
+pub fn avplayer_pause() {
+    unsafe {
+        audion_ios_avplayer_pause();
+    }
+}
+
+pub fn avplayer_resume() {
+    unsafe {
+        audion_ios_avplayer_resume();
+    }
+}
+
+pub fn avplayer_stop() {
+    unsafe {
+        audion_ios_avplayer_stop();
+    }
+}
+
+pub fn avplayer_seek(secs: f64) {
+    unsafe {
+        audion_ios_avplayer_seek(secs);
+    }
+}
+
+pub fn avplayer_set_volume(volume: f64) {
+    unsafe {
+        audion_ios_avplayer_set_volume(volume);
+    }
+}
+
+pub fn avplayer_get_state() -> IosAvPlayerState {
+    let mut position = 0.0;
+    let mut duration = 0.0;
+    let mut playing = 0i32;
+    unsafe {
+        audion_ios_avplayer_get_state(&mut position, &mut duration, &mut playing);
+    }
+    IosAvPlayerState {
+        position,
+        duration,
+        playing: playing != 0,
     }
 }
 

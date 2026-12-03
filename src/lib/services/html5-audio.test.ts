@@ -23,6 +23,32 @@ vi.mock('$lib/stores/settings', () => ({
     },
 }));
 
+const mockIsTauri = vi.fn(() => false);
+const mockDetectIsIOS = vi.fn(async () => false);
+const mockIosAudioPlayUrl = vi.fn(async (..._args: unknown[]) => {});
+const mockIosAudioPause = vi.fn();
+const mockIosAudioResume = vi.fn();
+const mockIosAudioStop = vi.fn();
+const mockIosAudioSeek = vi.fn();
+const mockIosAudioSetVolume = vi.fn();
+const mockIosAudioGetState = vi.fn(() => ({ position: 12, duration: 120 }));
+
+vi.mock('$lib/api/tauri', () => ({
+    isTauri: () => mockIsTauri(),
+}));
+
+vi.mock('$lib/services/ios-audio', () => ({
+    detectIsIOS: () => mockDetectIsIOS(),
+    isIOSSync: () => false,
+    iosAudioPlayUrl: (...args: unknown[]) => mockIosAudioPlayUrl(...args),
+    iosAudioPause: () => mockIosAudioPause(),
+    iosAudioResume: () => mockIosAudioResume(),
+    iosAudioStop: () => mockIosAudioStop(),
+    iosAudioSeek: (p: number) => mockIosAudioSeek(p),
+    iosAudioSetVolume: (v: number) => mockIosAudioSetVolume(v),
+    iosAudioGetState: () => mockIosAudioGetState(),
+}));
+
 class MockAudio {
     src = '';
     paused = true;
@@ -113,5 +139,49 @@ describe('html5-audio raw blob URL lifecycle', () => {
         // Stopping an HTTP stream should not call revokeObjectURL again
         html5Stop();
         expect(revokeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('delegates HTTP/HTTPS streams to native iOS AVPlayer on iOS Tauri', async () => {
+        mockIsTauri.mockReturnValue(true);
+        mockDetectIsIOS.mockResolvedValue(true);
+        vi.clearAllMocks();
+
+        const {
+            html5Play,
+            html5Pause,
+            html5Resume,
+            html5Seek,
+            html5SetVolume,
+            html5GetState,
+            html5Stop,
+        } = await import('./html5-audio');
+
+        await html5Play('https://rr1---sn-example.googlevideo.com/videoplayback', 0.8, 15);
+        expect(mockIosAudioPlayUrl).toHaveBeenCalledTimes(1);
+        expect(mockIosAudioPlayUrl.mock.calls[0][0]).toBe('https://rr1---sn-example.googlevideo.com/videoplayback');
+        expect(mockIosAudioPlayUrl.mock.calls[0][1]).toBe(0.8);
+        expect(mockIosAudioPlayUrl.mock.calls[0][2]).toBe(15);
+
+        expect(html5GetState()).toEqual({ position: 12, duration: 120, isPlaying: true });
+
+        html5Pause();
+        expect(mockIosAudioPause).toHaveBeenCalledTimes(1);
+        expect(html5GetState().isPlaying).toBe(false);
+
+        await html5Resume();
+        expect(mockIosAudioResume).toHaveBeenCalledTimes(1);
+        expect(html5GetState().isPlaying).toBe(true);
+
+        html5Seek(0.5);
+        expect(mockIosAudioSeek).toHaveBeenCalledWith(60);
+
+        html5SetVolume(0.4);
+        expect(mockIosAudioSetVolume).toHaveBeenCalledWith(0.4);
+
+        html5Stop();
+        expect(mockIosAudioStop).toHaveBeenCalledTimes(1);
+
+        mockIsTauri.mockReturnValue(false);
+        mockDetectIsIOS.mockResolvedValue(false);
     });
 });

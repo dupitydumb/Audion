@@ -682,6 +682,92 @@ fn smtc_set_volume(_level: f64) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(mobile)]
+#[derive(serde::Serialize)]
+struct IosStreamStateDto {
+    position: f64,
+    duration: f64,
+    playing: bool,
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_play_url(url: String, volume: f64, start_secs: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return integrations::ios_audio::avplayer_play(&url, volume, start_secs);
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (url, volume, start_secs);
+        Err("ios_audio_play_url is only supported on iOS".to_string())
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_pause() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_pause();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_resume() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_resume();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_stop() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_stop();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_seek(secs: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_seek(secs);
+    #[cfg(not(target_os = "ios"))]
+    let _ = secs;
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_set_volume(volume: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_set_volume(volume);
+    #[cfg(not(target_os = "ios"))]
+    let _ = volume;
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_get_state() -> IosStreamStateDto {
+    #[cfg(target_os = "ios")]
+    {
+        let st = integrations::ios_audio::avplayer_get_state();
+        return IosStreamStateDto {
+            position: st.position,
+            duration: st.duration,
+            playing: st.playing,
+        };
+    }
+    #[cfg(not(target_os = "ios"))]
+    IosStreamStateDto {
+        position: 0.0,
+        duration: 0.0,
+        playing: false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // ------------------------------------------------------------------
@@ -1955,6 +2041,13 @@ pub fn run() {
                     smtc_set_metadata,
                     smtc_set_playback,
                     smtc_set_volume,
+                    ios_audio_play_url,
+                    ios_audio_pause,
+                    ios_audio_resume,
+                    ios_audio_stop,
+                    ios_audio_seek,
+                    ios_audio_set_volume,
+                    ios_audio_get_state,
                 ]
             }
         })

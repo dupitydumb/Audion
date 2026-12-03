@@ -31,6 +31,7 @@ import {
     html5Play, html5Pause, html5Resume, html5Stop, html5Seek,
     html5SetVolume, html5SwapPreload, html5Preload, html5StartCrossfade,
 } from '$lib/services/html5-audio';
+import { detectIsIOS } from '$lib/services/ios-audio';
 import {
     activeBackend, currentTrack, currentTime, duration, isPlaying, isTrackLoading,
     queue, queueIndex, userQueueCount, volume, shuffle, repeat,
@@ -689,7 +690,9 @@ export async function playTrack(
                             );
                             if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                             if (info?.url) {
-                                resolved = info.rawBlobUrl || info.url;
+                                const onIOS = await detectIsIOS();
+                                const isHttpUrl = info.url.startsWith('http://') || info.url.startsWith('https://');
+                                resolved = (onIOS && isHttpUrl) ? info.url : (info.rawBlobUrl || info.url);
                                 resolvedMeta = info;
                             }
                         } else {
@@ -710,8 +713,14 @@ export async function playTrack(
                         );
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                         if (streamRes) {
-                            resolved = typeof streamRes === 'string' ? streamRes : (streamRes.rawBlobUrl || streamRes.url);
-                            if (typeof streamRes !== 'string') resolvedMeta = streamRes;
+                            if (typeof streamRes === 'string') {
+                                resolved = streamRes;
+                            } else {
+                                const onIOS = await detectIsIOS();
+                                const isHttpUrl = !!streamRes.url && (streamRes.url.startsWith('http://') || streamRes.url.startsWith('https://'));
+                                resolved = (onIOS && isHttpUrl) ? streamRes.url! : (streamRes.rawBlobUrl || streamRes.url);
+                                resolvedMeta = streamRes;
+                            }
                         }
                     }
                     if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
@@ -723,7 +732,9 @@ export async function playTrack(
                         );
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                         if (queryStream && queryStream.url) {
-                            resolved = queryStream.rawBlobUrl || queryStream.url;
+                            const onIOS = await detectIsIOS();
+                            const isHttpUrl = queryStream.url.startsWith('http://') || queryStream.url.startsWith('https://');
+                            resolved = (onIOS && isHttpUrl) ? queryStream.url : (queryStream.rawBlobUrl || queryStream.url);
                             resolvedMeta = queryStream;
                         }
                     }
