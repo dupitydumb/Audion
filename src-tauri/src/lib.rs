@@ -239,7 +239,7 @@ fn handle_open_file(app_handle: &tauri::AppHandle, path: &str) {
     }
     let _ = app_handle.emit("app://open-file", path.to_string());
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     if let Some(window) = app_handle.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -320,7 +320,7 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
         if let Some(token) = token_opt {
             tracing::info!("Deep link: Last.fm auth token received");
             let _ = app_handle.emit("lastfm://auth-callback", token);
-            #[cfg(not(target_os = "android"))]
+            #[cfg(desktop)]
             if let Some(window) = app_handle.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -341,7 +341,7 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
         }
         let _ = app_handle.emit("app://play-track", track_id.to_string());
         // focus the window so the user sees playback start (desktop only)
-        #[cfg(not(target_os = "android"))]
+        #[cfg(desktop)]
         if let Some(window) = app_handle.get_webview_window("main") {
             let _ = window.unminimize();
             let _ = window.show();
@@ -511,12 +511,17 @@ fn init_logging(_log_dir: &PathBuf) {
     );
 }
 
-/// second stage of Android logging:
+#[cfg(target_os = "ios")]
+fn init_logging(_log_dir: &PathBuf) {
+    // iOS file logging initializes in .setup() once app_data_dir is known
+}
+
+/// second stage of Mobile logging:
 /// called from .setup() once the real app-data directory is known
-/// log:: calls from dependencies keep going to logcat via 'android_logger'
+/// log:: calls from dependencies keep going to logcat via 'android_logger' on Android
 /// (installed separately above)
 /// this only adds our own tracing:: calls (and forwarded webview console output, see log_from_frontend) to a file
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn init_mobile_file_logging(log_dir: &PathBuf) {
     init_file_logging(log_dir);
 }
@@ -826,7 +831,7 @@ pub fn run() {
 
             // now that a real, writable app-data dir is known, give android its own log file too 
             // (see init_mobile_file_logging)
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             {
                 let mobile_log_dir = app_dir.join("logs");
                 init_mobile_file_logging(&mobile_log_dir);
