@@ -637,6 +637,51 @@ fn tray_update_toggles(
     }
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn smtc_set_metadata(
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_secs: Option<f64>,
+    cover_url: Option<String>,
+    _direction: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::set_metadata(
+        &title,
+        artist.as_deref(),
+        album.as_deref(),
+        duration_secs,
+        cover_url.as_deref(),
+    );
+    #[cfg(not(target_os = "ios"))]
+    let _ = (title, artist, album, duration_secs, cover_url);
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn smtc_set_playback(
+    status: String,
+    position_secs: Option<f64>,
+    _seek_direction: Option<String>,
+    _shuffle: Option<bool>,
+    _repeat_mode: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::set_playback(&status, position_secs);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (status, position_secs);
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn smtc_set_volume(_level: f64) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // ------------------------------------------------------------------
@@ -979,6 +1024,10 @@ pub fn run() {
             {
                 tracing::info!("Registering SMTC state");
                 app.manage(integrations::smtc::SmtcState::uninitialized());
+            }
+            #[cfg(target_os = "ios")]
+            {
+                integrations::ios_audio::init(app.handle().clone());
             }
 
             // =============================================================================
@@ -1903,6 +1952,9 @@ pub fn run() {
                     audio::audio_set_cache_limit,
                     commands::proxy_fetch_bytes,
                     commands::save_image_to_gallery,
+                    smtc_set_metadata,
+                    smtc_set_playback,
+                    smtc_set_volume,
                 ]
             }
         })

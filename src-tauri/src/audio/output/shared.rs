@@ -39,6 +39,9 @@ pub fn open_output_stream(
 ) -> Result<(rodio::MixerDeviceSink, cpal::SupportedStreamConfig, String, Option<String>), String> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
+    #[cfg(target_os = "ios")]
+    crate::integrations::ios_audio::ensure_session_active();
+
     let mut candidates: Vec<(String, cpal::Device)> = Vec::new();
     let mut requested_missing_reason: Option<String> = None;
 

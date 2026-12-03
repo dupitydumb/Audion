@@ -27,6 +27,7 @@ native-audio = []
 
 [build-dependencies]
 tauri-build = { version = "~2.6.0", features = [] }
+cc = "1"
 
 [dependencies]
 # pure-rust opus decode (Symphonia has no built-in opus decoder)

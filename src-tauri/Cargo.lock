@@ -416,6 +416,7 @@ version = "1.6.1"
 dependencies = [
  "android_logger",
  "base64 0.22.1",
+ "cc",
  "chrono",
  "color-thief",
  "cpal",
