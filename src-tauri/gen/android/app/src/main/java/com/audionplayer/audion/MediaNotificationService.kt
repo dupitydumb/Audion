@@ -17,6 +17,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.support.v4.media.MediaBrowserCompat.MediaItem
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -102,9 +103,32 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
 
     private lateinit var audioManager: AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var hasAudioFocus = false
     private var pausedByFocusLoss = false
     private var isDucked = false
+
+    private fun updateWakeLock(playing: Boolean) {
+        try {
+            if (playing) {
+                if (wakeLock == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Audion::PlaybackWakeLock").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (wakeLock?.isHeld == false) {
+                    wakeLock?.acquire()
+                }
+            } else {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock?.release()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update WakeLock", e)
+        }
+    }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -286,6 +310,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         }
                         currentPositionSecs = 0.0
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", true)
+                        if (lastKnownIsPlaying) {
+                            requestAppAudioFocus()
+                        }
+                        updateWakeLock(lastKnownIsPlaying)
                         // local paths need the file:// scheme added
                         val artPath = if (obj.isNull("artPath")) null else obj.optString("artPath", null)
                         val artUrlForNotification = when {
@@ -305,6 +333,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     }
                     "playbackState" -> {
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", lastKnownIsPlaying)
+                        if (lastKnownIsPlaying) {
+                            requestAppAudioFocus()
+                        }
+                        updateWakeLock(lastKnownIsPlaying)
                         applyNotificationState(null)
                     }
                     else -> {
@@ -447,6 +479,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 if (isPlaying) {
                     requestAppAudioFocus()
                 }
+                updateWakeLock(isPlaying)
                 lastKnownIsPlaying = isPlaying
                 val isLoved = intent?.getBooleanExtra(EXTRA_IS_LOVED, false) ?: false
                 val artUrl = intent?.getStringExtra(EXTRA_ART_URL)
@@ -831,6 +864,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
         } catch (_: Exception) {}
         abandonAppAudioFocus()
+        updateWakeLock(false)
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null
