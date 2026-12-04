@@ -18,6 +18,7 @@
   import EqResponseCurve from './EqResponseCurve.svelte';
   import Icon from '$lib/components/Icon.svelte';
   import { addToast } from '$lib/stores/toast';
+  import { portal } from '$lib/actions/portal';
 
   let autoEqInput: HTMLInputElement | null = null;
 
@@ -297,6 +298,7 @@
 {#if savePresetOpen}
   <div
     class="eq-modal-backdrop"
+    use:portal
     role="button"
     tabindex="0"
     aria-label={$_('settings.close')}

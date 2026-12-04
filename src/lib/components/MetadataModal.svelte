@@ -8,6 +8,7 @@
         responsiveModalOutTransition,
     } from "$lib/motion";
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import { portal } from "$lib/actions/portal";
     import { getTrackCoverSrc, type Track } from "$lib/api/tauri";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
@@ -102,6 +103,7 @@
 <div
     class="modal-backdrop"
     class:mobile-menu-backdrop={$isMobile}
+    use:portal
     transition:modalBackdropTransition
     on:click={handleBackdropClick}
 >

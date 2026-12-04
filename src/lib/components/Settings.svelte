@@ -1468,7 +1468,7 @@
       <div class="mobile-body-container">
         {#if showEqEditor}
           <div
-            class="settings-pane mobile-detail-pane"
+            class="settings-pane mobile-detail-pane eq-detail-pane"
             in:fly={{ x: 64, duration: 300, easing: cubicOut }}
             out:fly={{ x: 64, duration: 240, easing: cubicOut }}
           >
@@ -2001,7 +2001,16 @@
     overflow-y: auto;
     overflow-x: hidden;
     background: var(--bg-base);
-    -webkit-overflow-scrolling: touch;
+    position: relative;
+    z-index: 1;
+  }
+
+  .mobile-detail-pane {
+    z-index: 2;
+  }
+
+  .mobile-detail-pane.eq-detail-pane {
+    z-index: 3;
   }
 
   /* Drill-Down Categories List */

@@ -4,6 +4,7 @@
   import { cubicOut } from "svelte/easing";
   import { _ } from "svelte-i18n";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import { portal } from "$lib/actions/portal";
   import {
     pluginStore,
     curatedPlugins,
@@ -222,12 +223,18 @@
   let installBtnEl: HTMLButtonElement;
 
   onMount(async () => {
-    await pluginStore.refreshMarketplace();
     const saved = getScroll("plugins");
     if (saved > 0 && pluginContentEl) {
       pluginContentEl.scrollTop = saved;
     }
     scrollRestored = true;
+    try {
+      await pluginStore.refreshMarketplace();
+    } finally {
+      if (saved > 0 && pluginContentEl) {
+        pluginContentEl.scrollTop = saved;
+      }
+    }
   });
 
   async function openPluginsFolder() {
@@ -640,9 +647,6 @@
   <div
     class="plugin-content"
     bind:this={pluginContentEl}
-    style="visibility: {scrollRestored || getScroll('plugins') === 0
-      ? 'visible'
-      : 'hidden'};"
     on:scroll={(e) => {
       currentScrollTop = (e.target as HTMLElement).scrollTop;
     }}
@@ -982,6 +986,7 @@
   <div
     class="modal-overlay"
     class:mobile-menu-backdrop={$isMobile}
+    use:portal
     on:click={() => installState !== "loading" && closePermissionModal()}
     transition:modalBackdropTransition
   >
@@ -1369,8 +1374,8 @@
     min-height: 0;
     overflow-y: auto;
     padding-bottom: calc(var(--player-height) + var(--spacing-lg));
-    -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
+    background: var(--bg-base);
   }
 
   :global(html.layout-mobile) .plugin-tab-pane {

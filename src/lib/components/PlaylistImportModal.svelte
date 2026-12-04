@@ -8,6 +8,7 @@
   } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import { portal } from "$lib/actions/portal";
   import { isMobile, registerBackHandler } from "$lib/stores/mobile";
   import { addToast } from "$lib/stores/toast";
   import {
@@ -234,7 +235,7 @@
 </script>
 
 {#if open}
-  <div class="modal-backdrop" class:mobile-menu-backdrop={$isMobile} transition:modalBackdropTransition>
+  <div class="modal-backdrop" class:mobile-menu-backdrop={$isMobile} use:portal transition:modalBackdropTransition>
     <div
       class="modal-container"
       class:mobile-menu-sheet={$isMobile}

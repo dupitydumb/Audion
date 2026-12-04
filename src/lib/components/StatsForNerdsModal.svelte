@@ -14,6 +14,7 @@
   import { isStatsForNerdsOpen } from "$lib/stores/ui";
   import Icon from "$lib/components/Icon.svelte";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import { portal } from "$lib/actions/portal";
   import AudionChain from "$lib/components/AudionChain.svelte";
   import { providerTelemetryStore, globalProviders, type ProviderTelemetryEntry } from "$lib/plugins/providers";
 
@@ -194,6 +195,7 @@
   <div
     class="stats-hud-backdrop"
     class:mobile-menu-backdrop={$isMobile}
+    use:portal
     on:click={handleBackdropClick}
     transition:modalBackdropTransition
   >

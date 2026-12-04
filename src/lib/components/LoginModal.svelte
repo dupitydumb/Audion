@@ -11,6 +11,7 @@
     import { fade, slide } from "svelte/transition";
     import Icon from "$lib/components/Icon.svelte";
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+    import { portal } from "$lib/actions/portal";
 
     let unregisterBackHandler: (() => void) | null = null;
 
@@ -132,7 +133,7 @@
 {#if $showLoginModal}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="overlay" class:mobile-menu-backdrop={$isMobile} transition:modalBackdropTransition on:click={close}>
+    <div class="overlay" class:mobile-menu-backdrop={$isMobile} use:portal transition:modalBackdropTransition on:click={close}>
         <div
             class="modal"
             class:mobile-menu-sheet={$isMobile}

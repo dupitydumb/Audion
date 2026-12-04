@@ -1132,8 +1132,6 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        will-change: transform, opacity;
-        contain: layout style;
     }
 
     .main-view {
