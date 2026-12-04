@@ -5,12 +5,20 @@ const mockInvoke = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }));
 vi.mock('$lib/api/tauri', () => ({ isTauri: () => true }));
 
-import { redactSensitive, formatArgs, initConsoleCapture } from './console-capture';
+import { get } from 'svelte/store';
+import {
+    redactSensitive,
+    formatArgs,
+    initConsoleCapture,
+    capturedLogs,
+    clearCapturedLogs,
+} from './console-capture';
 import { appSettings } from '$lib/stores/settings';
 
 describe('console-capture', () => {
     beforeEach(() => {
         mockInvoke.mockClear();
+        clearCapturedLogs();
     });
 
     it('redacts query tokens and Bearer headers', () => {
@@ -52,5 +60,23 @@ describe('console-capture', () => {
         if (!import.meta.env.DEV) {
             expect(mockInvoke).not.toHaveBeenCalled();
         }
+    });
+
+    it('records entries in capturedLogs and clears them with clearCapturedLogs', () => {
+        initConsoleCapture();
+        appSettings.setDeveloperMode(true);
+
+        console.error('playback error ?token=secret');
+        console.log('debug trace line');
+
+        const entries = get(capturedLogs);
+        expect(entries.length).toBe(2);
+        expect(entries[0].level).toBe('error');
+        expect(entries[0].message).toBe('playback error ?token=[REDACTED]');
+        expect(entries[1].level).toBe('info');
+        expect(entries[1].message).toBe('debug trace line');
+
+        clearCapturedLogs();
+        expect(get(capturedLogs)).toEqual([]);
     });
 });

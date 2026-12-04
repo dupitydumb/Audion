@@ -4,11 +4,28 @@
 // see the "Export logs" button in Settings > About
 
 import { invoke } from '@tauri-apps/api/core';
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { isTauri } from '$lib/api/tauri';
 import { appSettings } from '$lib/stores/settings';
 
+export type CapturedLogLevel = 'info' | 'warn' | 'error' | 'debug';
+
+export interface CapturedLogEntry {
+    id: number;
+    timestamp: string;
+    level: CapturedLogLevel;
+    message: string;
+}
+
+const MAX_CAPTURED_LOGS = 500;
 let initialized = false;
+let entryCounter = 0;
+
+export const capturedLogs = writable<CapturedLogEntry[]>([]);
+
+export function clearCapturedLogs(): void {
+    capturedLogs.set([]);
+}
 
 const SENSITIVE_PARAM_RE =
     /([?&](?:token|access_token|refresh_token|auth|authorization|sig|signature|key|api_key|apikey|password|secret)=)[^&\s"']+/gi;
@@ -57,20 +74,35 @@ function shouldForwardVerbose(): boolean {
     }
 }
 
-function forward(level: 'info' | 'warn' | 'error' | 'debug', args: unknown[]) {
+function forward(level: CapturedLogLevel, args: unknown[]) {
     if ((level === 'info' || level === 'debug') && !shouldForwardVerbose()) {
         return;
     }
-    // fire and forget: never let logging itself block or throw into the caller
-    invoke('log_from_frontend', { level, message: formatArgs(args) }).catch(() => {});
+    const message = formatArgs(args);
+    capturedLogs.update((entries) => {
+        const next = [
+            ...entries,
+            {
+                id: ++entryCounter,
+                timestamp: new Date().toISOString(),
+                level,
+                message,
+            },
+        ];
+        return next.length > MAX_CAPTURED_LOGS ? next.slice(next.length - MAX_CAPTURED_LOGS) : next;
+    });
+    if (isTauri()) {
+        // fire and forget: never let logging itself block or throw into the caller
+        invoke('log_from_frontend', { level, message }).catch(() => {});
+    }
 }
 
 /**
  * patch console.log/info/warn/error/debug to also forward into the backend log file
- * safe to call multiple times, only patches once
+ * and in-memory developer logs buffer. Safe to call multiple times, only patches once.
  */
 export function initConsoleCapture() {
-    if (initialized || !isTauri()) return;
+    if (initialized) return;
     initialized = true;
 
     console.log = (...args: unknown[]) => {

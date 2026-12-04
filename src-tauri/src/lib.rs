@@ -1576,6 +1576,8 @@ pub fn run() {
                     commands::get_log_file_path,
                     commands::export_log_file,
                     commands::log_from_frontend,
+                    commands::read_recent_logs,
+                    commands::clear_log_file,
                     // Activity commands (liked tracks + play history)
                     commands::like_track,
                     commands::unlike_track,
@@ -1865,6 +1867,8 @@ pub fn run() {
                     commands::get_log_file_path,
                     commands::export_log_file,
                     commands::log_from_frontend,
+                    commands::read_recent_logs,
+                    commands::clear_log_file,
                     // Activity commands (liked tracks + play history)
                     commands::like_track,
                     commands::unlike_track,

@@ -5,6 +5,7 @@
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
   import { isLoggedIn } from "$lib/stores/sync";
+  import { appSettings } from "$lib/stores/settings";
   import { isMobile, registerBackHandler } from "$lib/stores/mobile";
   import { popoverInTransition, popoverOutTransition } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
@@ -27,6 +28,7 @@
   import ScrobblingSection from "./settings/ScrobblingSection.svelte";
   import PrivacySection from "./settings/PrivacySection.svelte";
   import AboutSection from "./settings/AboutSection.svelte";
+  import LogsSection from "./settings/LogsSection.svelte";
 
   // Navigation & state
   let activeTab = "general";
@@ -38,7 +40,16 @@
   let searchInputEl: HTMLInputElement | null = null;
   let searchWrapperRef: HTMLDivElement | null = null;
 
-  $: currentTabInfo = TABS.find((t) => t.id === activeTab);
+  $: visibleTabs = $appSettings.developerMode
+    ? TABS
+    : TABS.filter((t) => t.id !== "logs");
+  $: if (!$appSettings.developerMode && activeTab === "logs") {
+    activeTab = "general";
+  }
+  $: if (!$appSettings.developerMode && mobileDetailTab === "logs") {
+    mobileDetailTab = null;
+  }
+  $: currentTabInfo = visibleTabs.find((t) => t.id === activeTab);
 
   // Mobile drill-down state (null = category list, string = active category detail view)
   let mobileDetailTab: string | null = null;
@@ -109,6 +120,12 @@
       icon: "info",
       label: "About",
       subtitle: "Version info, updates & support",
+    },
+    {
+      id: "logs",
+      icon: "file-text",
+      label: "Logs",
+      subtitle: "Console output, errors & backend diagnostics",
     },
   ];
 
@@ -932,6 +949,23 @@
         "issues",
       ],
     },
+    {
+      sectionId: "logs",
+      targetElementId: "logs-heading",
+      tab: "logs",
+      title: "Developer Logs",
+      subtitle: "Console output, errors & backend diagnostics",
+      keywords: [
+        "logs",
+        "console",
+        "error",
+        "debug",
+        "ios",
+        "diagnostics",
+        "tracing",
+        "developer",
+      ],
+    },
   ];
 
   // ---------------------------------------------------------------------
@@ -940,7 +974,8 @@
   $: visibleIndex = SETTINGS_INDEX.filter(
     (i) =>
       !(i.sectionId === "sync" && !$isLoggedIn) &&
-      !(i.sectionId === "shortcuts" && $isMobile),
+      !(i.sectionId === "shortcuts" && $isMobile) &&
+      !(i.sectionId === "logs" && !$appSettings.developerMode),
   );
 
   // ---------------------------------------------------------------------
@@ -1077,20 +1112,20 @@
     let nextIndex = index;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      nextIndex = (index + 1) % TABS.length;
+      nextIndex = (index + 1) % visibleTabs.length;
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      nextIndex = (index - 1 + TABS.length) % TABS.length;
+      nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length;
     } else if (e.key === "Home") {
       e.preventDefault();
       nextIndex = 0;
     } else if (e.key === "End") {
       e.preventDefault();
-      nextIndex = TABS.length - 1;
+      nextIndex = visibleTabs.length - 1;
     }
-    if (nextIndex !== index) {
-      switchTab(TABS[nextIndex].id);
-      const btn = document.getElementById(`tab-${TABS[nextIndex].id}`);
+    if (nextIndex !== index && visibleTabs[nextIndex]) {
+      switchTab(visibleTabs[nextIndex].id);
+      const btn = document.getElementById(`tab-${visibleTabs[nextIndex].id}`);
       btn?.focus();
     }
   }
@@ -1238,7 +1273,7 @@
           aria-orientation="vertical"
           aria-label="Settings categories"
         >
-          {#each TABS as tab, idx}
+          {#each visibleTabs as tab, idx}
             {@const isActive = activeTab === tab.id}
             <button
               id={`tab-${tab.id}`}
@@ -1341,6 +1376,8 @@
                 <PrivacySection open={true} />
               {:else if activeTab === "about"}
                 <AboutSection open={true} />
+              {:else if activeTab === "logs" && $appSettings.developerMode}
+                <LogsSection open={true} />
               {/if}
             </div>
           </div>
@@ -1482,7 +1519,7 @@
             in:fly={{ x: -36, duration: 280, easing: cubicOut }}
             out:fly={{ x: -36, duration: 220, easing: cubicOut }}
           >
-            {#each TABS as tab}
+            {#each visibleTabs as tab}
               <button
                 class="mobile-category-row"
                 on:click={() => {
@@ -1564,6 +1601,8 @@
                 <PrivacySection open={true} />
               {:else if mobileDetailTab === "about"}
                 <AboutSection open={true} />
+              {:else if mobileDetailTab === "logs" && $appSettings.developerMode}
+                <LogsSection open={true} />
               {/if}
             </div>
           </div>

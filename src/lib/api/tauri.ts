@@ -717,6 +717,16 @@ export async function exportLogFile(): Promise<boolean> {
     return true;
 }
 
+export async function readRecentLogs(maxLines: number = 400): Promise<string[]> {
+    if (!isTauri()) return [];
+    return await invoke<string[]>('read_recent_logs', { maxLines });
+}
+
+export async function clearLogFile(): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('clear_log_file');
+}
+
 export async function exportPlaylistZip(
     playlistId: number,
     playlistName = 'playlist',
