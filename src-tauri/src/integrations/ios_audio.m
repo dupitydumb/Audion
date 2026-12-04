@@ -8,6 +8,9 @@ extern void audion_ios_remote_event(int32_t kind, double position_secs);
 extern void audion_ios_interruption_event(int32_t kind);
 extern void audion_ios_avplayer_event(int32_t kind, double pos_secs, double dur_secs, const char *msg);
 
+// Forward declarations for functions defined later in this translation unit
+void audion_ios_now_playing_set_playback(int32_t is_playing, double position_secs);
+
 static AVPlayer *gAvPlayer = nil;
 static id gAvTimeObserver = nil;
 static id gAvEndObserver = nil;
