@@ -101,6 +101,24 @@ pub fn infer_url_extension(path_or_url: &str) -> Option<String> {
         .map(|e| e.to_ascii_lowercase())
 }
 
+fn infer_stream_user_agent(url: &reqwest::Url) -> Option<&'static str> {
+    let host = url.host_str()?.to_ascii_lowercase();
+    if !host.ends_with("googlevideo.com") {
+        return None;
+    }
+    let client_param = url
+        .query_pairs()
+        .find(|(k, _)| k == "c")
+        .map(|(_, v)| v.to_ascii_uppercase());
+
+    match client_param.as_deref() {
+        Some("IOS") => Some("com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X; en_US)"),
+        Some("ANDROID_MUSIC") => Some("com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 11) gzip"),
+        Some("ANDROID") => Some("com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"),
+        _ => Some("Mozilla/5.0 (Android 12; VR) AppleWebKit/537.36"),
+    }
+}
+
 pub struct HttpMediaSource {
     reader: Option<StreamDownload<TempStorageProvider>>,
     byte_len: Option<u64>,
@@ -241,9 +259,25 @@ pub fn open_media_source_with_progress(
         },
     );
 
+    let ua = infer_stream_user_agent(&parsed);
     let mut reader = rt
         .block_on(async move {
-            StreamDownload::new_http(parsed, TempStorageProvider::new(), settings).await
+            if let Some(user_agent) = ua {
+                let client = StreamReqwestClient::builder()
+                    .user_agent(user_agent)
+                    .build()
+                    .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+                let stream = HttpStream::new(client, parsed)
+                    .await
+                    .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
+                StreamDownload::from_stream(stream, TempStorageProvider::new(), settings)
+                    .await
+                    .map_err(|e| format!("Failed to start stream download: {}", e))
+            } else {
+                StreamDownload::new_http(parsed, TempStorageProvider::new(), settings)
+                    .await
+                    .map_err(|e| format!("Failed to open HTTP stream: {}", e))
+            }
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
