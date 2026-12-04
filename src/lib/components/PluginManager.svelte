@@ -1,6 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { fade, fly, scale, slide } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import { _ } from "svelte-i18n";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import { portal } from "$lib/actions/portal";
   import {
     pluginStore,
     curatedPlugins,
@@ -18,6 +22,14 @@
   import { invoke, convertFileSrc } from "@tauri-apps/api/core";
   import { onDestroy } from "svelte";
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
+  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import {
+    modalBackdropTransition,
+    popoverInTransition,
+    popoverOutTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import { createSflxExtensionAdapter } from "$lib/plugins/sflx-adapter";
   import { globalProviders } from "$lib/plugins/providers";
@@ -43,9 +55,28 @@
   let pluginContentEl: HTMLDivElement;
   let scrollRestored = false;
   let currentScrollTop = 0;
+  let unregisterBackHandler: (() => void) | null = null;
+
+  $: if (showPermissionModal) {
+    if (!unregisterBackHandler) {
+      unregisterBackHandler = registerBackHandler(() => {
+        if (installState !== "loading") {
+          closePermissionModal();
+        }
+        return true;
+      });
+    }
+  } else if (unregisterBackHandler) {
+    unregisterBackHandler();
+    unregisterBackHandler = null;
+  }
 
   onDestroy(() => {
     saveScroll("plugins", currentScrollTop);
+    if (unregisterBackHandler) {
+      unregisterBackHandler();
+      unregisterBackHandler = null;
+    }
   });
 
   // Local state
@@ -56,7 +87,31 @@
   let selectedPlugin: MarketplacePlugin | null = null;
   let pendingPermissions: string[] = [];
   let searchQuery = "";
-  let activeTab: "curated" | "community" | "registries" | "installed" = "curated";
+  type PluginTab = "curated" | "community" | "registries" | "installed";
+  const TAB_ORDER: Record<PluginTab, number> = {
+    curated: 0,
+    community: 1,
+    registries: 2,
+    installed: 3,
+  };
+  let activeTab: PluginTab = "curated";
+  let tabDirection = 1;
+  let failedIcons = new Set<string>();
+
+  function markIconFailed(name: string) {
+    if (!failedIcons.has(name)) {
+      failedIcons = new Set(failedIcons).add(name);
+    }
+  }
+
+  function selectTab(next: PluginTab) {
+    const prevIdx = TAB_ORDER[activeTab] ?? 0;
+    const nextIdx = TAB_ORDER[next] ?? 0;
+    if (nextIdx !== prevIdx) {
+      tabDirection = nextIdx > prevIdx ? 1 : -1;
+      activeTab = next;
+    }
+  }
   let sortBy: 'stars' | 'downloads' | 'name' | 'updated' = $pluginStore.sortBy;
   let sortOpen = false;
 
@@ -168,12 +223,18 @@
   let installBtnEl: HTMLButtonElement;
 
   onMount(async () => {
-    await pluginStore.refreshMarketplace();
     const saved = getScroll("plugins");
     if (saved > 0 && pluginContentEl) {
       pluginContentEl.scrollTop = saved;
     }
     scrollRestored = true;
+    try {
+      await pluginStore.refreshMarketplace();
+    } finally {
+      if (saved > 0 && pluginContentEl) {
+        pluginContentEl.scrollTop = saved;
+      }
+    }
   });
 
   async function openPluginsFolder() {
@@ -445,14 +506,16 @@
   <header class="view-header">
     <h1>{$_('pluginManager.title')}</h1>
     <div class="header-actions">
-      <button
-        class="btn-secondary"
-        on:click={openPluginsFolder}
-        title={$_('pluginManager.openFolderTitle')}
-      >
-        <Icon name="folder" size={16} />
-        {$_('pluginManager.openFolder')}
-      </button>
+      {#if !$isMobile}
+        <button
+          class="btn-secondary"
+          on:click={openPluginsFolder}
+          title={$_('pluginManager.openFolderTitle')}
+        >
+          <Icon name="folder" size={16} />
+          {$_('pluginManager.openFolder')}
+        </button>
+      {/if}
 
       <button
         class="btn-secondary"
@@ -486,30 +549,6 @@
         <Icon name="sliders" size={16} />
         Providers
       </button>
-
-      {#if activeTab !== "installed" && activeTab !== "registries"}
-        <div class="sort-selector">
-          <button
-            class="sort-btn"
-            on:click={() => (sortOpen = !sortOpen)}
-          >
-            {#if sortBy === 'stars'}{$_('pluginManager.sortStars')}
-            {:else if sortBy === 'downloads'}{$_('pluginManager.sortDownloads')}
-            {:else if sortBy === 'updated'}{$_('pluginManager.sortUpdated')}
-            {:else}{$_('pluginManager.sortName')}
-            {/if}
-            <Icon name="chevron-down" size={14} className="select-icon {sortOpen ? 'open' : ''}" />
-          </button>
-          {#if sortOpen}
-            <div class="sort-dropdown">
-              <button class="sort-option" class:active={sortBy === 'stars'} on:click={() => selectSort('stars')}>{$_('pluginManager.sortStars')}</button>
-              <button class="sort-option" class:active={sortBy === 'downloads'} on:click={() => selectSort('downloads')}>{$_('pluginManager.sortDownloads')}</button>
-              <button class="sort-option" class:active={sortBy === 'updated'} on:click={() => selectSort('updated')}>{$_('pluginManager.sortUpdated')}</button>
-              <button class="sort-option" class:active={sortBy === 'name'} on:click={() => selectSort('name')}>{$_('pluginManager.sortName')}</button>
-            </div>
-          {/if}
-        </div>
-      {/if}
     </div>
   </header>
 
@@ -526,35 +565,35 @@
     <button
       class="tab"
       class:active={activeTab === "curated"}
-      on:click={() => (activeTab = "curated")}
+      on:click={() => selectTab("curated")}
     >
       {$_('pluginManager.curated')}
     </button>
     <button
       class="tab"
       class:active={activeTab === "community"}
-      on:click={() => (activeTab = "community")}
+      on:click={() => selectTab("community")}
     >
       {$_('pluginManager.community')}
     </button>
     <button
       class="tab"
       class:active={activeTab === "registries"}
-      on:click={() => (activeTab = "registries")}
+      on:click={() => selectTab("registries")}
     >
       Registries ({$pluginStore.registries?.length || 1})
     </button>
     <button
       class="tab"
       class:active={activeTab === "installed"}
-      on:click={() => (activeTab = "installed")}
+      on:click={() => selectTab("installed")}
     >
       {$_('pluginManager.installedTab', { values: { count: $pluginStore.installed.length } })}
     </button>
   </div>
 
   {#if activeTab === "community"}
-    <div class="create-form">
+    <div class="create-form" transition:slide={{ duration: 180 }}>
       <input
         type="text"
         placeholder={$_('pluginManager.enterUrl')}
@@ -568,25 +607,46 @@
   {/if}
 
   {#if activeTab !== "installed" && activeTab !== "registries"}
-    <div class="category-filters">
-      {#each categories as category}
+    <div class="filter-sort-bar">
+      <div class="category-filters">
+        {#each categories as category}
+          <button
+            class="category-chip"
+            class:active={$pluginStore.categoryFilter === category.id}
+            on:click={() => pluginStore.setCategoryFilter(category.id)}
+          >
+            {$_(category.key, { default: category.label })}
+          </button>
+        {/each}
+      </div>
+
+      <div class="sort-selector">
         <button
-          class="category-chip"
-          class:active={$pluginStore.categoryFilter === category.id}
-          on:click={() => pluginStore.setCategoryFilter(category.id)}
+          class="sort-btn"
+          on:click={() => (sortOpen = !sortOpen)}
         >
-          {$_(category.key, { default: category.label })}
+          {#if sortBy === 'stars'}{$_('pluginManager.sortStars')}
+          {:else if sortBy === 'downloads'}{$_('pluginManager.sortDownloads')}
+          {:else if sortBy === 'updated'}{$_('pluginManager.sortUpdated')}
+          {:else}{$_('pluginManager.sortName')}
+          {/if}
+          <Icon name="chevron-down" size={14} className="select-icon {sortOpen ? 'open' : ''}" />
         </button>
-      {/each}
+        {#if sortOpen}
+          <div class="sort-dropdown" in:popoverInTransition out:popoverOutTransition>
+            <button class="sort-option" class:active={sortBy === 'stars'} on:click={() => selectSort('stars')}>{$_('pluginManager.sortStars')}</button>
+            <button class="sort-option" class:active={sortBy === 'downloads'} on:click={() => selectSort('downloads')}>{$_('pluginManager.sortDownloads')}</button>
+            <button class="sort-option" class:active={sortBy === 'updated'} on:click={() => selectSort('updated')}>{$_('pluginManager.sortUpdated')}</button>
+            <button class="sort-option" class:active={sortBy === 'name'} on:click={() => selectSort('name')}>{$_('pluginManager.sortName')}</button>
+          </div>
+        {/if}
+      </div>
     </div>
   {/if}
 
   <div
     class="plugin-content"
     bind:this={pluginContentEl}
-    style="visibility: {scrollRestored || getScroll('plugins') === 0
-      ? 'visible'
-      : 'hidden'};"
     on:scroll={(e) => {
       currentScrollTop = (e.target as HTMLElement).scrollTop;
     }}
@@ -596,26 +656,39 @@
         <Icon name="loader" size={48} />
         <h3>{$_('pluginManager.loading')}</h3>
       </div>
-    {:else if activeTab === "curated"}
+    {:else}
+      {#key activeTab}
+        <div
+          class="plugin-tab-pane"
+          in:fly={{ x: tabDirection * 36, duration: 240, easing: cubicOut }}
+          out:fly={{ x: tabDirection * -36, duration: 160, easing: cubicOut }}
+        >
+          {#if activeTab === "curated"}
       <div class="plugin-grid">
         {#each $curatedPlugins as plugin}
-          <div class="plugin-card">
-            <div class="plugin-icon">
-              {#if getIconUrl(plugin)}
-                <img
-                  src={getIconUrl(plugin)}
-                  alt={plugin.manifest.name}
-                  on:error={(e) => ((e.currentTarget as HTMLElement).style.display = "none")}
-                />
-              {/if}
-              <Icon name="plugin" size={32} className="fallback-icon" />
+          <div class="plugin-card" class:is-trusted={plugin.curated || plugin.verified}>
+            <div class="plugin-card-header">
+              <div class="plugin-icon">
+                {#if getIconUrl(plugin) && !failedIcons.has(plugin.manifest.name)}
+                  <img
+                    src={getIconUrl(plugin)}
+                    alt={plugin.manifest.name}
+                    on:error={() => markIconFailed(plugin.manifest.name)}
+                  />
+                {:else}
+                  <Icon name="plugin" size={24} className="fallback-icon" />
+                {/if}
+              </div>
+              <div class="plugin-header-meta">
+                <span class="plugin-name" title={plugin.manifest.name}>{plugin.manifest.name}</span>
+                <span class="plugin-author truncate"
+                  >{plugin.manifest.author} · v{plugin.manifest.version}</span
+                >
+              </div>
             </div>
+
             <div class="plugin-info">
-              <span class="plugin-name truncate" title={plugin.manifest.name}>{plugin.manifest.name}</span>
-              <span class="plugin-author truncate"
-                >{plugin.manifest.author} Â· v{plugin.manifest.version}</span
-              >
-              <span class="plugin-desc truncate" title={plugin.manifest.description || $_('pluginManager.noDescription')}
+              <span class="plugin-desc" title={plugin.manifest.description || $_('pluginManager.noDescription')}
                 >{plugin.manifest.description || $_('pluginManager.noDescription')}</span
               >
               <div class="plugin-badges">
@@ -624,30 +697,13 @@
                     >{getCategoryLabel(plugin.manifest.category, tr)}</span
                   >
                 {/if}
-                {#each getDisplayCapabilities(plugin.manifest) as cap}
-                  <span class="badge badge-capability" title={cap}>
-                    <Icon name={getCapabilityIcon(cap)} size={11} />
-                    {getCapabilityLabel(cap, tr)}
-                  </span>
-                {/each}
                 {#if plugin.verified}
                   <span class="badge badge-verified">{$_('pluginManager.verified')}</span>
                 {/if}
-                {#if getPluginRepoUrl(plugin)}
-                  {@const cardRepoUrl = getPluginRepoUrl(plugin)}
-                  {#if cardRepoUrl}
-                    <button
-                      class="card-repo-btn"
-                      on:click|stopPropagation={() => handleOpenRepo(cardRepoUrl)}
-                      title={cardRepoUrl}
-                      aria-label="Open repository"
-                    >
-                      <Icon name="external-link" size={11} />
-                      <span class="truncate">{formatRepoDisplay(cardRepoUrl)}</span>
-                    </button>
-                  {/if}
-                {/if}
               </div>
+            </div>
+
+            <div class="plugin-card-footer">
               <div class="plugin-stats">
                 <div class="stat-item" title="Stars">
                   <Icon name="star" size={14} />
@@ -658,18 +714,18 @@
                   <span>{plugin.downloads || 0}</span>
                 </div>
               </div>
-            </div>
-            <div class="plugin-actions">
-              {#if isInstalled(plugin.manifest.name)}
-                <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
-              {:else}
-                <button
-                  class="btn-primary"
-                  on:click={() => handleInstallClick(plugin)}
-                >
-                  {$_('pluginManager.installBtn')}
-                </button>
-              {/if}
+              <div class="plugin-actions">
+                {#if isInstalled(plugin.manifest.name)}
+                  <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
+                {:else}
+                  <button
+                    class="btn-primary"
+                    on:click={() => handleInstallClick(plugin)}
+                  >
+                    {$_('pluginManager.installBtn')}
+                  </button>
+                {/if}
+              </div>
             </div>
           </div>
         {:else}
@@ -683,7 +739,7 @@
     {:else if activeTab === "community"}
       <div class="plugin-grid">
         {#each $communityPlugins as plugin}
-          <div class="plugin-card">
+          <div class="plugin-card" class:is-trusted={plugin.curated || plugin.verified}>
             <button
               class="remove-btn"
               on:click={() => handleRemoveCommunityUrl(plugin.repo)}
@@ -692,22 +748,28 @@
             >
               <Icon name="x" size={16} />
             </button>
-            <div class="plugin-icon">
-              {#if getIconUrl(plugin)}
-                <img
-                  src={getIconUrl(plugin)}
-                  alt={plugin.manifest.name}
-                  on:error={(e) => ((e.currentTarget as HTMLElement).style.display = "none")}
-                />
-              {/if}
-              <Icon name="plugin" size={32} className="fallback-icon" />
+            <div class="plugin-card-header">
+              <div class="plugin-icon">
+                {#if getIconUrl(plugin) && !failedIcons.has(plugin.manifest.name)}
+                  <img
+                    src={getIconUrl(plugin)}
+                    alt={plugin.manifest.name}
+                    on:error={() => markIconFailed(plugin.manifest.name)}
+                  />
+                {:else}
+                  <Icon name="plugin" size={24} className="fallback-icon" />
+                {/if}
+              </div>
+              <div class="plugin-header-meta">
+                <span class="plugin-name" title={plugin.manifest.name}>{plugin.manifest.name}</span>
+                <span class="plugin-author truncate"
+                  >{plugin.manifest.author} · v{plugin.manifest.version}</span
+                >
+              </div>
             </div>
+
             <div class="plugin-info">
-              <span class="plugin-name truncate" title={plugin.manifest.name}>{plugin.manifest.name}</span>
-              <span class="plugin-author truncate"
-                >{plugin.manifest.author} Â· v{plugin.manifest.version}</span
-              >
-              <span class="plugin-desc truncate" title={plugin.manifest.description || $_('pluginManager.noDescription')}
+              <span class="plugin-desc" title={plugin.manifest.description || $_('pluginManager.noDescription')}
                 >{plugin.manifest.description || $_('pluginManager.noDescription')}</span
               >
               <div class="plugin-badges">
@@ -716,27 +778,13 @@
                     >{getCategoryLabel(plugin.manifest.category, tr)}</span
                   >
                 {/if}
-                {#each getDisplayCapabilities(plugin.manifest) as cap}
-                  <span class="badge badge-capability" title={cap}>
-                    <Icon name={getCapabilityIcon(cap)} size={11} />
-                    {getCapabilityLabel(cap, tr)}
-                  </span>
-                {/each}
-                {#if getPluginRepoUrl(plugin)}
-                  {@const cardRepoUrl = getPluginRepoUrl(plugin)}
-                  {#if cardRepoUrl}
-                    <button
-                      class="card-repo-btn"
-                      on:click|stopPropagation={() => handleOpenRepo(cardRepoUrl)}
-                      title={cardRepoUrl}
-                      aria-label="Open repository"
-                    >
-                      <Icon name="external-link" size={11} />
-                      <span class="truncate">{formatRepoDisplay(cardRepoUrl)}</span>
-                    </button>
-                  {/if}
+                {#if plugin.verified}
+                  <span class="badge badge-verified">{$_('pluginManager.verified')}</span>
                 {/if}
               </div>
+            </div>
+
+            <div class="plugin-card-footer">
               <div class="plugin-stats">
                 <div class="stat-item" title="Stars">
                   <Icon name="star" size={14} />
@@ -747,18 +795,18 @@
                   <span>{plugin.downloads || 0}</span>
                 </div>
               </div>
-            </div>
-            <div class="plugin-actions">
-              {#if isInstalled(plugin.manifest.name)}
-                <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
-              {:else}
-                <button
-                  class="btn-primary"
-                  on:click={() => handleInstallClick(plugin)}
-                >
-                  {$_('pluginManager.installBtn')}
-                </button>
-              {/if}
+              <div class="plugin-actions">
+                {#if isInstalled(plugin.manifest.name)}
+                  <button class="btn-secondary" disabled> {$_('pluginManager.installedBtn')} </button>
+                {:else}
+                  <button
+                    class="btn-primary"
+                    on:click={() => handleInstallClick(plugin)}
+                  >
+                    {$_('pluginManager.installBtn')}
+                  </button>
+                {/if}
+              </div>
             </div>
           </div>
         {:else}
@@ -926,18 +974,37 @@
         {/each}
       </div>
     {/if}
+        </div>
+      {/key}
+    {/if}
   </div>
 </div>
 
 <!-- Permission Modal -->
 {#if showPermissionModal && selectedPlugin}
+  <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="modal-overlay"
-    on:click={closePermissionModal}
-    role="dialog"
-    aria-modal="true"
+    class:mobile-menu-backdrop={$isMobile}
+    use:portal
+    on:click={() => installState !== "loading" && closePermissionModal()}
+    transition:modalBackdropTransition
   >
-    <div class="modal" on:click|stopPropagation role="document">
+    <div
+      class="modal"
+      class:mobile-menu-sheet={$isMobile}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose: () => { if (installState !== "loading") closePermissionModal(); } }}
+      on:click|stopPropagation
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
+      role="dialog"
+      aria-modal="true"
+    >
+      {#if $isMobile}
+        <div class="sheet-handle-zone" aria-hidden="true">
+          <div class="sheet-handle"></div>
+        </div>
+      {/if}
       <div class="modal-header">
         <h2>
           {pendingPermissions.length > 0 || (selectedPlugin.manifest.cross_plugin_access && selectedPlugin.manifest.cross_plugin_access.length > 0)
@@ -969,7 +1036,7 @@
           <h3 class="modal-plugin-name">{selectedPlugin.manifest.name}</h3>
           <div class="modal-plugin-sub">
             <span class="modal-plugin-author">{selectedPlugin.manifest.author}</span>
-            <span class="modal-dot">Â·</span>
+            <span class="modal-dot">·</span>
             <span class="modal-plugin-version">v{selectedPlugin.manifest.version}</span>
           </div>
           <div class="plugin-badges">
@@ -1143,15 +1210,28 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: var(--spacing-lg);
+    margin-bottom: var(--spacing-md);
     flex-shrink: 0;
     gap: var(--spacing-md);
+    flex-wrap: wrap;
   }
 
   .view-header h1 {
     font-size: var(--font-size-3xl);
     font-weight: var(--font-weight-bold);
     margin: 0;
+    white-space: nowrap;
+  }
+
+  .view-header .header-actions {
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .view-header .header-actions .btn-secondary {
+    padding: 6px 12px;
+    font-size: var(--font-size-sm);
   }
 
   .error-banner {
@@ -1169,11 +1249,29 @@
 
   .tabs {
     display: flex;
-    gap: var(--spacing-xs);
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
     margin-bottom: var(--spacing-md);
     border-bottom: 1px solid var(--border-color);
     padding-bottom: var(--spacing-sm);
     flex-shrink: 0;
+  }
+
+  .filter-sort-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    margin-bottom: var(--spacing-md);
+    flex-shrink: 0;
+  }
+
+  .filter-sort-bar .category-filters {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+    padding-bottom: 0;
   }
 
   .tab {
@@ -1262,16 +1360,26 @@
   .plugin-content {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
-    padding-bottom: calc(var(--player-height) + var(--spacing-lg));
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-y: contain;
+    position: relative;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
   }
 
-  :global(html.layout-mobile) .plugin-content {
-    padding-bottom: calc(
-      var(--mobile-bottom-inset, 130px) + var(--spacing-xl)
-    );
+  .plugin-tab-pane {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: calc(var(--player-height) + var(--spacing-lg));
+    overscroll-behavior-y: contain;
+    background: var(--bg-base);
+  }
+
+  :global(html.layout-mobile) .plugin-tab-pane {
+    padding-bottom: var(--spacing-lg);
   }
 
   .plugin-grid {
@@ -1282,14 +1390,19 @@
 
   .plugin-card {
     background-color: var(--bg-elevated);
+    border: 1px solid transparent;
     border-radius: var(--radius-md);
     padding: var(--spacing-md);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
-    transition: background-color var(--transition-normal);
+    transition: background-color var(--transition-normal), border-color var(--transition-fast);
     position: relative;
     min-width: 0; /* CRITICAL: Allows flex children to truncate */
+  }
+
+  .plugin-card.is-trusted {
+    border-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.25);
   }
 
   .plugin-card:hover {
@@ -1322,9 +1435,25 @@
     transform: scale(1.1);
   }
 
+  .plugin-card-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .plugin-header-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+
   .plugin-icon {
-    width: 64px;
-    height: 64px;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
     border-radius: var(--radius-md);
     background: linear-gradient(
       135deg,
@@ -1363,10 +1492,16 @@
     font-size: 0.9375rem;
     font-weight: var(--font-weight-semibold);
     color: var(--text-primary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    line-height: 1.25;
   }
 
   .plugin-author {
-    font-size: var(--font-size-sm);
+    font-size: var(--font-size-xs);
     color: var(--text-secondary);
   }
 
@@ -1374,6 +1509,21 @@
     font-size: var(--font-size-sm);
     color: var(--text-subdued);
     line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    min-height: 2.8em;
+  }
+
+  .plugin-card-footer {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
   }
 
   .plugin-badges {
@@ -1407,9 +1557,6 @@
   .plugin-stats {
     display: flex;
     gap: var(--spacing-md);
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
   }
 
   .stat-item {
@@ -1643,12 +1790,13 @@
     top: calc(100% + 4px);
     right: 0;
     z-index: 200;
-    background: var(--bg-surface);
+    background: var(--bg-elevated);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
     min-width: 100%;
     overflow: hidden;
+    transform-origin: top right;
   }
 
   .sort-option {
@@ -1714,11 +1862,12 @@
   .modal-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.7);
+    padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
+    background: var(--backdrop-modal);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 1000;
+    z-index: var(--z-modal, 4000);
   }
 
   .modal {
@@ -1726,8 +1875,8 @@
     border-radius: var(--radius-lg);
     padding: var(--spacing-lg);
     max-width: 520px;
-    width: 90%;
-    max-height: 80vh;
+    width: 100%;
+    max-height: 90dvh;
     overflow-y: auto;
     overscroll-behavior-y: contain;
     border: 1px solid var(--border-color);
@@ -2039,16 +2188,19 @@
     white-space: nowrap;
   }
 
-  /* â”€â”€ Mobile â”€â”€ */
+  /* ── Mobile ── */
   :global(html.layout-mobile) .plugin-view {
-    padding: var(--spacing-md);
+    padding: 12px var(--spacing-md) calc(var(--bottom-chrome-inset, 80px) + 16px);
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
   }
 
   :global(html.layout-mobile) .view-header {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--spacing-sm);
-    margin-bottom: var(--spacing-md);
+    gap: 8px;
+    margin-bottom: 10px;
   }
 
   :global(html.layout-mobile) .view-header h1 {
@@ -2056,44 +2208,97 @@
   }
 
   :global(html.layout-mobile) .header-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--spacing-sm);
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
     width: 100%;
+    padding-bottom: 2px;
+  }
+
+  :global(html.layout-mobile) .header-actions::-webkit-scrollbar {
+    display: none;
   }
 
   :global(html.layout-mobile) .header-actions > button {
+    flex: 0 0 auto;
     min-width: 0;
-    min-height: 40px;
-    padding: 0 var(--spacing-sm);
+    min-height: 44px;
+    height: auto;
+    padding: 6px 12px;
     font-size: var(--font-size-xs);
-    justify-content: flex-start;
-    white-space: normal;
-    text-align: left;
+    justify-content: center;
+    white-space: nowrap;
+    text-align: center;
   }
 
   :global(html.layout-mobile) .sort-selector {
-    grid-column: 1 / -1;
+    flex: 0 0 auto;
     min-width: 0;
     width: 100%;
   }
 
   :global(html.layout-mobile) .sort-btn {
     width: 100%;
+    min-height: 44px;
     justify-content: space-between;
   }
 
   :global(html.layout-mobile) .plugin-grid {
     grid-template-columns: 1fr;
-    gap: var(--spacing-md);
+    gap: 10px;
+    overflow: visible;
+    flex: none;
+  }
+
+  @media (min-width: 600px) {
+    :global(html.layout-mobile) .plugin-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  :global(html.layout-mobile) .plugin-card {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+
+  :global(html.layout-mobile) .plugin-icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  :global(html.layout-mobile) .plugin-name {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 0.9375rem;
+    line-height: 1.25;
+  }
+
+  :global(html.layout-mobile) .plugin-desc {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: var(--font-size-xs);
+  }
+
+  :global(html.layout-mobile) .badge-capability,
+  :global(html.layout-mobile) .card-repo-btn {
+    display: none;
   }
 
   :global(html.layout-mobile) .remove-btn {
     opacity: 1;
-    width: 28px;
-    height: 28px;
-    min-width: 0;
-    min-height: 0;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   :global(html.layout-mobile) .plugin-badges {
@@ -2110,18 +2315,24 @@
   }
 
   :global(html.layout-mobile) .tabs {
-    flex-wrap: wrap;
-    overflow-x: visible;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
     border-bottom: none;
-    padding-bottom: 0;
-    margin-bottom: var(--spacing-md);
+    padding-bottom: 2px;
+    margin-bottom: 10px;
     gap: 6px;
   }
 
+  :global(html.layout-mobile) .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
   :global(html.layout-mobile) .tab {
+    flex: 0 0 auto;
     min-width: 0;
-    min-height: 36px;
-    padding: 6px 12px;
+    min-height: 44px;
+    padding: 6px 14px;
     border-radius: var(--radius-full);
     background-color: var(--bg-elevated);
     border: 1px solid transparent;
@@ -2141,15 +2352,27 @@
     color: var(--accent-primary);
   }
 
+  :global(html.layout-mobile) .filter-sort-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-sm);
+  }
+
+  :global(html.layout-mobile) .filter-sort-bar .category-filters {
+    width: 100%;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
   :global(html.layout-mobile) .category-filters {
     padding-left: var(--spacing-sm);
     padding-right: var(--spacing-sm);
   }
 
   :global(html.layout-mobile) .category-chip {
-    min-height: unset;
+    min-height: 44px;
     min-width: unset;
-    padding: 6px var(--spacing-sm);
+    padding: 6px 12px;
     font-size: var(--font-size-xs);
   }
 
@@ -2160,7 +2383,20 @@
   }
 
   :global(html.layout-mobile) .registry-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-sm);
     padding: var(--spacing-md);
+  }
+
+  :global(html.layout-mobile) .registry-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  :global(html.layout-mobile) .registry-actions button {
+    min-height: 44px;
+    flex: 1;
   }
 
   :global(html.layout-mobile) .registries-container {
@@ -2173,21 +2409,17 @@
 
   :global(html.layout-mobile) .create-form input {
     width: 100%;
+    min-height: 44px;
   }
 
-  /* Permission / install modal â€” bottom sheet above nav + player */
-  :global(html.layout-mobile) .modal-overlay {
-    align-items: flex-end;
-    padding: 0 0 var(--mobile-bottom-inset, 130px);
+  :global(html.layout-mobile) .create-form button {
+    min-height: 44px;
   }
 
-  :global(html.layout-mobile) .modal {
-    width: 100%;
-    max-width: 100%;
-    max-height: 100%;
-    padding: var(--spacing-md);
-    border-radius: 20px;
-    border-bottom: 1px solid var(--border-color);
+  /* Permission / install modal — uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
+  :global(html.layout-mobile) .modal.mobile-menu-sheet {
+    max-height: 90dvh;
+    padding: 0 var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
   }
 
   :global(html.layout-mobile) .modal-header {
@@ -2196,6 +2428,13 @@
 
   :global(html.layout-mobile) .modal-header h2 {
     font-size: var(--font-size-lg);
+  }
+
+  :global(html.layout-mobile) .modal-close-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   :global(html.layout-mobile) .modal-plugin-header {
@@ -2212,7 +2451,7 @@
   }
 
   :global(html.layout-mobile) .modal-full-desc {
-    max-height: 30vh;
+    max-height: 30dvh;
     padding: var(--spacing-sm) var(--spacing-md);
   }
 
@@ -2227,7 +2466,7 @@
     bottom: 0;
     z-index: 5;
     margin: var(--spacing-md) calc(-1 * var(--spacing-md)) calc(-1 * var(--spacing-md));
-    padding: var(--spacing-sm) var(--spacing-md);
+    padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-sm) + var(--safe-area-bottom, 0px));
     background-color: var(--bg-elevated);
     border-top: 1px solid var(--border-color);
     justify-content: stretch;
@@ -2325,6 +2564,7 @@
     font-size: var(--font-size-xs);
     color: var(--text-subdued);
     font-family: monospace;
+    overflow-wrap: anywhere;
   }
 
   .registry-actions {

@@ -5,6 +5,13 @@
     import DOMPurify from "dompurify";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
+    import { isMobile } from "$lib/stores/mobile";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
     marked.use({ async: false });
 
     export let release: any = null;
@@ -85,8 +92,25 @@
 </script>
 
 <!-- svelte-ignore a11y-click-events-have-key-events -->
-<div class="modal-overlay" on:click={canClose ? close : undefined}>
-    <div class="modal-content" on:click|stopPropagation>
+<div
+    class="modal-overlay"
+    class:mobile-menu-backdrop={$isMobile}
+    on:click={canClose ? close : undefined}
+    transition:modalBackdropTransition
+>
+    <div
+        class="modal-content"
+        class:mobile-menu-sheet={$isMobile}
+        use:sheetDragDismiss={{ enabled: $isMobile && canClose, onClose: close }}
+        on:click|stopPropagation
+        in:responsiveModalInTransition
+        out:responsiveModalOutTransition
+    >
+        {#if $isMobile && canClose}
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
+        {/if}
         <div class="modal-header">
             <div class="header-info">
                 <h2>
@@ -201,24 +225,26 @@
 <style>
     .modal-overlay {
         position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background-color: rgba(0, 0, 0, 0.75);
+        inset: 0;
+        background-color: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
-        z-index: 1000;
+        z-index: var(--z-modal, 4000);
         backdrop-filter: blur(4px);
-        padding: var(--spacing-md);
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.platform-android) .modal-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
     }
 
     .modal-content {
-        background-color: var(--bg-surface);
+        background-color: var(--bg-elevated);
         width: 100%;
         max-width: 600px;
-        max-height: 85vh;
+        max-height: 85dvh;
         border-radius: var(--radius-lg);
         border: 1px solid var(--border-color);
         display: flex;
@@ -235,7 +261,14 @@
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
-        background-color: var(--bg-surface);
+        gap: var(--spacing-md);
+        background-color: var(--bg-elevated);
+        flex-shrink: 0;
+    }
+
+    .header-info {
+        min-width: 0;
+        flex: 1;
     }
 
     .header-info h2 {
@@ -245,17 +278,19 @@
         color: var(--text-primary);
         line-height: var(--line-height-tight);
         margin-bottom: var(--spacing-xs);
+        overflow-wrap: anywhere;
     }
 
     .meta {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: var(--spacing-sm);
     }
 
     .tag {
         background-color: var(--accent-primary);
-        color: white;
+        color: var(--text-on-accent, #000000);
         padding: 2px 8px;
         border-radius: 12px;
         font-size: var(--font-size-xs);
@@ -424,7 +459,7 @@
     .download-btn:hover {
         background-color: var(--accent-primary);
         border-color: var(--accent-primary);
-        color: white;
+        color: var(--text-on-accent, #000000);
     }
 
     .no-notes {
@@ -469,7 +504,7 @@
         flex: 1;
         padding: 10px 20px;
         background-color: var(--accent-primary);
-        color: #000;
+        color: var(--text-on-accent, #000000);
         border: none;
         border-radius: var(--radius-md);
         font-size: 0.9375rem;
@@ -546,4 +581,53 @@
         transition: width 0.2s ease;
     }
 
+    :global(html.layout-mobile) .modal-header {
+        padding: var(--spacing-md);
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .header-info h2 {
+        font-size: 1.2rem;
+    }
+
+    :global(html.layout-mobile) .close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    :global(html.layout-mobile) .modal-body {
+        padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .asset-item {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .asset-name {
+        word-break: break-word;
+    }
+
+    :global(html.layout-mobile) .download-btn {
+        min-height: 44px;
+        justify-content: center;
+    }
+
+    :global(html.layout-mobile) .ota-buttons {
+        flex-direction: column;
+    }
+
+    :global(html.layout-mobile) .btn-restart,
+    :global(html.layout-mobile) .btn-later,
+    :global(html.layout-mobile) .btn-skip {
+        min-height: 44px;
+        width: 100%;
+    }
 </style>

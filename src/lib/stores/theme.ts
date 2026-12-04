@@ -692,8 +692,8 @@ export const darkDefaults: Record<keyof CustomColors, string> = {
     bgSurface: '#282828',
     bgHighlight: '#3e3e3e',
     textPrimary: '#ffffff',
-    textSecondary: '#b3b3b3',
-    textSubdued: '#6a6a6a',
+    textSecondary: '#c8c8c8',
+    textSubdued: '#8e8e8e',
     borderColor: '#404040',
     sidebarBg: '#121212',
     playerBg: '#181818',
@@ -706,35 +706,22 @@ export const lightDefaults: Record<keyof CustomColors, string> = {
     bgSurface: '#e8e8e8',
     bgHighlight: '#d4d4d4',
     textPrimary: '#121212',
-    textSecondary: '#535353',
-    textSubdued: '#8a8a8a',
+    textSecondary: '#333333',
+    textSubdued: '#555555',
     borderColor: '#d0d0d0',
     sidebarBg: '#f5f5f5',
     playerBg: '#ffffff',
 };
 
-// Apply theme to CSS variables
-export function applyTheme(state: ThemeState): void {
-    if (typeof document === 'undefined') return;
-
-    const root = document.documentElement;
-    const isDark = state.mode === 'dark' ||
+function resolveIsDark(state: ThemeState): boolean {
+    return state.mode === 'dark' ||
         (state.mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
 
+/** Update only --player-bg and --text-on-player (used by both applyTheme and art palette updates). */
+function applyPlayerBarColor(root: HTMLElement, state: ThemeState, isDark: boolean): string {
     const modeDefaults = isDark ? darkDefaults : lightDefaults;
-    const c = state.customColors;
-
-    // Background tokens — go transparent when a bg layer is active so it shows through
-    const hasBgLayer = state.background.type !== 'none';
-    root.style.setProperty('--bg-base', hasBgLayer ? 'transparent' : (c.bgBase ?? modeDefaults.bgBase));
-    root.style.setProperty('--bg-elevated', c.bgElevated ?? modeDefaults.bgElevated);
-    root.style.setProperty('--bg-surface', c.bgSurface ?? modeDefaults.bgSurface);
-    root.style.setProperty('--bg-highlight', c.bgHighlight ?? modeDefaults.bgHighlight);
-    root.style.setProperty('--bg-press', isDark ? '#535353' : '#c0c0c0');
-
-    // Sidebar / player slots (fall back to bg-elevated if not set)
-    root.style.setProperty('--sidebar-bg', c.sidebarBg ?? (hasBgLayer ? 'transparent' : modeDefaults.sidebarBg));
-    const resolvedPlayerBg = c.playerBg ?? modeDefaults.playerBg;
+    const resolvedPlayerBg = state.customColors.playerBg ?? modeDefaults.playerBg;
     root.style.setProperty('--player-bg', resolvedPlayerBg);
     applyPlayerText(root, resolvedPlayerBg);
 
@@ -750,17 +737,50 @@ export function applyTheme(state: ThemeState): void {
         }
     }
 
+    return resolvedPlayerBg;
+}
+
+// Apply theme to CSS variables
+export function applyTheme(state: ThemeState): void {
+    if (typeof document === 'undefined') return;
+
+    const root = document.documentElement;
+    const isDark = resolveIsDark(state);
+
+    const modeDefaults = isDark ? darkDefaults : lightDefaults;
+    const c = state.customColors;
+
+    // Background tokens — go transparent when a bg layer is active so it shows through
+    const hasBgLayer = state.background.type !== 'none';
+    root.style.setProperty('--bg-base', hasBgLayer ? 'transparent' : (c.bgBase ?? modeDefaults.bgBase));
+    root.style.setProperty('--bg-elevated', c.bgElevated ?? modeDefaults.bgElevated);
+    root.style.setProperty('--bg-surface', c.bgSurface ?? modeDefaults.bgSurface);
+    root.style.setProperty('--bg-highlight', c.bgHighlight ?? modeDefaults.bgHighlight);
+    root.style.setProperty('--bg-press', isDark ? '#535353' : '#c0c0c0');
+
+    // Sidebar / player slots (fall back to bg-elevated if not set)
+    root.style.setProperty('--sidebar-bg', c.sidebarBg ?? (hasBgLayer ? 'transparent' : modeDefaults.sidebarBg));
+    const resolvedPlayerBg = applyPlayerBarColor(root, state, isDark);
+
     // Text tokens
     root.style.setProperty('--text-primary', c.textPrimary ?? modeDefaults.textPrimary);
     root.style.setProperty('--text-secondary', c.textSecondary ?? modeDefaults.textSecondary);
     root.style.setProperty('--text-subdued', c.textSubdued ?? modeDefaults.textSubdued);
+    root.style.setProperty('--text-tertiary', isDark ? '#6a6a6a' : '#888888');
 
-    // Border
+    // Border & status colors
     root.style.setProperty('--border-color', c.borderColor ?? modeDefaults.borderColor);
+    const errorColor = isDark ? '#f15e6c' : '#d32f2f';
+    root.style.setProperty('--error-color', errorColor);
+    root.style.setProperty('--accent-error', errorColor);
+    root.style.setProperty('--accent-success', state.accentColor);
+    root.style.setProperty('--accent-info', state.accentColor);
 
     // Accent colors
     root.style.setProperty('--accent-primary', state.accentColor);
-    root.style.setProperty('--accent-primary-rgb', hexToRgb(state.accentColor));
+    const accentRgb = hexToRgb(state.accentColor);
+    root.style.setProperty('--accent-primary-rgb', accentRgb);
+    root.style.setProperty('--accent-rgb', accentRgb);
     root.style.setProperty('--accent-hover', lightenColor(state.accentColor, 15));
     root.style.setProperty('--accent-subtle', state.accentColor + '20');
     root.style.setProperty('--text-on-accent', accentTextColor(state.accentColor));
@@ -947,6 +967,9 @@ export function closeSkinStudio() {
 // matchPlayerToArt can already be true
 // it reads darkDefaults/lightDefaults, which are consts declared further down this file, so running it any earlier throws
 albumPalette.subscribe(() => {
+    if (typeof document === 'undefined') return;
     const state = get(theme);
-    if (state.matchPlayerToArt) applyTheme(state);
+    if (state.matchPlayerToArt) {
+        applyPlayerBarColor(document.documentElement, state, resolveIsDark(state));
+    }
 });

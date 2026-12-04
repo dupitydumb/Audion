@@ -218,6 +218,7 @@
         display: flex;
         flex-direction: column;
         height: 100%;
+        max-width: 100%;
         overflow: hidden;
     }
 
@@ -482,23 +483,68 @@
     /* ── Mobile ── */
     :global(html.layout-mobile) .view-header {
         padding: var(--spacing-md);
-        gap: var(--spacing-sm);
+        gap: var(--spacing-xs) var(--spacing-sm);
+        align-items: center;
+        justify-content: space-between;
     }
 
     :global(html.layout-mobile) .view-header h1 {
         font-size: var(--font-size-2xl);
-    }
-
-    :global(html.layout-mobile) .subtitle {
-        flex-basis: 100%;
+        order: 1;
+        flex: 1;
+        min-width: 0;
     }
 
     :global(html.layout-mobile) .refresh-btn {
         min-height: 44px;
+        padding: 8px 14px;
+        order: 2;
+    }
+
+    :global(html.layout-mobile) .subtitle {
+        flex-basis: 100%;
+        order: 3;
+        margin: 0;
+        font-size: var(--font-size-sm);
     }
 
     :global(html.layout-mobile) .rec-content {
-        padding: var(--spacing-md) var(--spacing-md)
-            calc(var(--mobile-bottom-inset, 130px) + var(--spacing-lg));
+        padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .rec-card {
+        min-height: 58px;
+        padding: 10px 12px;
+    }
+
+    :global(html.layout-mobile) .action-btn {
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .action-link {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        padding: 0 12px;
+    }
+
+    :global(html.layout-mobile) .not-in-library {
+        width: 44px;
+        height: 44px;
+        justify-content: center;
+    }
+
+    :global(html.layout-mobile) .play-btn {
+        opacity: 1;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    @media (hover: none), (pointer: coarse) {
+        .play-btn {
+            opacity: 1;
+        }
     }
 </style>

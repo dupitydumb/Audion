@@ -43,7 +43,7 @@ export const MIN_Q = 0.1;
 export const MAX_Q = 10;
 export const MIN_PREAMP_DB = -24;
 export const MAX_PREAMP_DB = 6;
-export const MAX_BANDS = 16;
+export const MAX_BANDS = 24;
 export const MIN_BANDS = 0;
 
 // default 10band layout, the basis for built in presets
@@ -458,7 +458,196 @@ function createEqualizerStore() {
         getAllPresets(): EqualizerPreset[] {
             return [...BUILTIN_PRESETS, ...get(customPresets)];
         },
+
+        /** Parse and apply an AutoEQ ParametricEQ .txt profile (Preamp + Filter N: ON PK/LSC/HSC Fc ... Gain ... Q ...). */
+        importAutoEqText(content: string, presetName = 'AutoEQ Import'): { appliedBands: number; preampDb: number; name: string } {
+            const lines = content.split(/\r?\n/);
+            let preampDb = 0;
+            const parsedBands: Omit<EqualizerBand, 'id'>[] = [];
+
+            const filterMap: Record<string, FilterType> = {
+                PK: 'peaking',
+                PEQ: 'peaking',
+                LSC: 'lowShelf',
+                LS: 'lowShelf',
+                HSC: 'highShelf',
+                HS: 'highShelf',
+                LP: 'lowPass',
+                LPQ: 'lowPass',
+                HP: 'highPass',
+                HPQ: 'highPass',
+                BP: 'bandPass',
+                NO: 'notch',
+                AP: 'allPass',
+            };
+
+            for (const rawLine of lines) {
+                const line = rawLine.trim();
+                if (!line || line.startsWith('#')) continue;
+
+                const preampMatch = line.match(/^Preamp:\s*([+-]?\d+(?:\.\d+)?)\s*dB/i);
+                if (preampMatch) {
+                    preampDb = clampPreamp(parseFloat(preampMatch[1]));
+                    continue;
+                }
+
+                const filterMatch = line.match(
+                    /^Filter\s+\d+:\s*(ON|OFF)\s+([A-Z]+)\s+Fc\s+(\d+(?:\.\d+)?)\s*Hz\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s*dB(?:\s+Q\s+(\d+(?:\.\d+)?))?/i
+                );
+                if (filterMatch && parsedBands.length < MAX_BANDS) {
+                    const enabled = filterMatch[1].toUpperCase() === 'ON';
+                    const typeKey = filterMatch[2].toUpperCase();
+                    const filterType = filterMap[typeKey] ?? 'peaking';
+                    const frequency = clampFreq(parseFloat(filterMatch[3]));
+                    const gain = clampGain(parseFloat(filterMatch[4]));
+                    const q = clampQ(filterMatch[5] ? parseFloat(filterMatch[5]) : 1.41);
+                    parsedBands.push({ frequency, gain, q, filterType, enabled });
+                }
+            }
+
+            if (parsedBands.length === 0) {
+                throw new Error('No valid AutoEQ filters found in file.');
+            }
+
+            const newBands: EqualizerBand[] = parsedBands.map((b, i) => ({
+                id: `band-${i + 1}`,
+                ...b,
+            }));
+
+            update(state => {
+                const newState: EqualizerState = {
+                    ...state,
+                    enabled: true,
+                    preampDb,
+                    bands: newBands,
+                    currentPreset: presetName,
+                };
+                saveState(newState);
+                enabledChangeCallbacks.forEach(cb => cb(true));
+                structureChangeCallbacks.forEach(cb => cb());
+                return newState;
+            });
+
+            // Save as custom preset so it persists in the preset list
+            const preset: EqualizerPreset = {
+                name: presetName,
+                builtIn: false,
+                bands: newBands.map(({ id, ...rest }) => rest),
+            };
+            customPresets.update(list => {
+                const next = [...list.filter(p => p.name !== presetName), preset];
+                saveCustomPresets(next);
+                return next;
+            });
+
+            return { appliedBands: newBands.length, preampDb, name: presetName };
+        },
     };
 }
 
 export const equalizer = createEqualizerStore();
+
+// =============================================================================
+// PER-DEVICE AUDIO PROFILES (Priority #1)
+// =============================================================================
+
+export interface DeviceAudioProfile {
+    deviceId: string;
+    deviceName: string;
+    eqEnabled: boolean;
+    presetName: string | null;
+    preampDb: number;
+    bands: Omit<EqualizerBand, 'id'>[];
+    volume: number | null;
+    volumeCap: number | null;
+    updatedAt: number;
+}
+
+const DEVICE_PROFILES_KEY = 'audion_device_profiles';
+
+function loadDeviceProfiles(): Record<string, DeviceAudioProfile> {
+    if (typeof localStorage === 'undefined') return {};
+    try {
+        const raw = localStorage.getItem(DEVICE_PROFILES_KEY);
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+}
+
+function saveDeviceProfiles(map: Record<string, DeviceAudioProfile>): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+        localStorage.setItem(DEVICE_PROFILES_KEY, JSON.stringify(map));
+    } catch (e) {
+        console.error('[Equalizer] Failed to save device profiles:', e);
+    }
+}
+
+export const deviceProfiles = (() => {
+    const { subscribe, update, set } = writable<Record<string, DeviceAudioProfile>>(loadDeviceProfiles());
+
+    return {
+        subscribe,
+        saveCurrentForDevice(deviceId: string, deviceName: string, volume: number | null = null, volumeCap: number | null = null) {
+            const eq = equalizer.getState();
+            const profile: DeviceAudioProfile = {
+                deviceId,
+                deviceName,
+                eqEnabled: eq.enabled,
+                presetName: eq.currentPreset,
+                preampDb: eq.preampDb,
+                bands: eq.bands.map(({ id, ...rest }) => rest),
+                volume,
+                volumeCap,
+                updatedAt: Date.now(),
+            };
+            update(map => {
+                const next = { ...map, [deviceId]: profile };
+                saveDeviceProfiles(next);
+                return next;
+            });
+            return profile;
+        },
+        removeProfile(deviceId: string) {
+            update(map => {
+                const next = { ...map };
+                delete next[deviceId];
+                saveDeviceProfiles(next);
+                return next;
+            });
+        },
+        getProfile(deviceId: string): DeviceAudioProfile | null {
+            return get({ subscribe })[deviceId] ?? null;
+        },
+        applyForDevice(deviceId: string): DeviceAudioProfile | null {
+            const profile = get({ subscribe })[deviceId];
+            if (!profile) return null;
+            equalizer.setEnabled(profile.eqEnabled);
+            equalizer.setPreampDb(profile.preampDb);
+            if (profile.presetName) {
+                const all = equalizer.getAllPresets();
+                if (all.some(p => p.name === profile.presetName)) {
+                    equalizer.applyPreset(profile.presetName);
+                    return profile;
+                }
+            }
+            // Restore custom band curve directly via importAutoEqText-style replacement
+            // using setBand* if lengths match, or keeping bands synced
+            if (profile.bands.length === equalizer.getState().bands.length) {
+                profile.bands.forEach((b, idx) => {
+                    equalizer.setBandFrequency(idx, b.frequency);
+                    equalizer.setBandGain(idx, b.gain);
+                    equalizer.setBandQ(idx, b.q);
+                    equalizer.setBandFilterType(idx, b.filterType);
+                    equalizer.setBandEnabled(idx, b.enabled);
+                });
+            }
+            return profile;
+        },
+        clearAll() {
+            set({});
+            saveDeviceProfiles({});
+        },
+    };
+})();

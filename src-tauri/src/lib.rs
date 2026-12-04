@@ -4,7 +4,7 @@
 mod commands;
 mod db;
 mod android_auto;
-#[cfg(desktop)]
+#[cfg(any(desktop, target_os = "ios"))]
 mod integrations;
 mod scanner;
 mod security;
@@ -70,6 +70,14 @@ mod android_audio_context {
     // non static native method
     /// so the second parameter is the calling Activity instance
     #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_audionplayer_audion_MainActivity_initAudioContext(
+        env: jni::JNIEnv<'_>,
+        activity: jni::objects::JObject<'_>,
+    ) {
+        init_once(&env, activity);
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_audion_app_MainActivity_initAudioContext(
         env: jni::JNIEnv<'_>,
         activity: jni::objects::JObject<'_>,
@@ -78,6 +86,17 @@ mod android_audio_context {
     }
 
     /// JNI export for AudionApplication.onCreate
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_initAudioContextNative<
+        'local,
+    >(
+        env: jni::JNIEnv<'local>,
+        _class: jni::objects::JClass<'local>,
+        context: jni::objects::JObject<'local>,
+    ) {
+        init_once(&env, context);
+    }
+
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_com_audion_app_AudionLibraryBridge_initAudioContextNative<
         'local,
@@ -220,7 +239,7 @@ fn handle_open_file(app_handle: &tauri::AppHandle, path: &str) {
     }
     let _ = app_handle.emit("app://open-file", path.to_string());
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(desktop)]
     if let Some(window) = app_handle.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
@@ -228,11 +247,35 @@ fn handle_open_file(app_handle: &tauri::AppHandle, path: &str) {
     }
 }
 
+/// Redact sensitive query parameters (access_token, refresh_token, token) from deep link URLs before logging.
+fn redact_deep_link_url(url_str: &str) -> String {
+    match url::Url::parse(url_str) {
+        Ok(mut parsed) => {
+            if parsed.query().is_some() {
+                let pairs: Vec<(String, String)> = parsed
+                    .query_pairs()
+                    .map(|(k, v)| {
+                        let k_str = k.into_owned();
+                        if matches!(k_str.as_str(), "access_token" | "refresh_token" | "token") {
+                            (k_str, "[REDACTED]".to_string())
+                        } else {
+                            (k_str, v.into_owned())
+                        }
+                    })
+                    .collect();
+                parsed.query_pairs_mut().clear().extend_pairs(pairs);
+            }
+            parsed.to_string()
+        }
+        Err(_) => "<unparseable deep-link URL>".to_string(),
+    }
+}
+
 /// Handle a deep link URL — extract tokens, store them, fetch profile, trigger sync.
 /// Called from both the deep-link event listener (macOS) and the single-instance
 /// callback (Windows/Linux).
 fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
-    tracing::info!("Processing deep link: {}", url_str);
+    tracing::info!("Processing deep link: {}", redact_deep_link_url(url_str));
 
     let url = match url::Url::parse(url_str) {
         Ok(u) => u,
@@ -277,7 +320,7 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
         if let Some(token) = token_opt {
             tracing::info!("Deep link: Last.fm auth token received");
             let _ = app_handle.emit("lastfm://auth-callback", token);
-            #[cfg(not(target_os = "android"))]
+            #[cfg(desktop)]
             if let Some(window) = app_handle.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -298,7 +341,7 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
         }
         let _ = app_handle.emit("app://play-track", track_id.to_string());
         // focus the window so the user sees playback start (desktop only)
-        #[cfg(not(target_os = "android"))]
+        #[cfg(desktop)]
         if let Some(window) = app_handle.get_webview_window("main") {
             let _ = window.unminimize();
             let _ = window.show();
@@ -311,7 +354,7 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
     if url.host_str() != Some("auth") || url.path().trim_matches('/') != "callback" {
         tracing::info!(
             "Deep link is not an auth callback or plugin install, ignoring: {}",
-            url
+            redact_deep_link_url(url.as_str())
         );
         return;
     }
@@ -357,11 +400,10 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
     let _ = sync::auth::get_or_create_device_id(&db);
     sync::start_sse_listener(&sync_state, db.inner().clone());
 
-    // Fetch profile and trigger sync in background
+    // Fetch profile and trigger sync in background using the managed SyncState
     let db_clone = db.inner().clone();
-    let server_url_str = sync_state.server_url.lock().unwrap().clone();
-    let server_url_arc = sync_state.server_url.clone();
-    let is_syncing = sync_state.is_syncing.clone();
+    let sync_state_clone = sync_state.inner().clone();
+    let server_url_str = sync_state_clone.server_url.lock().unwrap().clone();
     let handle = app_handle.clone();
     let at_clone = at.clone();
 
@@ -378,22 +420,16 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
         }
 
         // Initial full sync
-        let temp_state = sync::SyncState {
-            is_syncing,
-            server_url: server_url_arc,
-            app_handle: Some(handle.clone()),
-            provider_mode: std::sync::Arc::new(std::sync::Mutex::new(sync::provider::ProviderMode::Local)),
-            sse_join_handle: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            is_connected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            db: db_clone.clone(),
-        };
-        match sync::perform_full_sync(&db_clone, &temp_state).await {
+        match sync::perform_full_sync(&db_clone, &sync_state_clone).await {
             Ok(status) => {
                 tracing::info!("Initial sync completed");
                 let _ = handle.emit("sync://status-changed", &status);
             }
             Err(e) => {
                 tracing::error!("Initial sync failed: {}", e);
+                if let Ok(status) = sync::get_sync_status(&db_clone, &sync_state_clone) {
+                    let _ = handle.emit("sync://status-changed", &status);
+                }
             }
         }
     });
@@ -468,12 +504,17 @@ fn init_logging(_log_dir: &PathBuf) {
     );
 }
 
-/// second stage of Android logging:
+#[cfg(target_os = "ios")]
+fn init_logging(_log_dir: &PathBuf) {
+    // iOS file logging initializes in .setup() once app_data_dir is known
+}
+
+/// second stage of Mobile logging:
 /// called from .setup() once the real app-data directory is known
-/// log:: calls from dependencies keep going to logcat via 'android_logger'
+/// log:: calls from dependencies keep going to logcat via 'android_logger' on Android
 /// (installed separately above)
 /// this only adds our own tracing:: calls (and forwarded webview console output, see log_from_frontend) to a file
-#[cfg(target_os = "android")]
+#[cfg(mobile)]
 fn init_mobile_file_logging(log_dir: &PathBuf) {
     init_file_logging(log_dir);
 }
@@ -589,6 +630,150 @@ fn tray_update_toggles(
     }
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn smtc_set_metadata(
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_secs: Option<f64>,
+    cover_url: Option<String>,
+    _direction: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::set_metadata(
+        &title,
+        artist.as_deref(),
+        album.as_deref(),
+        duration_secs,
+        cover_url.as_deref(),
+    );
+    #[cfg(not(target_os = "ios"))]
+    let _ = (title, artist, album, duration_secs, cover_url);
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn smtc_set_playback(
+    status: String,
+    position_secs: Option<f64>,
+    _seek_direction: Option<String>,
+    _shuffle: Option<bool>,
+    _repeat_mode: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::set_playback(&status, position_secs);
+    #[cfg(not(target_os = "ios"))]
+    let _ = (status, position_secs);
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn smtc_set_volume(_level: f64) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[derive(serde::Serialize)]
+struct IosStreamStateDto {
+    position: f64,
+    duration: f64,
+    playing: bool,
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_play_url(url: String, volume: f64, start_secs: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return integrations::ios_audio::avplayer_play(&url, volume, start_secs);
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (url, volume, start_secs);
+        Err("ios_audio_play_url is only supported on iOS".to_string())
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_pause() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_pause();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_resume() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_resume();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_stop() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_stop();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_seek(secs: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_seek(secs);
+    #[cfg(not(target_os = "ios"))]
+    let _ = secs;
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_set_volume(volume: f64) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_set_volume(volume);
+    #[cfg(not(target_os = "ios"))]
+    let _ = volume;
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+async fn ios_pick_folder() -> Result<Option<String>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        return integrations::ios_folder::pick_folder().await;
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Err("ios_pick_folder is only supported on iOS".to_string())
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_get_state() -> IosStreamStateDto {
+    #[cfg(target_os = "ios")]
+    {
+        let st = integrations::ios_audio::avplayer_get_state();
+        return IosStreamStateDto {
+            position: st.position,
+            duration: st.duration,
+            playing: st.playing,
+        };
+    }
+    #[cfg(not(target_os = "ios"))]
+    IosStreamStateDto {
+        position: 0.0,
+        duration: 0.0,
+        playing: false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // ------------------------------------------------------------------
@@ -624,9 +809,19 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let redacted_argv: Vec<String> = argv
+                .iter()
+                .map(|arg| {
+                    if arg.starts_with("audion://") {
+                        redact_deep_link_url(arg)
+                    } else {
+                        arg.clone()
+                    }
+                })
+                .collect();
             tracing::info!(
                 "Single instance: another instance launched with args: {:?}",
-                argv
+                redacted_argv
             );
 
             // On Windows/Linux, deep links arrive as command-line arguments
@@ -699,7 +894,7 @@ pub fn run() {
                 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
                 use windows::core::HSTRING;
                 if let Err(e) = unsafe {
-                    SetCurrentProcessExplicitAppUserModelID(&HSTRING::from("com.audion.app"))
+                    SetCurrentProcessExplicitAppUserModelID(&HSTRING::from("com.audionplayer.audion"))
                 } {
                     tracing::warn!("[App] SetCurrentProcessExplicitAppUserModelID failed: {:?}", e);
                 }
@@ -724,13 +919,56 @@ pub fn run() {
                 tracing::error!(error = %e, "Failed to create app data directory");
             }
 
+            // Migrate legacy data from com.audion.app if needed
+            #[cfg(desktop)]
+            {
+                let db_path = app_dir.join("rlist.db");
+                if !db_path.exists() {
+                    let app_dir_str = app_dir.to_string_lossy();
+                    let legacy_candidate = if app_dir_str.contains("com.audionplayer.audion") {
+                        Some(PathBuf::from(app_dir_str.replace("com.audionplayer.audion", "com.audion.app")))
+                    } else {
+                        #[cfg(target_os = "windows")]
+                        {
+                            std::env::var("APPDATA").ok().map(|p| PathBuf::from(p).join("com.audion.app"))
+                        }
+                        #[cfg(target_os = "macos")]
+                        {
+                            dirs::data_dir().map(|p| p.join("com.audion.app"))
+                        }
+                        #[cfg(target_os = "linux")]
+                        {
+                            dirs::data_dir().map(|p| p.join("com.audion.app"))
+                        }
+                        #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                        {
+                            None
+                        }
+                    };
+
+                    if let Some(legacy_dir) = legacy_candidate {
+                        let legacy_db = legacy_dir.join("rlist.db");
+                        if legacy_db.exists() {
+                            tracing::info!(from = %legacy_dir.display(), to = %app_dir.display(), "Migrating legacy app data from com.audion.app");
+                            for f in &["rlist.db", "rlist.db-wal", "rlist.db-shm", "app_settings.json"] {
+                                let src = legacy_dir.join(f);
+                                let dst = app_dir.join(f);
+                                if src.exists() && !dst.exists() {
+                                    let _ = std::fs::copy(&src, &dst);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Initialize cover storage app data directory (cross-platform)
             scanner::cover_storage::init_app_data_dir(app_dir.clone());
             tracing::info!("Cover storage initialized");
 
             // now that a real, writable app-data dir is known, give android its own log file too 
             // (see init_mobile_file_logging)
-            #[cfg(target_os = "android")]
+            #[cfg(mobile)]
             {
                 let mobile_log_dir = app_dir.join("logs");
                 init_mobile_file_logging(&mobile_log_dir);
@@ -879,6 +1117,11 @@ pub fn run() {
                 tracing::info!("Registering SMTC state");
                 app.manage(integrations::smtc::SmtcState::uninitialized());
             }
+            #[cfg(target_os = "ios")]
+            {
+                integrations::ios_audio::init(app.handle().clone());
+                integrations::ios_folder::init();
+            }
 
             // =============================================================================
             // SYNC STATE INITIALIZATION
@@ -920,14 +1163,17 @@ pub fn run() {
                 let app_handle = app.handle().clone();
                 app.listen("deep-link://new-url", move |event: tauri::Event| {
                     let payload_str = event.payload();
-                    tracing::info!("Deep link event received: {}", payload_str);
-
                     if let Ok(urls) = serde_json::from_str::<Vec<String>>(payload_str) {
+                        let redacted: Vec<String> =
+                            urls.iter().map(|u| redact_deep_link_url(u)).collect();
+                        tracing::info!("Deep link event received: {:?}", redacted);
                         for url_str in &urls {
                             if url_str.starts_with("audion://") {
                                 handle_deep_link_url(&app_handle, url_str);
                             }
                         }
+                    } else {
+                        tracing::info!("Deep link event received (unparsed payload)");
                     }
                 });
             }
@@ -936,7 +1182,11 @@ pub fn run() {
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
-                    tracing::info!("App started with deep link: {:?}", urls);
+                    let redacted: Vec<String> = urls
+                        .iter()
+                        .map(|u| redact_deep_link_url(u.as_str()))
+                        .collect();
+                    tracing::info!("App started with deep link: {:?}", redacted);
                     for url in &urls {
                         let url_str = url.to_string();
                         if url_str.starts_with("audion://") {
@@ -1280,6 +1530,7 @@ pub fn run() {
                     commands::set_album_artist_mode,
                     commands::resplit_all_artists,
                     commands::get_library,
+                    commands::get_library_summary,
                     commands::get_tracks_paginated,
                     commands::get_albums_paginated,
                     commands::search_library,
@@ -1325,6 +1576,8 @@ pub fn run() {
                     commands::get_log_file_path,
                     commands::export_log_file,
                     commands::log_from_frontend,
+                    commands::read_recent_logs,
+                    commands::clear_log_file,
                     // Activity commands (liked tracks + play history)
                     commands::like_track,
                     commands::unlike_track,
@@ -1362,6 +1615,7 @@ pub fn run() {
                     commands::update_track_cover_url,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
+                    commands::update_track_audio_info,
                     // Plugin commands
                     commands::list_plugins,
                     commands::install_plugin,
@@ -1470,6 +1724,9 @@ pub fn run() {
                     commands::server_connect,
                     commands::server_disconnect,
                     commands::server_get_status,
+                    commands::server_get_track_lyrics,
+                    commands::server_trigger_scan,
+                    commands::server_get_stats,
                     // =========================================================================
                     // NATIVE AUDIO COMMANDS
                     // =========================================================================
@@ -1499,6 +1756,11 @@ pub fn run() {
                     audio::audio_set_output_device,
                     audio::audio_get_device_info,
                     audio::audio_get_telemetry,
+                    audio::get_audio_chain,
+                    commands::scan_replay_gain,
+                    commands::cancel_replay_gain_scan,
+                    commands::get_replay_gain_stats,
+                    commands::get_replay_gain_map,
                     audio::audio_set_skip_silence,
                     audio::audio_set_automix,
                     audio::audio_set_exclusive_mode,
@@ -1506,6 +1768,9 @@ pub fn run() {
                     audio::native_audio_available,
                     audio::audio_resolve_path,
                     audio::audio_get_stream_url,
+                    audio::audio_get_cache_stats,
+                    audio::audio_clear_cache,
+                    audio::audio_set_cache_limit,
                     integrations::windows_thumbar::windows_init_thumbar,
                     integrations::windows_thumbar::windows_update_thumbar_state,
                     integrations::windows_thumbar::windows_set_taskbar_progress,
@@ -1556,6 +1821,7 @@ pub fn run() {
                     commands::set_album_artist_mode,
                     commands::resplit_all_artists,
                     commands::get_library,
+                    commands::get_library_summary,
                     commands::get_tracks_paginated,
                     commands::get_albums_paginated,
                     commands::search_library,
@@ -1601,6 +1867,8 @@ pub fn run() {
                     commands::get_log_file_path,
                     commands::export_log_file,
                     commands::log_from_frontend,
+                    commands::read_recent_logs,
+                    commands::clear_log_file,
                     // Activity commands (liked tracks + play history)
                     commands::like_track,
                     commands::unlike_track,
@@ -1638,6 +1906,7 @@ pub fn run() {
                     commands::update_track_cover_url,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
+                    commands::update_track_audio_info,
                     // Plugin commands
                     commands::list_plugins,
                     commands::install_plugin,
@@ -1734,6 +2003,9 @@ pub fn run() {
                     commands::server_connect,
                     commands::server_disconnect,
                     commands::server_get_status,
+                    commands::server_get_track_lyrics,
+                    commands::server_trigger_scan,
+                    commands::server_get_stats,
                     // =========================================================================
                     // NATIVE AUDIO COMMANDS
                     // =========================================================================
@@ -1760,6 +2032,11 @@ pub fn run() {
                     audio::audio_set_output_device,
                     audio::audio_get_device_info,
                     audio::audio_get_telemetry,
+                    audio::get_audio_chain,
+                    commands::scan_replay_gain,
+                    commands::cancel_replay_gain_scan,
+                    commands::get_replay_gain_stats,
+                    commands::get_replay_gain_map,
                     audio::audio_set_skip_silence,
                     audio::audio_set_automix,
                     audio::audio_set_exclusive_mode,
@@ -1767,8 +2044,22 @@ pub fn run() {
                     audio::native_audio_available,
                     audio::audio_resolve_path,
                     audio::audio_get_stream_url,
+                    audio::audio_get_cache_stats,
+                    audio::audio_clear_cache,
+                    audio::audio_set_cache_limit,
                     commands::proxy_fetch_bytes,
                     commands::save_image_to_gallery,
+                    smtc_set_metadata,
+                    smtc_set_playback,
+                    smtc_set_volume,
+                    ios_audio_play_url,
+                    ios_audio_pause,
+                    ios_audio_resume,
+                    ios_audio_stop,
+                    ios_audio_seek,
+                    ios_audio_set_volume,
+                    ios_audio_get_state,
+                    ios_pick_folder,
                 ]
             }
         })

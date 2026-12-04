@@ -10,7 +10,7 @@ import { writable, derived, readable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
-import { refreshAll, clearLibrary } from '$lib/stores/library';
+import { refreshAll, loadPlaylists, clearLibrary } from '$lib/stores/library';
 import { loadLikedTracks, likedTrackIds } from '$lib/stores/liked';
 import { isOnline } from '$lib/stores/network';
 import { loadActivityData, clearActivityData } from '$lib/stores/activity';
@@ -120,6 +120,33 @@ const defaultCustomServerStatus: CustomServerStatus = {
 
 export const customServerStatus = writable<CustomServerStatus>(defaultCustomServerStatus);
 
+export interface ServerStats {
+    total_tracks: number;
+    total_albums: number;
+    total_artists: number;
+    total_size_bytes: number;
+}
+
+export const serverStats = writable<ServerStats | null>(null);
+
+export async function refreshServerStats(): Promise<void> {
+    if (!isTauri() || !get(customServerStatus).connected) {
+        serverStats.set(null);
+        return;
+    }
+    try {
+        const stats = await invoke<ServerStats>('server_get_stats');
+        serverStats.set(stats);
+    } catch (e) {
+        console.warn('[Server] Failed to fetch server stats:', e);
+    }
+}
+
+export async function triggerServerScan(): Promise<void> {
+    if (!isTauri() || !get(customServerStatus).connected) return;
+    await invoke('server_trigger_scan');
+}
+
 // Derived convenience stores
 export const isLoggedIn = derived(authState, ($auth) => $auth.is_logged_in);
 export const isSupporter = derived(authState, ($auth) => $auth.is_supporter);
@@ -131,6 +158,7 @@ export const userAvatar = derived(authState, ($auth) => $auth.avatar_url);
 
 let unlistenAuth: UnlistenFn | null = null;
 let unlistenSync: UnlistenFn | null = null;
+let unlistenServerEvent: UnlistenFn | null = null;
 let unlistenDeepLink: UnlistenFn | null = null;
 let unlistenProgress: UnlistenFn | null = null;
 let unsubSyncStatus: (() => void) | null = null;
@@ -185,6 +213,24 @@ function isAuthLoggedOut(): boolean {
     }
 }
 
+async function handleThemeInstallDeepLink(themeUrl: string): Promise<void> {
+    if (!themeUrl.startsWith('https://')) throw new Error('Theme URL must use https://');
+    const { confirm } = await import('./dialogs');
+    const confirmed = await confirm(
+        `Do you want to install and apply the theme from:\n\n${themeUrl}?`,
+        { title: 'Install Theme', confirmLabel: 'Install & Apply', cancelLabel: 'Cancel' }
+    );
+    if (!confirmed) return;
+
+    const res = await fetch(themeUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const text = await res.text();
+    const raw = JSON.parse(text);
+    const { parseThemePackage, theme } = await import('./theme');
+    const pkg = parseThemePackage(raw);
+    theme.applyPackage(pkg);
+}
+
 /**
  * Initialize sync stores — call on app startup.
  * Fetches current auth state and sync status from the Rust backend.
@@ -225,9 +271,24 @@ export async function initSync(): Promise<void> {
             console.log('[Sync] Status changed:', event.payload);
             syncStatus.set(event.payload);
             // When sync finishes, reload all data from the now-updated local DB
+            // (Custom server mode uses granular server://event updates below.)
             if (!event.payload.is_syncing) {
                 syncProgress.set(defaultSyncProgress);
-                reloadAfterSync();
+                if (!get(customServerStatus).connected) {
+                    reloadAfterSync();
+                }
+            }
+        });
+
+        unlistenServerEvent = await listen<{ id: number; event_type: string }>('server://event', (event) => {
+            const eventType = event.payload?.event_type || '';
+            if (eventType.startsWith('liked.')) {
+                loadLikedTracks();
+            } else if (eventType.startsWith('playlist.')) {
+                loadPlaylists();
+            } else {
+                refreshAll();
+                refreshServerStats();
             }
         });
 
@@ -246,7 +307,7 @@ export async function initSync(): Promise<void> {
         const { onOpenUrl } = await import('@tauri-apps/plugin-deep-link');
 
         unlistenDeepLink = await onOpenUrl(async (urls: string[]) => {
-            console.log('[Sync] Deep link received (JS):', urls);
+            console.log('[Sync] Deep link received (JS):', urls.map(redactDeepLinkUrl));
             for (const url of urls) {
                 if (url.startsWith('audion://auth/callback')) {
                     await handleDeepLinkCallback(url);
@@ -278,21 +339,7 @@ export async function initSync(): Promise<void> {
                         const themeUrl = parsed.searchParams.get('url') || parsed.searchParams.get('theme');
                         if (themeUrl) {
                             console.log('[Sync] Deep link theme install request:', themeUrl);
-                            if (!themeUrl.startsWith('https://')) throw new Error('Theme URL must use https://');
-                            const res = await fetch(themeUrl);
-                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                            const text = await res.text();
-                            const raw = JSON.parse(text);
-                            const { parseThemePackage, theme } = await import('./theme');
-                            const pkg = parseThemePackage(raw);
-                            const { confirm } = await import('./dialogs');
-                            const confirmed = await confirm(
-                                `Do you want to install and apply theme "${pkg.name ?? 'Custom Theme'}"?`,
-                                { title: 'Install Theme', confirmLabel: 'Install & Apply', cancelLabel: 'Cancel' }
-                            );
-                            if (confirmed) {
-                                theme.applyPackage(pkg);
-                            }
+                            await handleThemeInstallDeepLink(themeUrl);
                         }
                         await markDeepLinkConsumed(url);
                     } catch (err) {
@@ -314,10 +361,10 @@ export async function initSync(): Promise<void> {
         const { getCurrent } = await import('@tauri-apps/plugin-deep-link');
         const currentUrls = await getCurrent();
         if (currentUrls && currentUrls.length > 0) {
-            console.log('[Sync] Checking current deep link from plugin:', currentUrls);
+            console.log('[Sync] Checking current deep link from plugin:', currentUrls.map(redactDeepLinkUrl));
             for (const url of currentUrls) {
                 if (await isDeepLinkConsumed(url)) {
-                    console.log('[Sync] Skipping already consumed deep link:', url);
+                    console.log('[Sync] Skipping already consumed deep link:', redactDeepLinkUrl(url));
                     continue;
                 }
 
@@ -365,21 +412,7 @@ export async function initSync(): Promise<void> {
                         const themeUrl = parsed.searchParams.get('url') || parsed.searchParams.get('theme');
                         if (themeUrl) {
                             console.log('[Sync] Cold-start theme install request:', themeUrl);
-                            if (!themeUrl.startsWith('https://')) throw new Error('Theme URL must use https://');
-                            const res = await fetch(themeUrl);
-                            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                            const text = await res.text();
-                            const raw = JSON.parse(text);
-                            const { parseThemePackage, theme } = await import('./theme');
-                            const pkg = parseThemePackage(raw);
-                            const { confirm } = await import('./dialogs');
-                            const confirmed = await confirm(
-                                `Do you want to install and apply theme "${pkg.name ?? 'Custom Theme'}"?`,
-                                { title: 'Install Theme', confirmLabel: 'Install & Apply', cancelLabel: 'Cancel' }
-                            );
-                            if (confirmed) {
-                                theme.applyPackage(pkg);
-                            }
+                            await handleThemeInstallDeepLink(themeUrl);
                         }
                     } catch (err) {
                         console.error('[Sync] Failed to handle cold-start theme install deep link:', err);
@@ -442,6 +475,7 @@ export async function initSync(): Promise<void> {
         const canSync =
             $status.pending_changes > 0 &&
             !$status.is_syncing &&
+            !$status.last_error &&
             get(isOnline) &&
             get(isLoggedIn) &&
             cooldownRemaining <= 0 &&
@@ -480,6 +514,20 @@ export async function initSync(): Promise<void> {
  * Handle a deep link callback URL from the frontend side.
  * Extracts tokens and calls the backend to process them.
  */
+function redactDeepLinkUrl(rawUrl: string): string {
+    try {
+        const parsed = new URL(rawUrl);
+        for (const key of ['access_token', 'refresh_token', 'token']) {
+            if (parsed.searchParams.has(key)) {
+                parsed.searchParams.set(key, '[REDACTED]');
+            }
+        }
+        return parsed.toString();
+    } catch {
+        return '<unparseable deep-link URL>';
+    }
+}
+
 async function handleDeepLinkCallback(url: string): Promise<void> {
     try {
         if (isAuthLoggedOut() || await isDeepLinkConsumed(url)) return;
@@ -590,6 +638,10 @@ export function destroySync(): void {
     if (unlistenSync) {
         unlistenSync();
         unlistenSync = null;
+    }
+    if (unlistenServerEvent) {
+        unlistenServerEvent();
+        unlistenServerEvent = null;
     }
     if (unlistenDeepLink) {
         unlistenDeepLink();
@@ -715,15 +767,15 @@ export async function triggerSync(forced = true): Promise<void> {
 
     try {
         console.log(`[Sync] Starting ${forced ? 'manual' : 'scheduled'} sync...`);
-        
-        // Reset the cooldown timer immediately to prevent loops if this attempt fails
-        localStorage.setItem(LAST_SYNC_KEY, now.toString());
 
-        syncStatus.update((s) => ({ ...s, is_syncing: true }));
+        syncStatus.update((s) => ({ ...s, is_syncing: true, last_error: null }));
         syncProgress.set({ phase: 'sync', message: 'Starting sync...', current: 0, total: 0 });
         
         const status = await invoke<SyncStatus>('sync_trigger');
         console.log('[Sync] Sync completed locally:', status);
+
+        // Only update cooldown timestamp after sync actually succeeds
+        localStorage.setItem(LAST_SYNC_KEY, Date.now().toString());
         
         syncStatus.set(status);
         syncProgress.set(defaultSyncProgress);
@@ -751,7 +803,7 @@ export async function enqueueChange(
     operation: string,
     payload?: Record<string, unknown>,
 ): Promise<void> {
-    if (!isTauri()) return;
+    if (!isTauri() || !get(isLoggedIn)) return;
 
     try {
         await invoke('sync_enqueue_change', {
@@ -761,11 +813,13 @@ export async function enqueueChange(
             payload: payload ? JSON.stringify(payload) : null,
         });
 
-        // Update pending count optimistically
-        syncStatus.update((s) => ({
-            ...s,
-            pending_changes: s.pending_changes + 1,
-        }));
+        // Update pending count optimistically only while still logged in
+        if (get(isLoggedIn)) {
+            syncStatus.update((s) => ({
+                ...s,
+                pending_changes: s.pending_changes + 1,
+            }));
+        }
     } catch (error) {
         // Don't throw — sync queue failures shouldn't break the app
         console.warn('[Sync] Failed to enqueue change:', error);

@@ -898,6 +898,22 @@ pub fn update_track_duration(conn: &Connection, track_id: i64, duration: i64) ->
     Ok(())
 }
 
+pub fn update_track_audio_info(
+    conn: &Connection,
+    track_id: i64,
+    format: Option<&str>,
+    bitrate: Option<i32>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE tracks
+         SET format = COALESCE(NULLIF(?1, ''), format),
+             bitrate = CASE WHEN bitrate IS NULL OR bitrate = 0 THEN COALESCE(?2, bitrate) ELSE bitrate END
+         WHERE id = ?3",
+        params![format, bitrate, track_id],
+    )?;
+    Ok(())
+}
+
 pub fn update_local_src(conn: &Connection, track_id: i64, local_src: Option<&str>) -> Result<()> {
     conn.execute(
         "UPDATE tracks SET local_src = ?1 WHERE id = ?2",

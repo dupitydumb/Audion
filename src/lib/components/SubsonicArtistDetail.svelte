@@ -91,6 +91,7 @@
                   alt={album.name}
                   class="cover-img"
                   loading="lazy"
+                  decoding="async"
                 />
               {:else}
                 <div class="cover-placeholder">
@@ -122,8 +123,9 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
-    background: var(--bg-primary);
+    background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
   }
 
@@ -133,7 +135,7 @@
     align-items: center;
     gap: 16px;
     padding: 20px 24px 16px;
-    background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-primary));
+    background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-base, var(--bg-primary)));
     flex-shrink: 0;
   }
 
@@ -204,7 +206,7 @@
     align-items: center;
     gap: 8px;
     padding: 16px 0;
-    color: #ff6b6b;
+    color: var(--error-color, #ff6b6b);
     font-size: 0.875rem;
   }
 
@@ -221,6 +223,8 @@
     cursor: pointer;
     text-align: left;
     padding: 0;
+    width: 100%;
+    min-width: 0;
     border-radius: 8px;
     transition: transform 0.15s;
   }
@@ -271,6 +275,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 0 2px;
+    min-width: 0;
   }
 
   .card-title {
@@ -288,5 +293,45 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  :global(html.layout-mobile) .detail-header {
+    padding: 12px 12px 14px;
+    gap: 10px;
+  }
+
+  :global(html.layout-mobile) .back-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  :global(html.layout-mobile) .meta-title {
+    font-size: 1.35rem;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  :global(html.layout-mobile) .content {
+    padding: 0 12px calc(16px + var(--safe-area-bottom, 0px));
+  }
+
+  :global(html.layout-mobile) .album-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .album-card:hover {
+      transform: none;
+    }
+
+    .album-card:hover .card-play-overlay {
+      opacity: 0;
+    }
   }
 </style>

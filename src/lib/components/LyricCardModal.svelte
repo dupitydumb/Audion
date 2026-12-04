@@ -1,12 +1,20 @@
 <script lang="ts">
-  import { tick } from "svelte";
-  import { fade, scale } from "svelte/transition";
-  import { currentTrack } from "$lib/stores/player";
+  import { tick, onDestroy } from "svelte";
+  import { fade } from "svelte/transition";
+  import { currentTrack, currentTime } from "$lib/stores/player";
   import { lyricsData, activeLine } from "$lib/stores/lyrics";
+  import { albumPalette, meshColors } from "$lib/stores/palette";
   import { resolveTrackCover } from "$lib/stores/library";
   import { proxyFetchBytes, saveImageToGallery } from "$lib/api/tauri";
   import { addToast } from "$lib/stores/toast";
+  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import {
+    modalBackdropTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
   export let open: boolean = false;
   export let onClose: () => void = () => { open = false; };
@@ -26,10 +34,20 @@
   let theme: CardTheme = "frosted";
   let selectedIndices: number[] = [];
   let canvas: HTMLCanvasElement;
+  let linesListEl: HTMLDivElement | null = null;
   let isCopying = false;
   let isSaving = false;
+  let wasOpen = false;
 
   $: lines = $lyricsData?.lines?.filter(l => l.text && l.text.trim().length > 0) || [];
+
+  $: if (open && !wasOpen) {
+    wasOpen = true;
+    initSelection();
+  } else if (!open && wasOpen) {
+    wasOpen = false;
+    selectedIndices = [];
+  }
 
   $: if (open && lines.length > 0 && selectedIndices.length === 0) {
     initSelection();
@@ -37,16 +55,52 @@
 
   function initSelection() {
     if (lines.length === 0) return;
-    let target = 0;
+    let target = -1;
+
+    // 1. Explicit initialLineIndex passed as prop
     if (initialLineIndex >= 0 && initialLineIndex < lines.length) {
       target = initialLineIndex;
-    } else if ($activeLine >= 0 && $activeLine < lines.length) {
-      target = $activeLine;
     }
-    // Select up to 3 lines starting from target
-    const count = Math.min(3, lines.length - target);
+    // 2. Active sung line from lyrics store
+    else if ($activeLine >= 0 && $lyricsData?.lines) {
+      const activeRaw = $lyricsData.lines[$activeLine];
+      if (activeRaw) {
+        const found = lines.findIndex(l => l === activeRaw || (l.time === activeRaw.time && l.text === activeRaw.text));
+        if (found >= 0) {
+          target = found;
+        }
+      }
+    }
+
+    // 3. Fallback based on current audio playback position
+    if (target < 0) {
+      const now = $currentTime;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (lines[i].time <= now) {
+          target = i;
+          break;
+        }
+      }
+    }
+
+    if (target < 0 || target >= lines.length) {
+      target = 0;
+    }
+
+    // Auto-select the currently active sung lyric line (and up to 2 subsequent lines if space permits)
+    const count = Math.min(2, lines.length - target);
     selectedIndices = Array.from({ length: Math.max(1, count) }, (_, i) => target + i);
     renderCard();
+
+    // Auto-scroll the lines selector to center the active sung line
+    tick().then(() => {
+      if (linesListEl) {
+        const activeBtn = linesListEl.querySelector('.line-item.selected') as HTMLElement | null;
+        if (activeBtn) {
+          activeBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      }
+    });
   }
 
   function toggleLine(index: number) {
@@ -148,32 +202,98 @@
     ctx.closePath();
   }
 
-  function wrapText(
-    ctx: CanvasRenderingContext2D,
-    text: string,
-    x: number,
-    y: number,
-    maxWidth: number,
-    lineHeight: number
-  ): number {
-    const words = text.split(" ");
-    let line = "";
-    let currentY = y;
+  const CARD_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
+  function getWrappedLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return [""];
+    const result: string[] = [];
+    let current = "";
     for (let n = 0; n < words.length; n++) {
-      const testLine = line + words[n] + " ";
-      const metrics = ctx.measureText(testLine);
-      const testWidth = metrics.width;
-      if (testWidth > maxWidth && n > 0) {
-        ctx.fillText(line.trim(), x, currentY);
-        line = words[n] + " ";
-        currentY += lineHeight;
+      const testLine = current ? `${current} ${words[n]}` : words[n];
+      if (ctx.measureText(testLine).width > maxWidth && current) {
+        result.push(current);
+        current = words[n];
       } else {
-        line = testLine;
+        current = testLine;
       }
     }
-    ctx.fillText(line.trim(), x, currentY);
-    return currentY + lineHeight;
+    if (current) result.push(current);
+    return result;
+  }
+
+  function fitLyricsLayout(
+    ctx: CanvasRenderingContext2D,
+    lyrics: string[],
+    maxWidth: number,
+    initialFontSize: number,
+    maxHeight: number,
+    minFontSize = 24
+  ) {
+    let fontSize = initialFontSize;
+    while (fontSize >= minFontSize) {
+      ctx.font = `700 ${fontSize}px ${CARD_FONT}`;
+      const lineHeight = fontSize * 1.28;
+      const paragraphGap = fontSize * 0.28;
+      const blocks = lyrics.map((line) => getWrappedLines(ctx, line, maxWidth));
+      const totalVisualLines = blocks.reduce((sum, b) => sum + b.length, 0);
+      const totalHeight =
+        totalVisualLines * lineHeight + Math.max(0, blocks.length - 1) * paragraphGap;
+      if (totalHeight <= maxHeight || fontSize === minFontSize) {
+        return { fontSize, lineHeight, paragraphGap, blocks, totalHeight };
+      }
+      fontSize -= 2;
+    }
+    return { fontSize: minFontSize, lineHeight: minFontSize * 1.28, paragraphGap: minFontSize * 0.28, blocks: [lyrics], totalHeight: maxHeight };
+  }
+
+  function hexToRgba(hex: string, alpha: number): string {
+    if (!hex) return `rgba(63, 63, 70, ${alpha})`;
+    if (hex.startsWith("rgb")) {
+      return hex.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
+    }
+    const clean = hex.replace("#", "");
+    if (clean.length === 6) {
+      const r = parseInt(clean.substring(0, 2), 16);
+      const g = parseInt(clean.substring(2, 4), 16);
+      const b = parseInt(clean.substring(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    return `rgba(63, 63, 70, ${alpha})`;
+  }
+
+  function extractColorsFromCover(img: HTMLImageElement): string[] {
+    try {
+      const off = document.createElement("canvas");
+      off.width = 4;
+      off.height = 4;
+      const octx = off.getContext("2d");
+      if (!octx) return [];
+      octx.drawImage(img, 0, 0, 4, 4);
+      const data = octx.getImageData(0, 0, 4, 4).data;
+      const hexes: string[] = [];
+      for (let i = 0; i < data.length; i += 16) {
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        hexes.push(`rgb(${r}, ${g}, ${b})`);
+      }
+      return hexes;
+    } catch {
+      return [];
+    }
+  }
+
+  function getDynamicPalette(coverImg: HTMLImageElement | null): string[] {
+    if ($meshColors && $meshColors.some(c => c && c !== "#0a0a0a")) {
+      return $meshColors;
+    }
+    if ($albumPalette && $albumPalette.length > 0) {
+      return $albumPalette.map(p => p.hex);
+    }
+    if (coverImg) {
+      const sampled = extractColorsFromCover(coverImg);
+      if (sampled.length > 0) return sampled;
+    }
+    return ["#27272a", "#3f3f46", "#52525b", "#18181b"];
   }
 
   let renderToken = 0;
@@ -184,6 +304,11 @@
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+
+    // High-DPI canvas smoothing & rendering quality
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+
     // Canvas cannot use a webfont until it is loaded; without this the first
     // render after opening can fall back to a system font.
     try {
@@ -298,17 +423,46 @@
     height: number,
     coverImg: HTMLImageElement | null
   ) {
-    // Base dark indigo
-    ctx.fillStyle = "#0c0d14";
+    const palette = getDynamicPalette(coverImg);
+    const c1 = hexToRgba(palette[0] || "#7c3aed", 0.55);
+    const c2 = hexToRgba(palette[1] || "#10b981", 0.45);
+    const c3 = hexToRgba(palette[2] || "#3b82f6", 0.50);
+    const c4 = hexToRgba(palette[3] || "#f43f5e", 0.40);
+    const c5 = hexToRgba(palette[0] || "#7c3aed", 0.28);
+
+    // Sleek deep base
+    ctx.fillStyle = "#0a0b12";
     ctx.fillRect(0, 0, width, height);
 
-    // Mesh gradient orbs
-    const orbs = [
-      { x: width * 0.2, y: height * 0.25, r: width * 0.5, c: "rgba(124, 58, 237, 0.45)" }, // Violet
-      { x: width * 0.8, y: height * 0.4, r: width * 0.45, c: "rgba(16, 185, 129, 0.35)" }, // Emerald
-      { x: width * 0.3, y: height * 0.75, r: width * 0.55, c: "rgba(59, 130, 246, 0.4)" },  // Blue
-      { x: width * 0.85, y: height * 0.85, r: width * 0.4, c: "rgba(244, 63, 94, 0.3)" },   // Rose
-    ];
+    // Ambient cover art blur underlay
+    if (coverImg) {
+      ctx.save();
+      const scale = Math.max(width / coverImg.width, height / coverImg.height) * 1.15;
+      const sw = coverImg.width * scale;
+      const sh = coverImg.height * scale;
+      const sx = (width - sw) / 2;
+      const sy = (height - sh) / 2;
+      ctx.filter = "blur(80px) brightness(0.28) saturate(1.6)";
+      ctx.drawImage(coverImg, sx, sy, sw, sh);
+      ctx.restore();
+    }
+
+    // Dynamic mesh gradient orbs with responsive layout for 9:16 vertical stories
+    const isStory = height > width;
+    const orbs = isStory
+      ? [
+          { x: width * 0.15, y: height * 0.16, r: width * 0.65, c: c1 },
+          { x: width * 0.85, y: height * 0.32, r: width * 0.60, c: c2 },
+          { x: width * 0.20, y: height * 0.60, r: width * 0.70, c: c3 },
+          { x: width * 0.82, y: height * 0.82, r: width * 0.65, c: c4 },
+          { x: width * 0.50, y: height * 0.46, r: width * 0.50, c: c5 },
+        ]
+      : [
+          { x: width * 0.20, y: height * 0.25, r: width * 0.55, c: c1 },
+          { x: width * 0.80, y: height * 0.35, r: width * 0.50, c: c2 },
+          { x: width * 0.30, y: height * 0.75, r: width * 0.60, c: c3 },
+          { x: width * 0.85, y: height * 0.80, r: width * 0.45, c: c4 },
+        ];
 
     for (const orb of orbs) {
       const g = ctx.createRadialGradient(orb.x, orb.y, 0, orb.x, orb.y, orb.r);
@@ -317,6 +471,16 @@
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
     }
+
+    // Soft ambient vignette to guarantee lyric readability across themes
+    const vignette = ctx.createRadialGradient(
+      width / 2, height / 2, width * 0.2,
+      width / 2, height / 2, Math.max(width, height) * 0.72
+    );
+    vignette.addColorStop(0, "rgba(5, 6, 10, 0.1)");
+    vignette.addColorStop(1, "rgba(5, 6, 10, 0.75)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
   }
 
   function drawMinimalBackground(ctx: CanvasRenderingContext2D, width: number, height: number) {
@@ -351,16 +515,29 @@
     // Glass Container Card
     ctx.save();
     roundRect(ctx, cardX, cardY, cardW, cardH, 36);
-    ctx.fillStyle = "rgba(20, 22, 30, 0.72)";
+    if (theme === "mesh") {
+      ctx.fillStyle = "rgba(14, 16, 24, 0.78)";
+    } else {
+      ctx.fillStyle = "rgba(20, 22, 30, 0.72)";
+    }
     ctx.fill();
 
-    // Subtle gradient outline
+    // Dynamic or frosted gradient outline
     const borderGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
-    borderGrad.addColorStop(0, "rgba(255, 255, 255, 0.25)");
-    borderGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.06)");
-    borderGrad.addColorStop(1, "rgba(255, 255, 255, 0.18)");
-    ctx.strokeStyle = borderGrad;
-    ctx.lineWidth = 2;
+    if (theme === "mesh") {
+      const palette = getDynamicPalette(coverImg);
+      borderGrad.addColorStop(0, hexToRgba(palette[0] || "#7c3aed", 0.55));
+      borderGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.1)");
+      borderGrad.addColorStop(1, hexToRgba(palette[1] || "#3b82f6", 0.45));
+      ctx.strokeStyle = borderGrad;
+      ctx.lineWidth = 2.5;
+    } else {
+      borderGrad.addColorStop(0, "rgba(255, 255, 255, 0.25)");
+      borderGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.06)");
+      borderGrad.addColorStop(1, "rgba(255, 255, 255, 0.18)");
+      ctx.strokeStyle = borderGrad;
+      ctx.lineWidth = 2;
+    }
     ctx.stroke();
     ctx.restore();
 
@@ -395,59 +572,54 @@
     // Title and Artist
     ctx.textAlign = "left";
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 38px Inter, -apple-system, sans-serif";
-    ctx.fillText(title, textStartX, headerY + 45, cardW - (thumbSize + 110));
+    ctx.font = `700 38px ${CARD_FONT}`;
+    ctx.fillText(title, textStartX, headerY + 44, cardW - (thumbSize + 115));
 
-    ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
-    ctx.font = "500 28px Inter, -apple-system, sans-serif";
-    const subText = album ? `${artist} • ${album}` : artist;
-    ctx.fillText(subText, textStartX, headerY + 90, cardW - (thumbSize + 110));
+    ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.font = `500 28px ${CARD_FONT}`;
+    const subText = album ? `${artist} · ${album}` : artist;
+    ctx.fillText(subText, textStartX, headerY + 86, cardW - (thumbSize + 115));
 
-    // Divider Line
-    const divY = headerY + thumbSize + 40;
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(cardX + 60, divY);
-    ctx.lineTo(cardX + cardW - 60, divY);
-    ctx.stroke();
-
-    // ── Lyrics Block ──
+    // ── Lyrics Block (vertically centered, Spotify/Apple editorial rhythm) ──
     const selectedLyrics = selectedIndices
       .map(i => lines[i]?.text)
       .filter(Boolean);
 
-    let lyricsStartY = divY + (isSquare ? 90 : 150);
+    const lyricsAreaTop = headerY + thumbSize + 44;
+    const badgeY = cardY + cardH - 52;
+    const lyricsAreaBottom = badgeY - 44;
+    const maxLyricsHeight = Math.max(120, lyricsAreaBottom - lyricsAreaTop);
     const maxLyricsWidth = cardW - 120;
 
-    // Dynamic Font Sizing based on line count and length
     const totalLines = selectedLyrics.length;
-    let fontSize = isSquare
-      ? (totalLines <= 2 ? 46 : totalLines <= 3 ? 38 : 32)
-      : (totalLines <= 2 ? 52 : totalLines <= 3 ? 44 : 36);
-    let lineHeight = fontSize * 1.55;
+    const targetFontSize = isSquare
+      ? (totalLines <= 2 ? 52 : totalLines <= 3 ? 44 : 38)
+      : (totalLines <= 2 ? 60 : totalLines <= 3 ? 50 : 42);
+
+    const layout = fitLyricsLayout(ctx, selectedLyrics, maxLyricsWidth, targetFontSize, maxLyricsHeight, 24);
+    let cursorY =
+      lyricsAreaTop + Math.max(0, (maxLyricsHeight - layout.totalHeight) / 2) + layout.fontSize * 0.85;
 
     ctx.fillStyle = "#ffffff";
-    ctx.font = `600 ${fontSize}px Inter, -apple-system, sans-serif`;
+    ctx.font = `700 ${layout.fontSize}px ${CARD_FONT}`;
+    ctx.textAlign = "left";
 
-    // Quotation Mark decoration
-    ctx.save();
-    ctx.fillStyle = "rgba(255, 255, 255, 0.15)";
-    ctx.font = "bold 90px Georgia, serif";
-    ctx.fillText("“", cardX + 50, lyricsStartY - 10);
-    ctx.restore();
-
-    for (const line of selectedLyrics) {
-      lyricsStartY = wrapText(ctx, line, cardX + 65, lyricsStartY, maxLyricsWidth, lineHeight);
-      lyricsStartY += fontSize * 0.4;
+    for (let b = 0; b < layout.blocks.length; b++) {
+      const block = layout.blocks[b];
+      for (const visualLine of block) {
+        ctx.fillText(visualLine, cardX + 60, cursorY);
+        cursorY += layout.lineHeight;
+      }
+      if (b < layout.blocks.length - 1) {
+        cursorY += layout.paragraphGap;
+      }
     }
 
-    // ── Audion Watermark Badge (Bottom) ──
-    const badgeY = cardY + cardH - 50;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
-    ctx.font = "600 22px Inter, sans-serif";
+    // ── Audion Wordmark (Bottom) ──
+    ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+    ctx.font = `700 22px ${CARD_FONT}`;
     ctx.textAlign = "center";
-    ctx.fillText("LISTEN ON AUDION", width / 2, badgeY);
+    ctx.fillText("AUDION", width / 2, badgeY);
   }
 
   function drawVinylCardContent(
@@ -460,17 +632,18 @@
     coverImg: HTMLImageElement | null
   ) {
     const isSquare = height === 1080;
-    const topAreaY = isSquare ? 120 : 280;
+    const topAreaY = isSquare ? 96 : 240;
 
-    // ── Vinyl + Sleeve Assembly ──
-    const jacketSize = isSquare ? 320 : 380;
-    const jacketX = 140;
+    // ── Vinyl + Sleeve Assembly (horizontally centered as a combined silhouette) ──
+    const jacketSize = isSquare ? 300 : 360;
+    const vinylRadius = jacketSize * 0.48;
+    const totalAssemblyWidth = jacketSize * 0.85 + vinylRadius;
+    const jacketX = (width - totalAssemblyWidth) / 2;
     const jacketY = topAreaY;
 
     // Draw Vinyl Record Sliding Out to Right
     const vinylCenterX = jacketX + jacketSize * 0.85;
     const vinylCenterY = jacketY + jacketSize / 2;
-    const vinylRadius = jacketSize * 0.48;
 
     // Outer Vinyl Edge
     ctx.save();
@@ -552,43 +725,55 @@
     ctx.restore();
 
     // Track Meta right below vinyl assembly
-    const metaY = jacketY + jacketSize + 55;
+    const metaY = jacketY + jacketSize + 54;
     ctx.textAlign = "center";
     ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 38px Inter, sans-serif";
-    ctx.fillText(title, width / 2, metaY);
+    ctx.font = `700 38px ${CARD_FONT}`;
+    ctx.fillText(title, width / 2, metaY, width - 140);
 
-    ctx.fillStyle = "rgba(255, 255, 255, 0.65)";
-    ctx.font = "500 26px Inter, sans-serif";
-    ctx.fillText(album ? `${artist} • ${album}` : artist, width / 2, metaY + 45);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.font = `500 26px ${CARD_FONT}`;
+    ctx.fillText(album ? `${artist} · ${album}` : artist, width / 2, metaY + 42, width - 140);
 
-    // ── Lyrics Section ──
+    // ── Lyrics Section (vertically centered & auto-fitted) ──
     const selectedLyrics = selectedIndices
       .map(i => lines[i]?.text)
       .filter(Boolean);
 
-    let lyricsStartY = metaY + 110;
-    const maxLyricsWidth = width - 240;
+    const lyricsAreaTop = metaY + 86;
+    const watermarkY = height - (isSquare ? 48 : 88);
+    const lyricsAreaBottom = watermarkY - 44;
+    const maxLyricsHeight = Math.max(100, lyricsAreaBottom - lyricsAreaTop);
+    const maxLyricsWidth = width - 200;
     const totalLines = selectedLyrics.length;
-    let fontSize = isSquare
-      ? (totalLines <= 2 ? 40 : totalLines <= 3 ? 34 : 28)
-      : (totalLines <= 2 ? 46 : totalLines <= 3 ? 40 : 32);
-    let lineHeight = fontSize * 1.55;
+    const targetFontSize = isSquare
+      ? (totalLines <= 2 ? 46 : totalLines <= 3 ? 38 : 32)
+      : (totalLines <= 2 ? 54 : totalLines <= 3 ? 46 : 38);
+
+    const layout = fitLyricsLayout(ctx, selectedLyrics, maxLyricsWidth, targetFontSize, maxLyricsHeight, 22);
+    let cursorY =
+      lyricsAreaTop + Math.max(0, (maxLyricsHeight - layout.totalHeight) / 2) + layout.fontSize * 0.85;
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#ffffff";
-    ctx.font = `600 ${fontSize}px Inter, sans-serif`;
+    ctx.font = `700 ${layout.fontSize}px ${CARD_FONT}`;
 
-    for (const line of selectedLyrics) {
-      lyricsStartY = wrapText(ctx, line, width / 2, lyricsStartY, maxLyricsWidth, lineHeight);
-      lyricsStartY += fontSize * 0.4;
+    for (let b = 0; b < layout.blocks.length; b++) {
+      const block = layout.blocks[b];
+      for (const visualLine of block) {
+        ctx.fillText(visualLine, width / 2, cursorY);
+        cursorY += layout.lineHeight;
+      }
+      if (b < layout.blocks.length - 1) {
+        cursorY += layout.paragraphGap;
+      }
     }
 
     // Watermark
-    ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
-    ctx.font = "600 22px Inter, sans-serif";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+    ctx.font = `700 22px ${CARD_FONT}`;
     ctx.textAlign = "center";
-    ctx.fillText("AUDION MUSIC", width / 2, height - (isSquare ? 45 : 80));
+    ctx.fillText("AUDION", width / 2, watermarkY);
   }
 
   async function getCanvasBlob(): Promise<Blob | null> {
@@ -679,22 +864,61 @@
   $: if (open) {
     tick().then(() => renderCard());
   }
+
+  let unregisterBackHandler: (() => void) | null = null;
+
+  $: if (open) {
+    if (!unregisterBackHandler) {
+      unregisterBackHandler = registerBackHandler(() => {
+        onClose();
+        return true;
+      });
+    }
+  } else if (unregisterBackHandler) {
+    unregisterBackHandler();
+    unregisterBackHandler = null;
+  }
+
+  onDestroy(() => {
+    if (unregisterBackHandler) {
+      unregisterBackHandler();
+      unregisterBackHandler = null;
+    }
+  });
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (open && e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  }
 </script>
+
+<svelte:window on:keydown={handleWindowKeydown} />
 
 {#if open}
   <div
     class="lyric-card-overlay"
-    transition:fade={{ duration: 160 }}
+    class:mobile-menu-backdrop={$isMobile}
+    transition:modalBackdropTransition
     role="presentation"
     on:click|self={onClose}
   >
     <div
       class="lyric-card-modal"
-      transition:scale={{ duration: 180, start: 0.96 }}
+      class:mobile-menu-sheet={$isMobile}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
       role="dialog"
       aria-modal="true"
       aria-label="Shareable Lyric Card"
     >
+      {#if $isMobile}
+        <div class="sheet-handle-zone" aria-hidden="true">
+          <div class="sheet-handle"></div>
+        </div>
+      {/if}
       <header class="modal-header">
         <div class="header-left">
           <Icon name="image" size={18} />
@@ -724,22 +948,26 @@
               <span class="control-label">Choose lines</span>
               <span class="lines-count">{selectedIndices.length}/5</span>
             </div>
-            <div class="lines-list">
-              {#each lines as line, idx}
-                <button
-                  type="button"
-                  class="line-item"
-                  class:selected={selectedIndices.includes(idx)}
-                  on:click={() => toggleLine(idx)}
-                >
-                  <span class="line-check">
-                    {#if selectedIndices.includes(idx)}
-                      <Icon name="check" size={12} />
-                    {/if}
-                  </span>
-                  <span class="line-text">{line.text}</span>
-                </button>
-              {/each}
+            <div class="lines-list" bind:this={linesListEl}>
+              {#if lines.length === 0}
+                <div class="lines-empty">No synced or plain lyric lines available for this track.</div>
+              {:else}
+                {#each lines as line, idx}
+                  <button
+                    type="button"
+                    class="line-item"
+                    class:selected={selectedIndices.includes(idx)}
+                    on:click={() => toggleLine(idx)}
+                  >
+                    <span class="line-check">
+                      {#if selectedIndices.includes(idx)}
+                        <Icon name="check" size={12} />
+                      {/if}
+                    </span>
+                    <span class="line-text">{line.text}</span>
+                  </button>
+                {/each}
+              {/if}
             </div>
           </div>
 
@@ -804,11 +1032,11 @@
   .lyric-card-overlay {
     position: fixed;
     inset: 0;
-    z-index: 9999;
+    z-index: var(--z-modal, 4000);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     background: rgba(6, 7, 10, 0.78);
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
@@ -820,7 +1048,7 @@
     flex-direction: column;
     width: 100%;
     max-width: 860px;
-    max-height: min(92vh, 760px);
+    max-height: min(90dvh, 760px);
     /* the composer is a fixed dark surface in both app themes so the preview
        stays the visual anchor; do not follow --bg-elevated here */
     background: rgba(22, 23, 30, 0.97);
@@ -864,8 +1092,8 @@
   }
 
   .modal-subtitle {
-    font-size: 0.72rem;
-    color: rgba(255, 255, 255, 0.45);
+    font-size: 0.75rem;
+    color: rgba(255, 255, 255, 0.68);
     line-height: 1.2;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -936,8 +1164,8 @@
   }
 
   .preview-caption {
-    font-size: 0.68rem;
-    color: rgba(255, 255, 255, 0.4);
+    font-size: 0.72rem;
+    color: rgba(255, 255, 255, 0.68);
     letter-spacing: 0.02em;
   }
 
@@ -956,11 +1184,11 @@
   }
 
   .control-label {
-    font-size: 0.68rem;
+    font-size: 0.7rem;
     font-weight: 650;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: rgba(255, 255, 255, 0.45);
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.68);
   }
 
   /* ── Format segmented control ───────────────────────────── */
@@ -1027,9 +1255,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.03);
-    color: rgba(255, 255, 255, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.72);
     font: inherit;
     font-size: 0.75rem;
     font-weight: 600;
@@ -1039,13 +1267,13 @@
   }
 
   .theme-chip:hover {
-    background: rgba(255, 255, 255, 0.07);
-    color: rgba(255, 255, 255, 0.85);
+    background: rgba(255, 255, 255, 0.08);
+    color: #ffffff;
   }
 
   .theme-chip.active {
     border-color: var(--accent-primary, #1db954);
-    background: rgba(29, 185, 84, 0.1);
+    background: color-mix(in srgb, var(--accent-primary, #1db954) 14%, transparent);
     color: var(--accent-primary, #1db954);
   }
 
@@ -1062,16 +1290,25 @@
   }
 
   .lines-count {
-    font-size: 0.68rem;
+    font-size: 0.72rem;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.4);
+    color: rgba(255, 255, 255, 0.68);
+  }
+
+  .lines-empty {
+    padding: 20px 12px;
+    text-align: center;
+    font-size: 0.82rem;
+    color: rgba(255, 255, 255, 0.68);
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 9px;
   }
 
   .lines-list {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    max-height: min(42vh, 340px);
+    max-height: min(42dvh, 340px);
     overflow-y: auto;
     padding-right: 2px;
     overscroll-behavior: contain;
@@ -1101,8 +1338,8 @@
   }
 
   .line-item.selected {
-    background: rgba(29, 185, 84, 0.1);
-    border-color: rgba(29, 185, 84, 0.3);
+    background: color-mix(in srgb, var(--accent-primary, #1db954) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent-primary, #1db954) 40%, transparent);
     color: #fff;
   }
 
@@ -1134,7 +1371,7 @@
   .action-bar {
     display: flex;
     gap: 8px;
-    padding: 14px 18px calc(14px + env(safe-area-inset-bottom, 0px));
+    padding: 14px 18px calc(14px + var(--safe-area-bottom, 0px));
     border-top: 1px solid rgba(255, 255, 255, 0.07);
     flex: 0 0 auto;
   }
@@ -1158,7 +1395,7 @@
   .btn-action.primary {
     flex: 1;
     background: var(--accent-primary, #1db954);
-    color: #03140a;
+    color: var(--text-on-accent, #000000);
   }
 
   .btn-action.primary:hover:not(:disabled) {
@@ -1194,59 +1431,64 @@
     outline-offset: 2px;
   }
 
-  /* ── Phone: bottom sheet ────────────────────────────────── */
-  @media (max-width: 760px) {
-    .lyric-card-overlay {
-      align-items: flex-end;
-      padding: 0;
-    }
+  /* ── Phone: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css ── */
+  :global(html.layout-mobile) .lyric-card-modal.mobile-menu-sheet {
+    max-height: 90dvh;
+    padding-bottom: 0;
+  }
 
-    .lyric-card-modal {
-      max-width: 100%;
-      max-height: 94vh;
-      border-radius: 20px 20px 0 0;
-      border-bottom: none;
-    }
+  :global(html.layout-mobile) .modal-header {
+    position: relative;
+    padding: 4px 16px 12px;
+  }
 
-    .modal-header {
-      padding: 12px 16px;
-    }
+  :global(html.layout-mobile) .btn-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
 
-    .modal-body {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 18px;
-      padding: 14px 16px;
-    }
+  :global(html.layout-mobile) .modal-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    padding: 14px 16px;
+  }
 
-    .canvas-frame {
-      max-width: min(44vw, 190px);
-    }
+  :global(html.layout-mobile) .canvas-frame {
+    max-width: min(54vw, 220px);
+  }
 
-    .canvas-frame.story {
-      max-width: min(32vw, 140px);
-    }
+  :global(html.layout-mobile) .canvas-frame.story {
+    max-width: min(38vw, 165px);
+  }
 
-    .segment,
-    .line-item {
-      min-height: 44px;
-    }
+  :global(html.layout-mobile) .segment,
+  :global(html.layout-mobile) .theme-chip,
+  :global(html.layout-mobile) .line-item {
+    min-height: 44px;
+  }
 
-    .lines-list {
-      max-height: 34vh;
-    }
+  :global(html.layout-mobile) .btn-action.icon-only {
+    min-width: 46px;
+    padding: 0 14px;
+  }
 
-    .action-bar {
-      padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
-    }
+  :global(html.layout-mobile) .lines-list {
+    max-height: 34dvh;
+  }
 
-    .btn-action {
-      min-height: 46px;
-      font-size: 0.85rem;
-    }
+  :global(html.layout-mobile) .action-bar {
+    padding: 12px 16px calc(12px + var(--safe-area-bottom, 0px));
+  }
 
-    .btn-action.secondary {
-      flex: 0 0 auto;
-    }
+  :global(html.layout-mobile) .btn-action {
+    min-height: 46px;
+    font-size: 0.85rem;
+  }
+
+  :global(html.layout-mobile) .btn-action.secondary {
+    flex: 0 0 auto;
   }
 
   @media (max-width: 380px) {

@@ -23,6 +23,7 @@
   // If provided, secondary text renders as a clickable button
   export let secondaryAction: (() => void) | null = null;
   export let isPinned = false;
+  export let coverTransitionName = "";
 
   $: isRound = variant === "round";
   $: isCentered = variant === "round";
@@ -64,6 +65,10 @@
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
+      if (document.documentElement.classList.contains("layout-tv")) {
+        (e.currentTarget as HTMLElement)?.click();
+        return;
+      }
       if (isNowPlaying) {
         dispatch("pause");
       } else {
@@ -100,7 +105,7 @@
   <div
     class="cover"
     class:round={isRound}
-    style={coverBackground ? `--card-cover-bg: ${coverBackground};` : ""}
+    style={`${coverBackground ? `--card-cover-bg: ${coverBackground};` : ""}${coverTransitionName ? ` view-transition-name: ${coverTransitionName};` : ""}`}
   >
     <slot name="cover" />
 
@@ -184,7 +189,8 @@
     background-color: var(--bg-elevated);
     border-radius: var(--radius-md);
     padding: var(--spacing-md);
-    transition: background-color var(--transition-normal);
+    transition: background-color var(--transition-normal),
+                transform var(--transition-fast) var(--ease-spring-snappy);
     display: flex;
     flex-direction: column;
     width: 100%;
@@ -198,6 +204,17 @@
 
   .media-card:hover {
     background-color: var(--bg-surface);
+  }
+  .media-card:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+    background-color: var(--bg-surface);
+  }
+  :global(html.layout-tv) .media-card:focus-visible {
+    transform: scale(1.03);
+  }
+  .media-card:active {
+    transform: scale(0.97);
   }
   .media-card.now-playing {
     background-color: var(--accent-subtle);
@@ -242,14 +259,18 @@
 
   .cover.round {
     border-radius: var(--radius-full);
-    width: 140px;
-    height: 140px;
-    aspect-ratio: unset;
+    width: min(100%, 160px);
+    height: auto;
+    aspect-ratio: 1;
+    margin-left: auto;
+    margin-right: auto;
   }
 
   :global(html.layout-mobile) .cover.round {
-    width: 100px;
-    height: 100px;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    aspect-ratio: 1;
   }
 
   .cover :global(img) {
@@ -542,9 +563,31 @@
   /* Mobile */
   :global(html.layout-mobile) .media-card {
     padding: var(--spacing-sm);
+    transition: transform 0.22s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)),
+                background-color var(--transition-normal);
+  }
+  :global(html.layout-mobile) .media-card:active {
+    transform: scale(0.96);
+  }
+  :global(html.layout-mobile) .media-card:hover {
+    background-color: var(--bg-elevated);
+  }
+  :global(html.layout-mobile) .media-card.now-playing:hover,
+  :global(html.layout-mobile) .media-card.paused:hover {
+    background-color: var(--accent-subtle);
+    opacity: 1;
   }
   :global(html.layout-mobile) .cover {
     margin-bottom: var(--spacing-sm);
+  }
+  :global(html.layout-mobile) .cover-overlay,
+  :global(html.layout-mobile) .pause-button-overlay,
+  :global(html.layout-mobile) .play-button::after,
+  :global(html.layout-mobile) .pause-button-overlay::after {
+    display: none !important;
+  }
+  :global(html.layout-mobile) .playing-indicator-container {
+    pointer-events: none;
   }
   :global(html.layout-mobile .text-track:not(.secondary)) .text-inner {
     font-size: var(--font-size-sm);

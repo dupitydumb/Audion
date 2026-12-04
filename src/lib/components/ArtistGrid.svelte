@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import type { Artist } from "$lib/api/tauri";
-  import { goToArtistDetail } from "$lib/stores/view";
+  import { goToArtistDetail, activeHeroKey } from "$lib/stores/view";
   import {
     currentArtistName,
     isPlaying,
@@ -16,6 +16,7 @@
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
   import { pinnedItems, isPinned } from "$lib/stores/pinned";
   import { buildArtistContextMenu } from "$lib/menus/contextMenus";
+  import { resolveArtistPicture } from "$lib/plugins/artist-picture";
 
   let currentScrollTop = getScroll("artists");
 
@@ -69,13 +70,7 @@
   async function fetchArtistPicture(
     artistName: string,
   ): Promise<string | null> {
-    try {
-      const plugin = (window as any).tidalSearchPlugin;
-      if (!plugin) return null;
-      return (await plugin.searchArtistPictureForRPC(artistName)) ?? null;
-    } catch {
-      return null;
-    }
+    return resolveArtistPicture(artistName);
   }
 
   $: resolveArtistPictures(artists);
@@ -160,9 +155,7 @@
   onItemContextMenu={handleArtistContextMenu}
   emptyStateConfig={emptyState}
   cardWidthDesktop={200}
-  cardWidthMobile={140}
   cardHeightDesktop={240}
-  cardHeightMobile={190}
   let:item={artist}
 >
   {@const pictureUrl = resolvedPictures.get(artist.name) ?? null}
@@ -173,6 +166,7 @@
     {isNowPlaying}
     {isPaused}
     isPinned={isPinned("artist", artist.name, $pinnedItems)}
+    coverTransitionName={$activeHeroKey === `artist:${artist.name}` ? "active-hero-art" : ""}
     playTooltip={$_("common.playArtist")}
     resumeTooltip={$_("common.resumeArtist")}
     pauseTooltip={$_("common.pause")}

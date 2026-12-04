@@ -1,9 +1,14 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from "svelte";
+  import { fly } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
   import { isLoggedIn } from "$lib/stores/sync";
-  import { isMobile } from "$lib/stores/mobile";
+  import { appSettings } from "$lib/stores/settings";
+  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import { popoverInTransition, popoverOutTransition } from "$lib/motion";
+  import { goBack } from "$lib/stores/view";
   import "./settings/styles.css";
 
   // Section components
@@ -23,6 +28,7 @@
   import ScrobblingSection from "./settings/ScrobblingSection.svelte";
   import PrivacySection from "./settings/PrivacySection.svelte";
   import AboutSection from "./settings/AboutSection.svelte";
+  import LogsSection from "./settings/LogsSection.svelte";
 
   // Navigation & state
   let activeTab = "general";
@@ -34,17 +40,22 @@
   let searchInputEl: HTMLInputElement | null = null;
   let searchWrapperRef: HTMLDivElement | null = null;
 
-  $: currentTabInfo = TABS.find((t) => t.id === activeTab);
+  $: visibleTabs = $appSettings.developerMode
+    ? TABS
+    : TABS.filter((t) => t.id !== "logs");
+  $: if (!$appSettings.developerMode && activeTab === "logs") {
+    activeTab = "general";
+  }
+  $: if (!$appSettings.developerMode && mobileDetailTab === "logs") {
+    mobileDetailTab = null;
+  }
+  $: currentTabInfo = visibleTabs.find((t) => t.id === activeTab);
 
   // Mobile drill-down state (null = category list, string = active category detail view)
   let mobileDetailTab: string | null = null;
+  let unregisterBackHandler: (() => void) | null = null;
 
-  // Responsive breakpoint detection (shared 768px breakpoint)
-  const DESKTOP_MEDIA_QUERY = "(min-width: 769px)";
-  let isDesktopViewport = true;
-  let mqlListenerCleanup: (() => void) | null = null;
-
-  $: isDesktopView = isDesktopViewport && !$isMobile;
+  $: isDesktopView = !$isMobile;
 
   // ---------------------------------------------------------------------
   // Category Definitions (User Mental Model: 8 Categories)
@@ -109,6 +120,12 @@
       icon: "info",
       label: "About",
       subtitle: "Version info, updates & support",
+    },
+    {
+      id: "logs",
+      icon: "file-text",
+      label: "Logs",
+      subtitle: "Console output, errors & backend diagnostics",
     },
   ];
 
@@ -357,7 +374,7 @@
         "lyrics priority",
         "lyrics sources",
         "genius",
-        "apple music",
+        "syllable lyrics",
         "lrclib",
         "source order",
       ],
@@ -386,17 +403,14 @@
       tabLabel: "Extensions",
       title: "Audio Stream Providers",
       subtitle:
-        "Plugins that resolve full playback streams (YouTube, Tidal, etc.)",
+        "Plugins and servers that resolve audio playback streams",
       keywords: [
-        "youtube",
         "stream",
         "streaming",
         "provider",
         "audio source",
         "plugin",
-        "tidal",
-        "deezer",
-        "soundcloud",
+        "media server",
         "music source",
         "playback source",
       ],
@@ -643,7 +657,6 @@
         "installed skins",
         "skins",
         "audionskin",
-        "apple music",
         "schemes",
         "themes",
         "custom skin",
@@ -936,6 +949,23 @@
         "issues",
       ],
     },
+    {
+      sectionId: "logs",
+      targetElementId: "logs-heading",
+      tab: "logs",
+      title: "Developer Logs",
+      subtitle: "Console output, errors & backend diagnostics",
+      keywords: [
+        "logs",
+        "console",
+        "error",
+        "debug",
+        "ios",
+        "diagnostics",
+        "tracing",
+        "developer",
+      ],
+    },
   ];
 
   // ---------------------------------------------------------------------
@@ -944,7 +974,8 @@
   $: visibleIndex = SETTINGS_INDEX.filter(
     (i) =>
       !(i.sectionId === "sync" && !$isLoggedIn) &&
-      !(i.sectionId === "shortcuts" && $isMobile),
+      !(i.sectionId === "shortcuts" && $isMobile) &&
+      !(i.sectionId === "logs" && !$appSettings.developerMode),
   );
 
   // ---------------------------------------------------------------------
@@ -1081,20 +1112,20 @@
     let nextIndex = index;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      nextIndex = (index + 1) % TABS.length;
+      nextIndex = (index + 1) % visibleTabs.length;
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      nextIndex = (index - 1 + TABS.length) % TABS.length;
+      nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length;
     } else if (e.key === "Home") {
       e.preventDefault();
       nextIndex = 0;
     } else if (e.key === "End") {
       e.preventDefault();
-      nextIndex = TABS.length - 1;
+      nextIndex = visibleTabs.length - 1;
     }
-    if (nextIndex !== index) {
-      switchTab(TABS[nextIndex].id);
-      const btn = document.getElementById(`tab-${TABS[nextIndex].id}`);
+    if (nextIndex !== index && visibleTabs[nextIndex]) {
+      switchTab(visibleTabs[nextIndex].id);
+      const btn = document.getElementById(`tab-${visibleTabs[nextIndex].id}`);
       btn?.focus();
     }
   }
@@ -1102,6 +1133,25 @@
   // ---------------------------------------------------------------------
   // Lifecycle & Persistence
   // ---------------------------------------------------------------------
+  $: if (showEqEditor || ($isMobile && mobileDetailTab !== null)) {
+    if (!unregisterBackHandler) {
+      unregisterBackHandler = registerBackHandler(() => {
+        if (showEqEditor) {
+          showEqEditor = false;
+          return true;
+        }
+        if ($isMobile && mobileDetailTab !== null) {
+          mobileDetailTab = null;
+          return true;
+        }
+        return false;
+      });
+    }
+  } else if (unregisterBackHandler) {
+    unregisterBackHandler();
+    unregisterBackHandler = null;
+  }
+
   onMount(() => {
     if (typeof document !== "undefined") {
       document.documentElement.setAttribute("data-settings-open", "true");
@@ -1120,24 +1170,16 @@
         if (TABS.some((t) => t.id === directTab)) switchTab(directTab);
       }
     } catch {}
-
-    // Clean matchMedia setup
-    if (typeof window !== "undefined") {
-      const mql = window.matchMedia(DESKTOP_MEDIA_QUERY);
-      isDesktopViewport = mql.matches;
-      const onChange = (e: MediaQueryListEvent) => {
-        isDesktopViewport = e.matches;
-      };
-      mql.addEventListener("change", onChange);
-      mqlListenerCleanup = () => mql.removeEventListener("change", onChange);
-    }
   });
 
   onDestroy(() => {
     if (typeof document !== "undefined") {
       document.documentElement.removeAttribute("data-settings-open");
     }
-    if (mqlListenerCleanup) mqlListenerCleanup();
+    if (unregisterBackHandler) {
+      unregisterBackHandler();
+      unregisterBackHandler = null;
+    }
   });
 </script>
 
@@ -1190,6 +1232,8 @@
               class="settings-search-results"
               id="desktop-search-results"
               role="listbox"
+              in:popoverInTransition
+              out:popoverOutTransition
             >
               {#if searchResults.length === 0}
                 <div class="search-no-results">
@@ -1229,7 +1273,7 @@
           aria-orientation="vertical"
           aria-label="Settings categories"
         >
-          {#each TABS as tab, idx}
+          {#each visibleTabs as tab, idx}
             {@const isActive = activeTab === tab.id}
             <button
               id={`tab-${tab.id}`}
@@ -1256,15 +1300,22 @@
       <!-- Right Main Content Pane -->
       <main class="settings-main-pane">
         {#if showEqEditor}
-          <div class="settings-pane content-column">
+          <div
+            class="settings-pane content-column"
+            in:fly={{ y: 12, duration: 220, easing: cubicOut }}
+            out:fly={{ y: -8, duration: 120, easing: cubicOut }}
+          >
             <EqualizerEditor on:back={() => (showEqEditor = false)} />
           </div>
         {:else}
+          {#key activeTab}
           <div
             class="settings-pane content-column"
             id={`panel-${activeTab}`}
             role="tabpanel"
             aria-labelledby={`tab-${activeTab}`}
+            in:fly={{ y: 12, duration: 220, easing: cubicOut }}
+            out:fly={{ y: -8, duration: 120, easing: cubicOut }}
           >
             <!-- Category Header -->
             {#if currentTabInfo}
@@ -1325,9 +1376,12 @@
                 <PrivacySection open={true} />
               {:else if activeTab === "about"}
                 <AboutSection open={true} />
+              {:else if activeTab === "logs" && $appSettings.developerMode}
+                <LogsSection open={true} />
               {/if}
             </div>
           </div>
+          {/key}
         {/if}
       </main>
     </div>
@@ -1351,7 +1405,7 @@
             }}
             aria-label={$_("common.back", { default: "Back" })}
           >
-            <Icon name="arrow-left" size={18} />
+            <Icon name="arrow-left" size={22} />
             <span>{$_("settings.title", { default: "Settings" })}</span>
           </button>
           <span class="mobile-header-title">
@@ -1361,90 +1415,111 @@
           </span>
         {:else}
           <div class="mobile-main-title">
+            <button
+              type="button"
+              class="mobile-root-back-btn"
+              on:click={goBack}
+              aria-label={$_("common.back", { default: "Back" })}
+            >
+              <Icon name="arrow-left" size={22} />
+            </button>
             <h1>{$_("settings.title", { default: "Settings" })}</h1>
           </div>
         {/if}
       </header>
 
-      <!-- Mobile Search Bar -->
-      <div class="mobile-search-bar" bind:this={searchWrapperRef}>
-        <div class="settings-search-wrapper">
-          <Icon name="search" size={15} className="search-icon" />
-          <input
-            type="search"
-            class="settings-search-input"
-            placeholder={$_("settings.searchSettings", {
-              default: "Search settings",
-            })}
-            bind:value={searchQuery}
-            bind:this={searchInputEl}
-            on:keydown={onSearchKey}
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={searchResults.length > 0}
-            aria-controls="mobile-search-results"
-          />
-          {#if searchQuery}
-            <button
-              class="search-clear-btn"
-              on:click={() => (searchQuery = "")}
-              aria-label={$_("search.searchHistoryClear", {
-                default: "Clear search",
+      <!-- Mobile Search Bar (only on root category list) -->
+      {#if mobileDetailTab === null && !showEqEditor}
+        <div class="mobile-search-bar" bind:this={searchWrapperRef}>
+          <div class="settings-search-wrapper">
+            <Icon name="search" size={15} className="search-icon" />
+            <input
+              type="search"
+              class="settings-search-input"
+              placeholder={$_("settings.searchSettings", {
+                default: "Search settings",
               })}
-            >
-              <Icon name="x" size={13} />
-            </button>
-          {/if}
+              bind:value={searchQuery}
+              bind:this={searchInputEl}
+              on:keydown={onSearchKey}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={searchResults.length > 0}
+              aria-controls="mobile-search-results"
+            />
+            {#if searchQuery}
+              <button
+                class="search-clear-btn"
+                on:click={() => (searchQuery = "")}
+                aria-label={$_("search.searchHistoryClear", {
+                  default: "Clear search",
+                })}
+              >
+                <Icon name="x" size={13} />
+              </button>
+            {/if}
 
-          <!-- Search Dropdown -->
-          {#if searchQuery.trim()}
-            <div
-              class="settings-search-results mobile-search-dropdown"
-              id="mobile-search-results"
-              role="listbox"
-            >
-              {#if searchResults.length === 0}
-                <div class="search-no-results">
-                  {$_("settings.noSettingsFound", {
-                    values: { query: searchQuery },
-                    default: `No settings found matching "${searchQuery}"`,
-                  })}
-                </div>
-              {:else}
-                {#each searchResults as res, i}
-                  <button
-                    class="search-result-item"
-                    class:active={i === activeIdx}
-                    role="option"
-                    aria-selected={i === activeIdx}
-                    id={"mobile-opt-" + i}
-                    on:click={() => navigateToSetting(res)}
-                  >
-                    <div class="search-res-text">
-                      <span class="search-res-title">{res.title}</span>
-                      {#if res.subtitle}
-                        <span class="search-res-subtitle">{res.subtitle}</span>
-                      {/if}
-                    </div>
-                    <span class="search-res-tab">{res.tabLabel}</span>
-                  </button>
-                {/each}
-              {/if}
-            </div>
-          {/if}
+            <!-- Search Dropdown -->
+            {#if searchQuery.trim()}
+              <div
+                class="settings-search-results mobile-search-dropdown"
+                id="mobile-search-results"
+                role="listbox"
+                in:popoverInTransition
+                out:popoverOutTransition
+              >
+                {#if searchResults.length === 0}
+                  <div class="search-no-results">
+                    {$_("settings.noSettingsFound", {
+                      values: { query: searchQuery },
+                      default: `No settings found matching "${searchQuery}"`,
+                    })}
+                  </div>
+                {:else}
+                  {#each searchResults as res, i}
+                    <button
+                      class="search-result-item"
+                      class:active={i === activeIdx}
+                      role="option"
+                      aria-selected={i === activeIdx}
+                      id={"mobile-opt-" + i}
+                      on:click={() => navigateToSetting(res)}
+                    >
+                      <div class="search-res-text">
+                        <span class="search-res-title">{res.title}</span>
+                        {#if res.subtitle}
+                          <span class="search-res-subtitle">{res.subtitle}</span>
+                        {/if}
+                      </div>
+                      <span class="search-res-tab">{res.tabLabel}</span>
+                    </button>
+                  {/each}
+                {/if}
+              </div>
+            {/if}
+          </div>
         </div>
-      </div>
+      {/if}
 
       <!-- Mobile View Body: Drill-Down List vs Detail View -->
       <div class="mobile-body-container">
         {#if showEqEditor}
-          <div class="settings-pane mobile-detail-pane">
+          <div
+            class="settings-pane mobile-detail-pane eq-detail-pane"
+            in:fly={{ x: 64, duration: 300, easing: cubicOut }}
+            out:fly={{ x: 64, duration: 240, easing: cubicOut }}
+          >
             <EqualizerEditor on:back={() => (showEqEditor = false)} />
           </div>
         {:else if mobileDetailTab === null}
           <!-- Drill-down Category List (Instagram / iOS Settings style) -->
-          <div class="mobile-categories-list" role="list">
-            {#each TABS as tab}
+          <div
+            class="mobile-categories-list"
+            role="list"
+            in:fly={{ x: -36, duration: 280, easing: cubicOut }}
+            out:fly={{ x: -36, duration: 220, easing: cubicOut }}
+          >
+            {#each visibleTabs as tab}
               <button
                 class="mobile-category-row"
                 on:click={() => {
@@ -1472,6 +1547,8 @@
             class="settings-pane mobile-detail-pane"
             id={`panel-${mobileDetailTab}`}
             role="tabpanel"
+            in:fly={{ x: 64, duration: 300, easing: cubicOut }}
+            out:fly={{ x: 64, duration: 240, easing: cubicOut }}
           >
             <div class="category-sections">
               {#if mobileDetailTab === "general"}
@@ -1524,6 +1601,8 @@
                 <PrivacySection open={true} />
               {:else if mobileDetailTab === "about"}
                 <AboutSection open={true} />
+              {:else if mobileDetailTab === "logs" && $appSettings.developerMode}
+                <LogsSection open={true} />
               {/if}
             </div>
           </div>
@@ -1617,14 +1696,17 @@
 
   .search-clear-btn {
     position: absolute;
-    right: 8px;
+    right: 6px;
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 18px;
-    height: 18px;
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--surface-subtle, rgba(255, 255, 255, 0.1));
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
@@ -1632,7 +1714,7 @@
 
   .search-clear-btn:hover {
     color: var(--text-primary);
-    background: rgba(255, 255, 255, 0.2);
+    background: var(--surface-subtle-hover, rgba(255, 255, 255, 0.2));
   }
 
   /* Search Results Dropdown */
@@ -1746,6 +1828,11 @@
     color: var(--text-primary);
   }
 
+  .sidebar-tab-btn:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+  }
+
   .sidebar-tab-btn.active {
     background: var(--bg-highlight);
     color: var(--text-primary);
@@ -1783,13 +1870,22 @@
     flex: 1;
     min-width: 0;
     height: 100%;
-    overflow-y: auto;
+    overflow: hidden;
     position: relative;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
   }
 
   .content-column {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
     margin: 0;
     padding: 28px 32px calc(var(--player-height, 80px) + 50px);
+    box-sizing: border-box;
   }
 
   .category-header {
@@ -1832,11 +1928,38 @@
   .mobile-nav-header {
     display: flex;
     align-items: center;
-    padding: 12px 16px;
+    padding: 12px calc(16px + var(--safe-area-right, 0px)) 12px calc(16px + var(--safe-area-left, 0px));
     border-bottom: 1px solid var(--border-color);
     background: var(--bg-surface);
     flex-shrink: 0;
     min-height: 52px;
+  }
+
+  .mobile-main-title {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .mobile-root-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-left: -10px;
+    background: none;
+    border: none;
+    border-radius: var(--radius-full, 9999px);
+    color: var(--text-primary);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-root-back-btn:active {
+    background: var(--surface-subtle-hover, var(--bg-highlight));
   }
 
   .mobile-main-title h1 {
@@ -1850,13 +1973,14 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    min-height: 44px;
     background: none;
     border: none;
     color: var(--accent-primary);
     font-size: 0.875rem;
     font-weight: 500;
     cursor: pointer;
-    padding: 4px 0;
+    padding: 4px 8px 4px 0;
   }
 
   .mobile-header-title {
@@ -1867,29 +1991,72 @@
   }
 
   .mobile-search-bar {
-    padding: 10px 14px;
+    padding: 10px calc(14px + var(--safe-area-right, 0px)) 10px calc(14px + var(--safe-area-left, 0px));
     border-bottom: 1px solid var(--border-color);
     background: var(--bg-base);
     flex-shrink: 0;
   }
 
+  .settings-mobile-layout .settings-search-input {
+    min-height: 44px;
+    padding-right: 44px;
+  }
+
+  .settings-mobile-layout .search-clear-btn {
+    right: 0;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    background: transparent;
+  }
+
+  .settings-mobile-layout .search-result-item {
+    min-height: 44px;
+  }
+
   .mobile-search-dropdown {
     left: 10px;
     right: 10px;
-    max-height: 280px;
+    max-height: min(280px, 45dvh);
   }
 
   .mobile-body-container {
     flex: 1;
     min-height: 0;
+    position: relative;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
+  }
+
+  .mobile-categories-list,
+  .mobile-detail-pane {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
     overflow-y: auto;
+    overflow-x: hidden;
+    background: var(--bg-base);
+    position: relative;
+    z-index: 1;
+  }
+
+  .mobile-detail-pane {
+    z-index: 2;
+  }
+
+  .mobile-detail-pane.eq-detail-pane {
+    z-index: 3;
   }
 
   /* Drill-Down Categories List */
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 8px 12px calc(var(--mobile-bottom-inset, 130px) + 30px);
+    padding: 8px calc(12px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(12px + var(--safe-area-left, 0px));
     gap: 6px;
   }
 
@@ -1903,11 +2070,12 @@
     border-radius: var(--radius-md, 8px);
     cursor: pointer;
     text-align: left;
-    transition: background var(--transition-fast);
+    transition: background var(--transition-fast), transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
   }
 
   .mobile-category-row:active {
     background: var(--bg-highlight);
+    transform: scale(0.985);
   }
 
   .mobile-category-icon-badge {
@@ -1951,7 +2119,7 @@
   }
 
   .mobile-detail-pane {
-    padding: 16px 14px calc(var(--mobile-bottom-inset, 130px) + 30px);
+    padding: 16px calc(14px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(14px + var(--safe-area-left, 0px));
   }
 
   /* Glow highlight animation when navigating directly to setting item */

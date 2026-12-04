@@ -1,13 +1,18 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import { onMount } from "svelte";
+    import { fade, fly } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
+    import { artCrossfadeOut, iconPopTransition } from "$lib/motion";
     import { get } from "svelte/store";
     import {
         currentTrack,
         isPlaying,
+        isTrackLoading,
         volume,
         currentTime,
         duration,
+        bufferedProgress,
         progress,
         shuffle,
         repeat,
@@ -26,9 +31,15 @@
         isFullScreen,
         toggleFullScreen,
         isQueueVisible,
+        isStatsForNerdsOpen,
         toggleQueue,
         toggleMiniPlayer,
     } from "$lib/stores/ui";
+    import {
+        isInspectorOpen,
+        activeInspectorTab,
+        toggleInspectorTab,
+    } from "$lib/stores/inspector";
     import { formatDuration, getAlbum, getIsLinux } from "$lib/api/tauri";
     import { resolveTrackCover } from "$lib/stores/library";
     import { customArtworks } from "$lib/stores/customArtwork";
@@ -82,7 +93,49 @@
     let seekBarElement: HTMLDivElement;
     let volumeBarElement: HTMLDivElement;
     let isSeeking = false;
+    let isDraggingSeek = false;
+    let seekStartSecs = 0;
+    let seekPos = 0;
+    let isScrubberHovered = false;
+    let hoverRatio = 0;
+
+    $: displayProgress = isSeeking ? seekPos : $progress;
+    $: displayCurrentTime = isSeeking ? (seekPos * $duration) : $currentTime;
+
     let isVolumeChanging = false;
+    let isVolumeHovered = false;
+    let isVolumeWheeling = false;
+    let volumeWheelTimeout: ReturnType<typeof setTimeout> | null = null;
+    let lastNonZeroVolume = 0.7;
+
+    $: if ($volume >= 0.05) {
+        lastNonZeroVolume = $volume;
+    }
+
+    function toggleMute() {
+        if ($volume > 0) {
+            if ($volume >= 0.05) {
+                lastNonZeroVolume = $volume;
+            }
+            setVolume(0);
+        } else {
+            setVolume(lastNonZeroVolume >= 0.05 ? lastNonZeroVolume : 0.7);
+        }
+    }
+
+    function triggerVolumeBadge() {
+        isVolumeWheeling = true;
+        if (volumeWheelTimeout) clearTimeout(volumeWheelTimeout);
+        volumeWheelTimeout = setTimeout(() => {
+            isVolumeWheeling = false;
+        }, 1200);
+    }
+
+    $: displayHoverRatio = isSeeking ? seekPos : hoverRatio;
+    $: hoverTime = displayHoverRatio * ($duration || 0);
+    $: showScrubberTooltip = (isScrubberHovered || isSeeking) && ($duration > 0);
+    $: showVolumeTooltip = isVolumeHovered || isVolumeChanging || isVolumeWheeling;
+
     let albumArt: string | null = null;
     let imageLoadFailed = false;
     let showConnectPanel = false;
@@ -206,46 +259,93 @@
         }
     }
 
-    function handleSeekStart(e: MouseEvent) {
+    function handleSeekStart(e: MouseEvent | PointerEvent) {
+        if (!seekBarElement) return;
+        if (!$currentTrack || !$duration || $duration <= 0) return;
+        if (isDraggingSeek) return;
         isSeeking = true;
+        isDraggingSeek = true;
+        seekStartSecs = get(currentTime);
+        if ('setPointerCapture' in e && 'pointerId' in e) {
+            try {
+                (e.currentTarget as HTMLElement)?.setPointerCapture(e.pointerId);
+            } catch {}
+        }
         handleSeek(e);
     }
 
-    function handleSeek(e: MouseEvent) {
+    function handleSeek(e: MouseEvent | PointerEvent) {
+        if (!seekBarElement || !isDraggingSeek) return;
+        const rect = seekBarElement.getBoundingClientRect();
+        seekPos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    }
+
+    async function handleSeekEnd(e?: MouseEvent | PointerEvent) {
+        if (!isDraggingSeek) return;
+        if (e && 'releasePointerCapture' in e && 'pointerId' in e) {
+            try {
+                (e.currentTarget as HTMLElement)?.releasePointerCapture(e.pointerId);
+            } catch {}
+        }
+        isDraggingSeek = false;
+        const targetPos = seekPos;
+        const startSecs = seekStartSecs;
+        currentTime.set(targetPos * $duration);
+        try {
+            await seek(targetPos, startSecs);
+        } finally {
+            isSeeking = false;
+        }
+    }
+
+    function handleScrubberMouseMove(e: MouseEvent | PointerEvent) {
         if (!seekBarElement) return;
         const rect = seekBarElement.getBoundingClientRect();
-        const pos = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        // Update UI immediately for smooth drag — fire-and-forget to backend
-        // i know the drag is buggy. but this is the best we can do
-        // Poller will correct position on next tick if keyframe alignment differs.
-        const previousSecs = get(currentTime);
-        currentTime.set(pos * $duration);
-        seek(pos, previousSecs);
+        hoverRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        isScrubberHovered = true;
     }
 
-    function handleSeekEnd() {
-        isSeeking = false;
+    function handleScrubberMouseLeave() {
+        isScrubberHovered = false;
     }
 
-    function handleVolumeStart(e: MouseEvent) {
+    function handleVolumeStart(e: MouseEvent | PointerEvent) {
+        if (isVolumeChanging) return;
         isVolumeChanging = true;
+        if ('setPointerCapture' in e && 'pointerId' in e) {
+            try {
+                (e.currentTarget as HTMLElement)?.setPointerCapture(e.pointerId);
+            } catch {}
+        }
         handleVolumeChange(e);
     }
 
-    function handleVolumeChange(e: MouseEvent) {
+    function handleVolumeChange(e: MouseEvent | PointerEvent) {
         if (!volumeBarElement) return;
         const rect = volumeBarElement.getBoundingClientRect();
         const pos = (e.clientX - rect.left) / rect.width;
         setVolume(Math.max(0, Math.min(1, pos)));
     }
 
+    function handleVolumeEnd(e?: MouseEvent | PointerEvent) {
+        if (!isVolumeChanging) return;
+        if (e && 'releasePointerCapture' in e && 'pointerId' in e) {
+            try {
+                (e.currentTarget as HTMLElement)?.releasePointerCapture(e.pointerId);
+            } catch {}
+        }
+        isVolumeChanging = false;
+    }
+
     function handleVolumeKey(e: KeyboardEvent) {
         const step = 0.05;
         if (e.key === "ArrowRight" || e.key === "ArrowUp") {
             e.preventDefault();
+            triggerVolumeBadge();
             setVolume(Math.min(1, $volume + step));
         } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
             e.preventDefault();
+            triggerVolumeBadge();
             setVolume(Math.max(0, $volume - step));
         }
     }
@@ -253,6 +353,7 @@
     function handleVolumeScroll(e: WheelEvent) {
         e.preventDefault();
         if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        triggerVolumeBadge();
         const step = 0.05;
         if (e.deltaY < 0) {
             setVolume(Math.min(1, $volume + step));
@@ -302,12 +403,15 @@
     onMount(() => {
         // Global mouse events for seeking and volume
         const handleGlobalMouseMove = (e: MouseEvent) => {
-            if (isSeeking) handleSeek(e);
+            if (isDraggingSeek) {
+                handleSeek(e);
+                hoverRatio = seekPos;
+            }
             if (isVolumeChanging) handleVolumeChange(e);
         };
-        const handleGlobalMouseUp = () => {
-            isSeeking = false;
-            isVolumeChanging = false;
+        const handleGlobalMouseUp = (e: MouseEvent) => {
+            if (isDraggingSeek) handleSeekEnd(e);
+            if (isVolumeChanging) handleVolumeEnd(e);
         };
         const handleDocumentMouseDown = (e: MouseEvent) => {
             if (
@@ -347,6 +451,7 @@
             window.removeEventListener("mousemove", handleGlobalMouseMove);
             window.removeEventListener("mouseup", handleGlobalMouseUp);
             document.removeEventListener("mousedown", handleDocumentMouseDown);
+            if (volumeWheelTimeout) clearTimeout(volumeWheelTimeout);
 
             // Unregister slots
             uiSlotManager.unregisterContainer("playerbar:left");
@@ -383,36 +488,42 @@
                         : "Album art"}
                     style="view-transition-name: {($isFullScreen || getIsLinux()) ? 'none' : 'player-album-art'};"
                 >
-                    {#if albumArt && !imageLoadFailed}
-                        <img
-                            src={albumArt}
-                            alt={$currentTrack.album || "Album art"}
-                            decoding="async"
-                            on:error={() => (imageLoadFailed = true)}
-                        />
-                    {:else}
-                        <div class="album-art-placeholder">
-                            <Icon name="music" size={24} />
+                    {#key $currentTrack.id}
+                        <div class="album-art-inner" in:fly={{ y: 6, duration: 220, easing: cubicOut }} out:artCrossfadeOut>
+                            {#if albumArt && !imageLoadFailed}
+                                <img
+                                    src={albumArt}
+                                    alt={$currentTrack.album || "Album art"}
+                                    decoding="async"
+                                    on:error={() => (imageLoadFailed = true)}
+                                />
+                            {:else}
+                                <div class="album-art-placeholder">
+                                    <Icon name="music" size={24} />
+                                </div>
+                            {/if}
                         </div>
-                    {/if}
+                    {/key}
                 </button>
-                <div class="track-details">
-                    <div class="track-title-row">
-                        <span class="track-title truncate"
-                            >{$currentTrack.title || $_('player.unknownTitle')}</span
-                        >
-                        <AudioQualityBadge variant="compact" />
+                {#key $currentTrack.id}
+                    <div class="track-details" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
+                        <div class="track-title-row">
+                            <span class="track-title truncate"
+                                >{$currentTrack.title || $_('player.unknownTitle')}</span
+                            >
+                            <AudioQualityBadge variant="compact" />
+                        </div>
+                        <ArtistLinks
+                            artist={$currentTrack.artist || $_('common.unknownArtist')}
+                            artists={$currentTrack.artists}
+                            chipClass="track-artist truncate"
+                            marquee
+                            marqueeTrigger="always"
+                            resetKey={$currentTrack.id}
+                            on:select={(e) => goToArtistDetail(e.detail)}
+                        />
                     </div>
-                    <ArtistLinks
-                        artist={$currentTrack.artist || $_('common.unknownArtist')}
-                        artists={$currentTrack.artists}
-                        chipClass="track-artist truncate"
-                        marquee
-                        marqueeTrigger="always"
-                        resetKey={$currentTrack.id}
-                        on:select={(e) => goToArtistDetail(e.detail)}
-                    />
-                </div>
+                {/key}
 
                 <!-- Like button (desktop) -->
                 <button
@@ -421,6 +532,9 @@
                     on:click|stopPropagation={() =>
                         $currentTrack && toggleLike($currentTrack.id)}
                     title={isCurrentLiked
+                        ? $_('player.removeFromLiked')
+                        : $_('player.addToLiked')}
+                    aria-label={isCurrentLiked
                         ? $_('player.removeFromLiked')
                         : $_('player.addToLiked')}
                 >
@@ -443,24 +557,42 @@
                     class:active={$shuffle}
                     on:click={toggleShuffle}
                     title={$_('player.shuffle')}
+                    aria-label={$_('player.shuffle')}
                 >
-                    <Icon name="shuffle" size={20} />
+                    {#key $shuffle}
+                        <span class="icon-pop" in:iconPopTransition>
+                            <Icon name="shuffle" size={20} />
+                        </span>
+                    {/key}
                 </button>
                 <button
                     class="icon-btn"
                     on:click={previousTrack}
                     title={$_('player.previous')}
+                    aria-label={$_('player.previous')}
                 >
                     <Icon name="skip-back" size={24} />
                 </button>
                 <button
                     class="play-btn"
+                    class:loading={$isTrackLoading}
                     on:click={togglePlay}
-                    title={$isPlaying ? $_('common.pause') : $_('common.play')}
+                    title={$isTrackLoading ? "Loading stream..." : $isPlaying ? $_('common.pause') : $_('common.play')}
+                    aria-label={$isTrackLoading ? "Loading stream..." : $isPlaying ? $_('common.pause') : $_('common.play')}
+                    aria-busy={$isTrackLoading}
                 >
-                    <Icon name={$isPlaying ? "pause" : "play"} size={24} />
+                    {#if $isTrackLoading}
+                        <span class="play-btn-spinner" aria-hidden="true"></span>
+                    {:else}
+                        <Icon name={$isPlaying ? "pause" : "play"} size={24} fill="currentColor" />
+                    {/if}
                 </button>
-                <button class="icon-btn" on:click={nextTrack} title={$_('player.next')}>
+                <button
+                    class="icon-btn"
+                    on:click={nextTrack}
+                    title={$_('player.next')}
+                    aria-label={$_('player.next')}
+                >
                     <Icon name="skip-forward" size={24} />
                 </button>
                 <button
@@ -477,8 +609,22 @@
                                       : $_('player.repeatOff'),
                         },
                     })}
+                    aria-label={$_('player.repeatMode', {
+                        values: {
+                            mode:
+                                $repeat === 'one'
+                                    ? $_('player.repeatOne')
+                                    : $repeat === 'all'
+                                      ? $_('player.repeatAll')
+                                      : $_('player.repeatOff'),
+                        },
+                    })}
                 >
-                    <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={20} />
+                    {#key $repeat}
+                        <span class="icon-pop" in:iconPopTransition>
+                            <Icon name="repeat" size={20} />
+                        </span>
+                    {/key}
                     {#if $repeat === "one"}
                         <span class="repeat-one">1</span>
                     {/if}
@@ -498,24 +644,46 @@
                         >{formatDuration($currentTime)}</span
                     >
                 {:else}
-                    <span class="time">{formatDuration($currentTime)}</span>
+                    <span class="time">{formatDuration(displayCurrentTime)}</span>
                     <div
                         class="progress-bar"
                         class:seeking={isSeeking}
                         bind:this={seekBarElement}
+                        on:pointerdown={handleSeekStart}
+                        on:pointermove={(e) => { if (isDraggingSeek) { handleSeek(e); hoverRatio = seekPos; } }}
+                        on:pointerup={handleSeekEnd}
+                        on:pointercancel={handleSeekEnd}
                         on:mousedown={handleSeekStart}
+                        on:mousemove={handleScrubberMouseMove}
+                        on:mouseleave={handleScrubberMouseLeave}
                         role="slider"
                         aria-label="Seek"
-                        aria-valuenow={Math.round($progress * 100)}
+                        aria-valuenow={Math.round(displayProgress * 100)}
                         aria-valuemin="0"
                         aria-valuemax="100"
                         tabindex="0"
                     >
-                        <div class="progress-track">
+                        {#if showScrubberTooltip}
+                            <div
+                                class="scrubber-tooltip"
+                                style="left: clamp(36px, {displayHoverRatio * 100}%, calc(100% - 36px));"
+                            >
+                                {formatDuration(hoverTime)}
+                            </div>
+                        {/if}
+                        <div class="progress-track" class:loading={$isTrackLoading}>
+                            {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
+                                <div
+                                    class="progress-buffered"
+                                    style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+                                ></div>
+                            {/if}
                             <div
                                 class="progress-fill"
-                                style="width: {$progress * 100}%"
-                            ></div>
+                                style="width: {displayProgress * 100}%"
+                            >
+                                <div class="progress-shimmer"></div>
+                            </div>
                             {#if $duration > 15 && $appSettings?.crossfadeSeconds > 0}
                                 {@const automixPct = Math.min(30, ($appSettings.crossfadeSeconds / $duration) * 100)}
                                 <div
@@ -527,7 +695,7 @@
                         </div>
                         <div
                             class="progress-thumb"
-                            style="left: {$progress * 100}%"
+                            style="left: {displayProgress * 100}%"
                         ></div>
                     </div>
                     <span class="time">{formatDuration($duration)}</span>
@@ -548,18 +716,24 @@
             <div class="plugin-slot" bind:this={slotEnd}></div>
 
             <div class="utility-controls utility-controls-desktop">
-                <!-- Backend indicator -->
-                {#if $activeBackend === 'native'}
-                    <span class="backend-badge native" title={$_('player.nativeAudioBackend')}>N</span>
-                {:else if $activeBackend === 'html5'}
-                    <span class="backend-badge html5" title={$_('player.html5AudioBackend')}>H</span>
-                {/if}
+                <button
+                    class="icon-btn"
+                    class:active={$isStatsForNerdsOpen}
+                    on:click={() => isStatsForNerdsOpen.update((v) => !v)}
+                    title={$_('audionChain.title', { default: 'Audion Chain' })}
+                    aria-label={$_('audionChain.title', { default: 'Audion Chain' })}
+                >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 12h3l2-6 4 12 3-8 2 2h4" />
+                    </svg>
+                </button>
                 <!-- Connect button moved into utility group -->
                 <button
                     class="icon-btn connect-btn"
                     class:active={connectedDevices > 0}
                     on:click={() => (showConnectPanel = !showConnectPanel)}
                     title={$_('connect.title')}
+                    aria-label={$_('connect.title')}
                 >
                     <Icon name="cast" size={18} />
                     {#if connectedDevices > 0}
@@ -574,8 +748,11 @@
                         title={$sleepTimerActive
                             ? $_('player.sleepTimerRemaining', { values: { remaining: formatSleepTimerRemaining($sleepTimerRemainingMs) } })
                             : $_('player.sleepTimer')}
+                        aria-label={$sleepTimerActive
+                            ? $_('player.sleepTimerRemaining', { values: { remaining: formatSleepTimerRemaining($sleepTimerRemainingMs) } })
+                            : $_('player.sleepTimer')}
                     >
-                        <Icon name="moon" size={20} />
+                        <Icon name="moon" size={18} />
                     </button>
 
                     {#if showSleepTimerMenu}
@@ -641,17 +818,19 @@
 
                 <button
                     class="icon-btn"
-                    class:active={$isQueueVisible}
-                    on:click={toggleQueue}
+                    class:active={$isInspectorOpen && $activeInspectorTab === 'queue'}
+                    on:click={() => toggleInspectorTab('queue')}
                     title={$_('player.queueShortcut')}
+                    aria-label={$_('player.queueShortcut')}
                 >
                     <Icon name="queue" size={18} />
                 </button>
                 <button
                     class="icon-btn"
-                    class:active={$lyricsVisible}
-                    on:click={toggleLyrics}
+                    class:active={$isInspectorOpen && $activeInspectorTab === 'lyrics'}
+                    on:click={() => toggleInspectorTab('lyrics')}
                     title={$_('player.lyricsShortcut')}
+                    aria-label={$_('player.lyricsShortcut')}
                 >
                     <Icon name="lyrics" size={18} />
                 </button>
@@ -660,6 +839,7 @@
                     class:active={$pluginDrawerOpen}
                     on:click={() => pluginDrawerOpen.set(true)}
                     title={$_('player.pluginActions')}
+                    aria-label={$_('player.pluginActions')}
                 >
                     <Icon name="plugin" size={18} />
                 </button>
@@ -668,17 +848,24 @@
             <div class="volume-controls-main">
                 <button
                     class="icon-btn"
-                    on:click={() => setVolume($volume > 0 ? 0 : 1)}
+                    on:click={toggleMute}
                     title={$volume > 0 ? $_('player.mute') : $_('player.unmute')}
+                    aria-label={$volume > 0 ? $_('player.mute') : $_('player.unmute')}
                 >
                     <Icon name={$volume === 0 ? "volume-x" : $volume < 0.5 ? "volume-1" : "volume-2"} size={20} />
                 </button>
                 <div
                     class="volume-bar"
                     bind:this={volumeBarElement}
+                    on:pointerdown={handleVolumeStart}
+                    on:pointermove={(e) => { if (isVolumeChanging) handleVolumeChange(e); }}
+                    on:pointerup={handleVolumeEnd}
+                    on:pointercancel={handleVolumeEnd}
                     on:mousedown={handleVolumeStart}
+                    on:mouseenter={() => (isVolumeHovered = true)}
+                    on:mouseleave={() => (isVolumeHovered = false)}
                     on:keydown={handleVolumeKey}
-                    on:wheel={handleVolumeScroll}
+                    on:wheel|nonpassive={handleVolumeScroll}
                     role="slider"
                     aria-label="Volume"
                     aria-valuenow={Math.round($volume * 100)}
@@ -686,6 +873,14 @@
                     aria-valuemax="100"
                     tabindex="0"
                 >
+                    {#if showVolumeTooltip}
+                        <div
+                            class="volume-tooltip"
+                            style="left: clamp(14px, {$volume * 100}%, calc(100% - 14px));"
+                        >
+                            {Math.round($volume * 100)}%
+                        </div>
+                    {/if}
                     <div class="volume-track">
                         <div
                             class="volume-fill"
@@ -749,6 +944,7 @@
                     class:active={$isFullScreen}
                     on:click={toggleFullScreen}
                     title={$_('player.fullscreen')}
+                    aria-label={$_('player.fullscreen')}
                 >
                     <Icon name={$isFullScreen ? "minimize" : "fullscreen"} size={18} />
                 </button>
@@ -756,6 +952,7 @@
                     class="icon-btn"
                     on:click={toggleMiniPlayer}
                     title={$_('player.miniPlayer')}
+                    aria-label={$_('player.miniPlayer')}
                 >
                     <Icon name="monitor" size={18} />
                 </button>
@@ -794,7 +991,7 @@
                             class:active={$repeat !== "none"}
                             on:click={() => { cycleRepeat(); }}
                         >
-                            <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={16} />
+                            <Icon name="repeat" size={16} />
                             <span>{$_('player.repeatMode', { values: { mode: $repeat === 'one' ? $_('player.repeatOne') : $repeat === 'all' ? $_('player.repeatAll') : $_('player.repeatOff') } })}</span>
                             {#if $repeat !== "none"}
                                 <span class="overflow-badge">{$repeat === 'one' ? '1' : 'ALL'}</span>
@@ -803,8 +1000,8 @@
 
                         <button
                             class="overflow-menu-item"
-                            class:active={$isQueueVisible}
-                            on:click={() => { toggleQueue(); showOverflowMenu = false; }}
+                            class:active={$isInspectorOpen && $activeInspectorTab === 'queue'}
+                            on:click={() => { toggleInspectorTab('queue'); showOverflowMenu = false; }}
                         >
                             <Icon name="queue" size={16} />
                             <span>{$_('player.queueShortcut')}</span>
@@ -812,8 +1009,8 @@
 
                         <button
                             class="overflow-menu-item"
-                            class:active={$lyricsVisible}
-                            on:click={() => { toggleLyrics(); showOverflowMenu = false; }}
+                            class:active={$isInspectorOpen && $activeInspectorTab === 'lyrics'}
+                            on:click={() => { toggleInspectorTab('lyrics'); showOverflowMenu = false; }}
                         >
                             <Icon name="lyrics" size={16} />
                             <span>{$_('player.lyricsShortcut')}</span>
@@ -881,7 +1078,7 @@
                         <div class="overflow-volume-row">
                             <button
                                 class="icon-btn mini"
-                                on:click={() => setVolume($volume > 0 ? 0 : 1)}
+                                on:click={toggleMute}
                                 title={$volume > 0 ? $_('player.mute') : $_('player.unmute')}
                             >
                                 <Icon name={$volume === 0 ? "volume-x" : $volume < 0.5 ? "volume-1" : "volume-2"} size={16} />
@@ -910,6 +1107,8 @@
 
 <style>
     .player-bar {
+        position: relative;
+        z-index: 100;
         height: var(--player-height);
         background-color: var(--player-bg, var(--bg-elevated));
         background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 85%, transparent);
@@ -919,10 +1118,10 @@
         border-top: 1px solid var(--border-color);
         box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.25);
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.7fr) minmax(0, 1.15fr);
         align-items: center;
         padding: 0 calc(var(--spacing-md) + 2px);
-        gap: 12px;
+        gap: 16px;
         container-type: inline-size;
         color: var(--text-on-player, var(--text-primary));
         /* overflow: hidden; - Removed to allow menus to popup */
@@ -943,6 +1142,8 @@
 
     .player-center {
         min-width: 0;
+        position: relative;
+        z-index: 2;
     }
 
     .player-right {
@@ -978,6 +1179,7 @@
     }
 
     .album-art {
+        position: relative;
         width: 54px;
         height: 54px;
         border-radius: 14px;
@@ -1005,13 +1207,20 @@
     }
 
     .album-art:focus-visible {
-        outline: 2px solid var(--accent, #1db954);
+        outline: 2px solid var(--accent-primary);
         outline-offset: 2px;
     }
 
     button.album-art:disabled {
         opacity: 1;
         cursor: default;
+    }
+
+    .album-art-inner {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
     }
 
     .album-art img {
@@ -1091,8 +1300,9 @@
         transform: scale(1.15);
     }
 
-    .icon-btn.active {
-        color: var(--accent-color, #1db954);
+    .player-bar .icon-btn.active,
+    .player-bar .icon-btn.active:hover {
+        color: var(--accent-primary);
     }
 
     .connect-btn {
@@ -1105,39 +1315,18 @@
         right: 4px;
         width: 6px;
         height: 6px;
-        background: var(--accent-color, #1db954);
+        background: var(--accent-primary, #1db954);
         border-radius: 50%;
-        box-shadow: 0 0 5px var(--accent-color, #1db954);
+        box-shadow: 0 0 5px var(--accent-primary, #1db954);
     }
 
     .like-btn.liked {
-        color: var(--accent-color, #1db954);
+        color: var(--accent-primary, #1db954);
+        animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
     }
 
     .like-btn.liked:hover {
         transform: scale(1.15);
-    }
-
-    /* Like button (mobile mini-player) */
-    .mini-like-btn {
-        background: none;
-        border: none;
-        color: var(--text-subdued);
-        cursor: pointer;
-        padding: 4px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-        transition: all 0.2s ease;
-    }
-
-    .mini-like-btn:hover {
-        color: var(--text-primary);
-    }
-
-    .mini-like-btn.liked {
-        color: var(--accent-color, #1db954);
     }
 
     /* Playback controls */
@@ -1184,11 +1373,21 @@
     .controls-buttons .icon-btn {
         width: 34px;
         height: 34px;
+        transition: transform var(--transition-fast, 150ms) var(--ease-spring-snappy),
+                    opacity var(--transition-fast, 150ms) ease,
+                    background-color var(--transition-fast),
+                    color var(--transition-fast);
     }
 
-    .controls-buttons .icon-btn svg {
-        width: 18px;
-        height: 18px;
+    .controls-buttons .icon-btn:active {
+        transform: scale(0.88);
+        opacity: 0.78;
+    }
+
+    .icon-pop {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
 
     .play-btn {
@@ -1197,7 +1396,7 @@
         position: relative;
         border-radius: var(--radius-full);
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #fff);
+        color: var(--text-on-accent, #000000);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1215,6 +1414,47 @@
         transform: scale(1.08);
         background-color: var(--accent-hover);
         z-index: 100;
+    }
+
+    .play-btn:active {
+        transform: scale(0.92);
+    }
+
+    .play-btn-spinner {
+        width: 20px;
+        height: 20px;
+        border: 2.5px solid currentColor;
+        border-top-color: transparent;
+        border-radius: 50%;
+        animation: playerSpin 0.7s linear infinite;
+    }
+
+    .progress-track.loading::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            color-mix(in srgb, var(--accent-primary) 55%, transparent) 50%,
+            transparent 100%
+        );
+        animation: trackLoadingShimmer 1.15s ease-in-out infinite;
+    }
+
+    @keyframes playerSpin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    @keyframes trackLoadingShimmer {
+        0% {
+            transform: translateX(-100%);
+        }
+        100% {
+            transform: translateX(100%);
+        }
     }
 
     .icon-btn {
@@ -1288,11 +1528,28 @@
 
     .progress-track {
         width: 100%;
-        height: 7px;
+        height: 4px;
         background-color: var(--bg-highlight);
         border-radius: var(--radius-full);
         overflow: hidden;
         position: relative;
+        transition: height 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .progress-bar:not(.live-bar):hover .progress-track,
+    .progress-bar:not(.live-bar).seeking .progress-track {
+        height: 8px;
+    }
+
+    .progress-buffered {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        background-color: color-mix(in srgb, var(--text-primary) 26%, transparent);
+        border-radius: var(--radius-full);
+        pointer-events: none;
+        transition: width 180ms linear;
     }
 
     .automix-cue-zone {
@@ -1300,7 +1557,8 @@
         right: 0;
         top: 0;
         bottom: 0;
-        background: linear-gradient(to right, transparent, rgba(29, 185, 84, 0.4));
+        background: linear-gradient(to right, transparent, color-mix(in srgb, var(--accent-primary) 42%, transparent));
+        border-left: 1.5px solid color-mix(in srgb, var(--accent-primary) 80%, #ffffff);
         pointer-events: none;
         border-radius: 0 var(--radius-full) var(--radius-full) 0;
     }
@@ -1321,8 +1579,46 @@
         transition: background-color var(--transition-fast);
     }
 
+    .progress-bar:not(.live-bar) .progress-fill {
+        background: linear-gradient(
+            90deg,
+            var(--accent-primary) 0%,
+            color-mix(in srgb, var(--accent-primary) 70%, var(--text-primary)) 50%,
+            var(--accent-primary) 100%
+        );
+        background-size: 200% 100%;
+        position: relative;
+    }
+
+    .progress-shimmer {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            rgba(255, 255, 255, 0.28) 50%,
+            transparent 100%
+        );
+        background-size: 200% 100%;
+        animation: playerbar-shimmer-sheen 3.2s infinite linear;
+    }
+
+    @keyframes playerbar-shimmer-sheen {
+        0% {
+            background-position: 200% 0;
+        }
+        100% {
+            background-position: -200% 0;
+        }
+    }
+
     .progress-bar:not(.seeking) .progress-fill {
         transition: background-color var(--transition-fast), width 100ms linear;
+    }
+
+    .progress-bar.seeking .progress-fill,
+    .progress-bar.seeking .progress-thumb {
+        transition: none !important;
     }
 
     .progress-bar:hover .progress-fill,
@@ -1338,42 +1634,82 @@
         background-color: var(--text-primary);
         border-radius: var(--radius-full);
         transform: translateX(-50%) scale(0);
-        transition: transform var(--transition-fast);
-        box-shadow: var(--shadow-md);
+        transition: transform 180ms var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)),
+                    box-shadow 180ms ease;
+        box-shadow: 0 0 10px rgba(0, 0, 0, 0.5), 0 0 8px var(--accent-primary);
+        pointer-events: none;
     }
 
     .progress-bar:hover .progress-thumb,
+    .progress-bar.seeking .progress-thumb,
     .volume-bar:hover .volume-thumb {
         transform: translateX(-50%) scale(1.25);
-        box-shadow: 0 0 12px var(--accent-primary);
+        box-shadow: 0 0 14px rgba(0, 0, 0, 0.6), 0 0 12px var(--accent-primary);
     }
 
+    /* Floating glass pill tooltips */
+    .scrubber-tooltip {
+        position: absolute;
+        bottom: calc(100% + 8px);
+        transform: translateX(-50%);
+        padding: 3px 8px;
+        background: color-mix(in srgb, var(--bg-elevated, #18181b) 80%, transparent);
+        backdrop-filter: blur(16px) saturate(180%);
+        -webkit-backdrop-filter: blur(16px) saturate(180%);
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+        border-radius: 9999px;
+        color: var(--text-primary, #ffffff);
+        font-size: 0.7rem;
+        font-weight: var(--font-weight-medium, 500);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+        z-index: 50;
+        animation: pill-pop 150ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
 
-    /* Backend indicator badge */
-    .backend-badge {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 0.6rem;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        width: 16px;
-        height: 16px;
-        border-radius: 3px;
-        flex-shrink: 0;
-        line-height: 1;
-        opacity: 0.6;
-        transition: opacity 0.2s;
+    .volume-tooltip {
+        position: absolute;
+        bottom: calc(100% + 8px);
+        transform: translateX(-50%);
+        padding: 2px 7px;
+        background: color-mix(in srgb, var(--bg-elevated, #18181b) 80%, transparent);
+        backdrop-filter: blur(16px) saturate(180%);
+        -webkit-backdrop-filter: blur(16px) saturate(180%);
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+        border-radius: 9999px;
+        color: var(--text-primary, #ffffff);
+        font-size: 0.68rem;
+        font-weight: var(--font-weight-semibold, 600);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        pointer-events: none;
+        user-select: none;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+        z-index: 50;
+        animation: pill-pop 150ms cubic-bezier(0.16, 1, 0.3, 1);
     }
-    .backend-badge:hover {
-        opacity: 1;
+
+    @keyframes pill-pop {
+        from {
+            opacity: 0;
+            transform: translateX(-50%) translateY(4px) scale(0.92);
+        }
+        to {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0) scale(1);
+        }
     }
-    .backend-badge.native,
-    .backend-badge.html5 {
-        color: var(--text-on-player, var(--text-subdued));
-        background: none;
-        border: 1px solid currentColor;
+
+    @media (prefers-reduced-motion: reduce) {
+        .scrubber-tooltip,
+        .volume-tooltip {
+            animation: none;
+        }
     }
+
 
     /* LIVE badge */
     .live-badge {
@@ -1384,7 +1720,7 @@
         font-weight: var(--font-weight-bold);
         letter-spacing: 0.06em;
         color: #fff;
-        background: #e53935;
+        background: var(--error-color, #e53935);
         padding: 2px 8px;
         border-radius: 4px;
         flex-shrink: 0;
@@ -1412,24 +1748,6 @@
         }
     }
 
-    /* Mobile mini-player LIVE badge */
-    .live-badge.mini {
-        font-size: 0.55rem;
-        padding: 1px 5px;
-        margin-left: 6px;
-    }
-
-    .mini-title-row {
-        display: flex;
-        align-items: center;
-        min-width: 0;
-    }
-
-    .mini-title-row .mini-title {
-        flex: 0 1 auto;
-        min-width: 0;
-    }
-
     /* Live progress bar — non-interactive, steady glow */
     .live-bar {
         cursor: default;
@@ -1437,7 +1755,7 @@
 
     .live-fill {
         width: 100% !important;
-        background: linear-gradient(90deg, #e53935, #ff7043, #e53935);
+        background: linear-gradient(90deg, var(--error-color, #e53935), var(--accent-warning, #ff7043), var(--error-color, #e53935));
         background-size: 200% 100%;
         animation: live-bar-shimmer 3s ease-in-out infinite;
     }
@@ -1455,7 +1773,7 @@
     }
 
     .live-time {
-        color: #e53935;
+        color: var(--error-color, #e53935);
     }
 
     /* Volume controls */
@@ -1495,6 +1813,8 @@
         background: var(--bg-elevated);
         box-shadow: var(--shadow-lg);
         z-index: 60;
+        transform-origin: bottom right;
+        animation: popoverUpIn 0.2s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
     }
 
     .sleep-timer-header {
@@ -1513,7 +1833,7 @@
 
     .sleep-timer-remaining {
         font-size: 0.72rem;
-        color: var(--accent-color, #1db954);
+        color: var(--accent-primary, #1db954);
         font-weight: var(--font-weight-semibold);
     }
 
@@ -1537,13 +1857,13 @@
 
     .sleep-preset-btn:hover,
     .sleep-cancel-btn:hover {
-        border-color: var(--accent-color, #1db954);
+        border-color: var(--accent-primary, #1db954);
         color: var(--text-primary);
     }
 
     .sleep-preset-btn.active {
-        border-color: var(--accent-color, #1db954);
-        color: var(--accent-color, #1db954);
+        border-color: var(--accent-primary, #1db954);
+        color: var(--accent-primary, #1db954);
     }
 
     .sleep-end-track-btn {
@@ -1595,8 +1915,8 @@
     }
 
     .sleep-fade-toggle-row.active .sleep-fade-pill {
-        background: rgba(29, 185, 84, 0.15);
-        color: var(--accent-color, #1db954);
+        background: var(--accent-subtle, rgba(29, 185, 84, 0.15));
+        color: var(--accent-primary, #1db954);
     }
 
     .sleep-cancel-btn {
@@ -1650,6 +1970,8 @@
         display: flex;
         flex-direction: column;
         gap: 4px;
+        transform-origin: bottom right;
+        animation: popoverUpIn 0.2s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
     }
 
     .device-menu-header {
@@ -1725,8 +2047,17 @@
     /* Overflow "⋯" menu when compressed */
     .overflow-more-wrapper {
         position: relative;
-        display: none;
+        display: flex;
         align-items: center;
+        max-width: 0;
+        opacity: 0;
+        transform: scale(0.85);
+        pointer-events: none;
+        overflow: hidden;
+        transition:
+            max-width 0.24s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)),
+            opacity 0.18s ease,
+            transform 0.22s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
     }
 
     .overflow-menu-popover {
@@ -1743,6 +2074,8 @@
         display: flex;
         flex-direction: column;
         gap: 4px;
+        transform-origin: bottom right;
+        animation: popoverUpIn 0.2s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
     }
 
     .overflow-menu-header {
@@ -1817,25 +2150,65 @@
         text-align: right;
     }
 
+    .desktop-view-controls,
+    .volume-bar,
+    .utility-controls-desktop,
+    .desktop-device-picker,
+    .controls-buttons .btn-shuffle,
+    .controls-buttons .btn-repeat,
+    .player-left .track-details,
+    .player-left .like-btn {
+        transition:
+            max-width 0.24s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)),
+            opacity 0.18s ease,
+            transform 0.22s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)),
+            margin 0.22s ease,
+            padding 0.22s ease;
+        max-width: 480px;
+    }
+
     @container (max-width: 1524px) {
         .desktop-view-controls {
-            display: none !important;
+            max-width: 0 !important;
+            opacity: 0 !important;
+            transform: scale(0.85) !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+            margin: 0 !important;
+            padding: 0 !important;
         }
         .overflow-more-wrapper {
-            display: flex !important;
+            max-width: 48px !important;
+            opacity: 1 !important;
+            transform: scale(1) !important;
+            pointer-events: auto !important;
+            overflow: visible !important;
         }
     }
 
-    @container (max-width: 1350px) {
-        .volume-bar {
-            display: none !important;
-        }
-    }
-
-    @container (max-width: 1050px) {
+    @container (max-width: 1400px) {
         .utility-controls-desktop,
         .desktop-device-picker {
-            display: none !important;
+            max-width: 0 !important;
+            opacity: 0 !important;
+            transform: scale(0.85) !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+    }
+
+    @container (max-width: 860px) {
+        .volume-bar {
+            max-width: 0 !important;
+            min-width: 0 !important;
+            opacity: 0 !important;
+            transform: scale(0.85) !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+            margin: 0 !important;
+            padding: 0 !important;
         }
     }
 
@@ -1846,173 +2219,26 @@
         }
         .controls-buttons .btn-shuffle,
         .controls-buttons .btn-repeat {
-            display: none !important;
+            max-width: 0 !important;
+            opacity: 0 !important;
+            transform: scale(0.85) !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+            margin: 0 !important;
+            padding: 0 !important;
         }
     }
 
     @container (max-width: 550px) {
         .player-left .track-details,
         .player-left .like-btn {
-            display: none !important;
+            max-width: 0 !important;
+            opacity: 0 !important;
+            transform: scale(0.85) !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+            margin: 0 !important;
+            padding: 0 !important;
         }
-    }
-
-    /* =========================================
-       SPOTIFY-STYLE MOBILE MINI-PLAYER
-       ========================================= */
-    .player-bar.mobile {
-        position: fixed;
-        bottom: calc(60px + env(safe-area-inset-bottom));
-        left: 8px;
-        right: 8px;
-        width: auto;
-        height: 64px;
-        display: block;
-        padding: 0;
-        gap: 0;
-        z-index: 900;
-        background-color: var(--player-bg, var(--bg-elevated));
-        transition: background-color var(--transition-slow, 400ms ease), color var(--transition-slow, 400ms ease);
-        border: none;
-        border-radius: 8px;
-        box-shadow: 0 -2px 12px rgba(0, 0, 0, 0.5);
-        overflow: hidden;
-    }
-
-    .player-bar.mobile-no-track {
-        visibility: hidden;
-        height: 0;
-        overflow: hidden;
-        border: none;
-        pointer-events: none;
-    }
-
-    /* The entire mini-player is tappable to open fullscreen */
-    .mini-player-tap {
-        width: 100%;
-        height: 100%;
-        cursor: pointer;
-        position: relative;
-        -webkit-tap-highlight-color: transparent;
-    }
-
-    /* Thin progress line at the very top */
-    .mini-progress {
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        height: 2px;
-        z-index: 1;
-    }
-
-    .mini-progress-bg {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        background-color: #404040;
-    }
-
-    .mini-progress-fill {
-        position: absolute;
-        top: 0;
-        left: 0;
-        height: 100%;
-        background-color: #1db954;
-        transition: width 0.3s linear;
-    }
-
-    /* Main content row */
-    .mini-content {
-        display: flex;
-        align-items: center;
-        height: 100%;
-        padding: 0 12px 0 8px;
-        gap: 12px;
-    }
-
-    /* Album art */
-    .mini-art {
-        width: 48px;
-        height: 48px;
-        border-radius: 4px;
-        overflow: hidden;
-        flex-shrink: 0;
-        background-color: #333;
-    }
-
-    .mini-art img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .mini-art-placeholder {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-subdued);
-        background-color: #333;
-    }
-
-    /* Track info */
-    .mini-info {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        min-width: 0;
-        overflow: hidden;
-    }
-
-    .mini-title {
-        font-size: 14px;
-        font-weight: var(--font-weight-semibold);
-        color: #fff;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        line-height: 1.3;
-    }
-
-    .mini-artist {
-        font-size: 12px;
-        color: #b3b3b3;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        margin-top: 1px;
-        line-height: 1.3;
-    }
-
-    /* Control buttons */
-    .mini-controls {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-shrink: 0;
-    }
-
-    .mini-btn {
-        width: 40px;
-        height: 40px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #fff;
-        background: none;
-        border: none;
-        cursor: pointer;
-        border-radius: 50%;
-        -webkit-tap-highlight-color: transparent;
-        transition: opacity 0.15s ease;
-    }
-
-    .mini-btn:active {
-        opacity: 0.6;
     }
 </style>

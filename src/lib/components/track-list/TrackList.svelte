@@ -1,5 +1,10 @@
+<script context="module" lang="ts">
+  let activeTrackListCount = 0;
+</script>
+
 <script lang="ts">
   import type { Track } from "$lib/api/tauri";
+  import { longpress } from "$lib/actions/longpress";
   import {
     formatDuration,
     getAlbumArtSrc,
@@ -7,9 +12,11 @@
   } from "$lib/api/tauri";
   import {
     playTracks,
+    togglePlay,
     currentTrack,
     isPlaying,
     addToQueue,
+    shuffle,
     type PlaybackContext,
   } from "$lib/stores/player";
   import { contextMenu, isFullScreen } from "$lib/stores/ui";
@@ -32,10 +39,12 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { fade } from "svelte/transition";
   import { multiSelect } from "$lib/stores/multiselect";
-  import { isMobile } from "$lib/stores/mobile";
+  import { trackSelectionStore } from "$lib/stores/trackSelectionStore";
+  import { isMobile, isTV, registerBackHandler } from "$lib/stores/mobile";
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
   import MetadataModal from "$lib/components/MetadataModal.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
+  import Icon from "$lib/components/Icon.svelte";
   import { _, locale } from "svelte-i18n";
   import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
   import { providersStore } from "$lib/plugins/providers";
@@ -56,21 +65,35 @@
   export let multiSelectMode: boolean = false;
   export let allowMultiSelectEntry: boolean = false;
   export let onEnterMultiSelect: (() => void) | undefined = undefined;
+  export let onExitMultiSelect: (() => void) | undefined = undefined;
+  export let showMobileActionBar: boolean = true;
+  export let externalScroll: boolean = false;
   export let queueTracks: Track[] | null = null; // New prop for unified queue context
+
+  let localSelectMode = false;
+  $: effectiveMultiSelectMode = multiSelectMode || localSelectMode;
 
   // Virtual scrolling configuration
   // must match the row height in css (desktop 50px, html.layout-mobile 60px)
   // a wrong value => rows jump every time the visible window shifts
   const DESKTOP_ROW_HEIGHT = 50;
+  const DESKTOP_DETAILS_ROW_HEIGHT = 68;
   const MOBILE_ROW_HEIGHT = 60;
-  $: rowHeight = $isMobile ? MOBILE_ROW_HEIGHT : DESKTOP_ROW_HEIGHT;
+  $: rowHeight = $isMobile
+    ? MOBILE_ROW_HEIGHT
+    : showAdvancedMetadata
+      ? DESKTOP_DETAILS_ROW_HEIGHT
+      : DESKTOP_ROW_HEIGHT;
   const OVERSCAN = 5; // Extra rows to render above/below viewport
 
   let containerHeight = 600; // Will be calculated from container
   let scrollTop = 0;
   let scrollbarWidth = 0;
   let containerElement: HTMLDivElement;
+  let rootElement: HTMLDivElement;
+  let scrollParent: HTMLElement | null = null;
   let resizeObserver: ResizeObserver | undefined;
+  let unregisterBack: (() => void) | null = null;
 
   // Cache structures
   let failedImages = new Set<string>();
@@ -172,6 +195,7 @@
       // For date_added, default to descending (Recently added)
       sortDirection = field === "date_added" ? "desc" : "asc";
     }
+    trackSelectionStore.resetAnchor();
   }
 
   // Optimized sorting with memoization
@@ -187,6 +211,9 @@
       sortDirection !== lastSortDirection ||
       filteredTracks !== lastFilteredTracks
     ) {
+      if (sortField !== lastSortField || sortDirection !== lastSortDirection) {
+        trackSelectionStore.resetAnchor();
+      }
       if (!sortField) {
         cachedSortedTracks = filteredTracks;
       } else {
@@ -318,12 +345,57 @@
   ) as TrackWithMetadata[];
 
   function handleScroll(e: Event) {
+    if (externalScroll) return;
     const target = e.target as HTMLElement;
     scrollTop = target.scrollTop;
   }
 
+  function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+    let cur = el?.parentElement ?? null;
+    while (cur) {
+      const style = window.getComputedStyle(cur);
+      if (style.overflowY === "auto" || style.overflowY === "scroll") {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return null;
+  }
+
+  function updateExternalMetrics() {
+    if (!externalScroll || !containerElement) return;
+    if (!scrollParent) {
+      scrollParent = findScrollParent(containerElement);
+    }
+    if (!scrollParent) {
+      containerHeight = containerElement.clientHeight || window.innerHeight;
+      scrollTop = 0;
+      return;
+    }
+    const parentRect = scrollParent.getBoundingClientRect();
+    const bodyRect = containerElement.getBoundingClientRect();
+    const visibleTop = Math.max(0, parentRect.top - bodyRect.top);
+    const visibleBottom = Math.max(0, Math.min(bodyRect.height, parentRect.bottom - bodyRect.top));
+    scrollTop = visibleTop;
+    containerHeight = Math.max(0, visibleBottom - visibleTop);
+  }
+
+  $: if (externalScroll && (sortedTracks.length >= 0 || rowHeight > 0)) {
+    tick().then(updateExternalMetrics);
+  }
+
   // Measure container height on mount
   onMount(() => {
+    activeTrackListCount++;
+
+    unregisterBack = registerBackHandler(() => {
+      if (localSelectMode) {
+        exitMobileSelect();
+        return true;
+      }
+      return false;
+    });
+
     // 5: Load playlists once on mount to avoid race conditions
     if ($playlists.length === 0) {
       loadPlaylists();
@@ -332,24 +404,42 @@
     if (containerElement) {
       const updateHeight = () => {
         if (!containerElement) return;
+        if (externalScroll) {
+          updateExternalMetrics();
+          return;
+        }
         containerHeight = containerElement.clientHeight;
         scrollbarWidth = Math.max(
           0,
           containerElement.offsetWidth - containerElement.clientWidth,
         );
       };
+
+      if (externalScroll) {
+        scrollParent = findScrollParent(containerElement);
+        scrollParent?.addEventListener("scroll", updateExternalMetrics, { passive: true });
+      }
+
       updateHeight();
 
       if (scrollKey) {
         const saved = getScroll(scrollKey);
-        if (saved > 0 && containerElement) {
-          containerElement.scrollTop = saved;
+        if (saved > 0) {
+          if (externalScroll && scrollParent) {
+            scrollParent.scrollTop = saved;
+            updateExternalMetrics();
+          } else if (containerElement) {
+            containerElement.scrollTop = saved;
+          }
         }
       }
 
       if (typeof ResizeObserver !== 'undefined') {
         resizeObserver = new ResizeObserver(updateHeight);
         resizeObserver.observe(containerElement);
+        if (externalScroll && scrollParent) {
+          resizeObserver.observe(scrollParent);
+        }
       } else {
         window.addEventListener("resize", updateHeight);
       }
@@ -361,7 +451,20 @@
 
   // Cleanup on destroy
   onDestroy(() => {
-    if (scrollKey) saveScroll(scrollKey, scrollTop);
+    unregisterBack?.();
+    unregisterBack = null;
+    if (localSelectMode) {
+      multiSelect.clearSelections();
+    }
+    activeTrackListCount = Math.max(0, activeTrackListCount - 1);
+    if (activeTrackListCount === 0) {
+      trackSelectionStore.clearSelections();
+    }
+    if (scrollKey) {
+      saveScroll(scrollKey, externalScroll && scrollParent ? scrollParent.scrollTop : scrollTop);
+    }
+    scrollParent?.removeEventListener("scroll", updateExternalMetrics);
+    scrollParent = null;
     failedImages.clear();
     trackAlbumArtCache.clear();
     albumMap.clear();
@@ -383,6 +486,9 @@
     // Clean up swipe timer
     if (swipeResetTimer) {
       clearTimeout(swipeResetTimer);
+    }
+    if (justSwipedTimer) {
+      clearTimeout(justSwipedTimer);
     }
   });
 
@@ -421,40 +527,222 @@
     return result;
   }
 
+  function playTrackAtIndex(trackIndex: number, trackId: number) {
+    const track = sortedTracks[trackIndex];
+    if (!track || getCachedUnavailable(track)) return;
+
+    trackSelectionStore.selectSingle(trackId, trackIndex);
+
+    if (queueTracks) {
+      const globalIndex = queueTracks.findIndex((t) => t.id === trackId);
+      if (globalIndex !== -1) {
+        playTracks(queueTracks, globalIndex, playbackContext);
+        return;
+      }
+    }
+    playTracks(sortedTracks, trackIndex, playbackContext);
+  }
+
+  function openTrackContextMenu(
+    clientX: number,
+    clientY: number,
+    track: Track,
+    trackIndex: number,
+  ) {
+    const selectedIds = effectiveMultiSelectMode
+      ? $multiSelect.selectedTrackIds
+      : $trackSelectionStore.selectedTrackIds;
+    const isTargetSelected = selectedIds.has(track.id);
+
+    let selectedTracks: Track[] | undefined;
+    if (isTargetSelected && selectedIds.size > 1) {
+      selectedTracks = sortedTracks.filter((t) => selectedIds.has(t.id));
+    } else if (!isTargetSelected && !effectiveMultiSelectMode) {
+      trackSelectionStore.selectSingle(track.id, trackIndex);
+    }
+
+    contextMenu.set({
+      visible: true,
+      x: clientX,
+      y: clientY,
+      items: buildTrackContextMenu({
+        track,
+        trackIndex,
+        sortedTracks,
+        isUnavailable: getCachedUnavailable(track),
+        variant: 'full',
+        playlistId,
+        queueTracks,
+        playbackContext,
+        isTidalAvailable,
+        selectedTracks,
+        t: $_,
+        onMetadataOpen: (t) => { metadataModalTrack = t; },
+        onArtworkCacheInvalidate: (id) => { trackAlbumArtCache.delete(id); },
+        onAvailabilityCacheInvalidate: (id) => { availabilityCache.delete(id); },
+        onTracksUpdated: (updated) => {
+          tracks = updated;
+          trackSelectionStore.clearSelections();
+          if (effectiveMultiSelectMode) {
+            multiSelect.clearSelections();
+          }
+        },
+      }),
+    });
+  }
+
+  function handleRowMoreClick(e: MouseEvent, track: Track, index: number) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openTrackContextMenu(rect.left, rect.bottom, track, index);
+  }
+
+  function handleMobileShuffleAll() {
+    const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
+    const playable = list.filter((t) => !getCachedUnavailable(t));
+    if (playable.length === 0) return;
+    shuffle.set(true);
+    const randomTrack = playable[Math.floor(Math.random() * playable.length)];
+    const startIdx = list.findIndex((t) => t.id === randomTrack.id);
+    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext);
+  }
+
+  function sortFieldLabel(field: SortField): string {
+    switch (field) {
+      case "title":
+        return $_("trackList.title");
+      case "track_number":
+        return "#";
+      case "artist":
+        return $_("sidebar.artists");
+      case "album":
+        return $_("trackList.album");
+      case "duration":
+        return $_("trackList.duration");
+      case "date_added":
+        return $_("trackList.dateAdded");
+      default:
+        return $_("trackList.sort", { default: "Sort" });
+    }
+  }
+
+  function openMobileSortMenu(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const fields: { field: SortField; label: string }[] = [
+      ...(!showAlbum ? [{ field: "track_number" as SortField, label: "#" }] : []),
+      { field: "title", label: $_("trackList.title") },
+      { field: "artist", label: $_("sidebar.artists") },
+      ...(showAlbum ? [{ field: "album" as SortField, label: $_("trackList.album") }] : []),
+      { field: "duration", label: $_("trackList.duration") },
+      { field: "date_added", label: $_("trackList.dateAdded") },
+    ];
+    contextMenu.set({
+      visible: true,
+      x: rect.left,
+      y: rect.bottom,
+      items: [
+        {
+          label: $_("trackList.sortDefault", { default: "Default order" }),
+          icon: sortField === null ? "check" : undefined,
+          action: () => {
+            sortField = null;
+            sortDirection = "asc";
+            trackSelectionStore.resetAnchor();
+          },
+        },
+        { type: "separator" },
+        ...fields.map(({ field, label }) => ({
+          label,
+          icon:
+            sortField === field
+              ? sortDirection === "asc"
+                ? "arrow-up"
+                : "arrow-down"
+              : undefined,
+          action: () => toggleSort(field),
+        })),
+      ],
+    });
+  }
+
+  function enterMobileSelect() {
+    if (onEnterMultiSelect) {
+      onEnterMultiSelect();
+    } else {
+      multiSelect.clearSelections();
+      localSelectMode = true;
+    }
+  }
+
+  function exitMobileSelect() {
+    if (onExitMultiSelect) {
+      onExitMultiSelect();
+    } else {
+      localSelectMode = false;
+      multiSelect.clearSelections();
+    }
+  }
+
+  function openMobileBulkActions(e: MouseEvent) {
+    const selectedIds = $multiSelect.selectedTrackIds;
+    const selected = sortedTracks.filter((t) => selectedIds.has(t.id));
+    if (selected.length === 0) return;
+    const firstIdx = trackIndexMap.get(selected[0].id) ?? 0;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openTrackContextMenu(rect.left, rect.bottom, selected[0], firstIdx);
+  }
+
   // Event delegation
   function handleBodyClick(e: MouseEvent) {
-    const row = (e.target as HTMLElement).closest(".track-row");
-    if (!row) return;
+    if (justSwiped) return;
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest(".drag-handle, .row-more-btn, .track-artist, .col-album-cell")) {
+      return;
+    }
+
+    const row = targetEl.closest(".track-row") as HTMLElement | null;
+    if (!row) {
+      if (!effectiveMultiSelectMode) {
+        trackSelectionStore.clearSelections();
+      }
+      return;
+    }
 
     const trackId = parseInt(row.getAttribute("data-track-id") || "0");
 
     // In multi-select mode, clicking toggles selection
-    if (multiSelectMode) {
+    if (effectiveMultiSelectMode) {
       multiSelect.toggleTrack(trackId);
       return;
     }
 
     const trackIndex = trackIndexMap.get(trackId);
-
     if (trackIndex === undefined) return;
 
     const track = sortedTracks[trackIndex];
-    if (!track || getCachedUnavailable(track)) return;
+    if (!track) return;
 
-    // Use unified queueTracks if available, otherwise fallback to local sortedTracks
-    if (queueTracks) {
-      // Find index of this track in the global/unified queue
-      const globalIndex = queueTracks.findIndex((t) => t.id === trackId);
-      if (globalIndex !== -1) {
-        playTracks(queueTracks, globalIndex, playbackContext);
-        return;
-      }
+    // On mobile, single-tap on a track row plays immediately (do not require double-tap).
+    // On desktop, clicking directly on play icon / hover play / cover play overlay plays.
+    const isPlayAction = !!targetEl.closest(".hover-play, .cover-play-overlay");
+    if (isPlayAction || $isMobile) {
+      playTrackAtIndex(trackIndex, trackId);
+      return;
     }
 
-    playTracks(sortedTracks, trackIndex, playbackContext);
+    // Desktop OS table selection
+    if (e.shiftKey) {
+      trackSelectionStore.selectRange(trackIndex, sortedTracks, e.ctrlKey || e.metaKey);
+    } else if (e.ctrlKey || e.metaKey) {
+      trackSelectionStore.toggleTrack(trackId, trackIndex);
+    } else {
+      trackSelectionStore.selectSingle(trackId, trackIndex);
+    }
+
+    row.focus();
   }
 
   function handleBodyDoubleClick(e: MouseEvent) {
+    if ($isMobile || effectiveMultiSelectMode) return;
     const row = (e.target as HTMLElement).closest(".track-row");
     if (!row) return;
 
@@ -462,20 +750,7 @@
     const trackIndex = trackIndexMap.get(trackId);
 
     if (trackIndex === undefined) return;
-
-    const track = sortedTracks[trackIndex];
-    if (!track || getCachedUnavailable(track)) return;
-
-    // Use unified queueTracks if available
-    if (queueTracks) {
-      const globalIndex = queueTracks.findIndex((t) => t.id === trackId);
-      if (globalIndex !== -1) {
-        playTracks(queueTracks, globalIndex, playbackContext);
-        return;
-      }
-    }
-
-    playTracks(sortedTracks, trackIndex, playbackContext);
+    playTrackAtIndex(trackIndex, trackId);
   }
 
   async function handleBodyContextMenu(e: MouseEvent) {
@@ -492,36 +767,43 @@
     const track = sortedTracks[trackIndex];
     if (!track) return;
 
-    // bulk mode only triggers when the right-clicked row is itself part of an active multi-selection of more than one track
-    // right-clicking a row outside the selection always acts on just that row
-    const selectedIds = $multiSelect.selectedTrackIds;
-    const selectedTracks =
-      multiSelectMode && selectedIds.has(trackId) && selectedIds.size > 1
-        ? sortedTracks.filter((t) => selectedIds.has(t.id))
-        : undefined;
+    openTrackContextMenu(e.clientX, e.clientY, track, trackIndex);
+  }
 
-    contextMenu.set({
-      visible: true,
-      x: e.clientX,
-      y: e.clientY,
-      items: buildTrackContextMenu({
-        track,
-        trackIndex,
-        sortedTracks,
-        isUnavailable: getCachedUnavailable(track),
-        variant: 'full',
-        playlistId,
-        queueTracks,
-        playbackContext,
-        isTidalAvailable,
-        selectedTracks,
-        t: $_,
-        onMetadataOpen: (t) => { metadataModalTrack = t; },
-        onArtworkCacheInvalidate: (id) => { trackAlbumArtCache.delete(id); },
-        onAvailabilityCacheInvalidate: (id) => { availabilityCache.delete(id); },
-        onTracksUpdated: (updated) => { tracks = updated; },
-      }),
-    });
+  function handleBodyLongPress({
+    clientX,
+    clientY,
+    target,
+  }: {
+    clientX: number;
+    clientY: number;
+    target: EventTarget | null;
+  }) {
+    if (effectiveMultiSelectMode || isDragging) return;
+    const el = target instanceof HTMLElement ? target : null;
+    if (!el || el.closest(".drag-handle") || el.closest(".track-overflow-btn")) return;
+
+    const row = el.closest(".track-row");
+    if (!row) return;
+
+    const trackId = parseInt(row.getAttribute("data-track-id") || "0");
+    const trackIndex = trackIndexMap.get(trackId);
+    if (trackIndex === undefined) return;
+
+    const track = sortedTracks[trackIndex];
+    if (!track) return;
+
+    // Cancel any in-progress horizontal swipe when long-press triggers
+    if (swipingRow) {
+      swipingRow.classList.remove("swiping", "swipe-queue-ready");
+      if (swipingInner) swipingInner.style.transform = "";
+      swipingRow = null;
+      swipingInner = null;
+    }
+    swipeTrackId = null;
+    swipeDeltaX = 0;
+
+    openTrackContextMenu(clientX, clientY, track, trackIndex);
   }
 
   function handleImageError(albumArt: string) {
@@ -693,16 +975,19 @@
   let swipeStartY = 0;
   let swipeDeltaX = 0;
   let swipingRow: HTMLElement | null = null;
+  let swipingInner: HTMLElement | null = null;
   let swipeTrackId: number | null = null;
   let swipeCommitted = false;
+  let justSwiped = false;
+  let justSwipedTimer: ReturnType<typeof setTimeout> | null = null;
   const SWIPE_THRESHOLD = 80; // px to trigger add-to-queue
   const SWIPE_MAX = 120;
   let swipeResetTimer: ReturnType<typeof setTimeout> | null = null;
 
   function handleSwipeTouchStart(e: TouchEvent) {
-    if (!$isMobile || multiSelectMode) return;
-    // Don't swipe on drag handles
-    if ((e.target as HTMLElement).closest(".drag-handle")) return;
+    if (!$isMobile || effectiveMultiSelectMode) return;
+    // Don't swipe on drag handles or overflow button
+    if ((e.target as HTMLElement).closest(".drag-handle, .row-more-btn")) return;
 
     const touch = e.touches[0];
     swipeStartX = touch.clientX;
@@ -710,10 +995,22 @@
     swipeDeltaX = 0;
     swipeCommitted = false;
 
-    const row = (e.target as HTMLElement).closest(".track-row") as HTMLElement;
+    const row = (e.target as HTMLElement).closest(".track-row") as HTMLElement | null;
     if (row) {
       swipingRow = row;
+      swipingInner = row.querySelector(".track-row-inner") as HTMLElement | null;
       swipeTrackId = parseInt(row.getAttribute("data-track-id") || "0");
+    }
+  }
+
+  let swipeRafId: number | null = null;
+  let pendingSwipeX = 0;
+
+  function flushSwipeTransform() {
+    swipeRafId = null;
+    if (swipingInner) {
+      swipingInner.style.transition = "none";
+      swipingInner.style.transform = pendingSwipeX === 0 ? "" : `translate3d(${pendingSwipeX}px, 0, 0)`;
     }
   }
 
@@ -726,16 +1023,21 @@
 
     // If vertical movement is dominant, cancel swipe (allow scroll)
     if (Math.abs(dy) > Math.abs(dx) && Math.abs(dx) < 15) {
-      swipingRow.style.transform = "";
-      swipingRow.style.transition = "";
+      if (swipingInner) {
+        swipingInner.style.transform = "";
+        swipingInner.style.transition = "";
+      }
+      swipingRow.classList.remove("swiping", "swipe-queue-ready");
       swipingRow = null;
+      swipingInner = null;
       return;
     }
 
     // Only right-swipe
     if (dx < 0) {
       swipeDeltaX = 0;
-      swipingRow.style.transform = "";
+      if (swipingInner) swipingInner.style.transform = "";
+      swipingRow.classList.remove("swipe-queue-ready");
       return;
     }
 
@@ -744,8 +1046,10 @@
 
     swipeDeltaX = Math.min(dx, SWIPE_MAX);
     swipingRow.classList.add("swiping");
-    swipingRow.style.transition = "none";
-    swipingRow.style.transform = `translateX(${swipeDeltaX}px)`;
+    pendingSwipeX = swipeDeltaX;
+    if (swipeRafId === null) {
+      swipeRafId = requestAnimationFrame(flushSwipeTransform);
+    }
 
     // Visual feedback: change bg when past threshold
     if (swipeDeltaX >= SWIPE_THRESHOLD) {
@@ -756,14 +1060,27 @@
   }
 
   function handleSwipeTouchEnd() {
+    if (swipeRafId !== null) {
+      cancelAnimationFrame(swipeRafId);
+      swipeRafId = null;
+    }
     if (!swipingRow) return;
 
     const row = swipingRow;
+    const inner = swipingInner;
     const trackId = swipeTrackId;
+
+    if (swipeDeltaX > 10) {
+      justSwiped = true;
+      if (justSwipedTimer) clearTimeout(justSwipedTimer);
+      justSwipedTimer = setTimeout(() => {
+        justSwiped = false;
+      }, 120);
+    }
 
     if (swipeDeltaX >= SWIPE_THRESHOLD && trackId) {
       swipeCommitted = true;
-      row.classList.add("swipe-queue-added");
+      row.classList.add("swipe-queue-added", "swipe-animating");
       row.classList.remove("swipe-queue-ready");
 
       // Find track and add to queue
@@ -778,19 +1095,26 @@
 
       // Animate back after short delay
       swipeResetTimer = setTimeout(() => {
-        row.style.transition = "transform 0.25s ease";
-        row.style.transform = "";
-        row.classList.remove("swipe-queue-added");
+        if (inner) {
+          inner.style.transition = "transform 0.25s ease";
+          inner.style.transform = "";
+        }
+        row.classList.remove("swipe-queue-added", "swiping");
+        setTimeout(() => row.classList.remove("swipe-animating"), 260);
       }, 400);
     } else {
       // Snap back
-      row.style.transition = "transform 0.25s ease";
-      row.style.transform = "";
-      row.classList.remove("swipe-queue-ready");
+      row.classList.add("swipe-animating");
+      if (inner) {
+        inner.style.transition = "transform 0.25s ease";
+        inner.style.transform = "";
+      }
+      row.classList.remove("swipe-queue-ready", "swiping");
+      setTimeout(() => row.classList.remove("swipe-animating"), 260);
     }
-    row.classList.remove("swiping");
 
     swipingRow = null;
+    swipingInner = null;
     swipeTrackId = null;
     swipeDeltaX = 0;
   }
@@ -882,6 +1206,13 @@
 
   function scrollToIndex(index: number) {
     if (!containerElement) return;
+    if (externalScroll && scrollParent) {
+      const parentRect = scrollParent.getBoundingClientRect();
+      const bodyRect = containerElement.getBoundingClientRect();
+      const bodyTopInParent = bodyRect.top - parentRect.top + scrollParent.scrollTop;
+      scrollParent.scrollTop = bodyTopInParent + index * rowHeight;
+      return;
+    }
     containerElement.scrollTop = index * rowHeight;
   }
 
@@ -927,6 +1258,7 @@
 
       if (index !== -1) {
         scrollToIndex(index);
+        trackSelectionStore.setFocusedIndex(index);
       } else if (jumpLetter === char.toUpperCase()) {
         jumpMatched = false; // nothing starts with this letter: show it dimmed
       }
@@ -934,9 +1266,206 @@
       jumpInFlight = false;
     }
   }
+
+  function ensureIndexVisible(index: number) {
+    if (!containerElement) return;
+    if (externalScroll && scrollParent) {
+      const parentRect = scrollParent.getBoundingClientRect();
+      const bodyRect = containerElement.getBoundingClientRect();
+      const bodyTopInParent = bodyRect.top - parentRect.top + scrollParent.scrollTop;
+      const itemTop = bodyTopInParent + index * rowHeight;
+      const itemBottom = itemTop + rowHeight;
+      const viewTop = scrollParent.scrollTop;
+      const viewBottom = viewTop + scrollParent.clientHeight;
+      if (itemTop < viewTop) {
+        scrollParent.scrollTop = itemTop;
+      } else if (itemBottom > viewBottom) {
+        scrollParent.scrollTop = itemBottom - scrollParent.clientHeight;
+      }
+      return;
+    }
+    const itemTop = index * rowHeight;
+    const itemBottom = itemTop + rowHeight;
+    const viewTop = containerElement.scrollTop;
+    const viewBottom = viewTop + containerHeight;
+
+    if (itemTop < viewTop) {
+      containerElement.scrollTop = itemTop;
+    } else if (itemBottom > viewBottom) {
+      containerElement.scrollTop = itemBottom - containerHeight;
+    }
+  }
+
+  async function focusRowByIndex(index: number) {
+    ensureIndexVisible(index);
+    await tick();
+    if (!containerElement) return;
+    const rowEl = containerElement.querySelector(`[data-track-index="${index}"]`) as HTMLElement | null;
+    if (rowEl) {
+      rowEl.focus();
+    }
+  }
+
+  async function handleTableKeydown(e: KeyboardEvent) {
+    if (isInputElement(e.target)) return;
+    if (get(isShortcutsHelpVisible) || get(isFullScreen) || metadataModalTrack) return;
+    if (!containerElement || containerElement.getClientRects().length === 0) return;
+
+    const isInsideList = !!rootElement && (rootElement.contains(document.activeElement) || rootElement.contains(e.target as Node));
+    if (!isInsideList) return;
+
+    // Ctrl / Cmd + A: Select all currently loaded/displayed tracks
+    if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A")) {
+      e.preventDefault();
+      if (effectiveMultiSelectMode) {
+        multiSelect.selectAll(sortedTracks.map((t) => t.id));
+      } else {
+        trackSelectionStore.selectAll(sortedTracks.map((t) => t.id));
+      }
+      return;
+    }
+
+    const targetEl = e.target as HTMLElement | null;
+    const isInteractiveChild = !!targetEl?.closest("button, [role='checkbox'], a");
+    if (isInteractiveChild && (e.key === " " || e.code === "Space" || e.key === "Enter")) {
+      return;
+    }
+
+    const activeEl = document.activeElement as HTMLElement | null;
+    const activeRow = activeEl?.closest(".track-row") as HTMLElement | null;
+    const activeRowAttr = activeRow?.getAttribute("data-track-index");
+    const activeRowIndex = activeRowAttr !== null && activeRowAttr !== undefined && activeRowAttr !== ""
+      ? parseInt(activeRowAttr, 10)
+      : null;
+
+    const currentState = trackSelectionStore.getState();
+    const currentFocused =
+      currentState.focusedIndex !== null
+        ? currentState.focusedIndex
+        : (activeRowIndex !== null && !Number.isNaN(activeRowIndex) ? activeRowIndex : null);
+
+    // D-Pad Left/Right between track row and its overflow menu button on mobile/TV
+    if (($isMobile || $isTV) && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      if (e.key === "ArrowRight" && activeRow && !activeEl?.closest(".row-more-btn")) {
+        const moreBtn = activeRow.querySelector<HTMLButtonElement>(".row-more-btn");
+        if (moreBtn) {
+          e.preventDefault();
+          moreBtn.focus();
+          return;
+        }
+      } else if (e.key === "ArrowLeft" && activeEl?.closest(".row-more-btn") && activeRow) {
+        e.preventDefault();
+        activeRow.focus();
+        return;
+      }
+    }
+
+    // Spacebar: Play/Pause or toggle
+    if (e.key === " " || e.code === "Space") {
+      if (isInsideList) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (currentFocused !== null && currentFocused >= 0 && currentFocused < sortedTracks.length) {
+          const focusedTrack = sortedTracks[currentFocused];
+          if (focusedTrack) {
+            if ($currentTrack?.id === focusedTrack.id) {
+              togglePlay();
+            } else {
+              if (queueTracks) {
+                const globalIndex = queueTracks.findIndex((t) => t.id === focusedTrack.id);
+                if (globalIndex !== -1) {
+                  playTracks(queueTracks, globalIndex, playbackContext);
+                  return;
+                }
+              }
+              playTracks(sortedTracks, currentFocused, playbackContext);
+            }
+            return;
+          }
+        }
+        togglePlay();
+        return;
+      }
+    }
+
+    // Enter: Start playback of selected/focused track in queue context
+    if (e.key === "Enter") {
+      if (isInsideList && currentFocused !== null && currentFocused >= 0 && currentFocused < sortedTracks.length) {
+        const focusedTrack = sortedTracks[currentFocused];
+        if (focusedTrack && !getCachedUnavailable(focusedTrack)) {
+          e.preventDefault();
+          if (queueTracks) {
+            const globalIndex = queueTracks.findIndex((t) => t.id === focusedTrack.id);
+            if (globalIndex !== -1) {
+              playTracks(queueTracks, globalIndex, playbackContext);
+              return;
+            }
+          }
+          playTracks(sortedTracks, currentFocused, playbackContext);
+          return;
+        }
+      }
+    }
+
+    // Escape: Clear selection
+    if (e.key === "Escape") {
+      if (currentState.selectedTrackIds.size > 0) {
+        e.preventDefault();
+        trackSelectionStore.clearSelections();
+        return;
+      }
+    }
+
+    // Arrow navigation & page navigation
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End" || e.key === "PageDown" || e.key === "PageUp") {
+      if (!isInsideList) return;
+      if (sortedTracks.length === 0) return;
+
+      // Allow D-Pad spatial navigation to exit list at top/bottom boundaries
+      if ($isMobile || $isTV) {
+        if (e.key === "ArrowUp" && (currentFocused === 0 || !activeRow)) {
+          return;
+        }
+        if (e.key === "ArrowDown" && currentFocused === sortedTracks.length - 1) {
+          return;
+        }
+      }
+
+      e.preventDefault();
+      let nextIndex = currentFocused ?? 0;
+      const pageSize = Math.max(1, Math.floor(containerHeight / rowHeight));
+
+      if (e.key === "ArrowDown") {
+        nextIndex = currentFocused === null ? 0 : Math.min(sortedTracks.length - 1, currentFocused + 1);
+      } else if (e.key === "ArrowUp") {
+        nextIndex = currentFocused === null ? 0 : Math.max(0, currentFocused - 1);
+      } else if (e.key === "Home") {
+        nextIndex = 0;
+      } else if (e.key === "End") {
+        nextIndex = sortedTracks.length - 1;
+      } else if (e.key === "PageDown") {
+        nextIndex = Math.min(sortedTracks.length - 1, (currentFocused ?? 0) + pageSize);
+      } else if (e.key === "PageUp") {
+        nextIndex = Math.max(0, (currentFocused ?? 0) - pageSize);
+      }
+
+      if (e.shiftKey) {
+        trackSelectionStore.selectRange(nextIndex, sortedTracks, e.ctrlKey || e.metaKey);
+      } else if (e.ctrlKey || e.metaKey) {
+        trackSelectionStore.setFocusedIndex(nextIndex);
+      } else {
+        trackSelectionStore.selectSingle(sortedTracks[nextIndex].id, nextIndex);
+      }
+
+      await focusRowByIndex(nextIndex);
+      return;
+    }
+
+    await handleAlphabeticalJump(e);
+  }
 </script>
 
-<svelte:window on:keydown={handleAlphabeticalJump} />
+<svelte:window on:keydown={handleTableKeydown} />
 
 {#if metadataModalTrack}
   <MetadataModal
@@ -947,7 +1476,7 @@
   />
 {/if}
 
-<div class="track-list">
+<div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
   {#if !$isMobile}
     <div class="list-toolbar">
       <span class="toolbar-hint"
@@ -965,11 +1494,78 @@
         {showAdvancedMetadata ? $_('trackList.hideDetails') : $_('trackList.showDetails')}
       </button>
     </div>
+  {:else if showMobileActionBar && sortedTracks.length > 0}
+    <div class="mobile-track-bar">
+      {#if effectiveMultiSelectMode}
+        <span class="mobile-select-count">
+          {$_("playlist.selectedCount", { values: { count: $multiSelect.selectedTrackIds.size } })}
+        </span>
+        <div class="mobile-bar-actions">
+          <button
+            type="button"
+            class="mobile-bar-btn"
+            on:click={() => {
+              if ($multiSelect.selectedTrackIds.size === sortedTracks.length) {
+                multiSelect.clearSelections();
+              } else {
+                multiSelect.selectAll(sortedTracks.map((t) => t.id));
+              }
+            }}
+          >
+            {$multiSelect.selectedTrackIds.size === sortedTracks.length ? $_("playlist.clearAll") : $_("playlist.selectAll")}
+          </button>
+          <button
+            type="button"
+            class="mobile-bar-btn"
+            disabled={$multiSelect.selectedTrackIds.size === 0}
+            on:click|stopPropagation={openMobileBulkActions}
+          >
+            <Icon name="more-vertical" size={16} />
+            <span>{$_("common.actions", { default: "Actions" })}</span>
+          </button>
+          <button
+            type="button"
+            class="mobile-bar-btn primary-pill"
+            on:click={exitMobileSelect}
+          >
+            {$_("shortcuts.doneEditing", { default: "Done" })}
+          </button>
+        </div>
+      {:else}
+        <button
+          type="button"
+          class="mobile-bar-btn primary-pill"
+          on:click={handleMobileShuffleAll}
+        >
+          <Icon name="shuffle" size={16} />
+          <span>{$_("liked.shuffle")}</span>
+        </button>
+        <div class="mobile-bar-actions">
+          <button
+            type="button"
+            class="mobile-bar-btn"
+            class:active={sortField !== null}
+            on:click|stopPropagation={openMobileSortMenu}
+          >
+            <Icon name="arrow-up-down" size={16} />
+            <span>{sortField ? sortFieldLabel(sortField) : $_("trackList.sort", { default: "Sort" })}</span>
+          </button>
+          <button
+            type="button"
+            class="mobile-bar-btn"
+            on:click={enterMobileSelect}
+          >
+            <Icon name="check-circle" size={16} />
+            <span>{$_("trackList.select", { default: "Select" })}</span>
+          </button>
+        </div>
+      {/if}
+    </div>
   {/if}
 
   <!-- Header stays fixed -->
   <TrackListHeader
-    {multiSelectMode}
+    multiSelectMode={effectiveMultiSelectMode}
     {showAlbum}
     {playlistId}
     {scrollbarWidth}
@@ -987,8 +1583,8 @@
     <div
       class="list-body"
       class:no-album={!showAlbum}
-      class:with-drag={playlistId !== null && !multiSelectMode}
-      class:multiselect={multiSelectMode}
+      class:with-drag={playlistId !== null && !effectiveMultiSelectMode}
+      class:multiselect={effectiveMultiSelectMode}
       class:mobile-album={mobileViewMode === "album"}
       class:mobile-playlist={mobileViewMode === "playlist"}
       class:mobile-library={mobileViewMode === "library"}
@@ -997,9 +1593,11 @@
       on:click={handleBodyClick}
       on:dblclick={handleBodyDoubleClick}
       on:contextmenu={handleBodyContextMenu}
+      use:longpress={{ onLongPress: handleBodyLongPress }}
       on:touchstart={handleSwipeTouchStart}
       on:touchmove={handleSwipeTouchMove}
       on:touchend={handleSwipeTouchEnd}
+      on:touchcancel={handleSwipeTouchEnd}
       bind:this={containerElement}
     >
       <div
@@ -1008,21 +1606,23 @@
       >
         <div
           class="virtual-content"
-          style="transform: translateY({virtualScrollState.offsetY}px);"
+          style="top: {Math.round(virtualScrollState.offsetY)}px;"
         >
           {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (track.id)}
             {@const actualIndex = virtualScrollState.startIndex + index}
-            {@const isSelected = $multiSelect.selectedTrackIds.has(track.id)}
-<TrackListRow
+            {@const isSelected = effectiveMultiSelectMode ? $multiSelect.selectedTrackIds.has(track.id) : $trackSelectionStore.selectedTrackIds.has(track.id)}
+            {@const isFocused = $trackSelectionStore.focusedIndex === actualIndex}
+            <TrackListRow
               {track}
               {albumArt}
               {unavailable}
               {formattedDate}
               {actualIndex}
               {isSelected}
+              {isFocused}
               {showAlbum}
               {playlistId}
-              {multiSelectMode}
+              multiSelectMode={effectiveMultiSelectMode}
               {playingTrackId}
               isPlaying={$isPlaying}
               {failedImages}
@@ -1032,6 +1632,7 @@
               dragShift={isDragging ? (dragShifts[actualIndex] ?? 0) : 0}
               onPointerDown={handlePointerDown}
               onImageError={handleImageError}
+              onMoreClick={handleRowMoreClick}
             />
           {/each}
         </div>
@@ -1082,6 +1683,72 @@
     position: relative; /* anchors the jump strip */
   }
 
+  .track-list.external-scroll {
+    height: auto;
+    overflow: visible;
+  }
+
+  .track-list.external-scroll .list-body {
+    flex: none;
+    overflow: visible;
+  }
+
+  .mobile-track-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-md);
+    min-height: 48px;
+    flex-shrink: 0;
+  }
+
+  .mobile-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    flex-shrink: 0;
+  }
+
+  .mobile-select-count {
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    color: var(--accent-primary);
+    white-space: nowrap;
+  }
+
+  .mobile-bar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-full);
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    white-space: nowrap;
+    transition: background-color var(--transition-fast);
+  }
+
+  .mobile-bar-btn:active:not(:disabled) {
+    background-color: var(--surface-subtle-hover, rgba(255, 255, 255, 0.14));
+  }
+
+  .mobile-bar-btn.active {
+    color: var(--accent-primary);
+    background-color: var(--accent-subtle);
+  }
+
+  .mobile-bar-btn.primary-pill {
+    background-color: var(--accent-primary);
+    color: var(--text-on-accent, #fff);
+    padding: 0 16px;
+  }
+
   /* alphabetical jump indicator */
   .jump-strip {
     position: absolute;
@@ -1116,16 +1783,16 @@
 
   .jump-glyph {
     display: block;
-    color: #fff;
-    opacity: 0.7;
+    color: var(--text-secondary);
+    opacity: 0.75;
     font-size: 10px;
     line-height: 1;
     font-weight: 500;
-    text-shadow: 0 0 3px rgba(0, 0, 0, 0.7);
-    transition: transform 0.15s ease, opacity 0.15s ease;
+    transition: transform 0.15s ease, opacity 0.15s ease, color 0.15s ease;
   }
 
   .jump-glyph.active {
+    color: var(--accent-primary);
     opacity: 1;
     font-weight: 700;
     transform: scale(1.6);
@@ -1241,9 +1908,13 @@
   :global(.sort-icon) { color: var(--accent-primary); font-size: var(--font-size-xs); }
 
   /* pan-y => vertical scroll stays on the compositor, only horizontal swipes reach the touch handlers */
-  .list-body { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; overscroll-behavior-y: contain; touch-action: pan-y; }
+  .list-body { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; overscroll-behavior-y: contain; touch-action: pan-y; -webkit-touch-callout: none; }
   .virtual-spacer { position: relative; width: 100%; }
-  .virtual-content { position: absolute; top: 0; left: 0; right: 0; will-change: transform; }
+  .virtual-content { position: absolute; top: 0; left: 0; right: 0; }
+
+  :global(.track-row-inner) {
+    display: contents;
+  }
 
   :global(.track-row) {
     display: grid;
@@ -1253,17 +1924,29 @@
     padding-left: var(--spacing-lg);
     align-items: center;
     border-radius: var(--radius-md);
-    transition: background-color var(--transition-fast);
+    transition: background-color var(--transition-fast),
+                transform 120ms var(--ease-spring-snappy);
     width: 100%; text-align: left; height: 50px; box-sizing: border-box;
   }
+  :global(.track-row:active:not(.dragging):not(.unavailable)) {
+    transform: scaleX(0.995) scaleY(0.97);
+    transform-origin: left center;
+  }
+  :global(.track-row.has-details) { height: 68px; }
   .list-body.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 1fr 80px 140px; }
   .list-body.no-album :global(.track-row) { grid-template-columns: 40px 1fr 80px 140px; }
   .list-body.no-album.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 80px 140px; }
   .list-body.multiselect :global(.track-row) { grid-template-columns: 40px 40px 1fr 1fr 80px 140px; }
   .list-body.multiselect.no-album :global(.track-row) { grid-template-columns: 40px 40px 1fr 80px 140px; }
 
-  :global(.track-row.selected) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.12); }
-  :global(.track-row.selected:hover) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.18); }
+  :global(.track-row.selected) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.16); }
+  :global(.track-row.selected:hover) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.22); }
+  :global(.track-row.selected.playing) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.26); }
+  :global(.track-row.focused),
+  :global(.track-row:focus-visible) {
+    outline: 1px solid var(--accent-primary, #1db954);
+    outline-offset: -1px;
+  }
   :global(.track-row:hover) { background-color: rgba(255, 255, 255, 0.1); cursor: pointer; }
   :global(.track-row.playing) { background-color: var(--bg-surface); }
   :global(.track-row.playing .track-name) { color: var(--accent-primary); }
@@ -1295,9 +1978,9 @@
   :global(.track-row.unavailable:hover .hover-play), :global(.track-row.unavailable:hover .track-index) { opacity: 1; }
 
   :global(.col-cover) { display: flex; align-items: center; justify-content: center; }
-  :global(.cover-image) { width: 40px; height: 40px; border-radius: var(--radius-sm); object-fit: cover; }
-  :global(.cover-placeholder) { width: 40px; height: 40px; border-radius: var(--radius-sm); background-color: var(--bg-highlight); display: flex; align-items: center; justify-content: center; color: var(--text-subdued); }
-  :global(.cover-wrapper) { position: relative; width: 40px; height: 40px; }
+  :global(.track-row .cover-image) { width: 40px; height: 40px; border-radius: var(--radius-sm); object-fit: cover; }
+  :global(.track-row .cover-placeholder) { width: 40px; height: 40px; border-radius: var(--radius-sm); background-color: var(--bg-highlight); display: flex; align-items: center; justify-content: center; color: var(--text-subdued); }
+  :global(.track-row .cover-wrapper) { position: relative; width: 40px; height: 40px; }
   :global(.cover-play-overlay) { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background-color: rgba(0,0,0,0.6); border-radius: var(--radius-sm); opacity: 0; transition: opacity var(--transition-fast); color: var(--text-primary); }
   :global(.track-row:hover .cover-play-overlay) { opacity: 1; }
   :global(.track-row.playing .cover-play-overlay) { opacity: 0; }
@@ -1310,7 +1993,7 @@
   :global(.artist-thumb) { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; }
   :global(.cover-image-small) { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
   :global(.cover-placeholder-small) { width: 28px; height: 28px; border-radius: 6px; background-color: var(--bg-highlight); color: var(--text-subdued); display: flex; align-items: center; justify-content: center; }
-  :global(.artist-meta) { display: flex; flex-direction: column; justify-content: center; min-width: 0; gap: 1px; }
+  :global(.artist-meta) { display: flex; flex-direction: column; justify-content: center; min-width: 0; gap: 2px; }
   :global(.title-row) { display: flex; align-items: center; gap: var(--spacing-sm); min-width: 0; }
   :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-medium); color: var(--text-primary); line-height: var(--line-height-tight); margin: 0; }
 
@@ -1320,7 +2003,25 @@
 
   :global(.track-artist) { font-size: var(--font-size-sm); color: var(--text-subdued); background: none; border: none; padding: 0; margin: 0; text-align: left; max-width: fit-content; line-height: var(--line-height-tight); min-height: 0; }
   :global(.track-artist:hover:not(:disabled)) { color: var(--text-primary); text-decoration: underline; cursor: pointer; }
-  :global(.media-metadata) { font-size: 0.7rem; color: var(--text-subdued); opacity: 0.9; }
+  :global(.media-metadata) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  :global(.meta-chip) {
+    font-size: 0.65rem;
+    line-height: 1.2;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--surface-subtle, var(--bg-highlight));
+    border: 1px solid var(--border-subtle, var(--border-color));
+    color: var(--text-subdued);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
 
   :global(.col-album-cell) { font-size: var(--font-size-base); color: var(--text-secondary); background: none; border: none; padding: 0; width: 100%; justify-self: stretch; text-align: left; line-height: var(--line-height-tight); }
   :global(.col-album-cell:hover:not(:disabled)) { color: var(--text-primary); text-decoration: underline; cursor: pointer; }
@@ -1354,16 +2055,105 @@
   :global(.custom-checkbox svg) { color: var(--text-on-accent, #fff); }
   :global(.custom-checkbox .indeterminate-dash) { width: 10px; height: 2px; border-radius: 1px; background-color: var(--text-on-accent, #fff); }
 
-  :global(.equalizer-bars) { display: none; }
+  :global(.equalizer-bars) {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 2px;
+    height: 14px;
+    width: 14px;
+    margin: 0 auto;
+  }
+  :global(.eq-bar) {
+    width: 2.5px;
+    background-color: var(--accent-primary);
+    border-radius: 1px;
+    animation: eq-bounce 1.1s ease-in-out infinite;
+  }
+  :global(.eq-bar:nth-child(1)) { height: 60%; animation-delay: 0s; }
+  :global(.eq-bar:nth-child(2)) { height: 100%; animation-delay: 0.2s; }
+  :global(.eq-bar:nth-child(3)) { height: 40%; animation-delay: 0.4s; }
+  :global(.eq-bar:nth-child(4)) { height: 80%; animation-delay: 0.6s; }
 
   :global(html.layout-mobile) .list-toolbar { display: none; }
   :global(html.layout-mobile .list-header) { display: none; }
   :global(html.layout-mobile .quality-tag) { display: none; }
   :global(html.layout-mobile .cover-play-overlay) { display: none; }
-  :global(html.layout-mobile .drag-handle) { opacity: 1; }
-  :global(html.layout-mobile .track-row) { gap: var(--spacing-sm); padding: var(--spacing-xs) var(--spacing-sm); height: 60px; min-height: 60px; }
+  :global(html.layout-mobile .drag-handle) {
+    opacity: 1;
+    width: 32px;
+    min-width: 0;
+    height: 44px;
+    min-height: 44px;
+  }
+  :global(html.layout-mobile .col-checkbox) {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  :global(html.layout-mobile .row-more-btn) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--radius-full);
+    color: var(--text-subdued);
+    flex-shrink: 0;
+  }
+  :global(html.layout-mobile .row-more-btn:active) {
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
+  }
+  :global(html.layout-mobile .track-name-marquee) {
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  :global(html.layout-mobile .track-row) {
+    display: block;
+    position: relative;
+    overflow: hidden;
+    padding: 0;
+    height: 60px;
+    min-height: 60px;
+  }
+  :global(html.layout-mobile .track-row-inner) {
+    display: grid;
+    grid-template-columns: 48px 1fr auto 44px;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-sm);
+    align-items: center;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    position: relative;
+    z-index: 1;
+    border-radius: var(--radius-md);
+    background-color: transparent;
+    transition: transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)),
+                background-color var(--transition-fast);
+  }
+  :global(html.layout-mobile .track-row:active .track-row-inner) {
+    transform: scale(0.985);
+  }
+  :global(html.layout-mobile .track-row.swiping .track-row-inner),
+  :global(html.layout-mobile .track-row.swipe-animating .track-row-inner) {
+    background-color: var(--bg-base);
+  }
+  :global(html.layout-mobile .track-row.playing .track-row-inner) {
+    background-color: var(--bg-surface);
+  }
+  :global(html.layout-mobile .track-row.selected .track-row-inner) {
+    background-color: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+  }
+  :global(html.layout-mobile .track-row.selected.playing .track-row-inner) {
+    background-color: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+  }
 
-  :global(html.layout-mobile) .list-body.mobile-album :global(.track-row) { grid-template-columns: 32px 1fr 48px; padding-left: var(--spacing-sm); }
+  :global(html.layout-mobile) .list-body.mobile-album :global(.track-row-inner) { grid-template-columns: 32px 1fr auto 44px; padding-left: var(--spacing-sm); }
   :global(html.layout-mobile) .list-body.mobile-album :global(.col-num) { display: flex; align-items: center; justify-content: center; font-size: 0.9375rem; color: var(--text-subdued); }
   :global(html.layout-mobile) .list-body.mobile-album :global(.track-row.playing .col-num) { color: var(--accent-primary); }
   :global(html.layout-mobile) .list-body.mobile-album :global(.col-cover) { display: none; }
@@ -1376,48 +2166,154 @@
   :global(html.layout-mobile .eq-bar:nth-child(3)) { height: 40%; animation-delay: 0.4s; }
   :global(html.layout-mobile .eq-bar:nth-child(4)) { height: 80%; animation-delay: 0.6s; }
   @keyframes eq-bounce { 0%, 100% { height: 20%; } 50% { height: 100%; } }
-  :global(html.layout-mobile) .list-body.mobile-album :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); }
+  :global(html.layout-mobile) .list-body.mobile-album :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-album :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); }
   :global(html.layout-mobile) .list-body.mobile-album :global(.col-duration) { font-size: var(--font-size-xs); color: var(--text-subdued); }
-  :global(html.layout-mobile) .list-body.mobile-album.with-drag :global(.track-row) { grid-template-columns: 28px 32px 1fr 48px; }
-  :global(html.layout-mobile) .list-body.mobile-album.multiselect :global(.track-row) { grid-template-columns: 36px 32px 1fr 48px; }
+  :global(html.layout-mobile) .list-body.mobile-album.with-drag :global(.track-row-inner) { grid-template-columns: 32px 32px 1fr auto 44px; }
+  :global(html.layout-mobile) .list-body.mobile-album.multiselect :global(.track-row-inner) { grid-template-columns: 44px 32px 1fr auto 44px; }
 
-  :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-row) { grid-template-columns: 48px 1fr 48px; padding-left: var(--spacing-sm); }
+  :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-row-inner) { grid-template-columns: 48px 1fr auto 44px; padding-left: var(--spacing-sm); }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.col-num) { display: none; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.col-album-cell) { display: none; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.cover-wrapper), :global(html.layout-mobile) .list-body.mobile-playlist :global(.cover-image), :global(html.layout-mobile) .list-body.mobile-playlist :global(.cover-placeholder) { width: 48px; height: 48px; border-radius: var(--radius-sm); }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.col-cover) { justify-content: flex-start; align-items: center; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.col-title) { padding-top: 0; justify-content: center; }
-  :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); }
+  :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); margin-top: 0; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.col-duration) { font-size: var(--font-size-xs); color: var(--text-subdued); }
-  :global(html.layout-mobile) .list-body.mobile-playlist.with-drag :global(.track-row) { grid-template-columns: 28px 48px 1fr 48px; }
-  :global(html.layout-mobile) .list-body.mobile-playlist.multiselect :global(.track-row) { grid-template-columns: 36px 48px 1fr 48px; }
+  :global(html.layout-mobile) .list-body.mobile-playlist.with-drag :global(.track-row-inner) { grid-template-columns: 32px 48px 1fr auto 44px; }
+  :global(html.layout-mobile) .list-body.mobile-playlist.multiselect :global(.track-row-inner) { grid-template-columns: 44px 48px 1fr auto 44px; }
 
-  :global(html.layout-mobile) .list-body.mobile-library :global(.track-row) { grid-template-columns: 48px 1fr 48px; padding-left: var(--spacing-sm); }
+  :global(html.layout-mobile) .list-body.mobile-library :global(.track-row-inner) { grid-template-columns: 48px 1fr auto 44px; padding-left: var(--spacing-sm); }
   :global(html.layout-mobile) .list-body.mobile-library :global(.col-num) { display: none; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.col-album-cell) { display: none; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.cover-wrapper), :global(html.layout-mobile) .list-body.mobile-library :global(.cover-image), :global(html.layout-mobile) .list-body.mobile-library :global(.cover-placeholder) { width: 48px; height: 48px; border-radius: var(--radius-sm); }
   :global(html.layout-mobile) .list-body.mobile-library :global(.col-cover) { justify-content: flex-start; align-items: center; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.col-title) { padding-top: 0; justify-content: center; }
-  :global(html.layout-mobile) .list-body.mobile-library :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); }
+  :global(html.layout-mobile) .list-body.mobile-library :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); margin-top: 2px; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.col-duration) { font-size: var(--font-size-xs); color: var(--text-subdued); }
-  :global(html.layout-mobile) .list-body.mobile-library.with-drag :global(.track-row) { grid-template-columns: 28px 48px 1fr 48px; }
-  :global(html.layout-mobile) .list-body.mobile-library.multiselect :global(.track-row),
-  :global(html.layout-mobile) .list-body.mobile-library.multiselect.no-album :global(.track-row) { grid-template-columns: 36px 48px 1fr 48px; }
+  :global(html.layout-mobile) .list-body.mobile-library.with-drag :global(.track-row-inner) { grid-template-columns: 32px 48px 1fr auto 44px; }
+  :global(html.layout-mobile) .list-body.mobile-library.multiselect :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.multiselect.no-album :global(.track-row-inner) { grid-template-columns: 44px 48px 1fr auto 44px; }
 
   :global(html.layout-mobile .track-row.playing .track-name) { color: var(--accent-primary); }
   :global(html.layout-mobile .track-row.playing .col-num) { color: var(--accent-primary); }
-  :global(html.layout-mobile .downloaded-icon) { margin-left: 2px; }
-  :global(html.layout-mobile .downloaded-icon svg) { width: 12px; height: 12px; }
+  :global(html.layout-mobile .mobile-subtitle-row) {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    margin-top: 2px;
+  }
+  :global(html.layout-mobile .mobile-subtitle-row .track-artist) { margin-top: 0; }
+  :global(html.layout-mobile .downloaded-icon) {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background-color: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 0;
+    flex-shrink: 0;
+  }
+  :global(html.layout-mobile .downloaded-icon svg) { width: 9px; height: 9px; }
+  :global(html.layout-mobile .local-file-icon) {
+    color: var(--text-subdued);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+  :global(html.layout-mobile .local-file-icon svg) { width: 11px; height: 11px; }
 
-  :global(html.layout-mobile .track-row) { position: relative; }
-  :global(html.layout-mobile .track-row.swiping) { will-change: transform; }
-  :global(html.layout-mobile .track-row::before) { content: ""; position: absolute; inset: 0; border-radius: var(--radius-md); background-color: transparent; transition: background-color 0.15s ease; z-index: -1; pointer-events: none; }
-  :global(html.layout-mobile .track-row.swipe-queue-ready::before) { background-color: color-mix(in srgb, var(--accent-primary), transparent 80%); }
-  :global(html.layout-mobile .track-row.swipe-queue-added::before) { background-color: color-mix(in srgb, var(--accent-primary), transparent 65%); }
-  :global(html.layout-mobile .track-row::after) { content: "+"; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 1.25rem; font-weight: var(--font-weight-bold); color: var(--accent-primary); opacity: 0; transition: opacity 0.15s ease; pointer-events: none; z-index: -1; }
-  :global(html.layout-mobile .track-row.swipe-queue-ready::after) { opacity: 1; }
-  :global(html.layout-mobile .track-row.swipe-queue-added::after) { content: "✓"; opacity: 1; }
+  :global(html.layout-mobile .track-row.swiping .track-row-inner) { will-change: transform; }
+  :global(html.layout-mobile .swipe-bg) {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-md);
+    display: flex;
+    align-items: center;
+    padding-left: 16px;
+    background-color: transparent;
+    color: var(--accent-primary);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+  }
+  :global(html.layout-mobile .swipe-bg .swipe-icon-check) { display: none; }
+  :global(html.layout-mobile .track-row.swiping .swipe-bg) {
+    opacity: 0.7;
+    background-color: color-mix(in srgb, var(--accent-primary), transparent 88%);
+  }
+  :global(html.layout-mobile .track-row.swipe-queue-ready .swipe-bg) {
+    opacity: 1;
+    background-color: color-mix(in srgb, var(--accent-primary), transparent 78%);
+  }
+  :global(html.layout-mobile .track-row.swipe-queue-added .swipe-bg) {
+    opacity: 1;
+    background-color: color-mix(in srgb, var(--accent-primary), transparent 65%);
+  }
+  :global(html.layout-mobile .track-row.swipe-queue-added .swipe-bg .swipe-icon-plus) { display: none; }
+  :global(html.layout-tv) .mobile-track-bar {
+    padding-left: max(var(--spacing-md), var(--tv-overscan-x, 16px));
+    padding-right: max(var(--spacing-md), var(--tv-overscan-x, 16px));
+  }
+
+  :global(html.layout-tv) .list-body {
+    padding-left: var(--tv-overscan-x, 0px);
+    padding-right: var(--tv-overscan-x, 0px);
+  }
+
+  :global(html.layout-tv .track-row:focus-visible),
+  :global(html.layout-tv .track-row.focused) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+  }
+
+  :global(html.layout-mobile .row-more-btn:focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
+  }
+
+  :global(html.layout-wide-mobile .quality-tag),
+  :global(html.layout-tv .quality-tag) {
+    display: inline-flex;
+  }
+
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist:not(.no-album) :global(.col-album-cell),
+  :global(html.layout-tv) .list-body.mobile-playlist:not(.no-album) :global(.col-album-cell),
+  :global(html.layout-wide-mobile) .list-body.mobile-library:not(.no-album) :global(.col-album-cell),
+  :global(html.layout-tv) .list-body.mobile-library:not(.no-album) :global(.col-album-cell) {
+    display: block;
+  }
+
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+  }
+
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.with-drag:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 32px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+  }
+
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.multiselect:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 44px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+  }
+
+  :global(html.layout-mobile .track-row.swipe-queue-added .swipe-bg .swipe-icon-check) { display: inline-flex; }
 </style>

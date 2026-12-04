@@ -1,5 +1,7 @@
 <script lang="ts">
   import { _ } from 'svelte-i18n';
+  import { flip } from 'svelte/animate';
+  import { FLIP_MOTION, popoverInTransition, popoverOutTransition } from '$lib/motion';
   import {
     resolvedSearchHistory,
     removeHistoryItem,
@@ -57,7 +59,7 @@
 
 {#if $resolvedSearchHistory.length > 0}
   <!-- preventDefault on mousedown keeps input focused when clicking dropdown items -->
-  <div class="search-history-dropdown" role="listbox" on:mousedown|preventDefault>
+  <div class="search-history-dropdown" role="listbox" on:mousedown|preventDefault in:popoverInTransition out:popoverOutTransition>
     <div class="history-header">
       <span class="history-title">{$_('search.searchHistory')}</span>
       <button class="clear-btn" on:click={handleClear}>
@@ -66,7 +68,7 @@
     </div>
     <ul class="history-list">
       {#each $resolvedSearchHistory as entry (entry.index)}
-        <li class="history-item" role="option" aria-selected="false">
+        <li class="history-item" role="option" aria-selected="false" animate:flip={FLIP_MOTION}>
           <div
             class="history-item-btn"
             role="button"
@@ -137,8 +139,12 @@
     z-index: 9000;
     overflow: hidden;
     min-width: 280px;
-    max-height: 400px;
+    max-width: 100%;
+    max-height: min(400px, 60dvh);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    transform-origin: top center;
+    animation: popoverIn 0.18s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
   }
 
   .history-header {
@@ -291,4 +297,39 @@
 
   .history-item:hover .remove-btn { opacity: 1; }
   .remove-btn:hover { color: var(--text-primary); }
+
+  @media (hover: none), (pointer: coarse) {
+    .remove-btn {
+      opacity: 0.75;
+    }
+  }
+
+  :global(html.layout-mobile) .search-history-dropdown {
+    min-width: 0;
+    max-width: 100%;
+    max-height: min(400px, 55dvh);
+  }
+
+  :global(html.layout-mobile) .clear-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :global(html.layout-mobile) .history-item-btn {
+    min-height: 48px;
+    padding: 10px 14px;
+  }
+
+  :global(html.layout-mobile) .remove-btn {
+    opacity: 0.75;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    margin-right: 4px;
+  }
 </style>

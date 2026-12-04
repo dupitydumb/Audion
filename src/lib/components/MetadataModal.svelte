@@ -1,9 +1,51 @@
 <script lang="ts">
+    import { onMount, onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
-    import type { Track } from "$lib/api/tauri";
+    import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import { portal } from "$lib/actions/portal";
+    import { getTrackCoverSrc, type Track } from "$lib/api/tauri";
+    import { addToast } from "$lib/stores/toast";
+    import Icon from "$lib/components/Icon.svelte";
 
     export let track: Track;
     export let onClose: () => void;
+
+    let unregisterBackHandler: (() => void) | null = null;
+    let copiedPath = false;
+
+    $: coverSrc = getTrackCoverSrc(track);
+
+    onMount(() => {
+        unregisterBackHandler = registerBackHandler(() => {
+            onClose();
+            return true;
+        });
+    });
+
+    onDestroy(() => {
+        if (unregisterBackHandler) {
+            unregisterBackHandler();
+            unregisterBackHandler = null;
+        }
+    });
+
+    async function copyPath() {
+        if (!track.path) return;
+        try {
+            await navigator.clipboard.writeText(track.path);
+            copiedPath = true;
+            addToast($_('common.copiedToClipboard', { default: 'Path copied to clipboard' }), 'success', 2000);
+            setTimeout(() => { copiedPath = false; }, 1500);
+        } catch {
+            addToast($_('common.copyFailed', { default: 'Failed to copy path' }), 'error');
+        }
+    }
 
     // Parse metadata_json into a display-friendly object
     $: metadata = (() => {
@@ -58,14 +100,36 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-<div class="modal-backdrop" on:click={handleBackdropClick}>
+<div
+    class="modal-backdrop"
+    class:mobile-menu-backdrop={$isMobile}
+    use:portal
+    transition:modalBackdropTransition
+    on:click={handleBackdropClick}
+>
     <div
         class="modal"
+        class:mobile-menu-sheet={$isMobile}
+        use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
+        in:responsiveModalInTransition
+        out:responsiveModalOutTransition
         role="dialog"
         aria-modal="true"
         aria-label="Track metadata"
     >
+        {#if $isMobile}
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
+        {/if}
         <header class="modal-header">
+            <div class="cover-thumb">
+                {#if coverSrc}
+                    <img src={coverSrc} alt={track.album ?? track.title ?? ''} />
+                {:else}
+                    <Icon name="music" size={22} />
+                {/if}
+            </div>
             <div class="modal-title">
                 <h2>{track.title ?? $_('common.unknownTrack')}</h2>
                 <p class="subtitle">
@@ -73,59 +137,61 @@
                         ? " · " + track.album
                         : ""}
                 </p>
+                {#if track.format || track.bitrate || track.duration}
+                    <div class="spec-pills">
+                        {#if track.format}
+                            <span class="spec-pill">{track.format.toUpperCase()}</span>
+                        {/if}
+                        {#if track.bitrate}
+                            <span class="spec-pill">{track.bitrate} kbps</span>
+                        {/if}
+                        {#if track.duration}
+                            <span class="spec-pill">
+                                {Math.floor(track.duration / 60)}:{String(Math.floor(track.duration % 60)).padStart(2, "0")}
+                            </span>
+                        {/if}
+                    </div>
+                {/if}
             </div>
-            <button class="close-btn" on:click={onClose} aria-label="Close"
-                >✕</button
-            >
+            <button class="close-btn" on:click={onClose} aria-label="Close">
+                <Icon name="x" size={18} />
+            </button>
         </header>
 
         <div class="modal-body">
             <!-- Core info always shown -->
-            <section class="metadata-section">
-                <h3 class="section-label">{$_('metadata.fileInfo')}</h3>
-                <div class="metadata-grid">
-                    {#if track.format}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('metadata.format')}</span>
-                            <span class="meta-value"
-                                >{track.format.toUpperCase()}</span
-                            >
-                        </div>
-                    {/if}
-                    {#if track.bitrate}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('metadata.bitrate')}</span>
-                            <span class="meta-value">{track.bitrate} kbps</span>
-                        </div>
-                    {/if}
-                    {#if track.duration}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('trackList.duration')}</span>
-                            <span class="meta-value"
-                                >{Math.floor(track.duration / 60)}:{String(
-                                    Math.floor(track.duration % 60),
-                                ).padStart(2, "0")}</span
-                            >
-                        </div>
-                    {/if}
-                    {#if track.date_added}
-                        <div class="metadata-row">
-                            <span class="meta-key">{$_('trackList.dateAdded')}</span>
-                            <span class="meta-value"
-                                >{new Date(
-                                    track.date_added,
-                                ).toLocaleDateString()}</span
-                            >
-                        </div>
-                    {/if}
-                    {#if track.path}
-                        <div class="metadata-row file-path-row">
-                            <span class="meta-key">{$_('metadata.path')}</span>
-                            <span class="meta-value path">{track.path}</span>
-                        </div>
-                    {/if}
-                </div>
-            </section>
+            {#if track.date_added || track.path}
+                <section class="metadata-section">
+                    <h3 class="section-label">{$_('metadata.fileInfo')}</h3>
+                    <div class="metadata-grid">
+                        {#if track.date_added}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_('trackList.dateAdded')}</span>
+                                <span class="meta-value">
+                                    {new Date(track.date_added).toLocaleDateString()}
+                                </span>
+                            </div>
+                        {/if}
+                        {#if track.path}
+                            <div class="metadata-row file-path-row">
+                                <span class="meta-key">{$_('metadata.path')}</span>
+                                <div class="path-value-wrap">
+                                    <span class="meta-value path">{track.path}</span>
+                                    <button
+                                        type="button"
+                                        class="copy-path-btn"
+                                        on:click={copyPath}
+                                        title={$_('common.copy', { default: 'Copy path' })}
+                                        aria-label={$_('common.copy', { default: 'Copy path' })}
+                                    >
+                                        <Icon name={copiedPath ? "check" : "copy"} size={14} />
+                                    </button>
+                                </div>
+                            </div>
+                        {/if}
+                    </div>
+                </section>
+            {/if}
 
             <!-- Embedded tags -->
             {#if metadata && Object.keys(metadata).length > 0}
@@ -165,13 +231,13 @@
     .modal-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.6);
+        background: var(--backdrop-modal);
         backdrop-filter: blur(6px);
         display: flex;
         align-items: center;
         justify-content: center;
-        z-index: 9999;
-        padding: 1rem;
+        z-index: var(--z-modal, 4000);
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
     .modal {
@@ -179,32 +245,42 @@
         border: 1px solid var(--border-color);
         border-radius: var(--radius-lg);
         width: min(680px, 100%);
-        max-height: 85vh;
+        max-height: 90dvh;
         display: flex;
         flex-direction: column;
+        overflow: hidden;
         box-shadow: var(--shadow-lg);
-        animation: modal-in 0.22s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-    }
-
-    @keyframes modal-in {
-        from {
-            opacity: 0;
-            transform: scale(0.9) translateY(12px);
-        }
-        to {
-            opacity: 1;
-            transform: scale(1) translateY(0);
-        }
     }
 
     .modal-header {
         display: flex;
-        align-items: flex-start;
-        gap: 1rem;
-        padding: 1.25rem 1.25rem 0.9rem;
+        align-items: center;
+        gap: 0.9rem;
+        padding: 1.15rem 1.25rem 1rem;
         border-bottom: 1px solid var(--border-color);
         flex-shrink: 0;
         position: relative;
+    }
+
+    .cover-thumb {
+        width: 54px;
+        height: 54px;
+        border-radius: var(--radius-md);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-subdued);
+        flex-shrink: 0;
+    }
+
+    .cover-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
     }
 
     .modal-title {
@@ -214,7 +290,7 @@
 
     .modal-title h2 {
         margin: 0;
-        font-size: 1.1rem;
+        font-size: 1.05rem;
         font-weight: var(--font-weight-bold);
         color: var(--text-primary);
         white-space: nowrap;
@@ -223,7 +299,7 @@
     }
 
     .subtitle {
-        margin: 0.2rem 0 0;
+        margin: 0.15rem 0 0;
         font-size: 0.82rem;
         color: var(--text-secondary);
         white-space: nowrap;
@@ -231,9 +307,27 @@
         text-overflow: ellipsis;
     }
 
+    .spec-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-top: 0.45rem;
+    }
+
+    .spec-pill {
+        font-size: 0.7rem;
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-secondary);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        padding: 0.12rem 0.45rem;
+        line-height: 1.3;
+    }
+
     .close-btn {
         background: var(--bg-surface);
-        border: none;
+        border: 1px solid var(--border-color);
         color: var(--text-secondary);
         cursor: pointer;
         border-radius: 50%;
@@ -244,7 +338,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 0.85rem;
+        align-self: flex-start;
         flex-shrink: 0;
         transition:
             background var(--transition-fast),
@@ -259,6 +353,7 @@
     .modal-body {
         padding: 1rem 1.25rem 1.25rem;
         overflow-y: auto;
+        overscroll-behavior: contain;
         display: flex;
         flex-direction: column;
         gap: 1.25rem;
@@ -283,10 +378,11 @@
     }
 
     .metadata-row {
-        display: flex;
+        display: grid;
+        grid-template-columns: minmax(115px, 32%) 1fr;
         align-items: baseline;
         gap: 0.75rem;
-        padding: 0.5rem 0.85rem;
+        padding: 0.52rem 0.85rem;
         border-bottom: 1px solid var(--border-color);
         transition: background var(--transition-fast);
     }
@@ -302,8 +398,6 @@
     .meta-key {
         font-size: 0.78rem;
         color: var(--text-secondary);
-        min-width: 110px;
-        flex-shrink: 0;
     }
 
     .meta-value {
@@ -311,17 +405,48 @@
         color: var(--text-primary);
         word-break: break-word;
         min-width: 0;
+        user-select: text;
     }
 
     .file-path-row {
-        align-items: flex-start;
+        align-items: center;
+    }
+
+    .path-value-wrap {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
     }
 
     .path {
-        font-family: "Courier New", monospace;
+        flex: 1;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         font-size: 0.73rem;
         color: var(--text-secondary);
         word-break: break-all;
+    }
+
+    .copy-path-btn {
+        background: transparent;
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        border-radius: var(--radius-sm);
+        width: 26px;
+        height: 26px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition:
+            background var(--transition-fast),
+            color var(--transition-fast);
+    }
+
+    .copy-path-btn:hover {
+        background: var(--bg-highlight);
+        color: var(--text-primary);
     }
 
     .lyrics-block {
@@ -333,6 +458,7 @@
         color: var(--text-secondary);
         line-height: 1.7;
         white-space: pre-wrap;
+        user-select: text;
         margin: 0;
         max-height: 200px;
         overflow-y: auto;
@@ -347,72 +473,46 @@
         border-radius: var(--radius-md);
     }
 
-    /* ── Mobile: bottom-sheet style ── */
-    @media (max-width: 600px) {
-        .modal-backdrop {
-            padding: 0;
-            align-items: flex-end;
-        }
+    /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
+    :global(html.layout-mobile) .modal-header {
+        padding: 0.25rem 1rem 0.75rem;
+    }
 
-        .modal {
-            border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-            width: 100%;
-            max-height: 92dvh;
-            /* respect home-indicator / bottom inset */
-            padding-bottom: env(safe-area-inset-bottom, 0px);
-        }
+    :global(html.layout-mobile) .modal-body {
+        padding: 0.75rem 1rem 1rem;
+    }
 
-        @keyframes modal-in {
-            from {
-                opacity: 0;
-                transform: translateY(40px);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
+    :global(html.layout-mobile) .close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
 
-        .modal-header {
-            padding: 1rem 1rem 0.75rem;
-        }
+    :global(html.layout-mobile) .lyrics-block {
+        max-height: none;
+        overflow-y: visible;
+    }
 
-        /* Drag handle hint */
-        .modal-header::before {
-            content: "";
-            position: absolute;
-            top: 0.45rem;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 36px;
-            height: 4px;
-            border-radius: 2px;
-            background: var(--bg-highlight);
-        }
+    :global(html.layout-mobile) .meta-key {
+        min-width: 0;
+        font-size: var(--font-size-xs);
+    }
 
-        .modal-body {
-            padding: 0.75rem 1rem 1rem;
-        }
+    :global(html.layout-mobile) .copy-path-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
 
-        .close-btn {
-            width: 36px;
-            height: 36px;
-            min-width: 36px;
-            min-height: 36px;
-        }
+    :global(html.layout-mobile) .meta-value {
+        font-size: 0.8rem;
+    }
 
-        .meta-key {
-            min-width: 80px;
-            font-size: var(--font-size-xs);
-        }
-
-        .meta-value {
-            font-size: 0.8rem;
-        }
-
-        .metadata-row {
-            padding: 0.55rem 0.75rem;
-            gap: 0.5rem;
-        }
+    :global(html.layout-mobile) .metadata-row {
+        grid-template-columns: minmax(90px, 35%) 1fr;
+        padding: 0.55rem 0.75rem;
+        gap: 0.5rem;
     }
 </style>

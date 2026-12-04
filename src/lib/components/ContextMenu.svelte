@@ -1,16 +1,60 @@
 <script lang="ts">
     import { contextMenu, type ContextMenuItem } from "$lib/stores/ui";
-    import { fade } from "svelte/transition";
-    import { onMount } from "svelte";
-    import { isMobile } from "$lib/stores/mobile";
-    import Icon from "$lib/components/Icon.svelte";
+    import { onMount, onDestroy, tick } from "svelte";
+    import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+    import { slide } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
+    import {
+        isReducedMotion,
+        MOTION_DURATION,
+        modalBackdropTransition,
+        popoverInTransition,
+        popoverOutTransition,
+        sheetInTransition,
+        sheetOutTransition,
+        submenuInTransition,
+        submenuOutTransition,
+    } from "$lib/motion";
 
-    import { tick } from "svelte";
+    function sheetIn(node: Element) {
+        return $isMobile ? sheetInTransition(node) : popoverInTransition(node);
+    }
+
+    function sheetOut(node: Element) {
+        return $isMobile ? sheetOutTransition(node) : popoverOutTransition(node);
+    }
+
+    function submenuIn(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
+        return $isMobile
+            ? slide(node, { duration: MOTION_DURATION.fast, easing: cubicOut })
+            : submenuInTransition(node);
+    }
+
+    function submenuOut(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
+        return $isMobile
+            ? slide(node, { duration: MOTION_DURATION.instant, easing: cubicOut })
+            : submenuOutTransition(node);
+    }
+    import Icon from "$lib/components/Icon.svelte";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
     let menuElement: HTMLDivElement;
     let activeSubmenu: string | null = null;
     let adjustedX = 0;
     let adjustedY = 0;
+
+    let unregisterBack: (() => void) | null = null;
+    $: if ($contextMenu.visible && !unregisterBack) {
+        unregisterBack = registerBackHandler(() => {
+            closeMenu();
+            return true;
+        });
+    } else if (!$contextMenu.visible && unregisterBack) {
+        unregisterBack();
+        unregisterBack = null;
+    }
 
     // Reactively update position when menu becomes visible or coordinates change
     $: if (
@@ -22,10 +66,12 @@
     }
 
     async function updatePosition() {
+      const { x, y } = $contextMenu;
+      adjustedX = Math.max(8, x ?? 0);
+      adjustedY = Math.max(8, y ?? 0);
       await tick();
       if (!menuElement) return;
   
-      const { x, y } = $contextMenu;
       const { innerWidth, innerHeight } = window;
       const rect = menuElement.getBoundingClientRect();
   
@@ -57,10 +103,24 @@
     function handleSubmenuHover(label: string | null) {
         activeSubmenu = label;
     }
+
+    function handleKeydown(e: KeyboardEvent) {
+        if ($contextMenu.visible && e.key === "Escape") {
+            e.preventDefault();
+            closeMenu();
+        }
+    }
   
     onMount(() => {
         window.addEventListener("click", handleClickOutside);
         return () => window.removeEventListener("click", handleClickOutside);
+    });
+
+    onDestroy(() => {
+        if (unregisterBack) {
+            unregisterBack();
+            unregisterBack = null;
+        }
     });
   
     function isSeparator(item: ContextMenuItem | { type: "separator" }): item is { type: "separator" } {
@@ -68,24 +128,37 @@
     }
 </script>
 
+<svelte:window on:keydown={handleKeydown} />
+
 {#if $contextMenu.visible}
     <!-- Backdrop for mobile -->
     {#if $isMobile}
+        <!-- svelte-ignore a11y-click-events-have-key-events -->
         <div
             class="context-menu-backdrop"
+            class:mobile-menu-backdrop={$isMobile}
             on:click={closeMenu}
-            transition:fade={{ duration: 200 }}
+            transition:modalBackdropTransition
+            role="presentation"
         ></div>
     {/if}
 
+    {#key $isMobile ? "mobile" : `${$contextMenu.x}-${$contextMenu.y}`}
     <div
         class="context-menu"
+        class:mobile-menu-sheet={$isMobile}
         bind:this={menuElement}
-        style={$isMobile ? "" : `top: ${adjustedY}px; left: ${adjustedX}px;`}
-        transition:fade={{ duration: 100 }}
+        use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeMenu }}
+        style={$isMobile
+            ? undefined
+            : `top: ${adjustedY}px; left: ${adjustedX}px;`}
+        in:sheetIn
+        out:sheetOut
     >
         {#if $isMobile}
-            <div class="mobile-handle"></div>
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
         {/if}
 
         {#each $contextMenu.items as item}
@@ -103,6 +176,14 @@
                         handleSubmenuHover(
                             item.label === activeSubmenu ? null : item.label,
                         )}
+                    on:keydown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleSubmenuHover(
+                                item.label === activeSubmenu ? null : item.label,
+                            );
+                        }
+                    }}
                     role="menuitem"
                     tabindex="0"
                 >
@@ -112,11 +193,15 @@
                         {/if}
                     </span>
                     <span class="menu-item-label">{item.label}</span>
-                    <Icon name="chevron-right" size={14} />
+                    <Icon
+                        name={$isMobile && activeSubmenu === item.label ? "chevron-down" : "chevron-right"}
+                        size={14}
+                    />
                     {#if activeSubmenu === item.label}
                         <div
                             class="submenu"
-                            transition:fade={{ duration: 100 }}
+                            in:submenuIn
+                            out:submenuOut
                         >
                             {#each item.submenu as subitem}
                                 {#if subitem.type !== 'separator'}
@@ -162,6 +247,7 @@
             {/if}
         {/each}
     </div>
+    {/key}
 {/if}
 
 <style>
@@ -169,13 +255,14 @@
         position: fixed;
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-md);
         padding: var(--spacing-xs);
         min-width: 160px;
-        box-shadow: var(--shadow-md);
-        z-index: 9999;
+        box-shadow: var(--shadow-lg);
+        z-index: var(--z-sheet, 3000);
         display: flex;
         flex-direction: column;
+        transform-origin: top left;
     }
 
     .menu-item {
@@ -202,6 +289,8 @@
 
     .menu-item-label {
         flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     .menu-item:hover {
@@ -260,50 +349,24 @@
         overflow-y: auto;
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-md);
         padding: var(--spacing-xs);
-        box-shadow: var(--shadow-md);
+        box-shadow: var(--shadow-lg);
         display: flex;
         flex-direction: column;
     }
 
-    /* ── Mobile ── */
-    :global(html.layout-mobile) .context-menu-backdrop {
-        position: fixed;
-        inset: 0;
-        background-color: rgba(0, 0, 0, 0.6);
-        backdrop-filter: blur(2px);
-        z-index: 9998;
-    }
-
-    :global(html.layout-mobile) .context-menu {
+    /* ── Mobile (uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css) ── */
+    :global(html.layout-mobile) .context-menu.mobile-menu-sheet {
         position: fixed;
         bottom: 0;
         left: 0;
         right: 0;
         top: auto;
-        width: 100%;
-        min-width: 100%;
-        max-width: 100%;
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
-        border-top-left-radius: 16px;
-        border-top-right-radius: 16px;
-        padding: var(--spacing-sm);
-        padding-bottom: calc(
-            var(--safe-area-bottom, 0px) + var(--spacing-md)
-        );
-        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
-        border: none;
-        border-top: 1px solid var(--border-color);
-    }
-
-    :global(html.layout-mobile) .mobile-handle {
-        width: 40px;
-        height: 4px;
-        background-color: var(--bg-highlight);
-        border-radius: var(--radius-full);
-        margin: var(--spacing-xs) auto var(--spacing-md);
+        margin: 0 auto;
+        min-width: 0;
+        max-width: min(560px, 100vw);
+        padding: 0 max(var(--spacing-sm), var(--safe-area-right, 0px)) calc(16px + var(--safe-area-bottom, 0px)) max(var(--spacing-sm), var(--safe-area-left, 0px));
     }
 
     :global(html.layout-mobile) .menu-item,
@@ -315,6 +378,16 @@
         align-items: center;
         gap: var(--spacing-md);
         border-radius: var(--radius-md);
+        transition: background-color var(--transition-fast),
+                    transform 120ms var(--ease-spring-snappy);
+    }
+
+    :global(html.layout-mobile) .menu-item:active {
+        transform: scale(0.98);
+    }
+
+    :global(html.layout-mobile) .menu-item.has-submenu {
+        flex-wrap: wrap;
     }
 
     :global(html.layout-mobile) .menu-item-icon {
@@ -324,12 +397,13 @@
     :global(html.layout-mobile) .submenu {
         position: static;
         width: 100%;
+        flex-basis: 100%;
         margin-top: var(--spacing-xs);
-        margin-left: var(--spacing-md);
+        margin-left: 0;
+        padding: 0 0 0 var(--spacing-md);
         border: none;
         background-color: transparent;
         box-shadow: none;
-        padding: 0;
         max-height: none;
     }
 </style>

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Audion",
-  "version": "1.5.0",
-  "identifier": "com.audion.app",
+  "version": "1.6.2",
+  "identifier": "com.audionplayer.audion",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -31,10 +31,14 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
+          "$HOME/.local/share/com.audionplayer.audion/**",
           "$HOME/.local/share/com.audion.app/**",
           "$HOME/.local/share/**",
           "$HOME/.config/audion/**",
+          "$HOME/.config/com.audionplayer.audion/**",
           "$HOME/.config/com.audion.app/**",
+          "$APPDATA/com.audionplayer.audion/**",
+          "$APPDATA/com.audion.app/**",
           "$APPDATA/**",
           "$AUDIO/**",
           "$MUSIC/**",
@@ -56,6 +60,9 @@
     ],
     "android": {
       "minSdkVersion": 26
+    },
+    "iOS": {
+      "minimumSystemVersion": "14.0"
     },
     "linux": {
       "deb": {

@@ -18,6 +18,11 @@ pub struct AudioTelemetry {
     pub device_channels: u16,
     pub resampler_active: bool,
     pub output_device: String,
+    pub output_device_id: Option<String>,
+    pub requested_output_device: Option<String>,
+    pub output_fallback_active: bool,
+    pub output_fallback_reason: Option<String>,
+    pub is_external_dac: bool,
     pub replay_gain_db: Option<f32>,
     pub limiter_enabled: bool,
     /// user preference, persisted setting echo only
@@ -29,6 +34,16 @@ pub struct AudioTelemetry {
     pub exclusive_backend: Option<String>,
     pub exclusive_format: Option<String>,
     pub exclusive_error: Option<String>,
+    pub shared_backend: Option<String>,
+    pub shared_format: Option<String>,
+    pub eq_enabled: bool,
+    pub eq_active: bool,
+    pub replay_gain_enabled: bool,
+    pub skip_silence_enabled: bool,
+    pub automix_enabled: bool,
+    pub crossfade_seconds: u32,
+    pub crossfade_active: bool,
+    pub volume: f32,
 }
 
 impl Default for AudioTelemetry {
@@ -43,6 +58,11 @@ impl Default for AudioTelemetry {
             device_channels: 2,
             resampler_active: false,
             output_device: "Default".to_string(),
+            output_device_id: None,
+            requested_output_device: None,
+            output_fallback_active: false,
+            output_fallback_reason: None,
+            is_external_dac: false,
             replay_gain_db: None,
             limiter_enabled: true,
             exclusive_requested: false,
@@ -52,6 +72,16 @@ impl Default for AudioTelemetry {
             exclusive_backend: None,
             exclusive_format: None,
             exclusive_error: None,
+            shared_backend: None,
+            shared_format: None,
+            eq_enabled: false,
+            eq_active: false,
+            replay_gain_enabled: true,
+            skip_silence_enabled: false,
+            automix_enabled: false,
+            crossfade_seconds: 0,
+            crossfade_active: false,
+            volume: 1.0,
         }
     }
 }
@@ -104,6 +134,65 @@ pub struct AudioDeviceInfo {
     pub address: Option<String>,
     pub extended: Vec<String>,
     pub is_default: bool,
+    #[serde(default)]
+    pub is_external_dac: bool,
+    #[serde(default)]
+    pub dac_badge: Option<String>,
+}
+
+/// Classify whether an audio output device is an external DAC (USB, S/PDIF, or known DAC hardware)
+/// and return a human-friendly badge label.
+pub fn classify_audio_device(
+    name: &str,
+    interface_type: &str,
+    driver: Option<&str>,
+    _device_type: &str,
+) -> (bool, Option<String>) {
+    let iface = interface_type.to_ascii_lowercase();
+    if iface.contains("usb") {
+        return (true, Some("USB DAC".to_string()));
+    }
+    if iface.contains("spdif") || iface.contains("optical") || iface.contains("coax") {
+        return (true, Some("S/PDIF".to_string()));
+    }
+    if iface.contains("bluetooth") {
+        return (false, Some("Bluetooth".to_string()));
+    }
+    if iface.contains("hdmi") || iface.contains("displayport") {
+        return (false, Some("HDMI".to_string()));
+    }
+
+    let haystack = format!(
+        "{} {}",
+        name.to_ascii_lowercase(),
+        driver.unwrap_or("").to_ascii_lowercase()
+    );
+    const DAC_KEYWORDS: &[&str] = &[
+        "dac",
+        "usb audio",
+        "xmos",
+        "ifi ",
+        "fiio",
+        "topping",
+        "smsl",
+        "schiit",
+        "focusrite",
+        "scarlett",
+        "dragonfly",
+        "qudelix",
+        "moondrop",
+        "shanling",
+        "hiby",
+        "cayin",
+        "chord",
+        "motu",
+        "asio",
+    ];
+    if DAC_KEYWORDS.iter().any(|kw| haystack.contains(kw)) {
+        return (true, Some("DAC".to_string()));
+    }
+
+    (false, None)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,7 +207,11 @@ pub enum AudioEvent {
     TrackAdvanced { generation: u64, new_path: String, duration: Option<Duration> },
     StateChanged { position: f64 },
     DeviceListChanged { devices: DeviceList },
+    DacConnected { device: AudioDeviceInfo },
+    DacDisconnected { device_id: String, name: String },
+    ActiveDeviceChanged { device_id: Option<String>, device_name: String },
     ExclusiveStateChanged { status: ExclusiveStatus },
+    BufferProgress { ratio: f32 },
     Error { message: String },
 }
 
@@ -160,6 +253,13 @@ impl DecodedSource {
         match self {
             Self::Symphonia(s) => s.bits_per_sample,
             Self::Opus(_) => Some(16),
+        }
+    }
+
+    pub fn take_seek_flushed(&mut self) -> bool {
+        match self {
+            Self::Symphonia(s) => std::mem::take(&mut s.seek_flushed),
+            Self::Opus(o) => std::mem::take(&mut o.seek_flushed),
         }
     }
 }

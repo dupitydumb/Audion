@@ -820,7 +820,49 @@ export async function fetchLyricsForTrack(override?: LyricsQueryOverride): Promi
             }
         }
 
-        // 2. auto mode: walk the configured priority list (cache check then
+        // 2. For self-hosted server tracks, check server-stored/embedded lyrics first
+        if (track.source_type === 'server' && !override) {
+            try {
+                const { invoke } = await import('@tauri-apps/api/core');
+                const rawServerLyrics = await invoke<string | null>('server_get_track_lyrics', { trackId: track.id });
+                if (rawServerLyrics && rawServerLyrics.trim() && fetchId === currentFetchId) {
+                    const lrcRe = /\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/;
+                    const parsedLines: LyricLine[] = [];
+                    let hasTimestamps = false;
+                    for (const rawLine of rawServerLyrics.split(/\r?\n/)) {
+                        const match = rawLine.match(lrcRe);
+                        if (match) {
+                            hasTimestamps = true;
+                            const mins = parseInt(match[1], 10);
+                            const secs = parseInt(match[2], 10);
+                            const msStr = (match[3] || '0').padEnd(3, '0').slice(0, 3);
+                            const time = mins * 60 + secs + parseInt(msStr, 10) / 1000;
+                            const text = rawLine.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim();
+                            if (text) parsedLines.push({ time, text });
+                        } else if (rawLine.trim()) {
+                            parsedLines.push({ time: 0, text: rawLine.trim() });
+                        }
+                    }
+                    if (parsedLines.length > 0) {
+                        lyricsData.set({
+                            lines: parsedLines,
+                            source: 'server' as any,
+                            format: 'lrc',
+                            hasWordSync: false,
+                            hasSyllableSync: false,
+                            raw: rawServerLyrics,
+                            synced: hasTimestamps,
+                        });
+                        lyricsLoading.set(false);
+                        return;
+                    }
+                }
+            } catch (sErr) {
+                console.warn('[Lyrics] Server lyrics fetch failed, falling back:', sErr);
+            }
+        }
+
+        // 3. auto mode: walk the configured priority list (cache check then
         //    live fetch each, or straight to live fetch with override when
         //    retrying)
         // default : user -> embedded -> registry order when unconfigured
@@ -1036,8 +1078,10 @@ export function toggleLyrics(): void {
 // ---------------------------------------------------------------------------
 
 let _unsubscribe: (() => void) | null = null;
+let _lyricsSyncRefCount = 0;
 
 export function initLyricsSync(): void {
+    _lyricsSyncRefCount++;
     if (_unsubscribe) return;
 
     _unsubscribe = currentTrack.subscribe(track => {
@@ -1064,7 +1108,13 @@ export function initLyricsSync(): void {
 }
 
 export function destroyLyricsSync(): void {
-    if (_unsubscribe) { _unsubscribe(); _unsubscribe = null; }
+    if (_lyricsSyncRefCount > 0) {
+        _lyricsSyncRefCount--;
+    }
+    if (_lyricsSyncRefCount === 0 && _unsubscribe) {
+        _unsubscribe();
+        _unsubscribe = null;
+    }
 }
 
 // ---------------------------------------------------------------------------

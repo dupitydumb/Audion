@@ -88,6 +88,7 @@ pub struct GatedSource<S: Source<Item = f32>> {
     /// only meaningful once fade_out_at != UNSCHEDULED
     fade_out_frames: Arc<AtomicU64>,
     automix_enabled: Arc<AtomicBool>,
+    retired: Arc<AtomicBool>,
     bass_filters: Vec<crate::audio::dsp::BiquadFilter>,
     channel_index: usize,
 }
@@ -118,9 +119,14 @@ impl<S: Source<Item = f32>> GatedSource<S> {
             fade_out_at: Arc::new(AtomicU64::new(UNSCHEDULED)),
             fade_out_frames: Arc::new(AtomicU64::new(0)),
             automix_enabled: Arc::new(AtomicBool::new(false)),
+            retired: Arc::new(AtomicBool::new(false)),
             bass_filters,
             channel_index: 0,
         }
+    }
+
+    pub fn retired_handle(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.retired)
     }
 
     pub fn with_automix(mut self, automix: Arc<AtomicBool>) -> Self {
@@ -190,6 +196,11 @@ impl<S: Source<Item = f32>> Iterator for GatedSource<S> {
 
     #[inline]
     fn next(&mut self) -> Option<f32> {
+        // Once retired by play()/stop(), return None immediately so rodio::mixer::Mixer drops this source and its File FD
+        if self.retired.load(Ordering::Acquire) {
+            return None;
+        }
+
         // acquire, paired with set_paused's release store
         // needed , so observing is_paused == false here also guarantees this thread sees
         // resume()'s shift_forward() writes to target_frame/fade_out_at, not stale values

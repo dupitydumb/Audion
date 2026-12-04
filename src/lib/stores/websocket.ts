@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
-import { authState, triggerSync, isLoggedIn } from '$lib/stores/sync';
+import { authState, triggerSync, isLoggedIn, customServerStatus } from '$lib/stores/sync';
 import { appSettings } from '$lib/stores/settings';
 import { isMobilePlatform } from '$lib/stores/mobile';
 
@@ -49,7 +49,7 @@ function createWebsocketStore() {
     let deviceId: string | null = null;
 
     async function connect() {
-        if (socket || !get(isLoggedIn)) return;
+        if (socket || !get(isLoggedIn) || get(customServerStatus).connected) return;
 
         try {
             update(s => ({ ...s, statusText: 'Authenticating...' }));
@@ -196,17 +196,25 @@ function createWebsocketStore() {
         set({ connected: false, devices: [], statusText: 'Disconnected' });
     }
 
-    // Auto connect/disconnect based on auth state and settings
+    // Auto connect/disconnect based on auth state, custom server mode, and settings
     authState.subscribe($auth => {
-        if ($auth.is_logged_in && get(appSettings).remoteControlEnabled) {
+        if ($auth.is_logged_in && !get(customServerStatus).connected && get(appSettings).remoteControlEnabled) {
             connect();
         } else {
             disconnect();
         }
     });
 
+    customServerStatus.subscribe($server => {
+        if ($server.connected) {
+            disconnect();
+        } else if (get(authState).is_logged_in && get(appSettings).remoteControlEnabled) {
+            connect();
+        }
+    });
+
     appSettings.subscribe($settings => {
-        if ($settings.remoteControlEnabled && get(authState).is_logged_in) {
+        if ($settings.remoteControlEnabled && get(authState).is_logged_in && !get(customServerStatus).connected) {
             connect();
         } else if (!$settings.remoteControlEnabled) {
             disconnect();

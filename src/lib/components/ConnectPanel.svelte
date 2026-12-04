@@ -2,6 +2,14 @@
   import { _ } from "svelte-i18n";
   import { fade, fly, slide } from "svelte/transition";
   import {
+    modalBackdropTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+    isReducedMotion,
+  } from "$lib/motion";
+  import { isMobile } from "$lib/stores/mobile";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import {
     wsStore,
     type RemoteDevice,
     activeRemoteDevice,
@@ -95,16 +103,24 @@
 
 <div
   class="connect-overlay"
+  class:mobile-menu-backdrop={$isMobile}
   on:click|self={close}
   on:keydown|self={(e) => e.key === "Escape" && close()}
-  transition:fade={{ duration: 250 }}
+  transition:modalBackdropTransition
   role="presentation"
 >
   <div
     class="connect-panel glass"
-    in:fly={{ y: 30, duration: 400, opacity: 0 }}
-    out:fly={{ y: 20, duration: 200, opacity: 0 }}
+    class:mobile-menu-sheet={$isMobile}
+    use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
+    in:responsiveModalInTransition
+    out:responsiveModalOutTransition
   >
+    {#if $isMobile}
+      <div class="sheet-handle-zone" aria-hidden="true">
+        <div class="sheet-handle"></div>
+      </div>
+    {/if}
     <header>
       <div class="title-wrap">
         <h2>{$_('connect.title')}</h2>
@@ -170,7 +186,7 @@
             <div
               class="device-card"
               class:active={$activeRemoteDevice === device.deviceId}
-              in:fly={{ y: 20, duration: 300 }}
+              in:fly={{ y: 20, duration: isReducedMotion() ? 0 : 300 }}
             >
               <div class="card-main">
                 <div class="platform-icon">
@@ -280,32 +296,37 @@
   .connect-overlay {
     position: fixed;
     inset: 0;
+    padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     background: rgba(0, 0, 0, 0.4);
     backdrop-filter: blur(12px);
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 2000;
+    z-index: var(--z-panel, 2100);
   }
 
   .glass {
-    background: rgba(22, 22, 22, 0.75);
+    background: var(--bg-elevated);
     backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow:
-      0 20px 50px rgba(0, 0, 0, 0.5),
-      inset 0 1px 1px rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--shadow-lg);
+  }
+
+  :global(html.platform-android) .connect-overlay,
+  :global(html.platform-android) .glass {
+    backdrop-filter: none;
   }
 
   .connect-panel {
     width: 480px;
-    max-width: 92vw;
-    border-radius: var(--radius-xl);
+    max-width: 100%;
+    border-radius: var(--radius-lg);
     padding: var(--spacing-lg);
     display: flex;
     flex-direction: column;
     gap: var(--spacing-lg);
-    max-height: 85vh;
+    max-height: 85dvh;
+    overflow: hidden;
   }
 
   header {
@@ -319,9 +340,7 @@
     font-weight: 850;
     margin: 0 0 8px 0;
     letter-spacing: -0.02em;
-    background: linear-gradient(to bottom, #fff, #999);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+    color: var(--text-primary);
   }
 
   .sync-pill {
@@ -329,13 +348,13 @@
     align-items: center;
     gap: var(--spacing-xs);
     padding: var(--spacing-xs) 10px;
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-surface);
     border-radius: var(--radius-full);
     font-size: 0.7rem;
     font-weight: var(--font-weight-bold);
     text-transform: uppercase;
     letter-spacing: 0.03em;
-    color: #888;
+    color: var(--text-secondary);
   }
 
   .sync-pill.online {
@@ -351,9 +370,9 @@
   }
 
   .close-btn {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-surface);
     border: none;
-    color: #999;
+    color: var(--text-secondary);
     width: 36px;
     height: 36px;
     border-radius: 50%;
@@ -365,15 +384,15 @@
   }
 
   .close-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
-    color: white;
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+    color: var(--text-primary);
     transform: rotate(90deg);
   }
 
   .status-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: var(--radius-xl);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
     padding: var(--spacing-md);
     display: flex;
     align-items: center;
@@ -390,8 +409,8 @@
   .device-icon-glow {
     width: 48px;
     height: 48px;
-    background: rgba(255, 255, 255, 0.05);
-    color: white;
+    background: var(--bg-surface);
+    color: var(--text-primary);
     border-radius: var(--radius-md);
     display: flex;
     align-items: center;
@@ -400,7 +419,7 @@
 
   .remote .device-icon-glow {
     background: var(--accent-primary);
-    color: black;
+    color: var(--text-on-accent, #000000);
     box-shadow: 0 0 20px color-mix(in srgb, var(--accent-primary), transparent 70%);
   }
 
@@ -411,7 +430,7 @@
 
   .status-info .label {
     font-size: var(--font-size-xs);
-    color: #777;
+    color: var(--text-subdued);
     font-weight: var(--font-weight-semibold);
   }
 
@@ -422,7 +441,7 @@
   .status-info .value {
     font-size: 1.1rem;
     font-weight: var(--font-weight-bold);
-    color: white;
+    color: var(--text-primary);
   }
 
   .playing-indicator {
@@ -465,14 +484,21 @@
     font-size: var(--font-size-xs);
     font-weight: 800;
     text-transform: uppercase;
-    color: #555;
+    color: var(--text-subdued);
     letter-spacing: 0.08em;
   }
 
   .section-header .line {
     flex: 1;
     height: 1px;
-    background: linear-gradient(to right, #222, transparent);
+    background: linear-gradient(to right, var(--border-color), transparent);
+  }
+
+  .device-section {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
   }
 
   .device-grid {
@@ -480,6 +506,9 @@
     flex-direction: column;
     gap: var(--spacing-sm);
     overflow-y: auto;
+    overscroll-behavior: contain;
+    min-height: 0;
+    flex: 1;
     padding-right: 4px;
   }
 
@@ -487,20 +516,20 @@
     width: 4px;
   }
   .device-grid::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--border-color);
     border-radius: var(--radius-sm);
   }
 
   .device-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: var(--radius-xl);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
     padding: var(--spacing-md);
     transition: 0.3s;
   }
 
   .device-card:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: var(--surface-subtle-hover, var(--bg-highlight));
     transform: translateY(-2px);
   }
 
@@ -520,11 +549,11 @@
     width: 40px;
     height: 40px;
     border-radius: var(--radius-lg);
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--bg-surface);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #888;
+    color: var(--text-secondary);
   }
 
   .active .platform-icon {
@@ -541,7 +570,7 @@
     display: block;
     font-weight: var(--font-weight-bold);
     font-size: var(--font-size-md);
-    color: white;
+    color: var(--text-primary);
     margin-bottom: 2px;
   }
 
@@ -550,14 +579,14 @@
     align-items: center;
     gap: 6px;
     font-size: 0.8rem;
-    color: #666;
+    color: var(--text-secondary);
   }
 
   .track-info .dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #444;
+    background: var(--text-subdued);
   }
 
   .track-info .dot.playing {
@@ -573,7 +602,7 @@
 
   .idle-text {
     font-size: var(--font-size-xs);
-    color: #444;
+    color: var(--text-subdued);
   }
 
   .mini-controls {
@@ -585,7 +614,7 @@
   .icon-btn {
     background: transparent;
     border: none;
-    color: #666;
+    color: var(--text-secondary);
     width: 28px;
     height: 28px;
     border-radius: var(--radius-md);
@@ -597,11 +626,11 @@
   }
 
   .icon-btn:hover {
-    background: rgba(255, 255, 255, 0.05);
-    color: white;
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+    color: var(--text-primary);
   }
   .icon-btn.highlight {
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-color);
   }
 
   .card-actions {
@@ -625,7 +654,7 @@
 
   .btn.primary {
     background: var(--accent-primary);
-    color: black;
+    color: var(--text-on-accent, #000000);
   }
   .btn.primary:hover {
     transform: scale(1.02);
@@ -633,22 +662,22 @@
   }
 
   .btn.secondary {
-    background: rgba(255, 255, 255, 0.05);
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
   }
   .btn.secondary:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--surface-subtle-hover, var(--bg-highlight));
   }
   .btn.secondary.active {
-    background: rgba(255, 255, 255, 0.15);
-    border-color: white;
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+    border-color: var(--text-primary);
   }
 
   footer {
     margin-top: auto;
     padding-top: 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--border-color);
   }
 
   .warning-box {
@@ -670,7 +699,7 @@
     justify-content: space-between;
     align-items: center;
     font-size: 0.7rem;
-    color: #444;
+    color: var(--text-subdued);
   }
 
   .text-btn {
@@ -685,7 +714,7 @@
   .empty-state {
     padding: 40px 20px;
     text-align: center;
-    color: #444;
+    color: var(--text-subdued);
   }
 
   .empty-icon {
@@ -695,7 +724,7 @@
 
   .empty-state p {
     margin: 0 0 4px 0;
-    color: #888;
+    color: var(--text-secondary);
     font-weight: var(--font-weight-bold);
   }
 
@@ -711,7 +740,30 @@
       width: 100%;
       justify-content: space-around;
       padding-top: 8px;
-      border-top: 1px solid rgba(255, 255, 255, 0.03);
+      border-top: 1px solid var(--border-color);
     }
+  }
+
+  /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
+  :global(html.layout-mobile) .connect-panel.mobile-menu-sheet {
+    padding: 0 var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
+    gap: var(--spacing-md);
+  }
+
+  :global(html.layout-mobile) .close-btn,
+  :global(html.layout-mobile) .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .btn,
+  :global(html.layout-mobile) .text-btn {
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .text-btn {
+    padding: 0 8px;
   }
 </style>

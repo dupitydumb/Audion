@@ -1,12 +1,18 @@
 <script lang="ts" generics="T">
-    import { onMount, onDestroy } from 'svelte';
+    import { onMount, onDestroy, tick } from 'svelte';
+    import { longpress } from '$lib/actions/longpress';
+    import { isMobile } from '$lib/stores/mobile';
     import Icon from '$lib/components/Icon.svelte';
+    import SkeletonCard from '$lib/components/common/SkeletonCard.svelte';
 
     // Generic type T
     type Item = T;
 
     // Props
     export let items: Item[] = [];
+    export let loading: boolean = false;
+    export let skeletonCount: number = 12;
+    export let skeletonVariant: 'square' | 'round' = 'square';
     export let getItemKey: (item: Item) => string | number = (item: any) => item.id;
     export let onItemClick: ((item: Item, event: MouseEvent) => void) | undefined = undefined;
     export let onItemContextMenu: ((item: Item, event: MouseEvent) => void) | undefined = undefined;
@@ -18,9 +24,9 @@
 
     // Virtual scrolling configuration
     export let cardWidthDesktop = 180;
-    export let cardWidthMobile = 140;
+    export let cardWidthMobile = 150;
     export let gridGapDesktop = 24;
-    export let gridGapMobile = 8;
+    export let gridGapMobile = 12;
     export let cardHeightDesktop = 260;
     export let cardHeightMobile = 210;
     export let overscan = 2;
@@ -36,6 +42,7 @@
     // Scroll Memory
     export let initialScrollTop = 0;
     export let currentScrollTop = 0; // bind:currentScrollTop
+    export let externalScroll = false;
 
     let scrollRestored = false;
 
@@ -44,8 +51,9 @@
     let containerHeight = 600;
     let scrollTop = 0;
     let containerElement: HTMLDivElement;
+    let scrollParent: HTMLElement | null = null;
 
-    $: isMobileView = containerWidth > 0 && containerWidth < 600;
+    $: isMobileView = $isMobile || (containerWidth > 0 && containerWidth < 600);
     $: cardWidth = isMobileView ? cardWidthMobile : cardWidthDesktop;
     $: gridGap = isMobileView ? gridGapMobile : gridGapDesktop;
     $: cardHeight = isMobileView ? cardHeightMobile : cardHeightDesktop;
@@ -58,12 +66,14 @@
             console.error('[VirtualizedGrid] Invalid container dimensions:', { containerWidth, containerHeight });
     }
 
-    // Calculate columns based on container width
+    // Calculate columns based on container width (compact phones in mobile layout always get 2 columns)
     $: autoColumns = Math.max(1, Math.floor((containerWidth + gridGap) / (cardWidth + gridGap)));
-    $: columns = (columnsBreakpoint > 0 && containerWidth < columnsBreakpoint) ? columnsBelow : autoColumns;
+    $: effectiveBreakpoint = columnsBreakpoint > 0 ? columnsBreakpoint : ($isMobile ? 600 : 0);
+    $: effectiveColumnsBelow = columnsBreakpoint > 0 ? columnsBelow : 2;
+    $: columns = (effectiveBreakpoint > 0 && containerWidth < effectiveBreakpoint) ? effectiveColumnsBelow : autoColumns;
 
-    // Dynamic width of cards to fit exactly 1fr stretching
-    $: dynamicCardWidth = columns > 0 ? (containerWidth - (columns - 1) * gridGap) / columns : cardWidth;
+    // Dynamic width of cards to fit cleanly on whole pixels without subpixel blur
+    $: dynamicCardWidth = columns > 0 ? Math.floor((containerWidth - (columns - 1) * gridGap) / columns) : cardWidth;
 
     // Dynamically scale card height so 1:1 square cover + meta labels stay proportional
     $: dynamicCardHeight = Math.max(cardHeight, Math.round(dynamicCardWidth + (isMobileView ? 60 : 76)));
@@ -171,9 +181,70 @@
         }
     }
 
+    function handleBodyLongPress({
+        clientX,
+        clientY,
+        target,
+    }: {
+        clientX: number;
+        clientY: number;
+        target: EventTarget | null;
+    }) {
+        if (!onItemContextMenu) return;
+        const el = target instanceof HTMLElement ? target : null;
+        if (!el) return;
+        const item = resolveItem({ target: el } as unknown as MouseEvent);
+        if (item) {
+            const syntheticEvent = new MouseEvent('contextmenu', {
+                clientX,
+                clientY,
+                bubbles: true,
+                cancelable: true,
+            });
+            try { onItemContextMenu(item, syntheticEvent); }
+            catch (err) { console.error('[VirtualizedGrid] onItemContextMenu longpress error:', err); }
+        }
+    }
+
     function handleScroll(e: Event) {
+        if (externalScroll) return;
         scrollTop = (e.target as HTMLElement).scrollTop;
         currentScrollTop = scrollTop;
+    }
+
+    function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+        let cur = el?.parentElement ?? null;
+        while (cur) {
+            const style = window.getComputedStyle(cur);
+            if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+                return cur;
+            }
+            cur = cur.parentElement;
+        }
+        return null;
+    }
+
+    function updateExternalMetrics() {
+        if (!externalScroll || !containerElement) return;
+        if (!scrollParent) {
+            scrollParent = findScrollParent(containerElement);
+        }
+        if (!scrollParent) {
+            containerHeight = containerElement.clientHeight || window.innerHeight;
+            scrollTop = 0;
+            return;
+        }
+        const parentRect = scrollParent.getBoundingClientRect();
+        const bodyRect = containerElement.getBoundingClientRect();
+        const visibleTop = Math.max(0, parentRect.top - bodyRect.top);
+        const visibleBottom = Math.max(0, Math.min(bodyRect.height, parentRect.bottom - bodyRect.top));
+        scrollTop = visibleTop;
+        containerHeight = Math.max(0, visibleBottom - visibleTop);
+        currentScrollTop = scrollParent.scrollTop;
+    }
+
+    $: if (externalScroll && items.length >= 0) {
+        tick().then(updateExternalMetrics);
     }
 
     // Infinite scroll
@@ -197,27 +268,50 @@
     // ResizeObserver
     let resizeObserver: ResizeObserver | undefined;
 
+    let allowStagger = true;
+
     onMount(() => {
+        const staggerTimer = setTimeout(() => {
+            allowStagger = false;
+        }, 550);
         if (!containerElement) return;
 
         const update = () => {
             if (!containerElement) return;
-            containerHeight = Math.max(0, containerElement.clientHeight);
             const style = window.getComputedStyle(containerElement);
             const paddingLeft = style ? parseFloat(style.paddingLeft) || 0 : 0;
             const paddingRight = style ? parseFloat(style.paddingRight) || 0 : 0;
             containerWidth = Math.max(0, containerElement.clientWidth - paddingLeft - paddingRight);
+            if (externalScroll) {
+                updateExternalMetrics();
+            } else {
+                containerHeight = Math.max(0, containerElement.clientHeight);
+            }
         };
+
+        if (externalScroll) {
+            scrollParent = findScrollParent(containerElement);
+            scrollParent?.addEventListener('scroll', updateExternalMetrics, { passive: true });
+        }
+
         update();
 
         if (initialScrollTop > 0) {
-            containerElement.scrollTop = initialScrollTop;
+            if (externalScroll && scrollParent) {
+                scrollParent.scrollTop = initialScrollTop;
+                updateExternalMetrics();
+            } else {
+                containerElement.scrollTop = initialScrollTop;
+            }
         }
         scrollRestored = true;
 
         if (typeof ResizeObserver !== 'undefined') {
             resizeObserver = new ResizeObserver(update);
             resizeObserver.observe(containerElement);
+            if (externalScroll && scrollParent) {
+                resizeObserver.observe(scrollParent);
+            }
         } else {
             window.addEventListener('resize', update);
             return () => window.removeEventListener('resize', update);
@@ -225,6 +319,8 @@
     });
 
     onDestroy(() => {
+        scrollParent?.removeEventListener('scroll', updateExternalMetrics);
+        scrollParent = null;
         resizeObserver?.disconnect();
         resizeObserver = undefined;
         itemIndexMap.clear();
@@ -232,13 +328,36 @@
     });
 </script>
 
-{#if items.length > 0}
+{#if loading}
+    <div
+        class="virtualized-grid-container skeleton-grid-container"
+        style="padding: {padding};"
+    >
+        <div
+            class="skeleton-grid-layout"
+            style="
+                display: grid;
+                grid-template-columns: repeat({columns}, 1fr);
+                gap: {gridGap}px;
+                width: 100%;
+            "
+        >
+            {#each Array(skeletonCount) as _}
+                <div style="height: {dynamicCardHeight}px;">
+                    <SkeletonCard variant={skeletonVariant} />
+                </div>
+            {/each}
+        </div>
+    </div>
+{:else if items.length > 0}
     <div
         class="virtualized-grid-container"
+        class:external-scroll={externalScroll}
         style="padding: {padding}; visibility: {scrollRestored || initialScrollTop === 0 ? 'visible' : 'hidden'};"
         on:scroll={handleScroll}
         on:click={handleBodyClick}
         on:contextmenu={handleBodyContextMenu}
+        use:longpress={{ onLongPress: handleBodyLongPress }}
         bind:this={containerElement}
     >
         <div
@@ -249,8 +368,8 @@
                 {#each visibleItems as {item, index, key} (key)}
                     {@const row = Math.floor(index / columns)}
                     {@const col = index % columns}
-                    {@const top = row * ROW_HEIGHT}
-                    {@const left = col * (dynamicCardWidth + gridGap)}
+                    {@const top = Math.round(row * ROW_HEIGHT)}
+                    {@const left = Math.round(col * (dynamicCardWidth + gridGap))}
                     <div
                         class="grid-card"
                         data-item-key={key}
@@ -261,9 +380,12 @@
                             width: {dynamicCardWidth}px;
                             height: {dynamicCardHeight}px;
                             transform: translate3d({left}px, {top}px, 0);
+                            --stagger-delay: {Math.min((row + col) * 32, 240)}ms;
                         "
                     >
-                        <slot {item} />
+                        <div class="grid-card-inner" class:stagger-enter={allowStagger && index < 12}>
+                            <slot {item} />
+                        </div>
                     </div>
                 {/each}
             </div>
@@ -290,6 +412,16 @@
         scroll-behavior: auto;
         -webkit-overflow-scrolling: touch;
         overscroll-behavior-y: contain;
+        -webkit-touch-callout: none;
+    }
+
+    .virtualized-grid-container.external-scroll {
+        height: auto;
+        overflow: visible;
+    }
+
+    .skeleton-grid-container {
+        overflow: hidden;
     }
 
     .virtual-spacer {
@@ -308,13 +440,39 @@
     .grid-card {
         cursor: pointer;
         box-sizing: border-box;
-        overflow: hidden;
+        overflow: visible;
         display: flex;
         flex-direction: column;
-        transition: transform 0.3s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    height 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
-        will-change: transform, width, height;
+        will-change: transform;
+    }
+
+    .grid-card-inner {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .grid-card-inner.stagger-enter {
+        animation: cardWaveIn 0.36s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)) both;
+        animation-delay: var(--stagger-delay, 0ms);
+    }
+
+    @keyframes cardWaveIn {
+        from {
+            opacity: 0;
+            transform: translate3d(0, 16px, 0) scale(0.97);
+        }
+        to {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) scale(1);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .grid-card-inner.stagger-enter {
+            animation: none !important;
+        }
     }
 
     .empty-state {

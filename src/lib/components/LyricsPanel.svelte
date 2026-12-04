@@ -1,6 +1,6 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
-    import { onMount } from "svelte";
+    import { onMount, onDestroy } from "svelte";
     import {
         lyricsData,
         lyricsLoading,
@@ -16,9 +16,11 @@
         type LyricsQueryOverride,
     } from "$lib/stores/lyrics";
     import { currentTrack } from "$lib/stores/player";
-    import { isMobile } from "$lib/stores/mobile";
+    import { isFullScreen } from "$lib/stores/ui";
+    import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import { addToast } from "$lib/stores/toast";
     import { importLyricsContent } from "$lib/stores/lyrics";
+    import { popoverInTransition, popoverOutTransition } from "$lib/motion";
     import { LYRICS_SOURCES, type LyricsSource } from "$lib/lyrics";
     import LyricsView from "./LyricsView.svelte";
     import LyricCardModal from "./LyricCardModal.svelte";
@@ -76,14 +78,7 @@
     $: if (!$lyricsLoading) sourceMenuOpen = false;
 
     function showPaxKeyToast(message: string) {
-        const toast = document.createElement('div');
-        toast.style.cssText = `position:fixed; bottom:100px; left:50%; transform:translateX(-50%); background:#c0392b; color:#fff; padding:10px 20px; border-radius:8px; z-index:10002; font-size:13px; box-shadow:0 4px 12px rgba(0,0,0,0.3); opacity:0; transition:0.3s; display:flex; align-items:center; gap:12px; white-space:nowrap;`;
-        const text = document.createElement('span');
-        text.textContent = message;
-        toast.appendChild(text);
-        document.body.appendChild(toast);
-        requestAnimationFrame(() => toast.style.opacity = '1');
-        setTimeout(() => { toast.style.opacity = '0'; setTimeout(() => toast.remove(), 300); }, 4000);
+        addToast(message, "error", 4000);
     }
 
     let _appleKeyToastShown = false;
@@ -91,7 +86,7 @@
         const key = localStorage.getItem('qobuz_pax_api_key')?.trim() ?? '';
         if (!key && !_appleKeyToastShown) {
             _appleKeyToastShown = true;
-            showPaxKeyToast('It is advised that you install the Qobuz plugin and configure your Paxsenix key in its settings for reliable Apple Music lyrics.');
+            showPaxKeyToast('Configure a lyrics API key in your plugin settings for reliable syllable-synced lyrics.');
         }
     }
 
@@ -102,7 +97,7 @@
         if (sourceId === 'genius') {
             const key = localStorage.getItem('qobuz_pax_api_key')?.trim() ?? '';
             if (!key) {
-                showPaxKeyToast('Genius lyrics require a Paxsenix API key. Add it in the Qobuz plugin settings.');
+                showPaxKeyToast('These lyrics require an API key configured in your plugin settings.');
                 return;
             }
         }
@@ -110,7 +105,7 @@
         if (sourceId === 'applejson') {
             const key = localStorage.getItem('qobuz_pax_api_key')?.trim() ?? '';
             if (!key) {
-                showPaxKeyToast('It is advised that you install the Qobuz plugin and configure your Paxsenix key in its settings for reliable Apple Music lyrics.');
+                showPaxKeyToast('Configure a lyrics API key in your plugin settings for reliable syllable-synced lyrics.');
             }
         }
 
@@ -229,9 +224,37 @@
     // Lifecycle
     // -------------------------------------------------------------------------
 
+    $: mobileOverlayOpen = $isMobile && $lyricsVisible && !$isFullScreen;
+
+    let unregisterBack: (() => void) | null = null;
+    $: if (mobileOverlayOpen && !unregisterBack) {
+        unregisterBack = registerBackHandler(() => {
+            if (showLyricCardModal) {
+                showLyricCardModal = false;
+                return true;
+            }
+            if (sourceMenuOpen) {
+                sourceMenuOpen = false;
+                return true;
+            }
+            lyricsVisible.set(false);
+            return true;
+        });
+    } else if (!mobileOverlayOpen && unregisterBack) {
+        unregisterBack();
+        unregisterBack = null;
+    }
+
     onMount(() => {
         initLyricsSync();
         return () => destroyLyricsSync();
+    });
+
+    onDestroy(() => {
+        if (unregisterBack) {
+            unregisterBack();
+            unregisterBack = null;
+        }
     });
 </script>
 
@@ -239,7 +262,7 @@
 <svelte:window on:click={closeSourceMenu} />
 
 {#if true}
-    <aside class="lyrics-panel" class:mobile={$isMobile} class:closed={!$lyricsVisible}>
+    <aside class="lyrics-panel" class:mobile={$isMobile} class:closed={!$lyricsVisible || ($isMobile && $isFullScreen)}>
 
         <!-- Header --------------------------------------------------------- -->
         <header class="lyrics-header">
@@ -266,7 +289,7 @@
                         </button>
 
                         {#if sourceMenuOpen}
-                            <ul class="source-menu" role="listbox" aria-label="Lyrics source">
+                            <ul class="source-menu" role="listbox" aria-label="Lyrics source" in:popoverInTransition out:popoverOutTransition>
                                 {#if $availableSources.includes('user')}
                                     {@const isActive = $lyricsData?.source === 'user'}
                                     {@const isCached = $availableSources.includes('user')}
@@ -279,7 +302,7 @@
                                         on:click={() => handleSourceSelect('user')}
                                         on:keydown={(e) => e.key === 'Enter' && handleSourceSelect('user')}
                                     >
-                                        <span class="source-menu-label">Imported</span>
+                                        <span class="source-menu-label">{$_('lyrics.imported')}</span>
                                         <span class="source-menu-format">
                                             {#if $lyricsData?.source === 'user' && $lyricsData?.format}
                                                 {$lyricsData.format.toUpperCase()}
@@ -292,8 +315,8 @@
                                             class="source-menu-delete"
                                             disabled={!isCached}
                                             title={isCached ? 'Delete imported lyrics file' : 'No cached file'}
-                                            aria-label="Delete Imported lyrics"
-                                            on:click={(e) => handleDeleteSource('user', 'Imported', e)}
+                                            aria-label={`Delete ${$_('lyrics.imported')} lyrics`}
+                                            on:click={(e) => handleDeleteSource('user', $_('lyrics.imported'), e)}
                                         >
                                             <Icon name="trash" size={13} />
                                         </button>
@@ -443,7 +466,7 @@
                             <div class="no-lyrics-source-btns">
                                 {#if $availableSources.includes('user')}
                                     <button class="source-try-btn" on:click={() => handleSourceSelect('user')}>
-                                        Imported
+                                        {$_('lyrics.imported')}
                                     </button>
                                 {/if}
                                 {#if $availableSources.includes('embedded')}
@@ -642,11 +665,10 @@
         background: var(--bg-elevated);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+        box-shadow: var(--shadow-lg);
         padding: 4px;
         z-index: 200;
         list-style: none;
-        animation: menuIn 0.15s ease;
     }
 
     @keyframes menuIn {
@@ -732,7 +754,7 @@
     .icon-btn:hover,
     .close-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
         transform: scale(1.05);
     }
 
@@ -928,23 +950,80 @@
         width: 100%;
         max-width: 100%;
         min-width: 0;
-        z-index: 150;
+        z-index: var(--z-panel, 2100);
         border-left: none;
         border-radius: 0;
+        animation: none;
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+        will-change: transform, opacity;
+        contain: layout style;
+        transition:
+            transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+            opacity 0.22s ease;
+    }
+
+    .lyrics-panel.mobile.closed {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 0;
+        border-left: none;
+        opacity: 0;
+        transform: translate3d(0, 100%, 0);
+        pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .lyrics-panel.mobile,
+        .source-pill-chevron {
+            transition: none;
+        }
     }
     .lyrics-panel.mobile .lyrics-header {
         padding: var(--spacing-md);
-        padding-top: calc(var(--spacing-md) + var(--safe-area-top));
+        padding-top: calc(var(--spacing-md) + var(--safe-area-top, 0px));
     }
 
+    .lyrics-panel.mobile .lyrics-content {
+        padding-bottom: calc(var(--spacing-xl) + var(--safe-area-bottom, 0px));
+    }
+
+    .lyrics-panel.mobile .lyrics-footer {
+        opacity: 1;
+        padding-bottom: calc(var(--spacing-sm) + var(--safe-area-bottom, 0px));
+    }
+
+    .lyrics-panel.mobile .icon-btn,
     .lyrics-panel.mobile .close-btn {
         width: 44px;
         height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .lyrics-panel.mobile .source-pill {
+        min-height: 36px;
+    }
+
+    .lyrics-panel.mobile .source-menu-delete {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .lyrics-panel.mobile .custom-query-input {
+        font-size: 1rem;
     }
 
     /* .lyric-line sizing for mobile is handled via
     --lyrics-font-size/--lyrics-active-font-size custom properties passed to LyricsView
      * (see lyricsViewStyle) */
-    .lyrics-panel.mobile .source-menu  { right: auto; left: 0; }
+    .lyrics-panel.mobile .source-menu {
+        right: 0;
+        left: auto;
+        max-width: calc(100vw - 32px);
+    }
 
 </style>

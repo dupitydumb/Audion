@@ -5,7 +5,7 @@
 
 use crate::db::Database;
 use crate::sync::{self, auth, SyncState};
-use tauri::State;
+use tauri::{Emitter, State};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -76,24 +76,22 @@ pub async fn sync_handle_auth_callback(
     // Restart shared SSE listener after authentication and device ID setup
     sync::start_sse_listener(&sync_state, db.inner().clone());
 
-    // 4. Trigger initial full sync in background
+    // 4. Trigger initial full sync in background using the managed SyncState
     let db_clone = db.inner().clone();
-    let sync_state_url = sync_state.server_url.clone();
-    let is_syncing = sync_state.is_syncing.clone();
+    let sync_state_clone = sync_state.inner().clone();
     let handle = app_handle.clone();
     tokio::spawn(async move {
-        let temp_sync_state = SyncState {
-            is_syncing,
-            server_url: sync_state_url,
-            app_handle: Some(handle),
-            provider_mode: std::sync::Arc::new(std::sync::Mutex::new(crate::sync::provider::ProviderMode::Local)),
-            sse_join_handle: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            is_connected: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            db: db_clone.clone(),
-        };
-        match sync::perform_full_sync(&db_clone, &temp_sync_state).await {
-            Ok(_) => tracing::info!("Initial full sync completed"),
-            Err(e) => tracing::error!("Initial full sync failed: {}", e),
+        match sync::perform_full_sync(&db_clone, &sync_state_clone).await {
+            Ok(status) => {
+                tracing::info!("Initial full sync completed");
+                let _ = handle.emit("sync://status-changed", &status);
+            }
+            Err(e) => {
+                tracing::error!("Initial full sync failed: {}", e);
+                if let Ok(status) = sync::get_sync_status(&db_clone, &sync_state_clone) {
+                    let _ = handle.emit("sync://status-changed", &status);
+                }
+            }
         }
     });
 
@@ -119,13 +117,16 @@ pub async fn sync_logout(
 
         // Fire-and-forget: don't block logout on network issues
         tokio::spawn(async move {
-            let client = reqwest::Client::new();
-            let _ = client
-                .post(format!("{}/auth/logout", server_url))
-                .header("Content-Type", "application/json")
-                .body(body)
-                .send()
-                .await;
+            if let Ok(client) = auth::http_client()
+            {
+                let _ = client
+                    .post(format!("{}/auth/logout", server_url.trim_end_matches('/')))
+                    .header("Content-Type", "application/json")
+                    .timeout(std::time::Duration::from_secs(10))
+                    .body(body)
+                    .send()
+                    .await;
+            }
         });
     }
 
@@ -363,10 +364,7 @@ pub async fn server_test_connection(
 ) -> Result<(), String> {
     let url = url.trim_end_matches('/').to_string();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = auth::http_client()?;
 
     let login_url = format!("{}/api/auth/login", url);
     let payload = serde_json::json!({
@@ -375,6 +373,7 @@ pub async fn server_test_connection(
     });
 
     let resp = client.post(&login_url)
+        .timeout(std::time::Duration::from_secs(10))
         .json(&payload)
         .send()
         .await
@@ -413,10 +412,7 @@ pub async fn server_connect(
 ) -> Result<(), String> {
     let url = url.trim_end_matches('/').to_string();
 
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+    let client = auth::http_client()?;
     let login_url = format!("{}/api/auth/login", url);
     let payload = serde_json::json!({
         "username": username,
@@ -424,6 +420,7 @@ pub async fn server_connect(
     });
 
     let resp = client.post(&login_url)
+        .timeout(std::time::Duration::from_secs(10))
         .json(&payload)
         .send()
         .await
@@ -437,7 +434,10 @@ pub async fn server_connect(
 
     #[derive(serde::Deserialize)]
     struct LoginResponse {
+        #[serde(alias = "access_token")]
         token: String,
+        #[serde(default, alias = "refreshToken")]
+        refresh_token: Option<String>,
         user: UserResponse,
     }
     #[derive(serde::Deserialize)]
@@ -449,7 +449,7 @@ pub async fn server_connect(
     let login_res: LoginResponse = resp.json().await
         .map_err(|e| format!("Failed to parse login response: {}", e))?;
 
-    auth::store_auth_tokens(&db, &login_res.token, &login_res.token)?;
+    auth::store_auth_tokens_optional(&db, &login_res.token, login_res.refresh_token.as_deref())?;
     auth::store_user_profile(
         &db,
         &login_res.user.id,
@@ -515,4 +515,54 @@ pub async fn server_get_status(
         url,
         user,
     })
+}
+
+#[tauri::command]
+pub async fn server_get_track_lyrics(
+    track_id: i64,
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<Option<String>, String> {
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode != crate::sync::provider::ProviderMode::Server {
+        return Ok(None);
+    }
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let path = format!("/api/tracks/{}/lyrics", track_id);
+    let resp = auth::authenticated_request(&db, &server_url, "GET", &path, None).await?;
+    #[derive(serde::Deserialize)]
+    struct ServerLyricsResponse {
+        lyrics: Option<String>,
+    }
+    let parsed: ServerLyricsResponse =
+        serde_json::from_str(&resp).map_err(|e| format!("Failed to parse server lyrics: {}", e))?;
+    Ok(parsed.lyrics)
+}
+
+#[tauri::command]
+pub async fn server_trigger_scan(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<(), String> {
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode != crate::sync::provider::ProviderMode::Server {
+        return Err("Not connected to a custom server".to_string());
+    }
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let _ = auth::authenticated_request(&db, &server_url, "POST", "/api/library/scan", None).await?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn server_get_stats(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<serde_json::Value, String> {
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode != crate::sync::provider::ProviderMode::Server {
+        return Err("Not connected to a custom server".to_string());
+    }
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let resp = auth::authenticated_request(&db, &server_url, "GET", "/api/stats", None).await?;
+    serde_json::from_str(&resp).map_err(|e| format!("Failed to parse server stats: {}", e))
 }

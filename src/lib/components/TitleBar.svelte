@@ -17,6 +17,7 @@
     import MenuBar from "./MenuBar.svelte";
     import Breadcrumbs from "./Breadcrumbs.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { iconPopTransition } from "$lib/motion";
 
     const appWindow = getCurrentWindow();
     let isMaximized = false;
@@ -202,7 +203,11 @@
         </div>
         <!-- Left Drag Region (desktop bar only) -->
         {#if $useDesktopTitleBar}
-            <div class="drag-region" on:mousedown={() => appWindow.startDragging()}></div>
+            <div
+                class="drag-region"
+                data-tauri-drag-region
+                on:dblclick={toggleMaximize}
+            ></div>
         {/if}
     </div>
 
@@ -272,7 +277,7 @@
                 />
                 {#if searchInput}
                     {#if $searchResults.hasResults}
-                        <span class="search-count">
+                        <span class="search-count" transition:iconPopTransition>
                             {$_('nav.resultsCount', { values: { count: $searchResults.tracks.length +
                                 $searchResults.albums.length +
                                 $searchResults.artists.length +
@@ -281,6 +286,7 @@
                     {/if}
                     <button
                         class="clear-search"
+                        transition:iconPopTransition
                         on:click={handleClearSearch}
                         title={$_('nav.clearSearchHint')}
                     >
@@ -305,7 +311,11 @@
     <div class="titlebar-right">
         <!-- Right Drag Region (desktop bar only) -->
         {#if $useDesktopTitleBar}
-            <div class="drag-region" on:mousedown={() => appWindow.startDragging()}></div>
+            <div
+                class="drag-region"
+                data-tauri-drag-region
+                on:dblclick={toggleMaximize}
+            ></div>
             <div class="window-controls">
                 <button
                     class="win-btn"
@@ -415,7 +425,7 @@
         left: 0;
         right: 0;
         z-index: 50;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        border-bottom: 1px solid var(--border-subtle, var(--border-color));
         user-select: none;
         -webkit-user-select: none;
     }
@@ -442,9 +452,11 @@
         align-items: center;
         justify-content: center;
         height: 100%;
-        width: min(54vw, 900px);
+        width: clamp(180px, 42vw, 504px);
         max-width: 100%;
         padding: 0 12px;
+        position: relative;
+        z-index: 52;
     }
 
     .left-controls {
@@ -452,7 +464,8 @@
         align-items: center;
         padding-left: 8px;
         height: 100%;
-        flex-shrink: 0;
+        min-width: 0;
+        flex-shrink: 1;
         z-index: 51;
         /* Ensure it sits above drag region if needed, but drag region is separate sibing */
     }
@@ -460,6 +473,7 @@
     .nav-group {
         display: flex;
         align-items: center;
+        flex-shrink: 0;
         margin-left: 4px;
         margin-right: 8px; /* Spacing for breadcrumbs */
     }
@@ -475,7 +489,7 @@
         background: transparent;
         border: none;
         cursor: pointer;
-        transition: all 0.2s;
+        transition: background-color 0.15s ease, color 0.15s ease, transform 0.14s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
         user-select: none;
         -webkit-user-select: none;
     }
@@ -483,6 +497,10 @@
     .nav-btn:hover:not(:disabled) {
         background-color: var(--bg-highlight);
         color: var(--text-primary);
+    }
+
+    .nav-btn:active:not(:disabled) {
+        transform: scale(0.9);
     }
 
     .nav-btn:disabled {
@@ -496,20 +514,22 @@
         border-left: 1px solid var(--border-color);
         height: 20px; /* Separator height */
         padding-left: 4px;
+        flex: 1 1 auto;
         min-width: 0;
         overflow: hidden;
     }
 
+    @media (max-width: 780px) {
+        .breadcrumbs-wrapper {
+            display: none;
+        }
+    }
+
     /* Drag Regions */
-    /* Drag Regions */
-    /* Use startDragging() on mousedown so Tauri's global drag interceptor
-       never fires — that interceptor causes WM_NCLBUTTONDOWN which steals
-       focus from child inputs on Windows WebView2. */
     .drag-region {
-        -webkit-app-region: no-drag;
-        flex-grow: 1;
+        flex: 1 1 8px;
         height: 100%;
-        min-width: 16px;
+        min-width: 8px;
         cursor: grab;
     }
 
@@ -535,7 +555,7 @@
             background-color 0.2s,
             border-color 0.2s,
             box-shadow 0.2s;
-        border: 1px solid var(--accent-subtle);
+        border: 1px solid var(--border-subtle, var(--border-color));
     }
 
     .search-input-wrapper:focus-within {
@@ -621,6 +641,10 @@
     .win-btn:hover {
         background-color: var(--bg-highlight);
         color: var(--text-primary);
+    }
+
+    .win-btn:active {
+        opacity: 0.75;
     }
 
     .close-btn:hover {

@@ -1,34 +1,38 @@
-# Audion Plugin Development Guide
+# Audion Plugin & Skin Development Guide
 
-Welcome to the Audion plugin development guide. This document covers everything you need to know to create extensions for Audion.
+Welcome to the Audion plugin and skin development guide. This document covers everything you need to know to build, test, and publish extensions and visual skins for Audion.
 
-## Introduction
+---
 
-Audion's plugin system allows you to extend the player's functionality using **JavaScript** or **WebAssembly**. Plugins run in a sandboxed environment but can interact with the player through a permission-based API.
+## Part 1: Plugins
+
+Audion's plugin system allows you to extend the player's functionality using **JavaScript** or **WebAssembly**. Plugins run in a permission-gated environment and interact with the player through the `api` object passed to `init(api)`.
 
 With plugins, you can:
 - **Control Playback**: Play, pause, seek, and manage the queue.
-- **Read State**: Access current track info, playback time, and library data.
-- **Inject UI**: Add custom buttons, panels, and menu items to the interface.
+- **Read State**: Access current track info, playback time, queue, and library data.
+- **Inject UI**: Add custom buttons, panels, and menu items to desktop and mobile slots.
+- **Provide Content**: Register stream, metadata, lyrics, search, and cover providers.
 - **Store Data**: Persist settings or plugin-specific data locally.
-- **Resolve Streams**: Integrate external music sources like streaming services.
+- **Make Network Requests**: Perform CORS-free HTTP and binary fetches through the Rust backend.
 
-## Getting Started
+### Getting Started
 
-1.  Create a new folder for your plugin, e.g., `my-plugin`.
-2.  Create a `plugin.json` manifest file (see structure below).
-3.  Create an `index.js` entry point file.
-4.  **Test Locally**: Move your plugin folder into Audion's active plugins directory:
-    *   **Windows**: `%APPDATA%\audion\plugins\`
-    *   **macOS**: `~/Library/Application Support/audion/plugins/`
-    *   **Linux**: `~/.config/audion/plugins/`
+1. Create a new folder for your plugin (e.g., `my-plugin`).
+2. Create a `plugin.json` manifest file at the root of the folder.
+3. Create an entry point file (e.g., `index.js` for JS or `index.wasm` for WASM).
+4. **Test Locally**: Place your plugin folder inside Audion's active plugins directory:
+   - **Windows**: `%APPDATA%\audion\plugins\`
+   - **macOS**: `~/Library/Application Support/audion/plugins/`
+   - **Linux**: `~/.config/audion/plugins/`
 
-*(If you are developing an example for the official repository, you can work directly inside the `plugin-examples/` folder).*
+*(If you are developing an example for the official repository, you can work inside `plugin-examples/`.)*
 
+---
 
-## Plugin Structure
+### Plugin Structure
 
-### 1. Manifest (`plugin.json`)
+#### 1. Manifest (`plugin.json`)
 
 The manifest defines your plugin's metadata, entry point, and requested permissions.
 
@@ -37,186 +41,184 @@ The manifest defines your plugin's metadata, entry point, and requested permissi
   "name": "My Plugin",
   "safe_name": "my-plugin",
   "version": "1.0.0",
-  "description": "A brief description of what my plugin does.",
   "author": "Your Name",
-  "entry": "index.js",
+  "description": "A brief description of what my plugin does.",
   "type": "js",
+  "entry": "index.js",
   "permissions": [
     "player:read",
     "ui:inject",
     "network:fetch"
   ],
-  "repo": "https://github.com/username/my-plugin.git",
-  "repository": "https://github.com/username/my-plugin.git",
+  "repo": "https://github.com/username/my-plugin",
   "category": "utility",
+  "tags": ["example", "utility"],
   "provides": ["stream"]
 }
 ```
 
-#### Key Fields:
-- `name`: The display name of your plugin.
-- `safe_name` *(Optional)*: The folder name for your plugin. If omitted, it will be generated from the name.
-- `entry`: The entry point file (e.g., `index.js` for JS, `index.wasm` for WASM). **Required** (Replaces legacy `main` field).
-- `type`: Either `"js"` or `"wasm"`.
-- `permissions`: Array of permissions your plugin requires.
-- `repo`: The repository URL used for schema validation.
-- `repository`: The repository URL used by the `npm run sync-plugins` script.
-- `category` *(Optional)*: Marketplace category. Canonical values: `streaming`, `metadata`, `lyrics`, `library`, `integration`, `appearance`, `utility`. Other strings are shown Title Cased.
-- `tags` *(Optional)*: Search keywords.
-- `provides` *(Optional)*: Capabilities this plugin adds: `"stream"`, `"metadata"`, and/or `"lyrics"`. Drives capability badges and the matching marketplace filters; inferred from `tags`, then `category`, when omitted.
+##### Required Fields
+- `name` (`string`): Display name of your plugin.
+- `version` (`string`): Semantic version string (e.g., `"1.0.0"`).
+- `author` (`string`): Author name or handle.
+- `type` (`"js" | "wasm"`): Plugin runtime type.
+- `entry` (`string`): Relative path to the entry point file (e.g., `"index.js"` or `"index.wasm"`).
+- `permissions` (`string[]`): Array of permissions requested by the plugin.
 
+##### Optional Fields
+- `safe_name` (`string`): Explicit folder name for your plugin. If omitted, it is derived from `name`.
+- `description` (`string`): Short summary shown in the plugin manager and marketplace.
+- `repo` (`string`): GitHub repository URL used for marketplace updates and provenance.
+- `manifest_url` (`string`): Direct URL to `plugin.json` for updates.
+- `cross_plugin_access` (`Array<{ plugin: string; methods: string[] }>`): Declares which target plugins and request methods this plugin is authorized to call via `api.request()`.
+- `ui_slots` (`string[]`): Declared UI slot names the plugin targets.
+- `icon` (`string`): Relative path to a local icon file in the repository (fetched on install).
+- `icon_url` (`string`): Remote icon URL.
+- `homepage` (`string`): Documentation or project homepage URL.
+- `category` (`string`): Marketplace category.
+  - **Canonical app categories**: `streaming`, `metadata`, `lyrics`, `library`, `integration`, `appearance`, `utility`.
+  - **Aliases mapped by the app**: `audio` → `streaming`, `ui` / `theme` → `appearance`, `social` / `sync` → `integration`, `tool` / `tools` → `utility`.
+  - **Registry indexer note**: The community registry accepts `audio`, `ui`, `lyrics`, `library`, `utility`, `appearance`, `social`, `sync`, and `metadata`. Use `audio`, `social`, or `sync` in `plugin.json` if you want to avoid registry indexer warnings while still mapping to `streaming` / `integration` in Audion.
+- `tags` (`string[]`): Search keywords.
+- `provides` (`Array<"stream" | "metadata" | "lyrics">`): Capabilities this plugin adds. Drives capability badges and marketplace filters (inferred from `tags`, then `category`, when omitted).
+- `min_version` (`string`): Minimum Audion version required.
+- `license` (`string`): SPDX license identifier (e.g., `"MIT"`).
+- `sha256` / `integrity` (`string`): Optional SHA-256 hex digest of the entry file, verified by `install_plugin` on installation and update.
 
-### 2. Entry Point (`index.js`)
+#### 2. Entry Point (`index.js`)
 
-The entry point should register your plugin using the `Audion.register()` method.
+Register your plugin using `Audion.register()` (preferred). CommonJS `module.exports` and `window.AudionPlugin` / `window.<PluginName>` globals are also supported as fallbacks.
 
 ```javascript
-(function() {
+(function () {
     const MyPlugin = {
         name: 'My Plugin',
-        
+
         // Called when the plugin is loaded
         init(api) {
             this.api = api;
-            console.log('My Plugin initialized!');
-            
-            // Subscribe to events
-            api.on('trackChange', (data) => {
-                console.log('Track changed:', data.track.title);
+
+            api.on('trackChange', ({ track, previousTrack }) => {
+                console.log('Track changed:', track?.title, 'from', previousTrack?.title);
             });
         },
-        
+
         // Called when the plugin is enabled by the user
         start() {
             console.log('My Plugin started');
         },
-        
+
         // Called when the plugin is disabled
         stop() {
             console.log('My Plugin stopped');
         },
-        
+
         // Called when the plugin is completely unloaded
         destroy() {
             console.log('My Plugin destroyed');
         }
     };
-    
-    // Register the plugin
+
     if (typeof Audion !== 'undefined' && Audion.register) {
         Audion.register(MyPlugin);
+    } else if (typeof module !== 'undefined' && module.exports) {
+        module.exports = MyPlugin;
     } else {
-        // Fallback for legacy support
-        window.MyPlugin = MyPlugin;
         window.AudionPlugin = MyPlugin;
     }
 })();
 ```
 
+---
 
-## API Reference
+### API Reference
 
-The `api` object passed to `init()` provides access to Audion's core features.
+#### Lifecycle Methods
+- `init(api)`: Initialize your plugin and store the `api` reference.
+- `start()`: Activate plugin behavior (register providers/slots, start timers).
+- `stop()`: Deactivate plugin behavior (clean up UI/timers).
+- `destroy()`: Final cleanup before unloading.
 
-### Lifecycle Methods
-- `init(api)`: Setup your plugin and save the `api` reference.
-- `start()`: Activate logic (e.g., start timers, show UI).
-- `stop()`: Deactivate logic.
-- `destroy()`: Final cleanup.
+#### Events (`api.on`, `api.off`, `api.once`)
+*Always available.*
 
-### Events (`api.on`, `api.off`)
-
-Listen to player events.
+Subscribe to player events. Each event warns if more than `10` listeners (`maxListeners = 10`) are attached to detect leaks.
 
 ```javascript
-api.on('trackChange', ({ track, previousTrack }) => { ... });
-api.on('playbackState', ({ isPlaying }) => { ... });
-api.on('timeUpdate', ({ currentTime, duration }) => { ... });
-api.on('volumeChange', ({ volume }) => { ... });
+const onTrack = ({ track, previousTrack }) => { /* ... */ };
+api.on('trackChange', onTrack);
+api.once('playStateChange', ({ isPlaying }) => { /* ... */ });
+api.off('trackChange', onTrack);
 ```
 
-### Player Control (`api.player`)
-*Requires `player:control` permission.*
+| Event | Payload | Description |
+|-------|---------|-------------|
+| `trackChange` | `{ track, previousTrack }` | Fired when the active track changes. |
+| `playStateChange` | `{ isPlaying }` | Fired when playback pauses or resumes. |
+| `timeUpdate` | `{ currentTime, duration }` | Fired periodically as playback position advances. |
+| `queueChange` | `{ queue, index }` | Fired when the playback queue or current index changes. |
+| `seeked` | `{ currentTime, duration }` | Fired when the user or a plugin seeks to a new position. |
+| `queueExhausted` | `{ lastTrack }` | Fired when the end of the queue is reached. |
 
+#### Player State & Control (`api.player`)
+
+**Read methods** (*Requires `player:read`*):
+- `api.player.getCurrentTrack()` — Returns the current track object or `null`.
+- `api.player.isPlaying()` — Returns `boolean`.
+- `api.player.getCurrentTime()` — Returns current position in seconds.
+- `api.player.getDuration()` — Returns track duration in seconds.
+- `api.player.getQueue()` — Returns the current queue array.
+
+**Control methods** (*Requires `player:control`*):
 - `api.player.play()`
 - `api.player.pause()`
+- `api.player.seek(seconds)`
 - `api.player.next()`
 - `api.player.prev()`
-- `api.player.seek(seconds)`
 - `api.player.setTrack(trackObject)`
+- `api.player.playQueue(tracks, startIndex?)`
 - `api.player.addToQueue(tracks)`
 - `api.player.removeFromQueue(index)`
-- `api.player.reorderQueue(from, to)`
+- `api.player.reorderQueue(fromIndex, toIndex)`
 - `api.player.clearUpcoming()`
 
-### Player State (`api.player`)
-*Requires `player:read` permission.*
+#### Library Management (`api.library`)
 
-- `api.player.getCurrentTrack()`
-- `api.player.isPlaying()`
-- `api.player.getCurrentTime()`
-- `api.player.getDuration()`
-- `api.player.getQueue()`
+**Read methods** (*Requires `library:read`*):
+- `api.library.getTracks()` — Returns all tracks in the library.
+- `api.library.getPlaylists()` — Returns all playlists.
 
-### Streaming & External Sources (`api.stream`)
-*Requires `player:control` permission.*
-
-Register resolvers for external music sources (e.g., Tidal, JioSaavn).
-
-```javascript
-// Register a resolver for 'my-service' tracks
-api.stream.registerResolver('my-service', async (externalId, options) => {
-    // Fetch and return the actual stream URL
-    const url = await fetchStreamUrl(externalId);
-    return url;
-});
-```
-
-### Library Management (`api.library`)
-
-#### Read Library (*Requires `library:read` permission.*)
-
-- `api.library.getTracks()`: Returns an array of all tracks in the library.
-- `api.library.getPlaylists()`: Returns an array of all playlists.
-
-#### Modify Library (*Requires `library:write` permission.*)
-
-- `api.library.addExternalTrack(trackData)`: Add a track from an external source.
-- `api.library.downloadTrack(options)`: Download a track to local storage.
-- `api.library.refresh()`: Trigger a library refresh.
-- `api.library.createPlaylist(name)`: Create a new playlist.
-- `api.library.addTrackToPlaylist(playlistId, trackId)`: Add a track to a playlist.
-- `api.library.updatePlaylistCover(playlistId, coverUrl)`: Update playlist cover image.
-- `api.library.updateTrackCoverUrl(trackId, coverUrl)`: Update track cover image.
+**Write methods** (*Requires `library:write`*):
+- `api.library.addExternalTrack(trackData)` — Add a track from an external source.
+- `api.library.downloadTrack(options)` — Download a track to local storage.
+- `api.library.likeTrack(trackId)` — Mark a track as liked.
+- `api.library.unlikeTrack(trackId)` — Remove liked status from a track.
+- `api.library.removeTrack(trackId)` — Remove a track from the library.
+- `api.library.deleteTrack(trackId)` — Delete a track from the library and disk.
+- `api.library.refresh()` — Trigger a library refresh.
+- `api.library.createPlaylist(name, coverUrl?)` — Create a new playlist.
+- `api.library.addTrackToPlaylist(playlistId, trackId)` — Add a track to a playlist.
+- `api.library.updatePlaylistCover(playlistId, coverUrl)` — Update playlist cover image (`string | null`).
+- `api.library.updateTrackCoverUrl(trackId, coverUrl)` — Update track cover image (`string | null`).
 
 ```javascript
-// Add an external track to the library
 await api.library.addExternalTrack({
-    title: "Song Title",
-    artist: "Artist Name",
-    album: "Album Name",
-    cover_url: "https://example.com/cover.jpg",
-    source_type: "my-service", // Matches your resolver
-    external_id: "12345",
-    duration: 180 // seconds
-});
-
-// Download a track
-await api.library.downloadTrack({
-    url: "https://example.com/audio.mp3",
-    filename: "Song.mp3",
-    metadata: {
-        title: "Song",
-        artist: "Artist"
-    }
+    title: 'Song Title',
+    artist: 'Artist Name',
+    album: 'Album Name',
+    cover_url: 'https://example.com/cover.jpg',
+    source_type: 'my-service',
+    external_id: '12345',
+    duration: 180
 });
 ```
 
+#### Network API (`api.fetch`, `api.fetchBlob`)
+*Requires `network:fetch`.*
 
-### Network API (`api.fetch`)
-*Requires `network:fetch` permission.*
-
-Make CORS-free network requests routed through the backend.
+Make CORS-free network requests routed through the Rust backend:
+- `api.fetch(url, options?)`: Supports `method`, `headers`, and `body` (`string` or `FormData`). Returns `{ ok, status, headers, text(), json() }`.
+- `api.fetchBlob(url, mimeType = 'audio/mp4')`: Fetches binary data via Rust and returns a same-origin `blob:` URL (useful when CDNs block cross-origin `<audio>` requests).
 
 ```javascript
 const response = await api.fetch('https://api.example.com/data', {
@@ -224,156 +226,256 @@ const response = await api.fetch('https://api.example.com/data', {
     headers: { 'Authorization': 'Bearer token' }
 });
 const data = await response.json();
+
+const blobUrl = await api.fetchBlob('https://cdn.example.com/stream.m4a', 'audio/mp4');
 ```
 
-### Settings API (`api.settings`)
-*Requires `settings:write` or `storage:local` permission.*
+#### Storage & Settings (`api.storage`, `api.settings`)
+- `api.storage` (*Requires `storage:local`*):
+  - `await api.storage.get(key)`
+  - `await api.storage.set(key, value)`
+  - Enforces a **5 MB** per-plugin storage quota and **50 writes/min** rate limit.
+- `api.settings` (*Requires `storage:local` or `settings:write`*):
+  - `api.settings.setDownloadLocation(path)` — Update the global download directory.
+
+#### Providers & Discovery Registries
+
+##### Stream Providers (`api.stream`)
+*Requires `player:control`.*
+
+Register either a lightweight resolver or a full `StreamProvider`:
+- `api.stream.registerResolver(sourceType, resolver)` / `api.stream.unregisterResolver(sourceType)`
+- `api.stream.registerProvider(provider)` / `api.stream.unregisterProvider(id)`
+- `api.stream.resolveStream(providerId, songId, quality?)`
 
 ```javascript
-// Update the global download location
-api.settings.setDownloadLocation('/path/to/downloads');
-```
-
-### Lyrics API (`api.lyrics`)
-*Always available.*
-
-- `api.lyrics.getCurrentTrackLyrics()`: Get all lyrics for the currently playing track.
-- `api.lyrics.getCurrentTrackActiveLyric()`: Get the active lyric line for the current track.
-- `api.lyrics.getLyrics(musicPath)`: Get lyrics for a specific track file path.
-- `api.lyrics.getCurrentLyric(musicPath, currentTime)`: Get the active lyric for a track at a specific time.
-
-### Discord RPC API (`api.discord`)
-*Always available.*
-
-- `api.discord.connect()`: Connect to Discord client.
-- `api.discord.updatePresence(data)`: Update presence status.
-- `api.discord.clearPresence()`: Clear presence status.
-- `api.discord.disconnect()`: Disconnect from Discord.
-- `api.discord.reconnect()`: Reconnect to Discord.
-
-
-### Inter-Plugin Communication (`api.request` / `api.handleRequest`)
-*Requires defining `cross_plugin_access` in `plugin.json`.*
-
-```javascript
-// In Plugin A (Provider)
-api.handleRequest('getData', async (params) => {
-    return { data: 'value' };
+api.stream.registerProvider({
+    id: 'my-service',
+    name: 'My Service',
+    version: '1.0.0',
+    async getStream(songId, quality) {
+        const url = await fetchStreamUrl(songId, quality);
+        return { url, format: 'mp3', bitrate: 320 };
+    },
+    async resolveByQuery(track, quality) {
+        return null;
+    }
 });
-
-// In Plugin B (Consumer)
-const result = await api.request('getData', { param: 1 });
 ```
 
-### UI Injection (`api.ui`)
-*Requires `ui:inject` permission.*
+##### Metadata Providers (`api.metadata`)
+*Always available.*
 
-Inject custom HTML elements into specific slots in the app.
+- `api.metadata.registerProvider(provider)` / `api.metadata.unregisterProvider(id)`
+- `api.metadata.search(query, type = 'all', page = 1)` (`type`: `'all' | 'track' | 'album' | 'artist'`)
 
-- `api.ui.registerSlot(slotName, element, priority)`: Register a new DOM element in an application slot. Priority determines the sort order (lower numbers render first).
-- `api.ui.unregisterSlot(slotName)`: Remove a previously registered slot.
+A `MetadataProvider` implements `id`, `name`, `search(query, type?, page?)`, and optional `getAlbum(id)`, `getArtist(id)`, and `getTrack(id)`.
+
+##### Lyrics API & Providers (`api.lyrics`)
+*Always available.*
+
+- `api.lyrics.registerProvider(provider)` / `api.lyrics.unregisterProvider(id)`
+  - `LyricsProvider`: `{ id, name, version?, description?, getLyrics(track) }` where `track` is `{ title, artist, album?, duration? }`.
+- `api.lyrics.fetchLyrics(track)` — Query registered lyrics providers.
+- `api.lyrics.getCurrentTrackLyrics()`
+- `api.lyrics.getCurrentTrackActiveLyric()`
+- `api.lyrics.getLyrics(musicPath)`
+- `api.lyrics.getCurrentLyric(musicPath, currentTime)`
+
+##### Search & Cover Registries (`api.search`, `api.covers`)
+*Always available.*
+
+Fan out queries across registered plugin sources in parallel:
+- `api.search.registerSource(sourceId, handler)` / `api.search.unregisterSource(sourceId)`
+- `api.search.query(searchQuery, onResult, onAllDone)`
+  - `handler(query, onResult)` must call `onResult({ sourceId, status: 'success' | 'not_found' | 'error', ... })` once.
+- `api.covers.registerSource(sourceId, handler)` / `api.covers.unregisterSource(sourceId)`
+- `api.covers.query(coverQuery, onResult, onAllDone)`
+  - `handler(query, onResult)` must call `onResult({ sourceId, status: 'success' | 'not_found' | 'error', url?, priority?, error? })` once.
+
+#### Theme, Discord RPC & Inter-Plugin Requests
+*Always available (`api.request` gated by `cross_plugin_access`).*
+
+- `api.theme.refresh()` — Re-initializes the active theme/skin state.
+- `api.discord`:
+  - `connect()`, `disconnect()`, `reconnect()`
+  - `updatePresence(data)` (`{ line1, line2, line3?, app_name?, status_display_type, cover_url?, current_time?, duration?, is_playing, show_pause_icon?, track_id?, track_cover_path? }`)
+  - `clearPresence()`
+  - `resolveCover(trackId, trackCoverPath)`
+- `api.handleRequest(requestName, handler)` / `await api.request(requestName, data)` — Inter-plugin RPC. Declare target plugins and methods in `cross_plugin_access` in `plugin.json`.
+
+#### UI Injection (`api.ui`)
+*Requires `ui:inject`.*
+
+Inject custom DOM elements into formal application slots. Each slot renders inside an open Shadow DOM root with shared theme CSS variables forwarded onto `:host`.
+
+- `api.ui.registerSlot(slotName, element, priority = 50)` — Lower priority numbers render first.
+- `api.ui.unregisterSlot(slotName)`
 
 ```javascript
-const element = document.createElement('div');
-element.innerText = "Hello World";
-
-// Inject into the sidebar
-api.ui.registerSlot('sidebar:top', element, 10);
-
-// Remove the element later
-api.ui.unregisterSlot('sidebar:top');
+const btn = document.createElement('button');
+btn.textContent = 'Open Panel';
+api.ui.registerSlot('playerbar:menu', btn, 10);
 ```
 
+##### Available Slots
+- `playerbar:left` — Left side of the player bar (near track info).
+- `playerbar:right` — Right side of the player bar (near volume).
+- `playerbar:menu` — Dedicated plugin popup menu (auto-mirrors to `mobile:home`).
+- `sidebar:top` — Top of the sidebar, below the logo.
+- `sidebar:bottom` — Bottom of the sidebar, above "Add Music".
+- `mobile:home` — Mobile home plugin area (receives `playerbar:menu` mirrors automatically).
+- `mobile:bottomnav` — Mobile bottom navigation area.
 
-#### Available Slots:
-- `sidebar:top`: Top of the sidebar, below the logo.
-- `sidebar:bottom`: Bottom of the sidebar, above the "Add Music" button.
-- `playerbar:left`: Left side of player bar (near track info).
-- `playerbar:right`: Right side of player bar (near volume).
-- `playerbar:menu`: Dedicated popup menu for plugins (triggered by plugin icon). **Works on both desktop and mobile.**
-- `mobile:bottomnav`: Mobile bottom navigation area.
+##### Forwarded CSS Variables in Slots
+`--text-primary`, `--text-secondary`, `--text-subdued`, `--bg-primary`, `--bg-surface`, `--bg-highlight`, `--accent-color`, `--border-color`, `--radius-sm`, `--radius-md`, `--spacing-sm`, `--spacing-xs`, `--transition-fast`.
 
+##### Mobile Considerations
+- Plugin modals should use `max-width: 90vw` and `max-height: 85vh`.
+- Touch targets should be at least `44×44px`.
+- Prefer `:active` feedback over `:hover` for primary touch interactions.
 
-#### Mobile Considerations
+---
 
-On mobile, the app uses a Spotify-like bottom navigation layout. Plugins registered to `playerbar:menu` are accessible from the PluginMenu button in the mobile mini-player bar.
+### Permissions
 
-- Plugin modals should use `max-width: 90vw` and `max-height: 85vh` for responsive sizing.
-- Touch targets should be at least 44×44px.
-- Avoid `hover` effects for primary interactions; use `:active` for touch feedback.
+| Permission | Enforcement | Description |
+|------------|-------------|-------------|
+| `player:read` | Enforced | Read current track, time, playback state, and queue. |
+| `player:control` | Enforced | Control playback, manage queue, and register stream providers/resolvers. |
+| `library:read` | Enforced | Read library tracks and playlists. |
+| `library:write` | Enforced | Modify library, playlists, downloads, likes, and covers. |
+| `ui:inject` | Enforced | Register and remove elements in UI slots. |
+| `network:fetch` | Enforced | Use `api.fetch()` and `api.fetchBlob()`. |
+| `storage:local` | Enforced | Use `api.storage` (and `api.settings`). |
+| `settings:write` | Runtime-accepted | Accepted alongside `storage:local` for `api.settings.setDownloadLocation()`. |
+| `lyrics:read` | Declared-only | Declare intent to read lyrics (`api.lyrics` is always exposed). |
+| `lyrics:write` | Declared-only | Declare intent to modify/save lyrics. |
+| `system:notify` | Declared-only | Declare intent to show system notifications. |
 
+---
 
+### Publishing to the Marketplace
 
+Audion's community marketplace is indexed automatically into `dupitydumb/audion-plugins` (`registry/main/registry.json`) every 6 hours or via a `plugin-released` repository dispatch.
 
-### Storage (`api.storage`)
-*Requires `storage:local` permission.*
+#### How to Publish
+1. **Host on GitHub**: Create a public GitHub repository for your plugin.
+2. **Add the Topic**: Add the `audion-plugins` topic to your repository settings.
+3. **Root `plugin.json`**: Place a valid `plugin.json` at the root of your default branch with `name`, `version`, `author`, `type`, `entry`, and `permissions`.
+4. **Single-File Entry Bundle**: `install_plugin` fetches only `plugin.json`, `entry`, and relative `icon` from raw GitHub (it does not download zip archives or walk directories). Bundle multi-file JS plugins into your single `entry` file.
+5. **Integrity (Recommended)**: Include `sha256` or `integrity` in `plugin.json` so Audion verifies the downloaded entry bytes.
 
-Persist simple data strings.
+*Note: Skins are local-only and are not indexed by the plugin registry.*
 
-```javascript
-// Save data
-await api.storage.set('my-key', 'some value');
+---
 
-// Retrieve data
-const value = await api.storage.get('my-key');
-```
+## Part 2: Audion Skins
 
-## Permissions
+Audion supports visual skins in two formats:
+1. **`.audionskin` v2 JSON packages** (portable single-file JSON themes)
+2. **Modular folder skins** (`skin.ini`, `user.css`, `effect.js`)
 
-You must request permissions in `plugin.json` to use these features.
+### Skin Directory & Precedence
 
-| Permission | Description |
-|------------|-------------|
-| `player:read` | Read current track, time, status, and queue. |
-| `player:control` | Control playback (play, pause, seek, internal queue). |
-| `library:read` | Access the entire music library and playlists. |
-| `library:write` | Modify library (scan, add external tracks). |
-| `storage:local` | Save and load plugin-specific data. |
-| `ui:inject` | Render custom UI elements into app slots. |
-| `system:notify` | Send native system notifications. |
-| `network:fetch` | Make network requests (for streaming/metadata). |
-| `lyrics:read` | Read lyrics data. |
-| `lyrics:write` | Modify and save lyrics. |
-| `settings:write`| Access and modify app settings (e.g., download location). |
+Place skins in Audion's skins directory:
+- **Windows**: `%APPDATA%\audion\skins\`
+- **macOS**: `~/Library/Application Support/audion/skins/`
+- **Linux**: `~/.config/audion/skins/`
 
+If both a folder skin (e.g., `skins/winamp-classic/`) and a standalone file (`skins/winamp-classic.audionskin`) share the same name, the **folder skin takes precedence**.
 
-## CSS Styling
+---
 
-Plugins can inject their own `<style>` tags or use inline styles. Audion provides CSS variables for theming that you should use to blend in.
+### Format 1: `.audionskin` (v2 JSON)
 
-```css
-.my-plugin-element {
-    background-color: var(--bg-surface);
-    color: var(--text-primary);
-    border: 1px solid var(--border-color);
-    padding: var(--spacing-md);
+```json
+{
+  "version": 2,
+  "name": "My Skin",
+  "author": "Your Name",
+  "description": "Custom Audion theme",
+  "accentColor": "#FA243C",
+  "mode": "dark",
+  "customColors": {
+    "bgBase": "#1E1E1E",
+    "bgElevated": "#2A2A2C",
+    "bgSurface": "#2A2A2C",
+    "bgHighlight": "#38383A",
+    "textPrimary": "#FFFFFF",
+    "textSecondary": "#B3B3B3",
+    "textSubdued": "#737373",
+    "borderColor": "#333333",
+    "sidebarBg": "#141414",
+    "playerBg": "#181818"
+  },
+  "background": {
+    "type": "none",
+    "value": "",
+    "opacity": 1,
+    "blur": 0,
+    "fixed": false
+  },
+  "animation": {
+    "reducedMotion": false,
+    "pageTransition": "fade",
+    "playerVisualization": "none",
+    "hoverScale": false,
+    "accentPulse": false,
+    "transitionSpeed": "normal"
+  },
+  "activeScheme": "Dark",
+  "schemes": {
+    "Dark": {
+      "name": "Dark",
+      "mode": "dark",
+      "accentColor": "#FA243C",
+      "customColors": { "bgBase": "#1E1E1E" }
+    }
+  },
+  "customCss": "/* optional CSS injected into #audion-skin-css */",
+  "customJs": "/* optional canvas effect body */"
 }
 ```
 
-**Common Variables:**
-- Colors: `--bg-base`, `--bg-surface`, `--text-primary`, `--text-secondary`, `--accent-primary`.
-- Spacing: `--spacing-sm`, `--spacing-md`, `--spacing-lg`.
-- Radius: `--radius-sm`, `--radius-md`.
+#### Schema Notes & Sanitization Rules
+- `version`: `1` or `2` (use `2` for current skins).
+- `accentColor`: Mandatory 6-digit or 8-digit hex string (e.g., `#FA243C`).
+- `mode`: `"dark" | "light" | "system"`.
+- `customColors`: Supports the 10 keys `bgBase`, `bgElevated`, `bgSurface`, `bgHighlight`, `textPrimary`, `textSecondary`, `textSubdued`, `borderColor`, `sidebarBg`, `playerBg`. Note that `parseSkinPackage` only retains 6/8-digit hex values in `customColors` and falls back to mode defaults for `rgba()` values.
+- `background`: `type` is `"none" | "color" | "gradient" | "image" | "video"`, `opacity` is `0..1`, `blur` is `0..40`, `fixed` is `boolean`. Note that `image` and `video` backgrounds are blanked and downgraded to `"none"` on parse/export.
+- `animation`: `reducedMotion`, `pageTransition`, `playerVisualization`, `hoverScale`, `accentPulse`, `transitionSpeed`.
+- `schemes` / `activeScheme`: Named color-scheme presets selectable in the theme UI.
+- `customCss`: Injected into `<style id="audion-skin-css">`.
+- `customJs`: Executed as `new Function('canvas', 'ctx', 'accent', js)` targeting `#audion-effect-layer`, and must return a cleanup function (e.g., to cancel `requestAnimationFrame`). Gated behind the user's `allowCustomJs` setting.
 
-## Publishing & Marketplace
+---
 
-Audion features an automated marketplace. Plugins are automatically indexed and made available to users via a GitHub Actions runner.
+### Format 2: Modular Folder Skins
 
-### How to Publish Your Plugin
+A folder skin lives at `skins/<skin-name>/` and can contain up to three files:
 
-To make your plugin available in the Audion Marketplace, follow these steps:
+1. **`skin.ini`** — Metadata and color schemes:
+   - `[Metadata]` (also accepts `[Theme]`, `[Skin]`, `[Setting]`): `name`, `author`, `description`, `version`, `accent` (or `accentColor`).
+   - `[<SchemeName>]`: `mode`, `accentColor`, plus any of the 10 `customColors` keys (`bgBase`, `bgElevated`, `bgSurface`, `bgHighlight`, `textPrimary`, `textSecondary`, `textSubdued`, `borderColor`, `sidebarBg`, `playerBg`).
+2. **`user.css`** — Custom stylesheet mapped to `customCss` (`<style id="audion-skin-css">`).
+3. **`effect.js`** — Custom canvas overlay script mapped to `customJs` (receives `canvas`, `ctx`, `accent`; must return a cleanup function; gated by `allowCustomJs`).
 
-1.  **Create a GitHub Repository**: Host your plugin source code on GitHub.
-2.  **Add Topic**: Add the topic `audion-plugins` to your GitHub repository settings.
-3.  **Ensure Valid Manifest**: Your default branch must contain a valid `plugin.json` file.
+#### `--skin-*` CSS Variables
 
-### Indexing Requirements
+Audion forwards the active skin's resolved palette to `document.documentElement` so `user.css` and `customCss` can reference them:
 
-The automated indexer validates the following:
+- `--skin-accent`
+- `--skin-accent-hover`
+- `--skin-bg-base`
+- `--skin-bg-elevated`
+- `--skin-bg-surface`
+- `--skin-bg-highlight`
+- `--skin-text-primary`
+- `--skin-text-secondary`
+- `--skin-text-subdued`
+- `--skin-border`
+- `--skin-sidebar-bg`
+- `--skin-player-bg`
 
-- **Required Fields**: `name`, `version`, `author`, `type`, `entry`, `permissions`.
-- **Valid Types**: `"js"`, `"wasm"`.
-- **Valid Categories**: `"audio"`, `"ui"`, `"lyrics"`, `"library"`, `"utility"`, `"appearance"`.
-
-Once your repository meets these criteria, the indexer will automatically detect it and add it to the global registry.
-
+See `skins/winamp-classic/` and `skins/apple-music/` for complete reference implementations.

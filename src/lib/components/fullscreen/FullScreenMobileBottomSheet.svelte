@@ -1,132 +1,106 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { fade, fly } from "svelte/transition";
+  import { createEventDispatcher, onDestroy } from "svelte";
+  import { fly, slide } from "svelte/transition";
+  import {
+    modalBackdropTransition,
+    sheetInTransition,
+    sheetOutTransition,
+    isReducedMotion,
+  } from "$lib/motion";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { get } from "svelte/store";
   import { currentTrack, addToQueue } from "$lib/stores/player";
-  import { contextMenu, toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
-  import { likedTrackIds } from "$lib/stores/liked";
-  import { playlists, loadLibrary } from "$lib/stores/library";
-  import { confirm } from "$lib/stores/dialogs";
+  import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
+  import { lyricsData } from "$lib/stores/lyrics";
+  import { likedTrackIds, toggleLike } from "$lib/stores/liked";
+  import { playlists, albums, adjustPlaylistTrackCount } from "$lib/stores/library";
   import { addToast } from "$lib/stores/toast";
   import { wsStore } from "$lib/stores/websocket";
   import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+  import { registerBackHandler } from "$lib/stores/mobile";
   import { formatArtists } from "$lib/utils/artists";
   import Icon from "$lib/components/Icon.svelte";
   import AudioQualityBadge from "$lib/components/AudioQualityBadge.svelte";
   import {
     sleepTimerActive,
+    sleepTimerLastDurationMinutes,
     sleepTimerRemainingMs,
     sleepTimerMode,
+    sleepTimerFadeEnabled,
     SLEEP_TIMER_PRESETS,
     startSleepTimer,
     startSleepTimerEndOfTrack,
     stopSleepTimer,
+    toggleSleepTimerFade,
   } from "$lib/stores/sleepTimer";
-  import {
-    addTrackToPlaylist,
-    deleteTrack,
-  } from "$lib/api/tauri";
+  import { addTrackToPlaylist } from "$lib/api/tauri";
 
   export let showMobileMenu = false;
   export let showConnectPanel = false;
   export let albumArt: string | null = null;
 
-  $: connectedDevices = $wsStore.devices.length;
+  const dispatch = createEventDispatcher<{ trackInfo: void; equalizer: void; lyricCard: void }>();
 
-  async function showTrackMenu(
-    e: MouseEvent | PointerEvent,
-    onlyAddToPlaylist = false,
-  ) {
+  let showPlaylistPicker = false;
+
+  $: connectedDevices = $wsStore.devices.length;
+  $: isCurrentLiked = $currentTrack ? $likedTrackIds.has($currentTrack.id) : false;
+
+  let unregisterBack: (() => void) | null = null;
+  $: if (showMobileMenu && !unregisterBack) {
+    unregisterBack = registerBackHandler(() => {
+      if (showPlaylistPicker) {
+        showPlaylistPicker = false;
+        return true;
+      }
+      showMobileMenu = false;
+      return true;
+    });
+  } else if (!showMobileMenu && unregisterBack) {
+    unregisterBack();
+    unregisterBack = null;
+  }
+
+  onDestroy(() => {
+    if (unregisterBack) {
+      unregisterBack();
+      unregisterBack = null;
+    }
+  });
+
+  function resolveAlbumId(track = $currentTrack): number | null {
+    if (!track) return null;
+    if (track.album_id != null) return track.album_id;
+    if (!track.album) return null;
+
+    const albumName = track.album.trim().toLowerCase();
+    const trackArtist = track.artist?.trim().toLowerCase();
+    const allAlbums = get(albums);
+    const matched =
+      allAlbums.find(
+        (a) =>
+          a.name.trim().toLowerCase() === albumName &&
+          trackArtist &&
+          a.artist?.trim().toLowerCase() === trackArtist,
+      ) || allAlbums.find((a) => a.name.trim().toLowerCase() === albumName);
+    return matched?.id ?? null;
+  }
+
+  $: targetAlbumId = resolveAlbumId($currentTrack);
+
+  async function handleAddToPlaylist(playlistId: number, playlistName: string) {
     const track = $currentTrack;
     if (!track) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-
-    const playlistItems = $playlists.map((playlist) => ({
-      label: playlist.name,
-      action: async () => {
-        try {
-          await addTrackToPlaylist(playlist.id, track.id);
-          addToast($_('player.addedToPlaylist', { values: { name: playlist.name } }), "success");
-        } catch (error) {
-          console.error("Failed to add track to playlist:", error);
-          addToast($_('player.addToPlaylistFailed'), "error");
-        }
-      },
-    }));
-
-    const menuItems: any[] = [
-      {
-        label: $_('contextMenu.addToQueue'),
-        action: () => {
-          addToQueue([track]);
-          addToast($_('player.addedToQueue'), "success");
-        },
-      },
-      { type: "separator" },
-      {
-        label: $_('contextMenu.addToPlaylist'),
-        submenu:
-          playlistItems.length > 0
-            ? playlistItems
-            : [
-                {
-                  label: $_('contextMenu.noPlaylists'),
-                  action: () => {},
-                  disabled: true,
-                },
-              ],
-      },
-      { type: "separator" },
-      {
-        label: $_('contextMenu.deleteFromLibrary'),
-        danger: true,
-        action: async () => {
-          const confirmed = await confirm(
-            $_('player.deleteTrackConfirm', { values: { title: track.title } }),
-            {
-              title: $_('player.deleteTrackTitle'),
-              confirmLabel: $_('player.delete'),
-              danger: true,
-            },
-          );
-
-          if (!confirmed) return;
-
-          try {
-            await deleteTrack(track.id);
-            await loadLibrary();
-            toggleFullScreen(); // Close player if track is deleted
-          } catch (error) {
-            console.error("Failed to delete track:", error);
-          }
-        },
-      },
-    ];
-
-    contextMenu.set({
-      visible: true,
-      x: e.clientX,
-      y: e.clientY,
-      items: onlyAddToPlaylist
-        ? [
-            {
-              label: $_('contextMenu.addToPlaylist'),
-              submenu:
-                playlistItems.length > 0
-                  ? playlistItems
-                  : [
-                      {
-                        label: $_('contextMenu.noPlaylists'),
-                        action: () => {},
-                        disabled: true,
-                      },
-                    ],
-            },
-          ]
-        : menuItems,
-    });
+    try {
+      await addTrackToPlaylist(playlistId, track.id);
+      adjustPlaylistTrackCount(playlistId, 1);
+      addToast($_('player.addedToPlaylist', { values: { name: playlistName } }), "success");
+      showMobileMenu = false;
+    } catch (error) {
+      console.error("Failed to add track to playlist:", error);
+      addToast($_('player.addToPlaylistFailed'), "error");
+    }
   }
 </script>
 
@@ -134,18 +108,23 @@
 <div
   class="mobile-menu-backdrop"
   on:click={() => (showMobileMenu = false)}
-  transition:fade={{ duration: 200 }}
+  transition:modalBackdropTransition
   role="presentation"
 >
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <div
     class="mobile-menu-sheet"
+    use:sheetDragDismiss={{ enabled: showMobileMenu, onClose: () => (showMobileMenu = false) }}
     on:click|stopPropagation
-    transition:fly={{ y: 300, duration: 300 }}
+    in:sheetInTransition
+    out:sheetOutTransition
     role="dialog"
+    aria-modal="true"
     tabindex="-1"
   >
-    <div class="sheet-handle"></div>
+    <div class="sheet-handle-zone">
+      <div class="sheet-handle" aria-hidden="true"></div>
+    </div>
 
     {#if $currentTrack}
       <div class="sheet-track-info">
@@ -170,10 +149,75 @@
 
     <div class="sheet-divider"></div>
 
+    <!-- Inline Like / Unlike -->
+    {#if $currentTrack}
+      <button
+        type="button"
+        class="sheet-item"
+        class:liked={isCurrentLiked}
+        on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+      >
+        <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
+        <span>{isCurrentLiked ? $_('contextMenu.unlike') : $_('contextMenu.like')}</span>
+      </button>
+    {/if}
+
+    <!-- Inline Add to Queue -->
+    {#if $currentTrack}
+      <button
+        type="button"
+        class="sheet-item"
+        on:click={() => {
+          if ($currentTrack) {
+            addToQueue([$currentTrack]);
+            addToast($_('player.addedToQueue'), "success");
+            showMobileMenu = false;
+          }
+        }}
+      >
+        <Icon name="queue" size={22} />
+        <span>{$_('contextMenu.addToQueue')}</span>
+      </button>
+    {/if}
+
+    <!-- Inline Add to Playlist -->
+    <button
+      type="button"
+      class="sheet-item"
+      aria-expanded={showPlaylistPicker}
+      on:click={() => (showPlaylistPicker = !showPlaylistPicker)}
+    >
+      <Icon name="list-music" size={22} />
+      <span>{$_('contextMenu.addToPlaylist')}</span>
+      <span class="sheet-chevron" class:expanded={showPlaylistPicker}>
+        <Icon name="chevron-right" size={18} />
+      </span>
+    </button>
+
+    {#if showPlaylistPicker}
+      <div class="sheet-playlist-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
+        {#if $playlists.length === 0}
+          <div class="sheet-playlist-empty">{$_('contextMenu.noPlaylists')}</div>
+        {:else}
+          {#each $playlists as playlist (playlist.id)}
+            <button
+              type="button"
+              class="sheet-playlist-item"
+              on:click={() => handleAddToPlaylist(playlist.id, playlist.name)}
+            >
+              <Icon name="plus" size={16} />
+              <span>{playlist.name}</span>
+            </button>
+          {/each}
+        {/if}
+      </div>
+    {/if}
+
     <!-- Go to Artist -->
     {#if $currentTrack?.artists && $currentTrack.artists.length > 1}
       {#each $currentTrack.artists as artistName (artistName)}
         <button
+          type="button"
           class="sheet-item"
           on:click={() => {
             showMobileMenu = false;
@@ -182,11 +226,12 @@
           }}
         >
           <Icon name="user" size={22} />
-          <span>Go to {artistName}</span>
+          <span>{$_('contextMenu.goToArtist')} · {artistName}</span>
         </button>
       {/each}
     {:else if $currentTrack?.artist}
       <button
+        type="button"
         class="sheet-item"
         on:click={() => {
           showMobileMenu = false;
@@ -200,17 +245,30 @@
     {/if}
 
     <!-- Go to Album -->
-    {#if $currentTrack?.album_id}
+    {#if targetAlbumId}
       <button
+        type="button"
         class="sheet-item"
         on:click={() => {
           showMobileMenu = false;
           toggleFullScreen();
-          if ($currentTrack?.album_id) goToAlbumDetail($currentTrack.album_id);
+          if (targetAlbumId) goToAlbumDetail(targetAlbumId);
         }}
       >
         <Icon name="disc" size={22} />
         <span>{$_('contextMenu.goToAlbum')}</span>
+      </button>
+    {/if}
+
+    <!-- Track Info -->
+    {#if $currentTrack}
+      <button
+        type="button"
+        class="sheet-item"
+        on:click={() => dispatch('trackInfo')}
+      >
+        <Icon name="file-text" size={22} />
+        <span>{$_('contextMenu.showMoreInfo')}</span>
       </button>
     {/if}
 
@@ -228,14 +286,16 @@
       <div class="sheet-timer-presets">
         {#each SLEEP_TIMER_PRESETS as minutes}
           <button
+            type="button"
             class="sheet-timer-btn"
-            class:active={$sleepTimerMode === 'duration' && Math.ceil($sleepTimerRemainingMs / 60000) === minutes}
+            class:active={$sleepTimerMode === 'duration' && $sleepTimerLastDurationMinutes === minutes}
             on:click={() => { startSleepTimer(minutes); showMobileMenu = false; }}
           >
             {minutes}m
           </button>
         {/each}
         <button
+          type="button"
           class="sheet-timer-btn end-track-btn"
           class:active={$sleepTimerMode === 'end_of_track'}
           on:click={() => { startSleepTimerEndOfTrack(); showMobileMenu = false; }}
@@ -244,6 +304,7 @@
         </button>
         {#if $sleepTimerActive}
           <button
+            type="button"
             class="sheet-timer-btn cancel"
             on:click={() => { stopSleepTimer(); showMobileMenu = false; }}
           >
@@ -251,10 +312,43 @@
           </button>
         {/if}
       </div>
+      <button
+        type="button"
+        class="sheet-timer-fade-toggle"
+        class:active={$sleepTimerFadeEnabled}
+        on:click={() => toggleSleepTimerFade()}
+      >
+        <Icon name="volume-2" size={14} />
+        <span class="sheet-timer-fade-label">{$_('player.sleepTimerFade')}</span>
+        <span class="sheet-timer-fade-pill">{$sleepTimerFadeEnabled ? 'ON' : 'OFF'}</span>
+      </button>
     </div>
+
+    <!-- Equalizer -->
+    <button
+      type="button"
+      class="sheet-item"
+      on:click={() => { showMobileMenu = false; dispatch('equalizer'); }}
+    >
+      <Icon name="sliders" size={22} />
+      <span>{$_('settings.equalizer')}</span>
+    </button>
+
+    <!-- Share Lyric Card -->
+    {#if $lyricsData?.lines?.length}
+      <button
+        type="button"
+        class="sheet-item"
+        on:click={() => { showMobileMenu = false; dispatch('lyricCard'); }}
+      >
+        <Icon name="share" size={22} />
+        <span>Share Lyric Card</span>
+      </button>
+    {/if}
 
     <!-- Connect to Device -->
     <button
+      type="button"
       class="sheet-item"
       on:click={() => { showMobileMenu = false; showConnectPanel = true; }}
     >
@@ -265,17 +359,9 @@
       {/if}
     </button>
 
-    <!-- Add to Playlist -->
-    <button
-      class="sheet-item"
-      on:click={(e) => { showMobileMenu = false; showTrackMenu(e, true); }}
-    >
-      <Icon name="list-music" size={22} />
-      <span>{$_('contextMenu.addToPlaylist')}</span>
-    </button>
-
     <!-- Stats for Nerds (Audio Telemetry HUD) -->
     <button
+      type="button"
       class="sheet-item"
       on:click={() => { showMobileMenu = false; isStatsForNerdsOpen.set(true); }}
     >
@@ -286,43 +372,6 @@
 </div>
 
 <style>
-  .mobile-menu-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: 200;
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-  }
-
-  .mobile-menu-sheet {
-    width: 100%;
-    max-width: 480px;
-    background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
-    backdrop-filter: blur(32px) saturate(190%);
-    -webkit-backdrop-filter: blur(32px) saturate(190%);
-    border-radius: 24px 24px 0 0;
-    border-top: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.65);
-    padding: 8px 0 calc(20px + env(safe-area-inset-bottom));
-    max-height: 75vh;
-    overflow-y: auto;
-    scrollbar-width: none;
-  }
-
-  .mobile-menu-sheet::-webkit-scrollbar {
-    display: none;
-  }
-
-  .sheet-handle {
-    width: 36px;
-    height: 4px;
-    background: rgba(255, 255, 255, 0.25);
-    border-radius: 2px;
-    margin: 6px auto 12px;
-  }
-
   .sheet-track-info {
     display: flex;
     align-items: center;
@@ -342,8 +391,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #404040;
-    color: rgba(255, 255, 255, 0.4);
+    background: var(--bg-surface);
+    color: var(--text-subdued);
     width: 44px;
     height: 44px;
     border-radius: 6px;
@@ -366,7 +415,7 @@
   .sheet-track-title {
     font-size: 0.95rem;
     font-weight: 600;
-    color: #fff;
+    color: var(--text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -374,7 +423,7 @@
 
   .sheet-track-artist {
     font-size: 0.8rem;
-    color: rgba(255, 255, 255, 0.5);
+    color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -383,7 +432,7 @@
 
   .sheet-divider {
     height: 1px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-subtle, var(--border-color));
     margin: 0 20px 4px;
   }
 
@@ -392,10 +441,11 @@
     align-items: center;
     gap: 14px;
     width: 100%;
-    padding: 14px 20px;
+    min-height: 48px;
+    padding: 12px 20px;
     background: none;
     border: none;
-    color: #fff;
+    color: var(--text-primary);
     font-size: 0.95rem;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -403,12 +453,16 @@
   }
 
   .sheet-item:active {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--surface-subtle-hover, var(--bg-surface));
   }
 
-  .sheet-item svg {
-    color: rgba(255, 255, 255, 0.6);
+  .sheet-item :global(svg) {
+    color: var(--text-secondary);
     flex-shrink: 0;
+  }
+
+  .sheet-item.liked :global(svg) {
+    color: var(--accent-primary);
   }
 
   .sheet-item span {
@@ -416,9 +470,69 @@
     text-align: left;
   }
 
+  .sheet-item .sheet-chevron {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .sheet-item .sheet-chevron.expanded {
+    transform: rotate(90deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sheet-item .sheet-chevron {
+      transition: none;
+    }
+  }
+
+  .sheet-playlist-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0 20px 8px 56px;
+    padding: 4px 0;
+    border-left: 2px solid var(--border-subtle, var(--border-color));
+    max-height: 220px;
+    overflow-y: auto;
+  }
+
+  .sheet-playlist-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 14px;
+    background: none;
+    border: none;
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--radius-md);
+  }
+
+  .sheet-playlist-item:active {
+    background: var(--surface-subtle-hover, var(--bg-surface));
+  }
+
+  .sheet-playlist-item span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sheet-playlist-empty {
+    padding: 10px 14px;
+    font-size: 0.85rem;
+    color: var(--text-subdued);
+  }
+
   .sheet-connected-badge {
-    background: var(--accent-color, #1db954);
-    color: #000;
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
     font-size: 0.7rem;
     font-weight: 700;
     width: 20px;
@@ -431,20 +545,20 @@
   }
 
   .sheet-item-group {
-    padding: 6px 20px 10px;
+    padding: 8px 20px 12px;
   }
 
   .sheet-item-header {
     display: flex;
     align-items: center;
     gap: 14px;
-    color: #fff;
+    color: var(--text-primary);
     font-size: 0.95rem;
     margin-bottom: 10px;
   }
 
-  .sheet-item-header svg {
-    color: rgba(255, 255, 255, 0.6);
+  .sheet-item-header :global(svg) {
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
@@ -452,7 +566,7 @@
     margin-left: auto;
     font-size: 0.75rem;
     font-weight: 600;
-    color: var(--accent-color, #1db954);
+    color: var(--accent-primary);
   }
 
   .sheet-timer-presets {
@@ -463,11 +577,12 @@
   }
 
   .sheet-timer-btn {
+    min-height: 40px;
     padding: 6px 16px;
     border-radius: 20px;
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.8);
+    border: 1px solid var(--border-subtle, var(--border-color));
+    background: var(--surface-subtle, var(--bg-surface));
+    color: var(--text-secondary);
     font-size: 0.82rem;
     font-weight: 500;
     cursor: pointer;
@@ -477,11 +592,61 @@
   }
 
   .sheet-timer-btn:active {
-    background: rgba(255, 255, 255, 0.15);
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+  }
+
+  .sheet-timer-btn.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
+    font-weight: 600;
   }
 
   .sheet-timer-btn.cancel {
-    border-color: #e53935;
-    color: #e53935;
+    border-color: var(--error-color, #e53935);
+    color: var(--error-color, #e53935);
+  }
+
+  .sheet-timer-fade-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 0 36px;
+    padding: 8px 12px;
+    min-height: 40px;
+    width: calc(100% - 36px);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle, var(--border-color));
+    background: var(--surface-subtle, var(--bg-surface));
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: all 0.15s ease;
+  }
+
+  .sheet-timer-fade-toggle.active {
+    border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
+    color: var(--text-primary);
+  }
+
+  .sheet-timer-fade-label {
+    flex: 1;
+    text-align: left;
+  }
+
+  .sheet-timer-fade-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    background: var(--bg-highlight);
+    color: var(--text-subdued);
+  }
+
+  .sheet-timer-fade-toggle.active .sheet-timer-fade-pill {
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
   }
 </style>

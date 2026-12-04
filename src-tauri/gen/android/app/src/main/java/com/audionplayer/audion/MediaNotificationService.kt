@@ -1,15 +1,23 @@
-package com.audion.app
+package com.audionplayer.audion
 
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.support.v4.media.MediaBrowserCompat.MediaItem
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
@@ -42,11 +50,11 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         const val NOTIFICATION_ID = 1001
         private const val TAG = "AudionNotif"
 
-        const val ACTION_PLAY_PAUSE = "com.audion.app.PLAY_PAUSE"
-        const val ACTION_PREVIOUS = "com.audion.app.PREVIOUS"
-        const val ACTION_NEXT = "com.audion.app.NEXT"
-        const val ACTION_LOVE = "com.audion.app.LOVE"
-        const val ACTION_STOP = "com.audion.app.STOP"
+        const val ACTION_PLAY_PAUSE = "com.audionplayer.audion.PLAY_PAUSE"
+        const val ACTION_PREVIOUS = "com.audionplayer.audion.PREVIOUS"
+        const val ACTION_NEXT = "com.audionplayer.audion.NEXT"
+        const val ACTION_LOVE = "com.audionplayer.audion.LOVE"
+        const val ACTION_STOP = "com.audionplayer.audion.STOP"
 
         const val EXTRA_TITLE = "title"
         const val EXTRA_ARTIST = "artist"
@@ -66,7 +74,8 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // needed because ACTION_PLAY_PAUSE (unlike MediaSessionCompat.Callback's onPlay()/onPause())
         // doesn't know which direction to flip without this
         // note: the very first notification tap after a cold play could pick the wrong direction
-        private var lastKnownIsPlaying = false
+        @Volatile
+        var lastKnownIsPlaying = false
     }
 
     private var mediaSession: MediaSessionCompat? = null
@@ -92,11 +101,183 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     // call from that client, so caching it here is safe
     private var browsingClientPackageName: String? = null
 
+    private lateinit var audioManager: AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var hasAudioFocus = false
+    private var pausedByFocusLoss = false
+    private var isDucked = false
+
+    private fun updateWakeLock(playing: Boolean) {
+        try {
+            if (playing) {
+                if (wakeLock == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Audion::PlaybackWakeLock").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (wakeLock?.isHeld == false) {
+                    wakeLock?.acquire()
+                }
+            } else {
+                if (wakeLock?.isHeld == true) {
+                    wakeLock?.release()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update WakeLock", e)
+        }
+    }
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (isDucked) {
+                    isDucked = false
+                    evaluateJs("window.__audionAudioFocus?.('unduck', 1.0)")
+                }
+                if (pausedByFocusLoss) {
+                    pausedByFocusLoss = false
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('play')")
+                    } else {
+                        AudionLibraryBridge.resume()
+                    }
+                    lastKnownIsPlaying = true
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByFocusLoss = false
+                hasAudioFocus = false
+                if (lastKnownIsPlaying) {
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('pause')")
+                    } else {
+                        AudionLibraryBridge.pause()
+                    }
+                    lastKnownIsPlaying = false
+                }
+                abandonAppAudioFocus()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (lastKnownIsPlaying) {
+                    pausedByFocusLoss = true
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('pause')")
+                    } else {
+                        AudionLibraryBridge.pause()
+                    }
+                    lastKnownIsPlaying = false
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (lastKnownIsPlaying && !isDucked) {
+                    isDucked = true
+                    evaluateJs("window.__audionAudioFocus?.('duck', 0.3)")
+                }
+            }
+        }
+    }
+
+    private val becomingNoisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                Log.i(TAG, "ACTION_AUDIO_BECOMING_NOISY received — pausing playback")
+                pausedByFocusLoss = false
+                if (lastKnownIsPlaying) {
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('pause')")
+                    } else {
+                        AudionLibraryBridge.pause()
+                    }
+                    lastKnownIsPlaying = false
+                }
+                evaluateJs("window.__audionAndroidAudioRoute?.('becoming_noisy', 'disconnect', '')")
+            }
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            for (d in addedDevices) {
+                if (!d.isSink) continue
+                val kind = classifyAndroidAudioDevice(d.type) ?: continue
+                val name = d.productName?.toString()?.replace("'", "\\'") ?: kind
+                Log.i(TAG, "Audio output device added: type=$kind name=$name")
+                evaluateJs("window.__audionAndroidAudioRoute?.('added', '$kind', '$name')")
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            for (d in removedDevices) {
+                if (!d.isSink) continue
+                val kind = classifyAndroidAudioDevice(d.type) ?: continue
+                val name = d.productName?.toString()?.replace("'", "\\'") ?: kind
+                Log.i(TAG, "Audio output device removed: type=$kind name=$name")
+                evaluateJs("window.__audionAndroidAudioRoute?.('removed', '$kind', '$name')")
+            }
+        }
+    }
+
+    private fun classifyAndroidAudioDevice(type: Int): String? {
+        return when (type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired"
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE -> "usb_dac"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth"
+            else -> null
+        }
+    }
+
+    private fun requestAppAudioFocus(): Boolean {
+        if (hasAudioFocus) return true
+        val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+                .also { audioFocusRequest = it }
+            audioManager.requestAudioFocus(req)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                focusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            )
+        }
+        hasAudioFocus = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        return hasAudioFocus
+    }
+
+    private fun abandonAppAudioFocus() {
+        if (!hasAudioFocus) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(focusChangeListener)
+        }
+        hasAudioFocus = false
+    }
+
     // no manual onBind override => MediaBrowserServiceCompat's own implementation
     // handles the browse binding protocol auto/aaos/bluetooth avrcp clients use
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        registerReceiver(becomingNoisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, android.os.Handler(android.os.Looper.getMainLooper()))
         createNotificationChannel()
         setupMediaSession()
         // exposes the session to browsing clients, required for MediaBrowserServiceCompat
@@ -129,6 +310,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                         }
                         currentPositionSecs = 0.0
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", true)
+                        if (lastKnownIsPlaying) {
+                            requestAppAudioFocus()
+                        }
+                        updateWakeLock(lastKnownIsPlaying)
                         // local paths need the file:// scheme added
                         val artPath = if (obj.isNull("artPath")) null else obj.optString("artPath", null)
                         val artUrlForNotification = when {
@@ -148,6 +333,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     }
                     "playbackState" -> {
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", lastKnownIsPlaying)
+                        if (lastKnownIsPlaying) {
+                            requestAppAudioFocus()
+                        }
+                        updateWakeLock(lastKnownIsPlaying)
                         applyNotificationState(null)
                     }
                     else -> {
@@ -287,6 +476,10 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 val artist = intent?.getStringExtra(EXTRA_ARTIST) ?: "Unknown Artist"
                 val album = intent?.getStringExtra(EXTRA_ALBUM) ?: ""
                 val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, false) ?: false
+                if (isPlaying) {
+                    requestAppAudioFocus()
+                }
+                updateWakeLock(isPlaying)
                 lastKnownIsPlaying = isPlaying
                 val isLoved = intent?.getBooleanExtra(EXTRA_IS_LOVED, false) ?: false
                 val artUrl = intent?.getStringExtra(EXTRA_ART_URL)
@@ -664,6 +857,14 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(becomingNoisyReceiver)
+        } catch (_: IllegalArgumentException) {}
+        try {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Exception) {}
+        abandonAppAudioFocus()
+        updateWakeLock(false)
         serviceScope.cancel()
         mediaSession?.release()
         mediaSession = null

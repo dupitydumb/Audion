@@ -3,19 +3,38 @@
         confirmDialogStore,
         closeConfirmDialog,
     } from "$lib/stores/dialogs";
-    import { fade, scale } from "svelte/transition";
-    import { onMount } from "svelte";
+    import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
+    import { onDestroy } from "svelte";
+    import { registerBackHandler } from "$lib/stores/mobile";
 
     let dialogElement: HTMLDivElement;
+    let unregisterBackHandler: (() => void) | null = null;
+
+    $: if ($confirmDialogStore.visible) {
+        if (!unregisterBackHandler) {
+            unregisterBackHandler = registerBackHandler(() => {
+                closeConfirmDialog(false);
+                return true;
+            });
+        }
+    } else if (unregisterBackHandler) {
+        unregisterBackHandler();
+        unregisterBackHandler = null;
+    }
+
+    onDestroy(() => {
+        if (unregisterBackHandler) {
+            unregisterBackHandler();
+            unregisterBackHandler = null;
+        }
+    });
 
     function handleKeydown(e: KeyboardEvent) {
         if (!$confirmDialogStore.visible) return;
 
         if (e.key === "Escape") {
             closeConfirmDialog(false);
-        } else if (e.key === "Enter") {
-            // Only confirm on Enter if it's not a danger action context, or we can just require clicks for safety.
-            // For now, let's allow Enter for convenience but user can modify if needed.
+        } else if (e.key === "Enter" && !$confirmDialogStore.danger) {
             closeConfirmDialog(true);
         }
     }
@@ -28,19 +47,20 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="dialog-overlay"
-        transition:fade={{ duration: 150 }}
+        transition:modalBackdropTransition
         on:click={() => closeConfirmDialog(false)}
     >
         <div
             class="dialog-box"
-            transition:scale={{ duration: 200, start: 0.95 }}
+            transition:modalBoxTransition
             on:click|stopPropagation
             bind:this={dialogElement}
             role="dialog"
             aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
             tabindex="-1"
         >
-            <h3 class="dialog-title">{$confirmDialogStore.title}</h3>
+            <h3 id="confirm-dialog-title" class="dialog-title">{$confirmDialogStore.title}</h3>
             <p class="dialog-message">{$confirmDialogStore.message}</p>
 
             <div class="dialog-actions">
@@ -65,25 +85,32 @@
 <style>
     .dialog-overlay {
         position: fixed;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        background-color: rgba(0, 0, 0, 0.5);
+        inset: 0;
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
+        background-color: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
-        z-index: 10000;
+        z-index: var(--z-dialog, 5000);
         backdrop-filter: blur(4px);
+    }
+
+    :global(html.platform-android) .dialog-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
     }
 
     .dialog-box {
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-lg);
         padding: var(--spacing-lg);
         width: 100%;
         max-width: 400px;
+        max-height: 90dvh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        box-sizing: border-box;
         box-shadow: var(--shadow-lg);
         display: flex;
         flex-direction: column;
@@ -107,8 +134,19 @@
     .dialog-actions {
         display: flex;
         justify-content: flex-end;
+        flex-wrap: wrap;
         gap: var(--spacing-sm);
         margin-top: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .dialog-box {
+        padding: 20px;
+        border-radius: var(--radius-lg);
+    }
+
+    :global(html.layout-mobile) .dialog-actions button {
+        min-height: 44px;
+        flex: 1 1 auto;
     }
 
     .btn-primary.danger {

@@ -2,7 +2,8 @@
   import { get } from "svelte/store";
   import { _ } from "svelte-i18n";
   import { fade, fly } from "svelte/transition";
-  import { cubicInOut } from "svelte/easing";
+  import { cubicInOut, cubicOut } from "svelte/easing";
+  import { artCrossfadeIn, artCrossfadeOut, iconPopTransition, isReducedMotion } from "$lib/motion";
   import { flip } from "svelte/animate";
   import {
     isFullScreen,
@@ -16,6 +17,7 @@
   import {
     currentTrack,
     isPlaying,
+    isTrackLoading,
     togglePlay,
     nextTrack,
     previousTrack,
@@ -27,29 +29,38 @@
     repeat,
     toggleShuffle,
     cycleRepeat,
-    volume,
+    playbackContext,
   } from "$lib/stores/player";
-  import { isMobile } from "$lib/stores/mobile";
+  import { isMobile, isCompactLandscape, isWideMobile, registerBackHandler } from "$lib/stores/mobile";
   import { lyricsVisible, toggleLyrics } from "$lib/stores/lyrics";
-  import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+  import { goToArtistDetail, goToAlbumDetail, goToSettings } from "$lib/stores/view";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
   import MarqueeText from "$lib/components/MarqueeText.svelte";
   import {
     lyricsData,
+    lyricsLoading,
+    availableSources,
+    selectedSource,
+    fetchLyricsForTrack,
+    switchLyricsSource,
     activeLine,
     wordSyncState,
     getLineSyncState,
     type LineSyncState,
   } from "$lib/stores/lyrics";
+  import { LYRICS_SOURCES } from "$lib/lyrics";
   import { formatDuration, getIsLinux } from "$lib/api/tauri";
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
-  import { onMount, tick } from "svelte";
+  import { onMount, onDestroy, tick } from "svelte";
+  import { gestureGuard, isGestureGuarded } from "$lib/utils/gestureGuard";
+  import { isBackgroundFrozen } from "$lib/stores/offstage";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
   import { buildTrackContextMenu } from "$lib/menus/contextMenus";
   import { addToast } from "$lib/stores/toast";
   import QueuePanel from "../QueuePanel.svelte";
   import ConnectPanel from "../ConnectPanel.svelte";
+  import MetadataModal from "../MetadataModal.svelte";
   import { wsStore } from "$lib/stores/websocket";
   import MeshGradientBg from "../MeshGradientBg.svelte";
   import MeshBackgroundSettings from "./MeshBackgroundSettings.svelte";
@@ -59,19 +70,30 @@
   import LyricCardModal from "../LyricCardModal.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import AudioQualityBadge from "$lib/components/AudioQualityBadge.svelte";
+  import { appSettings } from "$lib/stores/settings";
 
   let showMeshSettings = false;
   let showLyricCardModal = false;
+  let showMetadataModal = false;
 
   let showConnectPanel = false;
   let showMobileMenu = false;
   $: connectedDevices = $wsStore.devices.length;
+  $: isCurrentLiked = $currentTrack ? $likedTrackIds.has($currentTrack.id) : false;
+  $: sourceTitle =
+    $playbackContext?.displayName ||
+    $currentTrack?.album ||
+    $_('player.nowPlaying');
 
   let albumArt: string | null = null;
   let isSeeking = false;
+  let seekPos = 0;
+  let seekStartSecs = 0;
   let isAndroid = false;
   let isLinux = false;
-  $: hideAndroidLyricsControls = isAndroid && $isMobile && $lyricsVisible;
+
+  $: displayProgress = isSeeking ? seekPos : $progress;
+  $: displayCurrentTime = isSeeking ? seekPos * ($duration || 0) : $currentTime;
 
   // mobile lyrics live inside this view; leaving it must not leave the
   // desktop-style side panel open behind the main layout
@@ -92,6 +114,8 @@
    */
   const lyricsDarkPalette =
     "--text-primary: #ffffff; " +
+    "--lyrics-active: #ffffff; " +
+    "--lyrics-active-future: rgba(255, 255, 255, 0.48); " +
     "--text-secondary: rgba(255, 255, 255, 0.7); " +
     "--text-subdued: rgba(255, 255, 255, 0.4); " +
     "--lyrics-inactive: rgba(255, 255, 255, 0.22); " +
@@ -124,58 +148,52 @@
   }
 
   // --- Unified pointer-based seeking ---
+  function getSeekPosFromPointer(e: PointerEvent): number {
+    const bar = e.currentTarget as HTMLDivElement;
+    const rect = bar.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  }
+
   function handleSeekPointerDown(e: PointerEvent) {
     if (e.button !== 0) return; // primary button only
+    if (!$currentTrack || !$duration || $duration <= 0) return;
     isSeeking = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    handleSeekPointerMove(e);
+    seekStartSecs = get(currentTime);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
+    seekPos = getSeekPosFromPointer(e);
   }
 
   function handleSeekPointerMove(e: PointerEvent) {
     if (!isSeeking) return;
-    const bar = e.currentTarget as HTMLDivElement;
-    const rect = bar.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
-    seek(Math.max(0, Math.min(1, pos)));
+    seekPos = getSeekPosFromPointer(e);
   }
 
   function handleSeekPointerUp(e: PointerEvent) {
-    if (isSeeking) {
-      isSeeking = false;
+    if (!isSeeking) return;
+    isSeeking = false;
+    try {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {}
+    if (e.type === "pointerup" && $duration > 0) {
+      const targetPos = seekPos;
+      currentTime.set(targetPos * $duration);
+      void seek(targetPos, seekStartSecs);
     }
+  }
+
+  async function handleMobileSourceSelect(sourceId: string) {
+    if ($lyricsData?.source === sourceId) return;
+    selectedSource.set(sourceId);
+    await switchLyricsSource(sourceId);
   }
 
   // --- Tab Management ---
   let activeTab: "lyrics" | "queue" = "lyrics";
 
-  // --- Volume Management (mirrors the desktop playerbar's volume-bar) ---
-  let isVolumeSeeking = false;
-
-  function handleVolumePointerDown(e: PointerEvent) {
-    if (e.button !== 0) return; // primary button only
-    isVolumeSeeking = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    handleVolumePointerMove(e);
-  }
-
-  function handleVolumePointerMove(e: PointerEvent) {
-    if (!isVolumeSeeking) return;
-    const bar = e.currentTarget as HTMLDivElement;
-    const rect = bar.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
-    volume.set(Math.max(0, Math.min(1, pos)));
-  }
-
-  function handleVolumePointerUp(e: PointerEvent) {
-    if (isVolumeSeeking) {
-      isVolumeSeeking = false;
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-    }
-  }
-
   const SEEK_STEP = 0.05;
-  const VOLUME_STEP = 0.05;
 
   function handleSeekKeydown(e: KeyboardEvent) {
     const current = get(progress);
@@ -191,23 +209,6 @@
     } else if (e.key === "End") {
       e.preventDefault();
       seek(1);
-    }
-  }
-
-  function handleVolumeKeydown(e: KeyboardEvent) {
-    const current = get(volume);
-    if (e.key === "ArrowRight" || e.key === "ArrowUp") {
-      e.preventDefault();
-      volume.set(Math.min(1, current + VOLUME_STEP));
-    } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
-      e.preventDefault();
-      volume.set(Math.max(0, current - VOLUME_STEP));
-    } else if (e.key === "Home") {
-      e.preventDefault();
-      volume.set(0);
-    } else if (e.key === "End") {
-      e.preventDefault();
-      volume.set(1);
     }
   }
 
@@ -272,6 +273,25 @@
     toggleQueue();
   }
 
+  function openEqualizerSettings() {
+    try {
+      localStorage.setItem("audion_settings_open_tab", "sound");
+    } catch {}
+    toggleFullScreen();
+    goToSettings();
+  }
+
+  let unregisterConnectBack: (() => void) | null = null;
+  $: if (showConnectPanel && !unregisterConnectBack) {
+    unregisterConnectBack = registerBackHandler(() => {
+      showConnectPanel = false;
+      return true;
+    });
+  } else if (!showConnectPanel && unregisterConnectBack) {
+    unregisterConnectBack();
+    unregisterConnectBack = null;
+  }
+
   onMount(() => {
     isLinux = getIsLinux();
     isAndroid =
@@ -281,47 +301,212 @@
     return () => {};
   });
 
-  // Touch swipe-down to dismiss on mobile
-  let mobileTouchStartY = 0;
-  let mobileTouchStartX = 0;
-  let mobileDragY = 0;
-  let isMobileDragging = false;
+  // --- Interactive Drag-to-Dismiss with Velocity Tracking & Spring Physics ---
+  let sheetTranslateY = 0;
+  let isDismissDragging = false;
+  let isDismissAnimating = false;
+  let dismissedByDrag = false;
+  let dismissTouchStartY = 0;
+  let dismissTouchStartX = 0;
+  let touchHistory: Array<{ y: number; time: number }> = [];
+  let springRafId: number | null = null;
+  let dismissRafId: number | null = null;
+  let pendingSheetY = 0;
+
+  function cancelSpringAnimation() {
+    if (dismissRafId !== null) {
+      cancelAnimationFrame(dismissRafId);
+      dismissRafId = null;
+    }
+    if (springRafId !== null) {
+      cancelAnimationFrame(springRafId);
+      springRafId = null;
+    }
+    isDismissAnimating = false;
+  }
 
   function handleMobileTouchStart(e: TouchEvent) {
-    if (e.touches.length !== 1) return;
-    mobileTouchStartY = e.touches[0].clientY;
-    mobileTouchStartX = e.touches[0].clientX;
-    mobileDragY = 0;
-    isMobileDragging = true;
+    if (e.touches.length !== 1 || isDismissAnimating) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('[role="slider"], .progress-bar, .volume-bar, input, textarea, select')) {
+      return;
+    }
+    cancelSpringAnimation();
+    dismissedByDrag = false;
+    dismissTouchStartY = e.touches[0].clientY;
+    dismissTouchStartX = e.touches[0].clientX;
+    touchHistory = [{ y: dismissTouchStartY, time: performance.now() }];
+    isDismissDragging = true;
   }
 
   function handleMobileTouchMove(e: TouchEvent) {
-    if (!isMobileDragging || e.touches.length !== 1) return;
-    const dy = e.touches[0].clientY - mobileTouchStartY;
-    const dx = e.touches[0].clientX - mobileTouchStartX;
-    if (dy > 0 && Math.abs(dy) > Math.abs(dx)) {
-      mobileDragY = dy * 0.45;
+    if (!isDismissDragging || e.touches.length !== 1) return;
+    if (isGestureGuarded(e)) {
+      if (dismissRafId !== null) {
+        cancelAnimationFrame(dismissRafId);
+        dismissRafId = null;
+      }
+      isDismissDragging = false;
+      sheetTranslateY = 0;
+      return;
+    }
+    const currentY = e.touches[0].clientY;
+    const currentX = e.touches[0].clientX;
+    const dy = currentY - dismissTouchStartY;
+    const dx = currentX - dismissTouchStartX;
+
+    // If gesture direction is primarily horizontal or within touch slop, don't hijack
+    if (sheetTranslateY === 0 && pendingSheetY === 0 && (Math.abs(dx) > Math.abs(dy) || Math.abs(dy) < 6)) {
+      return;
+    }
+
+    // Track touch velocity history (keep samples within ~120ms)
+    const now = performance.now();
+    touchHistory.push({ y: currentY, time: now });
+    if (touchHistory.length > 8) touchHistory.shift();
+
+    pendingSheetY = dy > 0 ? dy : dy * 0.22;
+    if (dismissRafId === null) {
+      dismissRafId = requestAnimationFrame(() => {
+        dismissRafId = null;
+        if (isDismissDragging) {
+          sheetTranslateY = pendingSheetY;
+        }
+      });
     }
   }
 
   function handleMobileTouchEnd() {
-    if (!isMobileDragging) return;
-    isMobileDragging = false;
-    const finalDy = mobileDragY / 0.45;
-    mobileDragY = 0;
-    if (finalDy > 65) {
-      toggleFullScreen();
+    if (!isDismissDragging) return;
+    if (dismissRafId !== null) {
+      cancelAnimationFrame(dismissRafId);
+      dismissRafId = null;
+      sheetTranslateY = pendingSheetY;
+    }
+    pendingSheetY = 0;
+    isDismissDragging = false;
+
+    // Calculate exit velocity in px/ms
+    const now = performance.now();
+    const recentTouches = touchHistory.filter((t) => now - t.time < 120);
+    let velocityY = 0;
+    if (recentTouches.length >= 2) {
+      const first = recentTouches[0];
+      const last = recentTouches[recentTouches.length - 1];
+      const dt = last.time - first.time;
+      if (dt > 8) {
+        velocityY = (last.y - first.y) / dt; // px per ms
+      }
+    }
+
+    const thresholdDist =
+      typeof window !== "undefined"
+        ? Math.min(180, window.innerHeight * 0.22)
+        : 140;
+    const thresholdVel = 0.55; // px/ms (~550px/s flick)
+
+    // Dismiss condition: pulled past threshold distance OR flicked downwards with speed
+    if (
+      sheetTranslateY > thresholdDist ||
+      (velocityY > thresholdVel && sheetTranslateY > 25)
+    ) {
+      animateDismiss(velocityY);
+    } else {
+      runSpringSnapBack(sheetTranslateY, velocityY);
     }
   }
 
-  $: if (!$isFullScreen && showMeshSettings) showMeshSettings = false;
+  function animateDismiss(initialVelocity: number) {
+    cancelSpringAnimation();
+    isDismissAnimating = true;
+    const targetY =
+      typeof window !== "undefined" ? window.innerHeight + 60 : 900;
+    let pos = sheetTranslateY;
+    let speed = Math.max(900, Math.min(3000, initialVelocity * 1000));
+    const gravity = 3400; // px/s^2 acceleration downwards
+    let lastTime = performance.now();
+
+    function step(now: number) {
+      const dt = Math.min((now - lastTime) / 1000, 0.032);
+      lastTime = now;
+      speed += gravity * dt;
+      pos += speed * dt;
+      sheetTranslateY = pos;
+
+      if (pos >= targetY) {
+        isDismissAnimating = false;
+        springRafId = null;
+        dismissedByDrag = true;
+        toggleFullScreen();
+        return;
+      }
+
+      springRafId = requestAnimationFrame(step);
+    }
+
+    springRafId = requestAnimationFrame(step);
+  }
+
+  function runSpringSnapBack(initialPos: number, initialVelocity: number) {
+    cancelSpringAnimation();
+    isDismissAnimating = true;
+    let pos = initialPos;
+    let vel = initialVelocity * 1000; // px/s
+    const stiffness = 280; // spring constant
+    const damping = 26; // damping factor
+    const mass = 1;
+    let lastTime = performance.now();
+
+    function step(now: number) {
+      const dt = Math.min((now - lastTime) / 1000, 0.032);
+      lastTime = now;
+
+      const springForce = -stiffness * pos;
+      const dampingForce = -damping * vel;
+      const totalForce = springForce + dampingForce;
+      const acc = totalForce / mass;
+
+      vel += acc * dt;
+      pos += vel * dt;
+      sheetTranslateY = pos;
+
+      if (Math.abs(pos) < 0.5 && Math.abs(vel) < 8) {
+        sheetTranslateY = 0;
+        isDismissAnimating = false;
+        springRafId = null;
+        return;
+      }
+
+      springRafId = requestAnimationFrame(step);
+    }
+
+    springRafId = requestAnimationFrame(step);
+  }
+
+  onDestroy(() => {
+    cancelSpringAnimation();
+    if (unregisterConnectBack) {
+      unregisterConnectBack();
+      unregisterConnectBack = null;
+    }
+  });
+
+  $: if ($isFullScreen) {
+    sheetTranslateY = 0;
+    dismissedByDrag = false;
+  } else {
+    if (showMeshSettings) showMeshSettings = false;
+    if (showMobileMenu) showMobileMenu = false;
+    if (showLyricCardModal) showLyricCardModal = false;
+    if (showMetadataModal) showMetadataModal = false;
+  }
 </script>
 
 {#if $isFullScreen}
   <div
     class="fullscreen-player"
     class:android-lite={isAndroid && $isMobile}
-    transition:fade={{ duration: ($nativeTransitionActive || isLinux) ? 0 : (isAndroid ? 180 : 300) }}
+    transition:fade={{ duration: ($nativeTransitionActive || isLinux || isReducedMotion()) ? 0 : (isAndroid ? 180 : 300) }}
   >
     <!-- Animated blurred background -->
     <MeshGradientBg lite={isAndroid && $isMobile} />
@@ -344,83 +529,79 @@
     {/if}
 
     {#if $isMobile}
-      <!-- Mobile header zone with drag pill and pull-to-dismiss gesture -->
+      <!-- Mobile interactive player sheet container with spring-dismiss physics -->
       <div
-        class="mobile-header-zone"
+        class="mobile-player-container"
+        class:is-dragging={isDismissDragging || isDismissAnimating}
+        style={sheetTranslateY !== 0 ? `transform: translate3d(0, ${sheetTranslateY}px, 0);` : ""}
+        in:fly={{ y: 120, duration: ($nativeTransitionActive || isReducedMotion()) ? 0 : (isAndroid ? 180 : 320), easing: cubicOut }}
+        out:fly={{ y: 120, duration: ($nativeTransitionActive || dismissedByDrag || isReducedMotion()) ? 0 : (isAndroid ? 180 : 240), easing: cubicOut }}
         on:touchstart={handleMobileTouchStart}
         on:touchmove={handleMobileTouchMove}
         on:touchend={handleMobileTouchEnd}
-        style="transform: translate3d(0, {mobileDragY}px, 0);"
+        on:touchcancel={handleMobileTouchEnd}
       >
+        <!-- Mobile header zone with drag pill -->
+        <div class="mobile-header-zone">
         <div class="mobile-drag-pill" aria-hidden="true"></div>
         <div class="mobile-header">
           <button
-            class="chevron-btn"
+            type="button"
+            class="chevron-btn header-back-btn"
             on:click={toggleFullScreen}
-            aria-label="Close"
+            aria-label={$_('common.close')}
           >
-            <Icon name="chevron-down" size={28} />
+            <Icon name="chevron-down" size={26} />
           </button>
-          <span class="now-playing-label">{$_('player.nowPlaying')}</span>
+          <span class="now-playing-label" title={sourceTitle}>{sourceTitle}</span>
           <div class="mobile-header-btns">
-            {#if $lyricsData?.lines?.length}
-              <button
-                class="chevron-btn"
-                on:click={() => (showLyricCardModal = true)}
-                aria-label="Share Lyric Card"
-                title="Share Lyric Card"
-              >
-                <Icon name="share" size={22} />
-              </button>
-            {/if}
             <button
+              type="button"
               class="chevron-btn"
               class:active={$lyricsVisible}
               on:click={handleMobileLyricsToggle}
-              aria-label="Lyrics"
+              aria-label={$_('player.lyrics')}
+              title={$_('player.lyrics')}
             >
-              <Icon name="lyrics" size={24} />
+              <Icon name="lyrics" size={20} />
             </button>
             <button
+              type="button"
               class="chevron-btn"
+              class:active={$isQueueVisible}
               on:click={handleMobileQueueToggle}
-              aria-label="Queue"
+              aria-label={$_('player.queue')}
             >
-              <Icon name="queue" size={24} />
+              <Icon name="queue" size={20} />
             </button>
             <button
-              class="chevron-btn"
+              type="button"
+              class="chevron-btn more-btn"
               on:click={() => (showMobileMenu = !showMobileMenu)}
               aria-label="More options"
             >
-              <Icon name="more-vertical" size={24} />
+              <Icon name="more-vertical" size={20} />
+              {#if connectedDevices > 0}
+                <span class="device-dot" aria-hidden="true"></span>
+              {/if}
             </button>
           </div>
         </div>
       </div>
 
-      <!-- Mobile three-dot bottom-sheet menu -->
-      {#if showMobileMenu}
-        <FullScreenMobileBottomSheet
-          bind:showMobileMenu
-          bind:showConnectPanel
-          {albumArt}
-        />
-      {/if}
-
-      <LyricCardModal
-        bind:open={showLyricCardModal}
-        onClose={() => (showLyricCardModal = false)}
-      />
-
-      <div class="player-content mobile-view">
-        {#if !$lyricsVisible}
+      <div
+        class="player-content mobile-view"
+        class:compact-landscape={$isCompactLandscape}
+        class:wide-mobile={$isWideMobile}
+      >
+        {#if !$lyricsVisible || $isCompactLandscape || $isWideMobile}
           <div
             class="art-container"
+            class:playing={$isPlaying}
             in:fly={{
-              y: isAndroid ? 8 : 20,
-              duration: isAndroid ? 180 : 500,
-              delay: isAndroid ? 0 : 100,
+              y: isAndroid ? 8 : 16,
+              duration: isReducedMotion() ? 0 : (isAndroid ? 160 : 240),
+              easing: cubicOut,
             }}
           >
             {#if albumArt}
@@ -430,16 +611,8 @@
                   alt="Album Art"
                   decoding="async"
                   class="art-flip"
-                  in:fly={{
-                    x: 300,
-                    duration: 400,
-                    easing: cubicInOut,
-                  }}
-                  out:fly={{
-                    x: -300,
-                    duration: 300,
-                    easing: cubicInOut,
-                  }}
+                  in:artCrossfadeIn
+                  out:artCrossfadeOut
                 />
               {/key}
             {:else}
@@ -448,15 +621,35 @@
               </div>
             {/if}
           </div>
+        {/if}
 
+        {#if !$lyricsVisible || $isWideMobile}
           <div class="track-info">
             <div class="track-title-row">
-              <h1 class="track-title">
-                {$currentTrack?.title || $_('player.unknownTitle')}
-              </h1>
-              <div class="quality-badge-wrapper mobile-quality-badge">
-                <AudioQualityBadge variant="compact" />
+              <div class="track-title-meta">
+                <MarqueeText
+                  trigger="always"
+                  pauseOnHover="reset"
+                  resetKey={$currentTrack?.id}
+                  containerClass="mobile-title-marquee"
+                >
+                  <h1 class="track-title">
+                    {$currentTrack?.title || $_('player.unknownTitle')}
+                  </h1>
+                </MarqueeText>
+                <div class="quality-badge-wrapper mobile-quality-badge">
+                  <AudioQualityBadge variant="compact" />
+                </div>
               </div>
+              <button
+                type="button"
+                class="mobile-like-btn"
+                class:liked={isCurrentLiked}
+                on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+                aria-label={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
+              >
+                <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
+              </button>
             </div>
             <ArtistLinks
               artist={$currentTrack?.artist || $_('common.unknownArtist')}
@@ -487,177 +680,215 @@
               {/if}
             {/if}
           </div>
-        {:else}
-          <!-- In-place Lyrics for Mobile -->
+        {/if}
+        {#if $lyricsVisible || $isWideMobile}
+          <!-- In-place Lyrics for Mobile with nested gesture guard -->
           <div
             class="mobile-lyrics-wrapper"
-            in:fade={{ duration: isAndroid ? 140 : 300 }}
+            use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true, scrollSelector: '.lyrics-content' }}
+            in:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300) }}
+            out:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 120 : 200) }}
           >
-            {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
+            {#if $lyricsLoading && !($lyricsData?.lines && $lyricsData.lines.length > 0)}
+              <div class="no-lyrics">
+                <p>{$_('lyrics.searching')}</p>
+              </div>
+            {:else if $lyricsData?.lines && $lyricsData.lines.length > 0}
               <LyricsView
                 transparent
                 reducedMotion={isAndroid}
                 style={(isAndroid
-                  ? "--lyrics-content-padding: 0.75rem 1.5rem 0.75rem; --lyrics-font-size: 1.22rem; --lyrics-active-font-size: 1.22rem; --lyrics-line-padding: 0.5rem 0; --label-beam-max-width: 180px;"
-                  : "--lyrics-content-padding: 2rem 1.5rem 25vh; --lyrics-font-size: 22px; --lyrics-active-font-size: 24px; --lyrics-line-padding: 0.75rem 0; --label-beam-max-width: 195px;")
+                  ? "--lyrics-content-padding: 0.75rem 0; --lyrics-font-size: 1.15rem; --lyrics-active-font-size: 1.45rem; --lyrics-line-padding: 0.5rem 0; --label-beam-max-width: 180px;"
+                  : $isWideMobile
+                    ? "--lyrics-content-padding: 1.5rem 0; --lyrics-font-size: clamp(1.25rem, 2.2vh, 1.75rem); --lyrics-active-font-size: clamp(1.5rem, 2.7vh, 2.1rem); --lyrics-line-padding: 0.7rem 0; --label-beam-max-width: 220px;"
+                    : "--lyrics-content-padding: 1.5rem 0 12vh; --lyrics-font-size: 1.2rem; --lyrics-active-font-size: 1.5rem; --lyrics-line-padding: 0.65rem 0; --label-beam-max-width: 195px;")
                   + " " + lyricsDarkPalette}
               />
             {:else}
-              <div class="no-lyrics"><p>{$_('lyrics.unavailable')}</p></div>
+              <div class="no-lyrics">
+                <p>{$_('lyrics.unavailable')}</p>
+                <button
+                  type="button"
+                  class="mobile-lyrics-retry-btn"
+                  on:click={() => fetchLyricsForTrack()}
+                  disabled={$lyricsLoading}
+                >
+                  <Icon name="refresh" size={14} />
+                  <span>{$_('common.retry', { default: 'Retry' })}</span>
+                </button>
+              </div>
+            {/if}
+            {#if LYRICS_SOURCES.length > 1 || $availableSources.includes('embedded') || $availableSources.includes('user')}
+              <div class="mobile-lyrics-source-bar" role="listbox" aria-label="Lyrics source">
+                {#if $availableSources.includes('user')}
+                  <button
+                    type="button"
+                    class="mobile-source-pill"
+                    class:active={$lyricsData?.source === 'user'}
+                    on:click={() => handleMobileSourceSelect('user')}
+                  >
+                    {$_('lyrics.imported')}
+                  </button>
+                {/if}
+                {#if $availableSources.includes('embedded')}
+                  <button
+                    type="button"
+                    class="mobile-source-pill"
+                    class:active={$lyricsData?.source === 'embedded'}
+                    on:click={() => handleMobileSourceSelect('embedded')}
+                  >
+                    {$_('lyrics.embedded')}
+                  </button>
+                {/if}
+                {#each LYRICS_SOURCES as source}
+                  <button
+                    type="button"
+                    class="mobile-source-pill"
+                    class:active={$lyricsData?.source === source.id}
+                    on:click={() => handleMobileSourceSelect(source.id)}
+                  >
+                    {source.label}
+                  </button>
+                {/each}
+                <button
+                  type="button"
+                  class="mobile-source-pill retry-pill"
+                  on:click={() => fetchLyricsForTrack()}
+                  disabled={$lyricsLoading}
+                  aria-label="Retry lyrics"
+                  title="Retry lyrics"
+                >
+                  <Icon name="refresh" size={12} />
+                </button>
+              </div>
             {/if}
           </div>
         {/if}
 
-        {#if !hideAndroidLyricsControls}
-          <div class="player-controls">
-            <div class="progress-bar-container">
-              <span class="time">{formatDuration($currentTime)}</span>
-              <div
-                class="progress-bar"
-                on:pointerdown={handleSeekPointerDown}
-                on:pointermove={handleSeekPointerMove}
-                on:pointerup={handleSeekPointerUp}
-                on:pointercancel={handleSeekPointerUp}
-                on:keydown={handleSeekKeydown}
-                role="slider"
-                aria-label="Seek"
-                aria-valuenow={Math.round($progress * 100)}
-                aria-valuemin="0"
-                aria-valuemax="100"
-                tabindex="0"
-              >
-                <div class="progress-track">
-                  <div
-                    class="progress-fill"
-                    style="width: {$progress * 100}%"
-                  ></div>
-                </div>
+        {#if !$lyricsVisible || $isWideMobile}
+        <div class="player-controls">
+          <div class="progress-bar-container">
+            <span class="time">{formatDuration(displayCurrentTime)}</span>
+            <div
+              class="progress-bar hairline-scrubber"
+              class:active-seeking={isSeeking}
+              on:pointerdown={handleSeekPointerDown}
+              on:pointermove={handleSeekPointerMove}
+              on:pointerup={handleSeekPointerUp}
+              on:pointercancel={handleSeekPointerUp}
+              on:keydown={handleSeekKeydown}
+              role="slider"
+              aria-label="Seek"
+              aria-valuenow={Math.round(displayProgress * 100)}
+              aria-valuemin="0"
+              aria-valuemax="100"
+              tabindex="0"
+            >
+              <div class="progress-track" class:loading={$isTrackLoading}>
                 <div
-                  class="progress-thumb"
-                  style="left: {$progress * 100}%"
-                ></div>
-              </div>
-              <span class="time">{formatDuration($duration)}</span>
-            </div>
-
-            <div class="buttons">
-              <button
-                class="icon-btn shuffle-repeat"
-                class:active={$shuffle}
-                on:click={toggleShuffle}
-                aria-label="Shuffle"
-              >
-                <Icon name="shuffle" size={22} />
-              </button>
-              <button
-                class="icon-btn large"
-                on:click={previousTrack}
-                aria-label="Previous"
-              >
-                <Icon name="skip-back" size={32} />
-              </button>
-              <button
-                class="play-btn large"
-                on:click={togglePlay}
-                aria-label={$isPlaying ? "Pause" : "Play"}
-              >
-                {#if $isPlaying}
-                  <Icon name="pause" size={40} />
-                {:else}
-                  <Icon name="play" size={40} />
-                {/if}
-              </button>
-              <button
-                class="icon-btn large"
-                on:click={nextTrack}
-                aria-label="Next"
-              >
-                <Icon name="skip-forward" size={32} />
-              </button>
-              <button
-                class="icon-btn shuffle-repeat"
-                class:active={$repeat !== "none"}
-                on:click={cycleRepeat}
-                aria-label="Repeat"
-              >
-                <Icon name="repeat" size={22} />
-                {#if $repeat === "one"}<span class="repeat-one-badge">1</span
-                  >{/if}
-              </button>
-            </div>
-
-            <div class="mobile-volume-row">
-              <button
-                class="volume-mute-btn"
-                on:click={() => volume.set($volume > 0 ? 0 : 1)}
-                aria-label={$volume > 0 ? "Mute" : "Unmute"}
-              >
-                {#if $volume === 0}
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    width="16"
-                    height="16"
-                    class="volume-icon"
-                    ><path
-                      d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"
-                    /></svg
-                  >
-                {:else if $volume < 0.5}
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    width="16"
-                    height="16"
-                    class="volume-icon"
-                    ><path
-                      d="M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"
-                    /></svg
-                  >
-                {:else}
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="currentColor"
-                    width="16"
-                    height="16"
-                    class="volume-icon"
-                    ><path
-                      d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"
-                    /></svg
-                  >
-                {/if}
-              </button>
-              <div
-                class="volume-bar"
-                on:pointerdown={handleVolumePointerDown}
-                on:pointermove={handleVolumePointerMove}
-                on:pointerup={handleVolumePointerUp}
-                on:pointercancel={handleVolumePointerUp}
-                on:keydown={handleVolumeKeydown}
-                role="slider"
-                aria-label="Volume"
-                aria-valuenow={Math.round($volume * 100)}
-                aria-valuemin="0"
-                aria-valuemax="100"
-                tabindex="0"
-              >
-                <div class="volume-track">
-                  <div
-                    class="volume-fill"
-                    style="width: {$volume * 100}%"
-                  ></div>
+                  class="progress-fill"
+                  style="width: {displayProgress * 100}%"
+                >
+                  <div class="progress-shimmer"></div>
                 </div>
-                <div
-                  class="volume-thumb"
-                  style="left: {$volume * 100}%"
-                ></div>
+                {#if $duration > 15 && $appSettings?.crossfadeSeconds > 0}
+                  {@const automixPct = Math.min(30, ($appSettings.crossfadeSeconds / $duration) * 100)}
+                  <div
+                    class="automix-cue-zone"
+                    style="width: {automixPct}%;"
+                    title="Automix Handoff Zone ({$appSettings.crossfadeSeconds}s)"
+                  ></div>
+                {/if}
               </div>
+              <div
+                class="progress-thumb"
+                style="left: {displayProgress * 100}%"
+              ></div>
             </div>
+            <span class="time">{formatDuration($duration)}</span>
           </div>
+
+          <div class="buttons">
+            <button
+              type="button"
+              class="icon-btn shuffle-repeat"
+              class:active={$shuffle}
+              on:click={toggleShuffle}
+              aria-label={$_('player.shuffle')}
+            >
+              {#key $shuffle}
+                <span class="icon-pop" in:iconPopTransition>
+                  <Icon name="shuffle" size={22} />
+                </span>
+              {/key}
+            </button>
+            <button
+              type="button"
+              class="icon-btn large"
+              on:click={previousTrack}
+              aria-label={$_('player.previous')}
+            >
+              <Icon name="skip-back" size={32} />
+            </button>
+            <button
+              type="button"
+              class="play-btn large"
+              class:loading={$isTrackLoading}
+              on:click={togglePlay}
+              aria-label={$isPlaying ? $_('common.pause') : $_('common.play')}
+              aria-busy={$isTrackLoading}
+            >
+              {#if $isTrackLoading}
+                <span class="fs-play-spinner" aria-hidden="true"></span>
+              {:else if $isPlaying}
+                <Icon name="pause" size={36} />
+              {:else}
+                <Icon name="play" size={36} />
+              {/if}
+            </button>
+            <button
+              type="button"
+              class="icon-btn large"
+              on:click={nextTrack}
+              aria-label={$_('player.next')}
+            >
+              <Icon name="skip-forward" size={32} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn shuffle-repeat"
+              class:active={$repeat !== "none"}
+              on:click={cycleRepeat}
+              aria-label="Repeat"
+            >
+              {#key $repeat}
+                <span class="icon-pop" in:iconPopTransition>
+                  <Icon name="repeat" size={22} />
+                </span>
+              {/key}
+              {#if $repeat === "one"}<span class="repeat-one-badge">1</span
+                >{/if}
+            </button>
+          </div>
+        </div>
         {/if}
 
-        {#if !$lyricsVisible && $lyricsData?.lines}
-          <div class="compact-lyrics-mobile" in:fade>
+        {#if !$lyricsVisible && !$isCompactLandscape && !$isWideMobile && $lyricsData?.lines}
+          <!-- svelte-ignore a11y-click-events-have-key-events -->
+          <div
+            class="compact-lyrics-mobile"
+            role="button"
+            tabindex="0"
+            aria-label={$_('player.showLyrics')}
+            on:click={handleMobileLyricsToggle}
+            on:keydown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleMobileLyricsToggle();
+              }
+            }}
+            transition:fade={{ duration: isReducedMotion() ? 0 : 180 }}
+          >
             {#each [$activeLine - 1, $activeLine, $activeLine + 1].filter((idx) => idx >= 0 && idx < $lyricsData.lines.length) as lineIdx (lineIdx)}
               {@const line = $lyricsData.lines[lineIdx]}
               {@const isCurrent = lineIdx === $activeLine}
@@ -666,14 +897,14 @@
                 class="compact-line"
                 class:current={isCurrent}
                 class:dimmed={!isCurrent}
-                animate:flip={{ duration: isAndroid ? 150 : 300 }}
+                animate:flip={{ duration: isReducedMotion() ? 0 : (isAndroid ? 150 : 300) }}
                 in:fly={{
                   y: isAndroid ? 6 : 20,
-                  duration: isAndroid ? 160 : 300,
+                  duration: isReducedMotion() ? 0 : (isAndroid ? 160 : 300),
                 }}
                 out:fly={{
                   y: isAndroid ? -6 : -20,
-                  duration: isAndroid ? 140 : 300,
+                  duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300),
                 }}
               >
                 {#if isCurrent && hasWordSync && line.words}
@@ -699,6 +930,7 @@
           </div>
         {/if}
       </div>
+    </div>
     {:else}
       <!-- Desktop layout (enhanced 2-column) -->
       <div class="desktop-container">
@@ -718,6 +950,7 @@
             style="position: static;"
             on:click={toggleFullScreen}
             aria-label="Close FullScreen"
+            title={$_('common.close')}
           >
             <Icon name="x" size={24} />
           </button>
@@ -796,6 +1029,7 @@
                     : false}
                   on:click={() => $currentTrack && toggleLike($currentTrack.id)}
                   aria-label="Like"
+                  title={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
                 >
                   {#if $currentTrack && $likedTrackIds.has($currentTrack.id)}
                     <Icon name="heart-filled" size={24} />
@@ -807,6 +1041,7 @@
                   class="action-btn"
                   on:click={(e) => showTrackMenu(e, true)}
                   aria-label="Add to Playlist"
+                  title={$_('contextMenu.addToPlaylist')}
                 >
                   <Icon name="plus" size={24} />
                 </button>
@@ -814,6 +1049,7 @@
                   class="action-btn"
                   on:click={(e) => showTrackMenu(e)}
                   aria-label="More Options"
+                  title="More Options"
                 >
                   <Icon name="more-horizontal" size={24} />
                 </button>
@@ -822,6 +1058,7 @@
                   class:active={connectedDevices > 0}
                   on:click={() => (showConnectPanel = !showConnectPanel)}
                   aria-label="Connect"
+                  title={$_('connect.title')}
                 >
                   <Icon name="connect" size={24} />
                   {#if connectedDevices > 0}
@@ -877,17 +1114,54 @@
   </div>
 {/if}
 
+{#if $isFullScreen && $isMobile && showMobileMenu}
+  <FullScreenMobileBottomSheet
+    bind:showMobileMenu
+    bind:showConnectPanel
+    on:trackInfo={() => {
+      showMobileMenu = false;
+      showMetadataModal = true;
+    }}
+    on:equalizer={openEqualizerSettings}
+    on:lyricCard={() => {
+      showMobileMenu = false;
+      showLyricCardModal = true;
+    }}
+    {albumArt}
+  />
+{/if}
+
+{#if $isFullScreen && showLyricCardModal}
+  <LyricCardModal
+    bind:open={showLyricCardModal}
+    onClose={() => (showLyricCardModal = false)}
+  />
+{/if}
+
+{#if showMetadataModal && $currentTrack}
+  <MetadataModal
+    track={$currentTrack}
+    onClose={() => (showMetadataModal = false)}
+  />
+{/if}
+
 {#if showConnectPanel}
   <ConnectPanel on:close={() => (showConnectPanel = false)} />
 {/if}
 
 <style>
   .fullscreen-player {
+    --fs-text: #ffffff;
+    --fs-text-muted: rgba(255, 255, 255, 0.72);
+    --fs-text-subdued: rgba(255, 255, 255, 0.45);
+    --fs-surface: rgba(255, 255, 255, 0.1);
+    --fs-surface-hover: rgba(255, 255, 255, 0.18);
+
     position: fixed;
     inset: 0;
-    z-index: 2000;
-    background-color: #000;
-    color: #fff;
+    z-index: var(--z-fullscreen, 2000);
+    background-color: #000000;
+    color: var(--fs-text);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -1185,7 +1459,7 @@
   }
 
   .action-btn.active {
-    color: #ff4d4d;
+    color: var(--accent-primary);
   }
 
   @media (max-height: 900px) {
@@ -1314,42 +1588,76 @@
   }
 
   /* Mobile View Fixes */
+  .mobile-player-container {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    z-index: 10;
+    touch-action: pan-y;
+  }
+
+  .mobile-player-container.is-dragging {
+    will-change: transform;
+  }
+
   .mobile-header-zone {
     width: 100%;
+    flex-shrink: 0;
     z-index: 100;
-    transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
     touch-action: pan-y;
   }
 
   .mobile-drag-pill {
     width: 36px;
     height: 4px;
-    background: rgba(255, 255, 255, 0.3);
+    background: var(--fs-surface-hover);
     border-radius: 2px;
-    margin: calc(var(--safe-area-top) + 6px) auto 0;
+    margin: calc(var(--safe-area-top, 0px) + 8px) auto 0;
   }
 
   .mobile-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0.5rem 1.5rem 0.75rem;
+    gap: var(--spacing-sm);
+    padding: 0.25rem calc(0.75rem + var(--safe-area-right, 0px)) 0.5rem calc(0.75rem + var(--safe-area-left, 0px));
     z-index: 100;
   }
 
   .chevron-btn {
     background: none;
     border: none;
-    color: #fff;
+    color: var(--fs-text);
     cursor: pointer;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-full);
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  .chevron-btn.header-back-btn {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
   }
 
   .now-playing-label {
+    flex: 1;
+    text-align: center;
     text-transform: uppercase;
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: var(--font-weight-bold);
-    letter-spacing: 0.1em;
-    opacity: 0.6;
+    letter-spacing: 0.08em;
+    color: var(--fs-text-muted);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1357,26 +1665,138 @@
   }
 
   .player-content.mobile-view {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 520px;
+    margin: 0 auto;
     display: flex;
     flex-direction: column;
-    padding: 0.5rem 2rem 2rem;
-    height: 100%;
-    gap: 1.25rem;
+    justify-content: space-between;
+    padding: 0.25rem calc(1.125rem + var(--safe-area-right, 0px)) calc(16px + var(--safe-area-bottom, 0px)) calc(1.125rem + var(--safe-area-left, 0px));
+    gap: clamp(0.65rem, 1.8vh, 1.25rem);
     z-index: 10;
+    overflow: hidden;
+  }
+
+  .player-content.mobile-view.compact-landscape {
+    display: grid;
+    grid-template-columns: minmax(150px, 38%) 1fr;
+    grid-template-rows: auto auto;
+    align-content: center;
+    align-items: center;
+    column-gap: 1.5rem;
+    row-gap: 0.5rem;
+    max-width: 860px;
+  }
+
+  .player-content.mobile-view.compact-landscape .art-container {
+    grid-column: 1;
+    grid-row: 1 / 3;
+    width: min(100%, 58vh);
+    margin: 0 auto;
+  }
+
+  .player-content.mobile-view.compact-landscape .track-info {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+  }
+
+  .player-content.mobile-view.compact-landscape .player-controls {
+    grid-column: 2;
+    grid-row: 2;
+    align-self: start;
+  }
+
+  .player-content.mobile-view.compact-landscape .mobile-lyrics-wrapper {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    height: 100%;
+    max-height: calc(100dvh - 88px);
+  }
+
+  .player-content.mobile-view.wide-mobile {
+    display: grid;
+    grid-template-columns: minmax(280px, 44%) 1fr;
+    grid-template-rows: auto auto auto;
+    align-content: center;
+    align-items: center;
+    column-gap: clamp(1.5rem, 3vw, 3rem);
+    row-gap: 1rem;
+    max-width: 1120px;
+    padding: 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-right, 0px)) calc(24px + var(--safe-area-bottom, 0px)) calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-left, 0px));
+  }
+
+  .player-content.mobile-view.wide-mobile .art-container {
+    grid-column: 1;
+    grid-row: 1;
+    width: min(100%, 46vh);
+  }
+
+  .player-content.mobile-view.wide-mobile .track-info {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .player-content.mobile-view.wide-mobile .player-controls {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  .player-content.mobile-view.wide-mobile .mobile-lyrics-wrapper {
+    grid-column: 2;
+    grid-row: 1 / 4;
+    height: 100%;
+    max-height: calc(100dvh - 110px);
+  }
+
+  :global(html.layout-wide-mobile) .mobile-header {
+    padding: 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-right, 0px)) 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-left, 0px));
+  }
+
+  .chevron-btn:focus-visible,
+  .mobile-like-btn:focus-visible,
+  .mobile-view .icon-btn:focus-visible,
+  .mobile-view .play-btn.large:focus-visible,
+  .mobile-view .progress-bar:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
   }
 
   .mobile-view .art-container {
-    width: 100%;
+    position: relative;
+    width: min(100%, 38vh);
     aspect-ratio: 1;
     border-radius: 18px;
     overflow: hidden;
-    max-height: 46vh;
     margin: 0 auto;
-    box-shadow: 0 20px 48px -12px rgba(0, 0, 0, 0.7);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+    box-shadow: 0 14px 28px -8px rgba(0, 0, 0, 0.45);
+    border: 1px solid var(--fs-surface);
+    transform: scale(0.93);
+    transition: transform 0.45s var(--ease-spring-gentle, cubic-bezier(0.25, 1, 0.5, 1)),
+                box-shadow 0.45s ease;
+    will-change: transform, box-shadow;
   }
 
-  .mobile-view .art-container img {
+  .mobile-view .art-container.playing {
+    transform: scale(1);
+    box-shadow: 0 22px 52px -10px rgba(0, 0, 0, 0.75);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mobile-view .art-container,
+    .mobile-view .art-container.playing {
+      transform: none !important;
+      transition: none !important;
+    }
+  }
+
+  .mobile-view .art-container img,
+  .mobile-view .art-container .art-placeholder {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -1384,25 +1804,75 @@
 
   .mobile-view .track-info {
     text-align: left;
+    flex-shrink: 0;
+  }
+
+  .mobile-view .track-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    width: 100%;
+  }
+
+  .mobile-view .track-title-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobile-view :global(.mobile-title-marquee) {
+    flex: 0 1 auto;
+    min-width: 0;
   }
 
   .mobile-view .track-title {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 1.75rem;
+    font-size: clamp(1.35rem, 3vh, 1.75rem);
     font-weight: 800;
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.25rem;
+    color: var(--fs-text);
   }
 
-  .mobile-view .track-artist {
-    font-size: 1.1rem;
-    color: rgba(255, 255, 255, 0.6);
+  .mobile-like-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fs-text-muted);
     background: none;
     border: none;
+    cursor: pointer;
+    flex-shrink: 0;
     padding: 0;
+    transition: transform var(--transition-fast), color var(--transition-fast);
+  }
+
+  .mobile-like-btn.liked {
+    color: var(--accent-primary);
+    animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
+  }
+
+  .mobile-like-btn:active {
+    transform: scale(0.9);
+  }
+
+  .mobile-view :global(.track-artist) {
+    font-size: 1.05rem;
+    color: var(--fs-text-muted);
+    background: none;
+    border: none;
+    min-height: 40px;
+    padding: 6px 4px;
+    margin: -4px -4px;
+    display: inline-flex;
+    align-items: center;
   }
 
   .mobile-view .track-album {
@@ -1411,13 +1881,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 0.9rem;
-    color: rgba(255, 255, 255, 0.4);
+    font-size: 0.9375rem;
+    color: var(--fs-text-subdued);
     background: none;
     border: none;
-    padding: 0;
-    margin-top: 2px;
+    min-height: 40px;
+    line-height: 40px;
+    padding: 0 4px;
+    margin: -4px -4px 0;
     cursor: pointer;
+    text-align: left;
   }
 
   .mobile-view .track-album--static {
@@ -1427,57 +1900,162 @@
 
   .mobile-view .player-controls {
     width: 100%;
+    flex-shrink: 0;
   }
 
   .mobile-view .progress-bar-container {
     display: flex;
     align-items: center;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
   }
 
   .mobile-view .progress-bar {
     flex: 1;
-    height: 28px; /* tall touch hit area */
+    height: 44px; /* 44dp touch hit area for effortless scrubbing */
+    min-height: 44px;
     background: transparent;
-    border-radius: 2px;
+    border-radius: 9999px;
     position: relative;
     display: flex;
     align-items: center;
     cursor: pointer;
+    touch-action: none;
   }
 
   .mobile-view .progress-track {
     width: 100%;
-    height: 4px;
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: 2px;
-    overflow: visible; /* don't clip thumb */
+    height: 4px; /* hairline minimalist rest state */
+    background: var(--fs-surface-hover);
+    border-radius: 9999px;
+    overflow: hidden;
     position: relative;
+    transition: height 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .mobile-view .automix-cue-zone {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background: linear-gradient(to right, transparent, color-mix(in srgb, var(--accent-primary) 42%, transparent));
+    border-left: 1.5px solid color-mix(in srgb, var(--accent-primary) 80%, #ffffff);
+    pointer-events: none;
+    border-radius: 0 9999px 9999px 0;
+  }
+
+  .mobile-view .progress-track.loading::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--accent-primary) 65%, transparent) 50%,
+      transparent 100%
+    );
+    animation: fs-loading-shimmer 1.15s ease-in-out infinite;
+  }
+
+  .fs-play-spinner {
+    width: 28px;
+    height: 28px;
+    border: 3px solid currentColor;
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: fs-spin 0.7s linear infinite;
+  }
+
+  @keyframes fs-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes fs-loading-shimmer {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(100%);
+    }
+  }
+
+  .mobile-view .progress-bar.active-seeking .progress-track {
+    height: 8px; /* reactive expansion on touch/scrub */
   }
 
   .mobile-view .progress-fill {
     height: 100%;
-    background: var(--accent-primary);
-    border-radius: 2px;
+    background: linear-gradient(
+      90deg,
+      var(--accent-primary) 0%,
+      color-mix(in srgb, var(--accent-primary) 70%, var(--fs-text)) 50%,
+      var(--accent-primary) 100%
+    );
+    background-size: 200% 100%;
+    border-radius: 9999px;
+    position: relative;
+    transition: width 100ms linear;
+  }
+
+  .mobile-view .progress-bar.active-seeking .progress-fill {
+    transition: none;
+  }
+
+  .mobile-view .progress-shimmer {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.28) 50%,
+      transparent 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer-sheen 3.2s infinite linear;
+  }
+
+  @keyframes shimmer-sheen {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
   }
 
   .mobile-view .progress-thumb {
     position: absolute;
     width: 14px;
     height: 14px;
-    background: #fff;
+    background: var(--fs-text);
     border-radius: 50%;
     transform: translateX(-50%) scale(1);
     top: 50%;
     margin-top: -7px;
-    box-shadow: 0 0 6px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 0 10px rgba(0, 0, 0, 0.5), 0 0 8px var(--accent-primary);
+    transition: transform 180ms var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
+    opacity: 1;
+    pointer-events: none;
+  }
+
+  .mobile-view .progress-bar.active-seeking .progress-thumb {
+    transform: translateX(-50%) scale(1.42);
+    box-shadow: 0 0 14px rgba(0, 0, 0, 0.6), 0 0 12px var(--accent-primary);
   }
 
   .mobile-view .time {
     font-size: var(--font-size-xs);
-    opacity: 0.5;
-    min-width: 35px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    color: var(--fs-text-muted);
+    min-width: 36px;
+    transition: color 160ms ease;
+  }
+
+  .mobile-view .progress-bar.active-seeking ~ .time {
+    color: var(--fs-text);
   }
 
   .mobile-view .buttons {
@@ -1487,126 +2065,215 @@
     width: 100%;
   }
 
-  .mobile-view .mobile-volume-row {
-    display: flex;
+  .mobile-view .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--fs-text-muted);
+    transition: transform var(--transition-fast) var(--ease-spring-snappy),
+                opacity var(--transition-fast),
+                color var(--transition-fast);
+  }
+
+  .mobile-view .icon-btn:active {
+    transform: scale(0.88);
+    opacity: 0.78;
+  }
+
+  .mobile-view .icon-pop {
+    display: inline-flex;
     align-items: center;
-    gap: 0.75rem;
-    width: 100%;
-    margin-top: var(--spacing-lg);
-    margin-bottom: var(--spacing-sm);
-    padding: 0 var(--spacing-xs);
+    justify-content: center;
   }
 
-  .mobile-view .mobile-volume-row .volume-icon {
-    color: rgba(255, 255, 255, 0.6);
-    flex-shrink: 0;
+  .mobile-view .icon-btn.large {
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+    color: var(--fs-text);
   }
 
-  .mobile-view .mobile-volume-row .volume-mute-btn {
+  .mobile-view .icon-btn.active {
+    color: var(--accent-primary);
+  }
+
+  .mobile-view .shuffle-repeat {
+    position: relative;
+  }
+
+  .mobile-view .repeat-one-badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    font-size: 0.6rem;
+    font-weight: 800;
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: none;
-    border: none;
-    padding: 6px;
-    min-width: 44px;
-    min-height: 44px;
-    flex-shrink: 0;
-    cursor: pointer;
-  }
-
-  /* same as the desktop playerbar's
-     volume-bar, just a taller touch target and an always-visible thumb
-     since mobile has no hover state */
-  .mobile-view .mobile-volume-row .volume-bar {
-    flex: 1;
-    height: 28px; /* tall touch hit area, matches progress-bar */
-    display: flex;
-    align-items: center;
-    position: relative;
-    cursor: pointer;
-  }
-
-  .mobile-view .mobile-volume-row .volume-track {
-    width: 100%;
-    height: 4px;
-    background-color: var(--bg-highlight);
-    border-radius: var(--radius-full);
-    overflow: hidden;
-  }
-
-  .mobile-view .mobile-volume-row .volume-fill {
-    height: 100%;
-    background-color: var(--accent-primary);
-    border-radius: var(--radius-full);
-  }
-
-  .mobile-view .mobile-volume-row .volume-thumb {
-    position: absolute;
-    width: 14px;
-    height: 14px;
-    background-color: var(--text-primary);
-    border-radius: var(--radius-full);
-    transform: translateX(-50%);
-    top: 50%;
-    margin-top: -7px;
-    box-shadow: var(--shadow-md);
+    pointer-events: none;
   }
 
   .mobile-view .play-btn.large {
     width: 64px;
     height: 64px;
-    background: #fff;
-    color: #000;
+    background: var(--fs-text);
+    color: #000000;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
+    transition: transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)),
+                background-color var(--transition-fast);
+  }
+
+  .mobile-view .play-btn.large:active {
+    transform: scale(0.90);
   }
 
   .mobile-header-btns {
     display: flex;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 0;
+    flex-shrink: 0;
+  }
+
+  .chevron-btn.more-btn {
+    position: relative;
+  }
+
+  .chevron-btn .device-dot {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-primary);
   }
 
   .chevron-btn.active {
-    color: #1ed760;
+    color: var(--accent-primary);
   }
 
   .mobile-lyrics-wrapper {
+    display: flex;
+    flex-direction: column;
     flex: 1;
+    min-height: 0;
     overflow: hidden;
-    margin-top: -1rem;
-    margin-bottom: 0;
+    margin: 0;
   }
 
+  .no-lyrics {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    color: var(--fs-text-subdued);
+    text-align: center;
+  }
+
+  .mobile-lyrics-retry-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--fs-surface, rgba(255, 255, 255, 0.12));
+    color: var(--fs-text, #ffffff);
+    border: 1px solid var(--fs-border, rgba(255, 255, 255, 0.16));
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mobile-lyrics-source-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 0;
+  }
+
+  .mobile-lyrics-source-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-source-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px 12px;
+    min-height: 30px;
+    border-radius: var(--radius-full, 9999px);
+    border: 1px solid var(--fs-border, rgba(255, 255, 255, 0.16));
+    background: var(--fs-surface, rgba(255, 255, 255, 0.08));
+    color: var(--fs-text-muted, rgba(255, 255, 255, 0.7));
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .mobile-source-pill.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
+  }
+
+  .mobile-source-pill.retry-pill {
+    padding: 5px 10px;
+  }
 
   .compact-lyrics-mobile {
-    margin-top: 1rem;
+    margin-top: 0.25rem;
     text-align: center;
-    color: #fff;
-    min-height: 4.5em;
-    padding: 0 1rem;
-    line-height: 1.4;
+    color: var(--fs-text);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 5.2em;
+    padding: 0;
+    line-height: 1.35;
     overflow: hidden;
     overflow-wrap: break-word;
     word-break: break-word;
+    cursor: pointer;
+    flex-shrink: 0;
   }
 
   .compact-line {
-    transition: all 0.3s ease;
+    transition: opacity var(--transition-normal), transform var(--transition-normal);
   }
 
   .compact-line.current {
-    font-size: 1.05rem;
+    font-size: 1.2rem;
     font-weight: var(--font-weight-bold);
-    margin: 0.25rem 0;
+    color: #ffffff;
+    opacity: 1;
+    margin: 0.3rem 0;
   }
 
   .compact-line.dimmed {
-    font-size: 0.85rem;
+    font-size: 0.95rem;
     font-weight: var(--font-weight-medium);
-    opacity: 0.4;
+    opacity: 0.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
 

@@ -213,13 +213,42 @@ fn correct_extension(path: &Path, file_type: lofty::file::FileType) -> PathBuf {
     }
 }
 
+fn shared_download_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(15))
+                .timeout(std::time::Duration::from_secs(300))
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
+fn shared_cover_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .http1_only()
+                .timeout(std::time::Duration::from_secs(45))
+                .build()
+                .map_err(|e| format!("Failed to create HTTP client: {}", e))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 async fn download_file_with_progress(
     app: &AppHandle,
     url: &str,
     file_path: &str,
     headers: Option<&std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
-    let mut client_builder = reqwest::Client::builder();
+    let client = shared_download_client()?;
+    let mut req = client.get(url);
     if let Some(hdrs) = headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         for (k, v) in hdrs {
@@ -230,14 +259,10 @@ async fn download_file_with_progress(
                 header_map.insert(name, val);
             }
         }
-        client_builder = client_builder.default_headers(header_map);
+        req = req.headers(header_map);
     }
-    let client = client_builder
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-    let response = client
-        .get(url)
+    let response = req
         .send()
         .await
         .map_err(|e| format!("Failed to download audio: {}", e))?;
@@ -342,6 +367,24 @@ pub async fn update_track_duration(
         .map_err(|e| format!("Failed to update track duration: {}", e))?;
 
     // Enqueue sync change
+    if let Ok(Some(track)) = db::queries::get_track_by_id(&conn, track_id) {
+        let _ = db::queries::enqueue_track_sync_change(&conn, &track, "update");
+    }
+
+    Ok(())
+}
+
+#[command]
+pub async fn update_track_audio_info(
+    state: State<'_, Database>,
+    track_id: i64,
+    format: Option<String>,
+    bitrate: Option<i32>,
+) -> Result<(), String> {
+    let conn = state.conn.lock().unwrap();
+    db::tracks::update_track_audio_info(&conn, track_id, format.as_deref(), bitrate)
+        .map_err(|e| format!("Failed to update track audio info: {}", e))?;
+
     if let Ok(Some(track)) = db::queries::get_track_by_id(&conn, track_id) {
         let _ = db::queries::enqueue_track_sync_change(&conn, &track, "update");
     }
@@ -523,12 +566,7 @@ pub async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
         return Err("Invalid cover URL".to_string());
     }
 
-    // Create client with timeout
-    let client = reqwest::Client::builder()
-        .http1_only()
-        .timeout(std::time::Duration::from_secs(45))
-        .build()
-        .map_err(|e| format!("Failed to create HTTP client: {}", e))?;
+    let client = shared_cover_client()?;
 
     let response = match client
         .get(url)

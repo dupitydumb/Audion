@@ -14,7 +14,7 @@
     type SubsonicArtist,
   } from '$lib/stores/subsonic';
   import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
-  import { goToSubsonicAlbum, goToSubsonicArtist } from '$lib/stores/view';
+  import { goToSubsonicAlbum, goToSubsonicArtist, activeHeroKey } from '$lib/stores/view';
   import type { Track } from '$lib/api/tauri';
 
   type Tab = 'songs' | 'albums' | 'artists';
@@ -220,13 +220,17 @@
               class="album-card"
               on:click={() => goToSubsonicAlbum(album.id, album.name)}
             >
-              <div class="card-cover">
+              <div
+                class="card-cover"
+                style:view-transition-name={$activeHeroKey === `subsonic-album:${album.id}` ? "active-hero-art" : "none"}
+              >
                 {#if albumCovers.get(album.id)}
                   <img
                     src={albumCovers.get(album.id)}
                     alt={album.name}
                     class="cover-img"
                     loading="lazy"
+                    decoding="async"
                   />
                 {:else}
                   <div class="cover-placeholder">
@@ -293,8 +297,9 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
-    background: var(--bg-primary);
+    background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
   }
 
@@ -364,7 +369,7 @@
     align-items: center;
     gap: 8px;
     padding: 16px;
-    color: #ff6b6b;
+    color: var(--error-color, #ff6b6b);
     font-size: 0.875rem;
   }
 
@@ -384,6 +389,8 @@
     cursor: pointer;
     text-align: left;
     padding: 0;
+    width: 100%;
+    min-width: 0;
     border-radius: 8px;
     transition: transform 0.15s;
   }
@@ -434,6 +441,7 @@
     flex-direction: column;
     gap: 2px;
     padding: 0 2px;
+    min-width: 0;
   }
 
   .card-title {
@@ -498,6 +506,7 @@
 
   .artist-name {
     flex: 1;
+    min-width: 0;
     font-size: 0.875rem;
     font-weight: 500;
     overflow: hidden;
@@ -509,5 +518,55 @@
     font-size: 0.75rem;
     color: var(--text-secondary);
     flex-shrink: 0;
+  }
+
+  :global(html.layout-mobile) .tab-bar {
+    padding: 8px 12px 0;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  :global(html.layout-mobile) .tab-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  :global(html.layout-mobile) .tab-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+    white-space: nowrap;
+  }
+
+  :global(html.layout-mobile) .icon-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  :global(html.layout-mobile) .album-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 12px 12px calc(16px + var(--safe-area-bottom, 0px));
+  }
+
+  :global(html.layout-mobile) .artist-list {
+    padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
+  }
+
+  :global(html.layout-mobile) .artist-row {
+    min-height: 56px;
+    padding: 10px 12px;
+  }
+
+  @media (hover: none), (pointer: coarse) {
+    .album-card:hover {
+      transform: none;
+    }
+
+    .album-card:hover .card-play-overlay {
+      opacity: 0;
+    }
   }
 </style>

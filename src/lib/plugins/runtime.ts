@@ -175,6 +175,7 @@ export interface CoverQuery {
   title: string;
   artist?: string;
   album?: string;
+  type?: 'cover' | 'artist';
 }
 
 export interface CoverResult {
@@ -233,6 +234,7 @@ export class PluginRuntime {
   // Stream resolvers: map of source_type -> resolver function
   // Resolver takes (external_id, options?) and returns Promise<string | null> (stream URL)
   streamResolvers: Map<string, (externalId: string, options?: any) => Promise<string | null>> = new Map();
+  private blobSourceUrls: Map<string, string> = new Map();
 
   // search sources: map of sourceId => handler function
   private searchSources: Map<string, SearchSourceHandler> = new Map();
@@ -519,8 +521,9 @@ export class PluginRuntime {
         resolve();
       };
 
-      script.onerror = (event) => {
+      script.onerror = () => {
         URL.revokeObjectURL(blobUrl);
+        script.remove();
         reject(new Error(`Failed to execute plugin script: ${pluginName}`));
       };
 
@@ -1104,8 +1107,10 @@ export class PluginRuntime {
             name: `${pluginName} (${sourceType})`,
             getStream: async (extId: string, quality?: string) => {
               const current = this.streamResolvers.get(sourceType);
-              const url = current ? await current(extId, { quality }) : null;
-              return url ? { url } : null;
+              const res: any = current ? await current(extId, { quality }) : null;
+              if (!res) return null;
+              if (typeof res === 'string') return { url: res };
+              return res.url ? res : null;
             }
           }, pluginName);
         },
@@ -1381,6 +1386,7 @@ export class PluginRuntime {
           const blob = new Blob([bytes], { type: mimeType });
           const blobUrl = URL.createObjectURL(blob);
           html5RegisterRawBlobUrl(blobUrl);
+          this.blobSourceUrls.set(blobUrl, url);
           return blobUrl;
         } catch (error) {
           console.error(`[PluginRuntime] fetchBlob failed for ${pluginName}:`, error);
@@ -1664,7 +1670,8 @@ export class PluginRuntime {
 
       // 7. Remove script tag for JS plugins
       if (plugin.manifest.type === 'js') {
-        const script = document.getElementById(`plugin-${name}`);
+        const scriptId = `plugin-${name.replace(/\s+/g, '-')}`;
+        const script = document.getElementById(scriptId) || document.getElementById(`plugin-${name}`);
         if (script) {
           script.remove();
         }
@@ -1738,9 +1745,12 @@ export class PluginRuntime {
     let cleaned = 0;
 
     // Clean up orphaned script tags
+    const normalizedLoadedNames = new Set(
+      Array.from(this.plugins.keys()).map((n) => n.replace(/\s+/g, '-')),
+    );
     document.querySelectorAll('script[id^="plugin-"]').forEach(script => {
       const pluginName = script.id.replace('plugin-', '');
-      if (!this.plugins.has(pluginName)) {
+      if (!this.plugins.has(pluginName) && !normalizedLoadedNames.has(pluginName)) {
         script.remove();
         cleaned++;
       }
@@ -1785,7 +1795,7 @@ export class PluginRuntime {
   }
 
   // fan a search query out to all registered search sources.
-  // returns a Promise that resolves with all results once every source has reported back.
+  // returns a Promise that resolves with all results once every source has reported back (or after 15s timeout).
   resolveSearch(query: SearchQuery): Promise<SearchResult[]> {
     return new Promise((resolve) => {
       const collected: SearchResult[] = [];
@@ -1797,12 +1807,27 @@ export class PluginRuntime {
         return;
       }
 
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve(collected);
+      };
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          console.warn(`[PluginRuntime] resolveSearch timed out waiting for:`, Array.from(pending));
+          finish();
+        }
+      }, 15000);
+
       for (const [sourceId, handler] of this.searchSources) {
         const wrappedOnResult = (result: SearchResult) => {
+          if (settled || !pending.has(sourceId)) return;
           result.sourceId = sourceId;
           collected.push(result);
           pending.delete(sourceId);
-          if (pending.size === 0) resolve(collected);
+          if (pending.size === 0) finish();
         };
 
         try {
@@ -1816,7 +1841,7 @@ export class PluginRuntime {
   }
 
   // fan a cover query out to all registered cover sources
-  // returns a Promise that resolves with all results once every source has reported back
+  // returns a Promise that resolves with all results once every source has reported back (or after 15s timeout)
   resolveCover(query: CoverQuery): Promise<CoverResult[]> {
     return new Promise((resolve) => {
       const collected: CoverResult[] = [];
@@ -1828,12 +1853,27 @@ export class PluginRuntime {
         return;
       }
 
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve(collected);
+      };
+      const timeoutId = setTimeout(() => {
+        if (!settled) {
+          console.warn(`[PluginRuntime] resolveCover timed out waiting for:`, Array.from(pending));
+          finish();
+        }
+      }, 15000);
+
       for (const [sourceId, handler] of this.coverSources) {
         const wrappedOnResult = (result: CoverResult) => {
+          if (settled || !pending.has(sourceId)) return;
           result.sourceId = sourceId;
           collected.push(result);
           pending.delete(sourceId);
-          if (pending.size === 0) resolve(collected);
+          if (pending.size === 0) finish();
         };
 
         try {
@@ -1853,18 +1893,20 @@ export class PluginRuntime {
     return info ? info.url : null;
   }
 
-  // Resolve stream URL and any required request headers for downloads / playback
-  async resolveStreamInfo(sourceType: string, externalId: string, options?: any): Promise<{ url: string; headers?: Record<string, string> } | null> {
+  // Resolve stream URL and any required request headers / format metadata for downloads / playback
+  async resolveStreamInfo(sourceType: string, externalId: string, options?: any): Promise<{ url: string; headers?: Record<string, string>; format?: string; bitrate?: number; rawBlobUrl?: string } | null> {
     let resolver = this.streamResolvers.get(sourceType);
     const provider = globalProviders.getStreamProvider(sourceType);
 
-    let rawResult: { url: string; headers?: Record<string, string> } | null = null;
+    let rawResult: { url: string; headers?: Record<string, string>; format?: string; bitrate?: number; rawBlobUrl?: string } | null = null;
 
     if (provider) {
       try {
-        const res = await provider.getStream(externalId, options?.quality);
+        const res = await (provider.getStream as any)(externalId, options?.quality, options);
         if (res) {
-          rawResult = typeof res === 'string' ? { url: res } : { url: res.url, headers: res.headers };
+          rawResult = typeof res === 'string'
+            ? { url: res }
+            : { url: res.url, headers: res.headers, format: res.format, bitrate: res.bitrate, rawBlobUrl: res.rawBlobUrl };
         }
       } catch (e) {
         console.warn(`[PluginRuntime] Provider '${sourceType}' getStream failed:`, e);
@@ -1875,7 +1917,9 @@ export class PluginRuntime {
       try {
         const res: any = await resolver(externalId, options);
         if (res) {
-          rawResult = typeof res === 'string' ? { url: res } : (res.url ? { url: res.url, headers: res.headers } : null);
+          rawResult = typeof res === 'string'
+            ? { url: res }
+            : (res.url ? { url: res.url, headers: res.headers, format: res.format, bitrate: res.bitrate, rawBlobUrl: res.rawBlobUrl } : null);
         }
       } catch (error) {
         console.error(`[PluginRuntime] Failed to resolve stream for ${sourceType}:`, error);
@@ -1887,15 +1931,26 @@ export class PluginRuntime {
       return null;
     }
 
-    const url = rawResult.url;
+    let url = rawResult.url;
+    if (options?.preferHttp && url.startsWith('blob:')) {
+      const originalHttpUrl = this.blobSourceUrls.get(url);
+      if (originalHttpUrl) {
+        this.blobSourceUrls.delete(url);
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        url = originalHttpUrl;
+        rawResult = { ...rawResult, url };
+      }
+    }
+
     // If the resolved URL is an external HTTP(S) URL (not already blob: or asset:),
-    // proxy it through Rust → blob: URL to bypass CORS restrictions for browser playback (unless downloading)
-    if ((url.startsWith('http://') || url.startsWith('https://')) && !options?.forDownload) {
+    // proxy it through Rust -> blob: URL to bypass CORS restrictions for browser/HTML5 playback.
+    // Skip proxying when downloading or when the caller prefers direct HTTP(S) (e.g. native rodio stream-download / iOS AVPlayer).
+    if ((url.startsWith('http://') || url.startsWith('https://')) && !options?.forDownload && !options?.preferHttp) {
       try {
         const mime = url.includes('webm') ? 'audio/webm' : 'audio/mp4';
         const blobUrl = await this.proxyToBlobUrl(url, mime);
         if (blobUrl) {
-          return { url: blobUrl, headers: rawResult.headers };
+          return { ...rawResult, url: blobUrl };
         }
       } catch (proxyErr) {
         console.warn(`[PluginRuntime] Blob proxy failed, returning raw URL (may hit CORS):`, proxyErr);

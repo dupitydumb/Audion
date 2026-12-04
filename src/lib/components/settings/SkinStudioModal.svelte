@@ -2,6 +2,7 @@
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { fade, scale } from "svelte/transition";
+  import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import {
     theme,
@@ -619,7 +620,7 @@ return () => cancelAnimationFrame(animId);`,
     class="modal-backdrop"
     class:docked={viewMode === 'docked'}
     class:popped-out={isPoppedOut}
-    transition:fade={{ duration: 180 }}
+    transition:modalBackdropTransition
     on:click={handleBackdropClick}
   >
     <div
@@ -630,7 +631,7 @@ return () => cancelAnimationFrame(animId);`,
       aria-modal={viewMode === 'modal'}
       aria-labelledby="skin-studio-title"
       tabindex="-1"
-      transition:scale={{ duration: 220, start: 0.96 }}
+      transition:modalBoxTransition
     >
       <div class="studio-header">
         <div class="studio-title-wrap">
@@ -1026,7 +1027,7 @@ return () => cancelAnimationFrame(animId);`,
 
   @media (max-width: 640px) {
     .modal-backdrop {
-      padding: 8px;
+      padding: calc(8px + var(--safe-area-top, 0px)) calc(8px + var(--safe-area-right, 0px)) calc(8px + var(--safe-area-bottom, 0px)) calc(8px + var(--safe-area-left, 0px));
     }
   }
 
@@ -1048,7 +1049,7 @@ return () => cancelAnimationFrame(animId);`,
     border-radius: 12px;
     width: 100%;
     max-width: 860px;
-    height: 82vh;
+    height: 82dvh;
     max-height: 800px;
     display: flex;
     flex-direction: column;
@@ -1079,8 +1080,8 @@ return () => cancelAnimationFrame(animId);`,
     .studio-modal.docked {
       right: 0;
       left: 0;
-      top: 48px;
-      bottom: 60px;
+      top: calc(48px + var(--safe-area-top, 0px));
+      bottom: calc(60px + var(--safe-area-bottom, 0px));
       width: 100%;
       max-width: 100%;
       border-radius: 0;
@@ -1089,9 +1090,9 @@ return () => cancelAnimationFrame(animId);`,
 
   :global(body > .studio-modal) {
     width: 100vw !important;
-    height: 100vh !important;
+    height: 100dvh !important;
     max-width: 100vw !important;
-    max-height: 100vh !important;
+    max-height: 100dvh !important;
     border-radius: 0 !important;
     border: none !important;
     box-shadow: none !important;
@@ -1132,8 +1133,8 @@ return () => cancelAnimationFrame(animId);`,
 
   .pip-dock-pill {
     position: fixed;
-    bottom: 100px;
-    right: 24px;
+    bottom: calc(100px + var(--safe-area-bottom, 0px));
+    right: calc(24px + var(--safe-area-right, 0px));
     z-index: 10006;
     display: flex;
     align-items: center;

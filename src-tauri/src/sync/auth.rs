@@ -13,6 +13,11 @@ use std::sync::OnceLock;
 use tokio::time::sleep;
 
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+static REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+fn refresh_lock() -> &'static tokio::sync::Mutex<()> {
+    REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
 
 /// Get or initialize a shared HTTP client with proper timeouts and TLS config.
 /// This avoids the overhead of a fresh TLS handshake for every single request
@@ -109,8 +114,11 @@ pub struct UserProfileInner {
 
 #[derive(Debug, Deserialize)]
 struct RefreshResponse {
-    // Server (audion-server-docker) returns "token", not "access_token"
+    // Server (audion-server-docker) returns "token", cloud sync server returns "access_token"
+    #[serde(alias = "access_token")]
     token: String,
+    #[serde(default, alias = "refreshToken")]
+    refresh_token: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -211,11 +219,24 @@ pub fn store_auth_tokens(
     access_token: &str,
     refresh_token: &str,
 ) -> Result<(), String> {
+    store_auth_tokens_optional(db, access_token, Some(refresh_token))
+}
+
+/// Store access token and an optional refresh token (clearing any stale refresh token if None).
+pub fn store_auth_tokens_optional(
+    db: &Database,
+    access_token: &str,
+    refresh_token: Option<&str>,
+) -> Result<(), String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, access_token)
         .map_err(|e| e.to_string())?;
-    crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, refresh_token)
-        .map_err(|e| e.to_string())?;
+    match refresh_token {
+        Some(rt) => crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, rt)
+            .map_err(|e| e.to_string())?,
+        None => crate::db::queries::delete_sync_meta(&conn, META_REFRESH_TOKEN)
+            .map_err(|e| e.to_string())?,
+    }
     Ok(())
 }
 
@@ -349,7 +370,27 @@ pub fn set_sync_cursor(db: &Database, cursor: i64) -> Result<(), String> {
 
 
 
-/// Clear all auth data (on logout).
+/// Clear auth tokens and session metadata while preserving `sync_queue` and `sync_id_map`
+/// so offline user edits are never lost when a session expires.
+pub fn clear_auth_tokens(db: &Database) -> Result<(), String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    for key in [
+        META_ACCESS_TOKEN,
+        META_REFRESH_TOKEN,
+        META_USER_ID,
+        META_USER_EMAIL,
+        META_USER_NAME,
+        META_USER_AVATAR,
+        META_IS_SUPPORTER,
+        META_SUPPORTER_UNTIL,
+        META_TRIAL_STARTED_AT,
+    ] {
+        crate::db::queries::delete_sync_meta(&conn, key).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Clear all auth data (on explicit logout or account deletion).
 pub fn clear_auth(db: &Database) -> Result<(), String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     crate::db::queries::clear_sync_metadata(&conn).map_err(|e| e.to_string())?;
@@ -361,15 +402,53 @@ pub fn clear_auth(db: &Database) -> Result<(), String> {
 // ─── Token refresh ──────────────────────────────────────────────────────────
 
 /// Refresh the access token using the refresh token.
-/// Returns the new access token on success.
+/// Serialized with a single-flight mutex so concurrent 401s do not race token rotation.
 pub async fn refresh_access_token(db: &Database, server_url: &str) -> Result<String, String> {
+    refresh_access_token_with_hint(db, server_url, None).await
+}
+
+async fn refresh_access_token_with_hint(
+    db: &Database,
+    server_url: &str,
+    failed_access_token: Option<&str>,
+) -> Result<String, String> {
+    let token_before_lock = get_access_token(db)?;
+    let _guard = refresh_lock().lock().await;
+
+    // Re-check if another concurrent task already rotated the access token while we waited.
+    if let Some(current_token) = get_access_token(db)? {
+        let changed_from_failed =
+            failed_access_token.is_some_and(|failed| current_token != failed);
+        let changed_while_waiting = token_before_lock
+            .as_ref()
+            .is_some_and(|before| &current_token != before);
+        if (changed_from_failed || changed_while_waiting) && !is_token_expired(&current_token) {
+            tracing::debug!("Access token already refreshed by another in-flight request");
+            return Ok(current_token);
+        }
+    }
+
     let refresh_token =
         get_refresh_token(db)?.ok_or_else(|| "No refresh token available".to_string())?;
+
+    let is_custom_server = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        crate::db::queries::get_sync_meta(&conn, "server_url")
+            .ok()
+            .flatten()
+            .is_some()
+    };
+
+    let refresh_path = if is_custom_server {
+        "/api/auth/refresh"
+    } else {
+        "/auth/refresh"
+    };
 
     let client = http_client()?;
     // Server reads the token from the Bearer header, not from a JSON body
     let resp = client
-        .post(format!("{}/auth/refresh", server_url))
+        .post(format!("{}{}", server_url.trim_end_matches('/'), refresh_path))
         .header("Authorization", format!("Bearer {}", refresh_token))
         .send()
         .await
@@ -378,23 +457,35 @@ pub async fn refresh_access_token(db: &Database, server_url: &str) -> Result<Str
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        // If refresh token is invalid/expired, clear auth state
+        // If refresh token is invalid/expired, clear auth tokens (but preserve sync_queue!)
         if status.as_u16() == 401 {
-            tracing::warn!("Refresh token expired or revoked, clearing auth state");
-            let _ = clear_auth(db);
+            tracing::warn!("Refresh token expired or revoked, clearing auth tokens (preserving sync queue)");
+            let _ = clear_auth_tokens(db);
         }
-        return Err(format!("Token refresh failed ({}): {}", status, body));
+        return Err(format!("Token refresh failed ({}): {}", status, preview_body(&body)));
     }
 
-    let body_text = resp.text().await.map_err(|e| format!("Failed to read refresh response body: {}", e))?;
-    let data: RefreshResponse = serde_json::from_str(&body_text)
-        .map_err(|e| format!("Failed to parse refresh response: {} — Raw body: {}", e, body_text))?;
+    let body_text = read_json_response_body(resp, "POST", refresh_path).await?;
+    let data: RefreshResponse = serde_json::from_str(&body_text).map_err(|e| {
+        format!(
+            "Failed to parse refresh response: {} — Preview: {}",
+            e,
+            preview_body(&body_text)
+        )
+    })?;
 
-    // Store the new access token
+    // Store the new access token (and rotated refresh token if returned, or for custom server single-token JWT)
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, &data.token)
             .map_err(|e| e.to_string())?;
+        if let Some(ref rotated_refresh) = data.refresh_token {
+            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, rotated_refresh)
+                .map_err(|e| e.to_string())?;
+        } else if is_custom_server {
+            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, &data.token)
+                .map_err(|e| e.to_string())?;
+        }
     }
 
     Ok(data.token)
@@ -406,7 +497,19 @@ pub async fn fetch_and_store_profile(
     server_url: &str,
     access_token: &str,
 ) -> Result<AuthState, String> {
-    let profile_url = format!("{}/auth/me", server_url);
+    let is_custom_server = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        crate::db::queries::get_sync_meta(&conn, "server_url")
+            .ok()
+            .flatten()
+            .is_some()
+    };
+
+    let profile_url = if is_custom_server {
+        format!("{}/api/auth/me", server_url.trim_end_matches('/'))
+    } else {
+        format!("{}/auth/me", server_url.trim_end_matches('/'))
+    };
     tracing::info!("Fetching profile from {}", profile_url);
     let client = http_client()?;
 
@@ -460,6 +563,37 @@ pub async fn fetch_and_store_profile(
         return Err(format!("Profile fetch failed: {}", resp.status()));
     }
 
+    if is_custom_server {
+        #[derive(Debug, Deserialize)]
+        struct DockerUserResponse {
+            id: String,
+            username: String,
+        }
+        let body_text = resp.text().await.map_err(|e| format!("Failed to read profile response: {}", e))?;
+        let docker_user: DockerUserResponse = serde_json::from_str(&body_text)
+            .map_err(|e| format!("Failed to parse custom server profile: {}", e))?;
+        store_user_profile(
+            db,
+            &docker_user.id,
+            &docker_user.username,
+            Some(&docker_user.username),
+            None,
+            true,
+            None,
+            None,
+        )?;
+        return Ok(AuthState {
+            is_logged_in: true,
+            user_id: Some(docker_user.id),
+            email: Some(docker_user.username.clone()),
+            name: Some(docker_user.username),
+            avatar_url: None,
+            is_supporter: true,
+            supporter_until: None,
+            trial_started_at: None,
+        });
+    }
+
     // Parse the profile — if the body fails to decode (e.g. unexpected field types),
     // fall back to extracting what we need from the JWT claims so the user is never stuck.
     let profile: UserProfile = match resp.json().await {
@@ -504,6 +638,75 @@ pub async fn fetch_and_store_profile(
     })
 }
 
+fn preview_body(body: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return "<empty>".to_string();
+    }
+    let mut chars = trimmed.chars();
+    let preview: String = chars.by_ref().take(200).collect();
+    if chars.next().is_some() {
+        format!("{}...", preview)
+    } else {
+        preview
+    }
+}
+
+async fn read_json_response_body(
+    resp: reqwest::Response,
+    method: &str,
+    url: &str,
+) -> Result<String, String> {
+    let status = resp.status();
+    if status == reqwest::StatusCode::NO_CONTENT {
+        return Ok(String::new());
+    }
+
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read response from {} {}: {}", method, url, e))?;
+
+    if let Some(ref ct) = content_type {
+        if !ct.to_ascii_lowercase().contains("json") {
+            return Err(format!(
+                "Expected JSON response from {} {} (status {}, Content-Type '{}'), got: {}",
+                method,
+                url,
+                status,
+                ct,
+                preview_body(&text)
+            ));
+        }
+    }
+
+    if text.trim().is_empty() {
+        return Err(format!(
+            "Empty response body (status {}) from {} {}",
+            status, method, url
+        ));
+    }
+
+    if let Err(e) = serde_json::from_str::<serde_json::Value>(&text) {
+        return Err(format!(
+            "Invalid JSON response from {} {} (status {}): {} — Preview: {}",
+            method,
+            url,
+            status,
+            e,
+            preview_body(&text)
+        ));
+    }
+
+    Ok(text)
+}
+
 /// Make an authenticated request, auto-refreshing the token on 401.
 /// Returns the response body as a string.
 pub async fn authenticated_request(
@@ -518,7 +721,8 @@ pub async fn authenticated_request(
     // First attempt with current access token
     let access_token = get_access_token(db)?.ok_or_else(|| "Not logged in".to_string())?;
 
-    let url = format!("{}{}", server_url, path);
+    let trimmed_server_url = server_url.trim_end_matches('/');
+    let url = format!("{}{}", trimmed_server_url, path);
 
     let mut request = match method {
         "GET" => client.get(&url),
@@ -548,7 +752,8 @@ pub async fn authenticated_request(
     // If 401, try refreshing the token and retry once
     if resp.status().as_u16() == 401 {
         tracing::info!("Access token expired, attempting refresh");
-        let new_token = refresh_access_token(db, server_url).await?;
+        let new_token =
+            refresh_access_token_with_hint(db, trimmed_server_url, Some(&access_token)).await?;
 
         let mut retry_request = match method {
             "GET" => client.get(&url),
@@ -577,27 +782,90 @@ pub async fn authenticated_request(
             tracing::error!(
                 "Sync request failed even after token refresh! Status: {} — Body: {}",
                 status,
-                body
+                preview_body(&body)
             );
             return Err(format!(
                 "Request failed after token refresh: {} — {}",
-                status, body
+                status,
+                preview_body(&body)
             ));
         }
 
-        return retry_resp
-            .text()
-            .await
-            .map_err(|e| format!("Failed to read response: {}", e));
+        return read_json_response_body(retry_resp, method, &url).await;
     }
 
     if !resp.status().is_success() {
         let status = resp.status();
         let body = resp.text().await.unwrap_or_default();
-        return Err(format!("Request failed: {} — {}", status, body));
+        return Err(format!(
+            "Request failed: {} — {}",
+            status,
+            preview_body(&body)
+        ));
     }
 
-    resp.text()
-        .await
-        .map_err(|e| format!("Failed to read response: {}", e))
+    read_json_response_body(resp, method, &url).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_response_accepts_token_and_access_token_aliases() {
+        let r1: RefreshResponse =
+            serde_json::from_str(r#"{"token":"t1"}"#).expect("parse token");
+        assert_eq!(r1.token, "t1");
+        assert!(r1.refresh_token.is_none());
+
+        let r2: RefreshResponse =
+            serde_json::from_str(r#"{"access_token":"t2","refresh_token":"rt2"}"#)
+                .expect("parse access_token + refresh_token");
+        assert_eq!(r2.token, "t2");
+        assert_eq!(r2.refresh_token.as_deref(), Some("rt2"));
+
+        let r3: RefreshResponse =
+            serde_json::from_str(r#"{"access_token":"t3","refreshToken":"rt3"}"#)
+                .expect("parse camelCase refreshToken");
+        assert_eq!(r3.token, "t3");
+        assert_eq!(r3.refresh_token.as_deref(), Some("rt3"));
+    }
+
+    #[test]
+    fn clear_auth_tokens_preserves_sync_queue_and_id_map() {
+        let db = Database::new_in_memory();
+        store_auth_tokens(&db, "acc_1", "ref_1").unwrap();
+        store_user_profile(&db, "u1", "u@example.com", Some("User"), None, false, None, None)
+            .unwrap();
+        set_sync_cursor(&db, 42).unwrap();
+
+        {
+            let conn = db.conn.lock().unwrap();
+            crate::db::queries::enqueue_sync_change(
+                &conn,
+                "playlist",
+                "local_1",
+                "create",
+                Some(r#"{"name":"Offline"}"#),
+            )
+            .unwrap();
+            crate::db::queries::store_id_mapping(&conn, "1", "playlist", "srv-pl-1").unwrap();
+        }
+
+        clear_auth_tokens(&db).unwrap();
+
+        assert!(get_access_token(&db).unwrap().is_none());
+        assert!(get_refresh_token(&db).unwrap().is_none());
+        assert!(!get_auth_state(&db).unwrap().is_logged_in);
+        assert_eq!(get_sync_cursor(&db).unwrap(), 42);
+
+        let conn = db.conn.lock().unwrap();
+        assert_eq!(crate::db::queries::get_sync_queue_count(&conn).unwrap(), 1);
+        assert_eq!(
+            crate::db::queries::get_server_id(&conn, "1", "playlist")
+                .unwrap()
+                .as_deref(),
+            Some("srv-pl-1")
+        );
+    }
 }

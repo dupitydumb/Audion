@@ -64,7 +64,7 @@
                             <span class="chart-rank">{i + 1}</span>
                             <div class="chart-art">
                                 {#if item.coverUrl}
-                                    <img src={item.coverUrl} alt={item.title} loading="lazy" />
+                                    <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" />
                                 {:else}
                                     <div class="art-placeholder">🎵</div>
                                 {/if}

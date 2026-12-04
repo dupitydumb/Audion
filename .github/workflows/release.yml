@@ -45,6 +45,11 @@ on:
         required: false
         default: true
         type: boolean
+      build_ios:
+        description: 'Build iOS (Unsigned IPA)'
+        required: false
+        default: true
+        type: boolean
       overwrite:
         description: 'Overwrite existing assets (only for hotfix)'
         required: false
@@ -559,7 +564,7 @@ jobs:
       - name: Build Flatpak bundle
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          manifest-path: packaging/flatpak/com.audion.app.yml
+          manifest-path: packaging/flatpak/com.audionplayer.audion.yml
           repository-name: flathub
           repository-url: https://flathub.org/repo/flathub.flatpakrepo
           bundle: audion_${{ needs.create-release.outputs.version }}_flatpak.flatpak
@@ -910,13 +915,16 @@ jobs:
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > src-tauri/gen/android/release.keystore
           echo "${{ secrets.ANDROID_KEY_PROPERTIES }}" > src-tauri/gen/android/key.properties
+          # Copy to app directory as well so Gradle finds it in either location
+          cp src-tauri/gen/android/release.keystore src-tauri/gen/android/app/release.keystore
+          cp src-tauri/gen/android/key.properties src-tauri/gen/android/app/key.properties
 
       - name: Initialize Android project
         run: npm run tauri android init
 
       - name: Verify Android project initialized
         run: |
-          test -f src-tauri/gen/android/app/src/main/java/com/audion/app/MainActivity.kt || {
+          test -f src-tauri/gen/android/app/src/main/java/com/audionplayer/audion/MainActivity.kt || {
             echo "::error::MainActivity.kt missing after init — tauri android init may have failed"
             exit 1
           }
@@ -1253,12 +1261,254 @@ jobs:
           curl -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
 
   # ---------------------------------------------------------------------------
+  # iOS Build (Unsigned / Sideload IPA)
+  # ---------------------------------------------------------------------------
+  release-ios:
+    runs-on: macos-latest
+    needs: create-release
+    if: |
+      github.event_name == 'push' || inputs.build_ios == true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node, Rust (aarch64-apple-ios), and cache
+        uses: ./.github/actions/setup
+        with:
+          platform: macos
+          rust_targets: aarch64-apple-ios
+          cache_key: ios-ipa
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Initialize Tauri iOS project
+        run: |
+          if [ ! -d "src-tauri/gen/apple" ]; then
+            npx tauri ios init --ci
+          fi
+          npx tauri icon src-tauri/icons/icon.png --ios-color "#121212"
+
+      - name: Configure iOS Info.plist permissions (background audio, files, local network, photos, deep links)
+        run: |
+          PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | grep -E "_iOS/Info\.plist$" | head -n 1)
+          if [ -z "$PLIST" ]; then
+            PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | head -n 1)
+          fi
+          echo "Patching Info.plist: $PLIST"
+          PB="/usr/libexec/PlistBuddy"
+
+          $PB -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :UIBackgroundModes array" "$PLIST"
+          $PB -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
+
+          $PB -c "Delete :NSAppleMusicUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSAppleMusicUsageDescription string 'Audion needs access to your media library to play and organize your music.'" "$PLIST"
+
+          $PB -c "Delete :UIFileSharingEnabled" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :UIFileSharingEnabled bool true" "$PLIST"
+          $PB -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
+
+          $PB -c "Delete :NSPhotoLibraryAddUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSPhotoLibraryAddUsageDescription string 'Audion needs permission to save cover art and lyric cards to your Photos library.'" "$PLIST"
+
+          $PB -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSLocalNetworkUsageDescription string 'Audion uses your local network to connect to self-hosted music servers and audio devices.'" "$PLIST"
+          $PB -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSAppTransportSecurity dict" "$PLIST"
+          $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
+          $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
+
+          $PB -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :CFBundleURLTypes array" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.audionplayer.audion" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
+          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string audion" "$PLIST"
+
+      - name: Build Rust static library for iOS (aarch64-apple-ios)
+        env:
+          TAURI_IOS_PROJECT_PATH: ${{ github.workspace }}/src-tauri/gen/apple
+          TAURI_IOS_APP_NAME: audion
+        run: cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features tauri/custom-protocol
+
+      - name: Build unsigned iOS .app via Xcode and package .ipa
+        run: |
+          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
+          if [ -z "$XCODEPROJ" ]; then
+            echo "::error::No .xcodeproj found in src-tauri/gen/apple"
+            exit 1
+          fi
+          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
+          if [ -z "$SCHEME" ]; then
+            echo "::error::Could not determine Xcode scheme from $XCODEPROJ"
+            exit 1
+          fi
+          CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Build Configurations:/{flag=1; next} flag && /^[ \t]*$/{exit} flag{gsub(/^[ \t]+|[ \t]+$/, ""); if (tolower($0)=="release") {print; exit}}')
+          CONFIG=${CONFIG:-release}
+          echo "Using project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
+
+          mkdir -p "src-tauri/gen/apple/Externals/arm64/$CONFIG"
+          cp "src-tauri/target/aarch64-apple-ios/release/libaudion_lib.a" "src-tauri/gen/apple/Externals/arm64/$CONFIG/libapp.a"
+
+          python3 - "$XCODEPROJ/project.pbxproj" <<'PY'
+          import plistlib
+          import subprocess
+          import sys
+
+          pbx_path = sys.argv[1]
+          subprocess.run(["plutil", "-convert", "xml1", pbx_path], check=True)
+          with open(pbx_path, "rb") as f:
+              pbx = plistlib.load(f)
+
+          for obj in pbx.get("objects", {}).values():
+              if not isinstance(obj, dict):
+                  continue
+              if obj.get("isa") == "PBXShellScriptBuildPhase":
+                  script = obj.get("shellScript", "")
+                  if "tauri ios xcode-script" in script:
+                      obj["shellScript"] = "echo 'Skipping xcode-script (Rust prebuilt)'\n"
+              elif obj.get("isa") == "XCBuildConfiguration":
+                  bs = obj.get("buildSettings", {})
+                  if isinstance(bs, dict) and ("PRODUCT_BUNDLE_IDENTIFIER" in bs or "INFOPLIST_FILE" in bs):
+                      ldflags = bs.get("OTHER_LDFLAGS", ["$(inherited)"])
+                      if isinstance(ldflags, str):
+                          ldflags = ldflags.split()
+                      elif not isinstance(ldflags, list):
+                          ldflags = ["$(inherited)"]
+                      for fw in ("MediaPlayer", "AVFoundation"):
+                          if fw not in ldflags:
+                              ldflags.extend(["-framework", fw])
+                      bs["OTHER_LDFLAGS"] = ldflags
+
+          with open(pbx_path, "wb") as f:
+              plistlib.dump(pbx, f)
+          PY
+          plutil -lint "$XCODEPROJ/project.pbxproj"
+
+          OUT_DIR="$PWD"
+          BUILD_OUT="$OUT_DIR/build-ios"
+          rm -rf "$BUILD_OUT"
+          xcodebuild \
+            -project "$XCODEPROJ" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIG" \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            build
+
+          APP_PATH=$(find "$BUILD_OUT" -maxdepth 2 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No .app bundle found in $BUILD_OUT"
+            exit 1
+          fi
+          mkdir -p "$OUT_DIR/ipa-staging/Payload" "$OUT_DIR/release-assets"
+          cp -R "$APP_PATH" "$OUT_DIR/ipa-staging/Payload/"
+          VERSION="${{ needs.create-release.outputs.version }}"
+          IPA_NAME="Audion-${VERSION}-ios-unsigned.ipa"
+          (cd "$OUT_DIR/ipa-staging" && zip -r -y "$OUT_DIR/release-assets/$IPA_NAME" Payload)
+          ls -lh "$OUT_DIR/release-assets/$IPA_NAME"
+
+      - name: Upload iOS IPA to GitHub Release
+        if: needs.create-release.outputs.publish_target == 'github_release'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_EVENT_NAME: ${{ github.event_name }}
+          INPUT_OVERWRITE: ${{ inputs.overwrite }}
+        run: |
+          TAG="${{ needs.create-release.outputs.tag_name }}"
+          OVERWRITE="false"
+          if [ "$GH_EVENT_NAME" = "push" ] || [ "$INPUT_OVERWRITE" = "true" ]; then
+            OVERWRITE="true"
+          fi
+
+          maxAttempts=3
+          for f in release-assets/*.ipa; do
+            name="$(basename "$f")"
+            for attempt in $(seq 1 $maxAttempts); do
+              ASSET_INFO="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$name"'") | "\(.state):\(.id)"' | head -1 || true)"
+              ASSET_STATE="${ASSET_INFO%%:*}"
+
+              if [ "$ASSET_STATE" = "uploaded" ]; then
+                if [ "$OVERWRITE" != "true" ]; then
+                  echo "$name is already complete on the release (uploaded), skipping"
+                  break
+                fi
+                echo "Staging replacement for $name (attempt $attempt of $maxAttempts)"
+                TMP_NAME="${name}.tmp"
+                gh release delete-asset "$TAG" "$TMP_NAME" -y --repo "${{ github.repository }}" 2>/dev/null || true
+                cp "$f" "release-assets/$TMP_NAME"
+                if gh release upload "$TAG" "release-assets/$TMP_NAME" --repo "${{ github.repository }}"; then
+                  STAGED_STATE="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$TMP_NAME"'") | .state' | head -1 || true)"
+                  if [ "$STAGED_STATE" = "uploaded" ]; then
+                    echo "Replacement verified. Replacing published $name..."
+                    gh release delete-asset "$TAG" "$name" -y --repo "${{ github.repository }}"
+                    gh release upload "$TAG" "$f" --repo "${{ github.repository }}"
+                    gh release delete-asset "$TAG" "$TMP_NAME" -y --repo "${{ github.repository }}" 2>/dev/null || true
+                    rm -f "release-assets/$TMP_NAME"
+                    break
+                  fi
+                fi
+                rm -f "release-assets/$TMP_NAME"
+              else
+                if [ -n "$ASSET_STATE" ]; then
+                  echo "Found incomplete starter asset $name (state: $ASSET_STATE); deleting before retry"
+                  gh release delete-asset "$TAG" "$name" -y --repo "${{ github.repository }}" 2>/dev/null || true
+                fi
+
+                echo "Uploading $name (attempt $attempt of $maxAttempts)"
+                if gh release upload "$TAG" "$f" --repo "${{ github.repository }}"; then
+                  VERIFIED_STATE="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$name"'") | .state' | head -1 || true)"
+                  if [ "$VERIFIED_STATE" = "uploaded" ]; then
+                    echo "$name successfully uploaded and verified"
+                    break
+                  fi
+                  echo "Upload finished but asset state is $VERIFIED_STATE"
+                fi
+              fi
+
+              if [ "$attempt" -eq "$maxAttempts" ]; then
+                echo "::error::Upload of $name failed after $maxAttempts attempts"
+                exit 1
+              fi
+              echo "Upload failed, retrying in 15s..."
+              sleep 15
+            done
+          done
+
+      - name: Upload iOS IPA to Cloudflare R2
+        if: needs.create-release.outputs.publish_target == 'r2_bucket'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
+          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
+          VER: ${{ needs.create-release.outputs.version }}
+        run: |
+          for f in release-assets/*.ipa; do
+            [ -f "$f" ] || continue
+            NAME="$(basename "$f")"
+            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
+              --endpoint-url "$R2_ENDPOINT" \
+              --no-progress
+          done
+
+  # ---------------------------------------------------------------------------
   # Final Discord Release Announcement with Release Notes & Link Buttons
   # ---------------------------------------------------------------------------
   release-summary-discord:
     name: Discord Release Announcement
     runs-on: ubuntu-latest
-    needs: [create-release, release-windows, release-linux, release-macos, release-android, release-flatpak]
+    needs: [create-release, release-windows, release-linux, release-macos, release-android, release-ios, release-flatpak]
     if: always() && needs.create-release.result == 'success' && needs.create-release.outputs.publish_target == 'github_release'
     steps:
       - name: Checkout repository
@@ -1277,6 +1527,7 @@ jobs:
           RES_FLATPAK: ${{ needs.release-flatpak.result }}
           RES_MACOS: ${{ needs.release-macos.result }}
           RES_ANDROID: ${{ needs.release-android.result }}
+          RES_IOS: ${{ needs.release-ios.result }}
         run: |
           if [ -z "$DISCORD_WEBHOOK_URL" ]; then exit 0; fi
 
@@ -1290,6 +1541,7 @@ jobs:
             [ "$RES_FLATPAK" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}📦 Flatpak (.flatpak)\n"
             [ "$RES_MACOS" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}🍎 macOS (.dmg, .app.tar.gz)\n"
             [ "$RES_ANDROID" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}🤖 Android (.apk)\n"
+            [ "$RES_IOS" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}📱 iOS (.ipa unsigned)\n"
             if [ -z "$UPDATED_ASSETS" ]; then
               UPDATED_ASSETS="No platform assets were updated."
             fi
@@ -1353,7 +1605,7 @@ jobs:
                   fields: [
                     {
                       name: "📱 Platforms & Packages",
-                      value: "🪟 Windows (.exe, .msi, .msix)\n🐧 Linux (.AppImage, .deb)\n📦 Flatpak (.flatpak)\n🍎 macOS (.dmg, .app.tar.gz)\n🤖 Android (.apk)",
+                      value: "🪟 Windows (.exe, .msi, .msix)\n🐧 Linux (.AppImage, .deb)\n📦 Flatpak (.flatpak)\n🍎 macOS (.dmg, .app.tar.gz)\n🤖 Android (.apk)\n📱 iOS (.ipa unsigned)",
                       inline: false
                     }
                   ],

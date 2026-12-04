@@ -69,3 +69,27 @@ pub async fn log_from_frontend(level: String, message: String) {
         _ => tracing::info!(target: "webview", "{}", message),
     }
 }
+
+/// Read the trailing lines of the currently active log file for in-app diagnostics.
+#[tauri::command]
+pub async fn read_recent_logs(max_lines: Option<usize>) -> Result<Vec<String>, String> {
+    let src = current_log_file()?;
+    let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+    let content = String::from_utf8_lossy(&bytes);
+    let limit = max_lines.unwrap_or(400).clamp(1, 2000);
+    let lines: Vec<&str> = content.lines().collect();
+    let start = lines.len().saturating_sub(limit);
+    Ok(lines[start..].iter().map(|s| (*s).to_string()).collect())
+}
+
+/// Truncate the currently active log file in place.
+#[tauri::command]
+pub async fn clear_log_file() -> Result<(), String> {
+    let src = current_log_file()?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&src)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}

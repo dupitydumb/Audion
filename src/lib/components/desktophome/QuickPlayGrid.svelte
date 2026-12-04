@@ -120,7 +120,7 @@
 <style>
     .quick-play-section { margin-bottom: 32px; }
     .quick-play-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .quick-play-card { display: flex; align-items: center; gap: 12px; background: var(--bg-elevated); border: none; border-radius: 6px; padding: 0; cursor: pointer; overflow: hidden; transition: background var(--transition-fast); text-align: left; }
+    .quick-play-card { display: flex; align-items: center; gap: 12px; background: var(--bg-elevated); border: none; border-radius: var(--radius-md); padding: 0; cursor: pointer; overflow: hidden; transition: background var(--transition-fast); text-align: left; }
     .quick-play-card:hover { background: var(--bg-surface); }
     .quick-play-card.now-playing, .quick-play-card.paused { background: var(--accent-subtle); }
     .quick-play-card.now-playing:hover, .quick-play-card.paused:hover { background: var(--accent-subtle); opacity: 0.95; }

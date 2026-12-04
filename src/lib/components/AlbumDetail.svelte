@@ -9,12 +9,15 @@
         getTrackCoverSrc,
         formatDuration,
         getReleaseMbInfo,
+        convertFileSrc,
         type MbReleaseInfo,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying } from "$lib/stores/player";
-    import { goToAlbums, goToArtistDetail } from "$lib/stores/view";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
+    import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
+    import { extractPalette } from "$lib/stores/palette";
+    import { likedTrackIds, toggleLikeTrack } from "$lib/stores/liked";
     import TrackList from "./track-list/TrackList.svelte";
     import {
         downloadTracks,
@@ -26,7 +29,10 @@
     import { addToast } from "$lib/stores/toast";
     import { goto } from "$app/navigation";
     import { _, locale } from "svelte-i18n";
+    import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
+    import EmptyState from "./EmptyState.svelte";
 
     export let albumId: number;
 
@@ -34,6 +40,7 @@
     let tracks: Track[] = [];
     let groupedTracks: { disc: number; tracks: Track[] }[] = [];
     let loading = true;
+    let loadError: string | null = null;
 
     // MusicBrainz release info
     let mbRelease: MbReleaseInfo | null = null;
@@ -57,8 +64,17 @@
             .map(([disc, tracks]) => ({ disc, tracks }));
     }
 
+    function handleBack() {
+        if ($navigationHistory.canGoBack) {
+            goBack();
+        } else {
+            goToAlbums();
+        }
+    }
+
     async function loadAlbumData() {
         loading = true;
+        loadError = null;
         mbRelease = null;
         try {
             const [albumData, trackData] = await Promise.all([
@@ -76,8 +92,9 @@
             groupedTracks = groupTracksByDisc(tracks);
             // Background MB fetch — don't await so it doesn't block the UI
             if (album) fetchMbRelease(album.name, album.artist || "");
-        } catch (error) {
+        } catch (error: any) {
             console.error("Failed to load album:", error);
+            loadError = error?.message || error?.toString?.() || $_("common.error", { default: "Failed to load album" });
         } finally {
             loading = false;
         }
@@ -199,13 +216,13 @@
     import { contextMenu } from "$lib/stores/ui";
     import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
 
-    function handleContextMenu(e: MouseEvent) {
+    function handleContextMenu(e: MouseEvent, anchorRect?: DOMRect) {
         if (!album) return;
         e.preventDefault();
         contextMenu.set({
             visible: true,
-            x: e.clientX,
-            y: e.clientY,
+            x: anchorRect ? anchorRect.left : e.clientX,
+            y: anchorRect ? anchorRect.bottom : e.clientY,
             items: buildAlbumContextMenu({
                 album,
                 showPlay: true,
@@ -217,28 +234,208 @@
             }),
         });
     }
+
+    function openHeaderMenu(e: MouseEvent) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        handleContextMenu(e, rect);
+    }
+
+    // Dynamic Ambient Hero Banner Palette
+    let heroAccentColor: string | null = null;
+    let heroIsLight = false;
+    let heroPaletteRequestId = 0;
+
+    function checkIsLight(hex: string, lum?: number): boolean {
+        if (typeof lum === "number") {
+            return lum > 0.45;
+        }
+        const clean = hex.replace("#", "");
+        if (clean.length !== 6) return false;
+        const r = parseInt(clean.slice(0, 2), 16) / 255;
+        const g = parseInt(clean.slice(2, 4), 16) / 255;
+        const b = parseInt(clean.slice(4, 6), 16) / 255;
+        const toLinear = (c: number) => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        const l = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+        return l > 0.45;
+    }
+
+    $: albumCoverUrl = album
+        ? getAlbumCoverFromTracks(album.id) ||
+          (album.cover_art_path ? convertFileSrc(album.cover_art_path) : null)
+        : null;
+
+    async function updateHeroPalette(coverUrl: string | null) {
+        const thisRequestId = ++heroPaletteRequestId;
+        if (!coverUrl) {
+            heroAccentColor = null;
+            heroIsLight = false;
+            return;
+        }
+        try {
+            const palette = await extractPalette(coverUrl);
+            if (thisRequestId !== heroPaletteRequestId) return;
+            if (palette && palette.length > 0) {
+                heroAccentColor = palette[0].hex;
+                heroIsLight = checkIsLight(palette[0].hex, palette[0].luminance) || !palette[0].isDark;
+            } else {
+                heroAccentColor = null;
+                heroIsLight = false;
+            }
+        } catch (e) {
+            if (thisRequestId !== heroPaletteRequestId) return;
+            console.warn("[AlbumDetail] extractPalette failed:", e);
+            heroAccentColor = null;
+            heroIsLight = false;
+        }
+    }
+
+    $: updateHeroPalette(albumCoverUrl);
+
+    // Sticky Action Toolbar on Scroll
+    let headerElement: HTMLElement | undefined = undefined;
+    let isScrolledPastHero = false;
+
+    function handleScroll(e: Event) {
+        const target = e.currentTarget as HTMLElement;
+        if (target && typeof target.scrollTop === "number") {
+            const heroHeight = headerElement ? Math.max(120, headerElement.offsetHeight - 56) : 180;
+            isScrolledPastHero = target.scrollTop >= heroHeight;
+        }
+    }
+
+    $: isThisAlbumPlaying =
+        $isPlaying && tracks.some((t) => t.id === $currentTrack?.id);
+
+    function handlePlayPause() {
+        if (isThisAlbumPlaying) {
+            togglePlay();
+        } else {
+            handlePlayAll();
+        }
+    }
+
+    $: isAlbumLiked =
+        tracks.length > 0 && tracks.every((t) => $likedTrackIds.has(t.id));
+
+    async function handleToggleLike() {
+        if (tracks.length === 0) return;
+        const shouldLike = !isAlbumLiked;
+        for (const t of tracks) {
+            if ($likedTrackIds.has(t.id) !== shouldLike) {
+                await toggleLikeTrack(t);
+            }
+        }
+    }
 </script>
 
-<div class="album-detail">
+<div class="album-detail" on:scroll={handleScroll}>
     {#if loading}
-        <div class="loading">
-            <div class="spinner"></div>
-            <span>{$_("album.loading")}</span>
+        <div class="album-skeleton" aria-busy="true" aria-label={$_("album.loading")}>
+            <header class="album-header skeleton-hero">
+                <div
+                    class="skeleton-cover-box"
+                    style:view-transition-name={$activeHeroKey === `album:${albumId}` ? "active-hero-art" : "none"}
+                >
+                    <div class="shimmer-wave"></div>
+                </div>
+                <div class="skeleton-hero-info">
+                    <div class="skeleton-badge shimmer-box"></div>
+                    <div class="skeleton-title shimmer-box"></div>
+                    <div class="skeleton-meta shimmer-box"></div>
+                    <div class="skeleton-actions">
+                        <div class="skeleton-btn shimmer-box"></div>
+                    </div>
+                </div>
+            </header>
+            <div class="skeleton-track-list">
+                {#each Array(8) as _}
+                    <div class="skeleton-track-row">
+                        <div class="skeleton-num shimmer-box"></div>
+                        <div class="skeleton-track-main">
+                            <div class="skeleton-track-title shimmer-box"></div>
+                            <div class="skeleton-track-sub shimmer-box"></div>
+                        </div>
+                        <div class="skeleton-dur shimmer-box"></div>
+                    </div>
+                {/each}
+            </div>
         </div>
     {:else if album && shouldShowAlbum}
+        <!-- Sticky 56px Top Bar -->
+        <div
+            class="sticky-action-bar"
+            class:visible={isScrolledPastHero}
+            aria-label="Album navigation and actions"
+        >
+            <div class="sticky-left">
+                <button
+                    class="top-bar-btn"
+                    on:click={handleBack}
+                    aria-label={$_("album.backToAlbums")}
+                    title={$_("album.backToAlbums")}
+                >
+                    <Icon name="arrow-left" size={22} />
+                </button>
+                <div class="sticky-meta" class:revealed={isScrolledPastHero}>
+                    <span class="sticky-title">{album.name}</span>
+                    <span class="sticky-sep">•</span>
+                    <span class="sticky-artist">{album.artist || $_("common.unknownArtist")}</span>
+                </div>
+            </div>
+            <div class="sticky-right">
+                <button
+                    class="top-bar-btn sticky-reveal"
+                    class:revealed={isScrolledPastHero}
+                    class:liked={isAlbumLiked}
+                    on:click={handleToggleLike}
+                    aria-label={isAlbumLiked ? $_("liked.unlike") : $_("liked.like")}
+                    title={isAlbumLiked ? $_("liked.unlike") : $_("liked.like")}
+                >
+                    <Icon name={isAlbumLiked ? "heart-filled" : "heart"} size={18} />
+                </button>
+                <button
+                    class="sticky-play-btn sticky-reveal"
+                    class:revealed={isScrolledPastHero}
+                    on:click={handlePlayPause}
+                    aria-label={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
+                    title={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
+                >
+                    <Icon name={isThisAlbumPlaying ? "pause" : "play"} size={18} />
+                </button>
+                <button
+                    class="top-bar-btn"
+                    on:click|stopPropagation={openHeaderMenu}
+                    aria-label={$_("common.more")}
+                    title={$_("common.more")}
+                >
+                    <Icon name={$isMobile ? "more-vertical" : "more-horizontal"} size={20} />
+                </button>
+            </div>
+        </div>
+
         <header
             class="album-header"
+            class:light-hero={heroIsLight}
+            style="--hero-accent-color: {heroAccentColor || 'var(--bg-surface)'};"
             on:contextmenu={handleContextMenu}
+            use:longpress={{
+                onLongPress: ({ clientX, clientY }) =>
+                    handleContextMenu(
+                        new MouseEvent("contextmenu", {
+                            clientX,
+                            clientY,
+                            bubbles: true,
+                            cancelable: true,
+                        }),
+                    ),
+            }}
             aria-label="Album Header"
+            bind:this={headerElement}
         >
-            <button
-                class="back-btn"
-                on:click={goToAlbums}
-                aria-label="Back to Albums"
+            <div
+                class="album-cover"
+                style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
             >
-                <Icon name="arrow-left" size={24} />
-            </button>
-            <div class="album-cover">
                 {#if getAlbumCoverFromTracks(album.id)}
                     <img
                         src={getAlbumCoverFromTracks(album.id)}
@@ -340,7 +537,7 @@
 
         <section class="track-list-section">
             {#if groupedTracks.length > 1}
-                {#each groupedTracks as group}
+                {#each groupedTracks as group, i}
                     <div class="disc-group">
                         <div class="disc-header">
                             <span class="disc-icon">
@@ -355,6 +552,8 @@
                         <TrackList
                             tracks={group.tracks}
                             showAlbum={false}
+                            externalScroll={true}
+                            showMobileActionBar={i === 0}
                             playbackContext={{
                                 type: "album",
                                 albumId,
@@ -368,6 +567,7 @@
                 <TrackList
                     {tracks}
                     showAlbum={false}
+                    externalScroll={true}
                     playbackContext={{
                         type: "album",
                         albumId,
@@ -377,13 +577,21 @@
                 />
             {/if}
         </section>
+    {:else if loadError}
+        <EmptyState
+            icon="alert-circle"
+            title={$_("album.loadError", { default: "Failed to load album" })}
+            description={loadError}
+            actionLabel={$_("common.retry", { default: "Retry" })}
+            onAction={loadAlbumData}
+        />
     {:else}
-        <div class="not-found">
-            <h2>{$_("album.notFound")}</h2>
-            <button class="btn-secondary" on:click={goToAlbums}>
-                {$_("album.backToAlbums")}
-            </button>
-        </div>
+        <EmptyState
+            icon="disc"
+            title={$_("album.notFound")}
+            actionLabel={$_("album.backToAlbums")}
+            onAction={handleBack}
+        />
     {/if}
 </div>
 
@@ -392,26 +600,11 @@
         display: flex;
         flex-direction: column;
         height: 100%;
-    }
-
-    .loading,
-    .not-found {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        gap: var(--spacing-md);
-        color: var(--text-secondary);
-    }
-
-    .spinner {
-        width: 32px;
-        height: 32px;
-        border: 3px solid var(--bg-highlight);
-        border-top-color: var(--accent-primary);
-        border-radius: 50%;
-        animation: spin 1s linear infinite;
+        overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-y: contain;
+        position: relative;
     }
 
     @keyframes spin {
@@ -421,14 +614,351 @@
     }
 
     .album-header {
+        position: relative;
         display: flex;
         gap: var(--spacing-lg);
-        padding: var(--spacing-lg);
+        padding: calc(56px + var(--spacing-md)) var(--spacing-lg) var(--spacing-lg);
         background: linear-gradient(
             180deg,
-            var(--bg-surface) 0%,
+            color-mix(in srgb, var(--hero-accent-color, var(--bg-surface)) 74%, var(--bg-surface) 26%) 0%,
+            color-mix(in srgb, var(--hero-accent-color, var(--bg-surface)) 36%, var(--bg-base) 64%) 58%,
             var(--bg-base) 100%
         );
+        overflow: hidden;
+        transition: background 0.4s ease;
+        flex-shrink: 0;
+        -webkit-touch-callout: none;
+    }
+
+    .album-header > * {
+        position: relative;
+        z-index: 2;
+    }
+
+    .album-header::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(
+            circle at 22% 35%,
+            color-mix(in srgb, var(--hero-accent-color, transparent) 60%, transparent) 0%,
+            transparent 72%
+        );
+        opacity: 0.95;
+        transition: opacity 0.4s ease;
+    }
+
+    .album-header::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: linear-gradient(
+            180deg,
+            rgba(0, 0, 0, 0.28) 0%,
+            rgba(0, 0, 0, 0.52) 100%
+        );
+        opacity: 0;
+        transition: opacity 0.4s ease;
+        z-index: 1;
+    }
+
+    .album-header.light-hero::after {
+        opacity: 1;
+    }
+
+    /* ── Sticky Action Toolbar on Scroll (56px) ── */
+    .sticky-action-bar {
+        position: sticky;
+        top: 0;
+        z-index: var(--z-sticky, 100);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 var(--spacing-sm);
+        height: 56px;
+        margin-bottom: -56px;
+        background: transparent;
+        border-bottom: 1px solid transparent;
+        transition: background-color 0.22s ease,
+                    border-color 0.22s ease;
+        flex-shrink: 0;
+    }
+
+    .sticky-action-bar.visible {
+        background: color-mix(in srgb, var(--bg-base) 90%, transparent);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border-bottom-color: var(--border-subtle, var(--border-color));
+    }
+
+    :global(html.platform-android) .sticky-action-bar.visible {
+        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .sticky-left,
+    .sticky-right {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+    }
+
+    .sticky-left {
+        min-width: 0;
+        flex: 1;
+    }
+
+    .top-bar-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color var(--transition-fast), color var(--transition-fast), opacity 0.2s ease;
+    }
+
+    .sticky-action-bar.visible .top-bar-btn {
+        background: transparent;
+    }
+
+    .top-bar-btn:hover {
+        background: var(--surface-subtle-hover, rgba(255, 255, 255, 0.12));
+    }
+
+    .top-bar-btn.liked {
+        color: var(--accent-primary);
+    }
+
+    .sticky-reveal {
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease, transform var(--transition-fast);
+    }
+
+    .sticky-reveal.revealed {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #fff);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: transform var(--transition-fast), opacity 0.2s ease;
+    }
+
+    .sticky-play-btn:hover {
+        transform: scale(1.06);
+        filter: brightness(1.1);
+    }
+
+    .top-bar-btn:focus-visible,
+    .sticky-play-btn:focus-visible,
+    .album-detail button:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+    }
+
+    .sticky-meta {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+        padding: 0 var(--spacing-xs);
+    }
+
+    .sticky-meta.revealed {
+        opacity: 1;
+    }
+
+    .sticky-title {
+        font-size: var(--font-size-md);
+        font-weight: var(--font-weight-bold);
+        color: var(--text-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .sticky-sep {
+        color: var(--text-subdued);
+        font-size: var(--font-size-xs);
+        flex-shrink: 0;
+    }
+
+    .sticky-artist {
+        font-size: var(--font-size-sm);
+        color: var(--text-secondary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* ── Skeleton Shimmer Loader ── */
+    .album-skeleton {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        width: 100%;
+        overflow: hidden;
+    }
+
+    .skeleton-hero {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, var(--bg-base) 100%);
+        pointer-events: none;
+    }
+
+    .skeleton-cover-box {
+        width: 232px;
+        height: 232px;
+        border-radius: var(--radius-sm);
+        background: rgba(255, 255, 255, 0.05);
+        position: relative;
+        overflow: hidden;
+        flex-shrink: 0;
+    }
+
+    .skeleton-hero-info {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: var(--spacing-md);
+        flex: 1;
+        min-width: 0;
+    }
+
+    .skeleton-badge {
+        width: 60px;
+        height: 14px;
+        border-radius: var(--radius-sm);
+    }
+
+    .skeleton-title {
+        width: 55%;
+        max-width: 380px;
+        height: 40px;
+        border-radius: var(--radius-sm);
+    }
+
+    .skeleton-meta {
+        width: 35%;
+        max-width: 240px;
+        height: 18px;
+        border-radius: var(--radius-sm);
+    }
+
+    .skeleton-actions {
+        display: flex;
+        gap: var(--spacing-md);
+        margin-top: var(--spacing-sm);
+    }
+
+    .skeleton-btn {
+        width: 110px;
+        height: 40px;
+        border-radius: var(--radius-full);
+    }
+
+    .skeleton-track-list {
+        display: flex;
+        flex-direction: column;
+        padding: var(--spacing-md) var(--spacing-lg);
+        gap: 8px;
+    }
+
+    .skeleton-track-row {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-md);
+        padding: 8px var(--spacing-sm);
+        border-radius: var(--radius-sm);
+    }
+
+    .skeleton-num {
+        width: 20px;
+        height: 16px;
+        border-radius: var(--radius-sm);
+        flex-shrink: 0;
+    }
+
+    .skeleton-track-main {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        flex: 1;
+    }
+
+    .skeleton-track-title {
+        width: 40%;
+        max-width: 260px;
+        height: 15px;
+        border-radius: var(--radius-sm);
+    }
+
+    .skeleton-track-sub {
+        width: 25%;
+        max-width: 160px;
+        height: 12px;
+        border-radius: var(--radius-sm);
+    }
+
+    .skeleton-dur {
+        width: 36px;
+        height: 14px;
+        border-radius: var(--radius-sm);
+        flex-shrink: 0;
+    }
+
+    .shimmer-box {
+        position: relative;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.05);
+    }
+
+    .shimmer-box::after,
+    .skeleton-cover-box .shimmer-wave {
+        content: "";
+        position: absolute;
+        inset: 0;
+        transform: translateX(-100%);
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            rgba(255, 255, 255, 0.04) 30%,
+            rgba(255, 255, 255, 0.12) 50%,
+            rgba(255, 255, 255, 0.04) 70%,
+            transparent 100%
+        );
+        animation: skeleton-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+
+    @keyframes skeleton-shimmer {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(100%); }
     }
 
     .back-btn {
@@ -543,9 +1073,7 @@
     }
 
     .track-list-section {
-        flex: 1;
-        overflow-y: auto;
-        min-height: 0;
+        flex: 1 0 auto;
     }
 
     /* multi-disc: each disc's TrackList is unconstrained, so its .list-body
@@ -704,14 +1232,13 @@
         flex-direction: column;
         align-items: center;
         text-align: center;
-        padding: var(--spacing-md)
-            var(--spacing-md) var(--spacing-md);
+        padding: calc(56px + var(--spacing-sm)) var(--spacing-md) var(--spacing-md);
         gap: var(--spacing-md);
     }
 
-    :global(html.layout-mobile) .back-btn {
-        top: var(--spacing-sm);
-        left: var(--spacing-sm);
+    :global(html.layout-mobile) .sticky-sep,
+    :global(html.layout-mobile) .sticky-artist {
+        display: none;
     }
 
     :global(html.layout-mobile) .album-cover {
@@ -730,18 +1257,44 @@
 
     :global(html.layout-mobile) .album-meta {
         flex-wrap: wrap;
+        justify-content: center;
         margin-bottom: var(--spacing-md);
     }
 
     :global(html.layout-mobile) .album-actions {
         flex-wrap: wrap;
         justify-content: center;
+        gap: var(--spacing-sm);
+        width: 100%;
     }
 
     :global(html.layout-mobile) .play-all-btn,
     :global(html.layout-mobile) .btn-secondary {
         padding: var(--spacing-sm) var(--spacing-lg);
         font-size: var(--font-size-base);
+        min-height: 44px;
+        flex: 1 1 auto;
+        justify-content: center;
+        max-width: 220px;
+    }
+
+    :global(html.layout-mobile) .mb-info-bar {
+        padding: var(--spacing-sm) var(--spacing-md);
+    }
+
+    :global(html.layout-mobile) .disc-header {
+        padding: var(--spacing-sm) var(--spacing-md);
+        margin-top: var(--spacing-md);
+    }
+
+    :global(html.layout-mobile) .track-list-section {
+        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
         min-height: 44px;
     }
 </style>

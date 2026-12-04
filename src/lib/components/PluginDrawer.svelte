@@ -4,10 +4,35 @@
     import { fly, fade } from "svelte/transition";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
+    import { isMobile, registerBackHandler, appleSpring } from "$lib/stores/mobile";
+    import {
+        isReducedMotion,
+        sheetInTransition,
+        sheetOutTransition,
+    } from "$lib/motion";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
     import Icon from "$lib/components/Icon.svelte";
 
     let slotContainer: HTMLDivElement;
+    let drawerEl: HTMLDivElement;
     let hasContent = false;
+    let unregisterBackHandler: (() => void) | null = null;
+
+    function drawerInTransition(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
+        if ($isMobile) {
+            return sheetInTransition(node);
+        }
+        return fly(node, { x: 320, duration: 300, opacity: 1, easing: appleSpring });
+    }
+
+    function drawerOutTransition(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
+        if ($isMobile) {
+            return sheetOutTransition(node);
+        }
+        return fly(node, { x: 320, duration: 220, opacity: 1, easing: appleSpring });
+    }
 
     function close() {
         pluginDrawerOpen.set(false);
@@ -36,9 +61,28 @@
         document.body.style.overflow = $pluginDrawerOpen ? "hidden" : "";
     }
 
+    $: if ($pluginDrawerOpen) {
+        if (!unregisterBackHandler) {
+            unregisterBackHandler = registerBackHandler(() => {
+                close();
+                return true;
+            });
+        }
+    } else if (unregisterBackHandler) {
+        unregisterBackHandler();
+        unregisterBackHandler = null;
+    }
+
     onMount(() => {
         window.addEventListener("keydown", handleKeydown);
         return () => window.removeEventListener("keydown", handleKeydown);
+    });
+
+    onDestroy(() => {
+        if (unregisterBackHandler) {
+            unregisterBackHandler();
+            unregisterBackHandler = null;
+        }
     });
 </script>
 
@@ -57,11 +101,15 @@
     <!-- Drawer panel -->
     <div
         class="plugin-drawer"
+        bind:this={drawerEl}
+        use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
         role="dialog"
         aria-modal="true"
         aria-label="Plugin Actions"
-        transition:fly={{ x: 320, duration: 280, opacity: 1 }}
+        in:drawerInTransition
+        out:drawerOutTransition
     >
+        <div class="drawer-drag-handle sheet-handle-zone" aria-hidden="true"></div>
         <div class="drawer-header">
             <div class="drawer-title-row">
                 <Icon name="plugin" size={18} className="drawer-icon" />
@@ -106,7 +154,7 @@
         background: rgba(0, 0, 0, 0.55);
         backdrop-filter: blur(2px);
         -webkit-backdrop-filter: blur(2px);
-        z-index: 1090;
+        z-index: calc(var(--z-drawer, 1200) - 10);
         cursor: pointer;
     }
 
@@ -120,17 +168,21 @@
         background-color: var(--bg-surface);
         border-left: 1px solid var(--border-color);
         box-shadow: -8px 0 32px rgba(0, 0, 0, 0.4);
-        z-index: 1100;
+        z-index: var(--z-drawer, 1200);
         display: flex;
         flex-direction: column;
         overflow: hidden;
+    }
+
+    .drawer-drag-handle {
+        display: none;
     }
 
     .drawer-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 20px var(--spacing-lg, 20px) 16px;
+        padding: calc(20px + var(--safe-area-top, 0px)) var(--spacing-lg, 20px) 16px;
         border-bottom: 1px solid var(--border-color);
         flex-shrink: 0;
         gap: var(--spacing-md, 12px);
@@ -179,6 +231,7 @@
     .drawer-body {
         flex: 1;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: var(--spacing-md, 12px);
         -webkit-overflow-scrolling: touch;
     }
@@ -236,7 +289,39 @@
         border-left: none;
         border-top: 1px solid var(--border-color);
         border-radius: var(--radius-lg, 12px) var(--radius-lg, 12px) 0 0;
-        max-height: 70vh;
+        max-height: 75dvh;
+        padding-bottom: var(--safe-area-bottom, 0px);
         box-shadow: 0 -8px 32px rgba(0, 0, 0, 0.4);
+        transition: transform 0.32s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+    }
+
+    :global(html.layout-mobile) .drawer-drag-handle {
+        display: block;
+        width: 36px;
+        height: 4px;
+        border-radius: 2px;
+        background: var(--bg-highlight);
+        margin: 8px auto 0;
+        flex-shrink: 0;
+    }
+
+    :global(html.layout-mobile) .drawer-header {
+        padding: 10px var(--spacing-md, 16px) 12px;
+    }
+
+    :global(html.layout-mobile) .close-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .drawer-body {
+        padding-bottom: calc(var(--spacing-md, 12px) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-mobile) .slot-container :global(button),
+    :global(html.layout-mobile) .slot-container :global(a) {
+        min-height: 44px;
     }
 </style>

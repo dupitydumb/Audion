@@ -425,7 +425,10 @@
             <div class="setting-description path-display" style="margin-top: 0;" title={$appSettings.downloadLocation || $_('settings.noDownloadLocation')}>
               {$appSettings.downloadLocation || $_('settings.noDownloadLocation')}
             </div>
-            <button class="selector-btn" on:click={handleSetDownloadLocation} aria-label={$_('settings.change')}>{$_('settings.change')}</button>
+            <button class="selector-btn" on:click={handleSetDownloadLocation} aria-label={$_('settings.change')}>
+              <Icon name="folder" size={14} />
+              <span>{$_('settings.change')}</span>
+            </button>
           </div>
         </div>
 

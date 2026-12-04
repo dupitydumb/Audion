@@ -30,10 +30,34 @@
   --accent-warning: #ffae42;
   --accent-info: #1DB954;
 
+  /* Theme-aware subtle surfaces & contrast */
+  --text-on-accent: #000000;
+  --surface-subtle: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  --surface-subtle-hover: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --border-subtle: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --backdrop-modal: rgba(0, 0, 0, 0.6);
+
   /* Sizing */
   --sidebar-width: 280px;
   --player-height: 96px;
   --header-height: 64px;
+
+  /* Mobile Chrome Dimensions */
+  --mobile-nav-height: 64px;
+  --mobile-mini-player-height: 64px;
+  --mobile-mini-player-gap: 8px;
+
+  /* Z-index Scale */
+  --z-sticky: 100;
+  --z-mini-player: 900;
+  --z-bottom-nav: 1000;
+  --z-toast: 1100;
+  --z-drawer: 1200;
+  --z-fullscreen: 2000;
+  --z-panel: 2100;
+  --z-sheet: 3000;
+  --z-modal: 4000;
+  --z-dialog: 5000;
 
   /* Spacing */
   --spacing-xs: 4px;
@@ -43,9 +67,11 @@
   --spacing-xl: 32px;
 
   /* Border radius */
+  --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 
   /* Typography scale */
@@ -83,15 +109,29 @@
   --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
   --ease-out-back: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring-snappy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-spring-smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring-gentle: cubic-bezier(0.25, 1, 0.5, 1);
   --transition-fast: 150ms var(--ease-in-out);
   --transition-normal: 250ms var(--ease-in-out);
   --transition-slow: 400ms var(--ease-out-expo);
+  --dur-instant: 100ms;
+  --dur-enter: 320ms;
+  --dur-exit: 200ms;
+  --dur-large: 380ms;
+  --spring-stagger-step: 30ms;
 
   /* Safe Area Insets (for notches/status bars) */
-  --safe-area-top: env(safe-area-inset-top, 24px);
+  --safe-area-top: env(safe-area-inset-top, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
   --safe-area-right: env(safe-area-inset-right, 0px);
+  --bottom-chrome-inset: calc(var(--mobile-nav-height) + var(--safe-area-bottom));
+}
+
+body.has-mini-player,
+.has-mini-player {
+  --bottom-chrome-inset: calc(var(--mobile-nav-height) + var(--mobile-mini-player-height) + var(--mobile-mini-player-gap) + var(--safe-area-bottom));
 }
 
 /* Reduced motion — zero out all animations */
@@ -100,6 +140,11 @@
     --transition-fast: 0ms;
     --transition-normal: 0ms;
     --transition-slow: 0ms;
+    --dur-instant: 0ms;
+    --dur-enter: 0ms;
+    --dur-exit: 0ms;
+    --dur-large: 0ms;
+    --spring-stagger-step: 0ms;
   }
 
   *,
@@ -111,11 +156,83 @@
   }
 }
 
+/* Apple-style micro-interaction & tactile feedback helpers */
+@keyframes heartPop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.32); }
+  75% { transform: scale(0.92); }
+  100% { transform: scale(1); }
+}
+
+.heart-pop {
+  animation: heartPop 0.32s var(--ease-spring-snappy) forwards;
+}
+
+@keyframes meshSway {
+  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  50% { transform: translate3d(-3%, -2%, 0) scale(1.06) rotate(1.5deg); }
+  100% { transform: translate3d(2%, 3%, 0) scale(1.03) rotate(-1deg); }
+}
+
+@keyframes springScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes springSlideUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 36px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes popoverUpIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+html.layout-mobile .press-squish:active {
+  transform: scale(0.92);
+  transition: transform 0.12s var(--ease-spring-snappy);
+}
+html.layout-mobile .press-squish {
+  transition: transform 0.24s var(--ease-spring-smooth);
+}
+
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-highlight) transparent;
 }
 
 html,
@@ -126,10 +243,20 @@ body {
   background-color: var(--bg-base);
   color: var(--text-primary);
   overflow: hidden;
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Prevent iOS WKWebView / Safari auto-zoom on form input focus (< 16px) */
+html.layout-mobile input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.layout-mobile textarea,
+html.layout-mobile select {
+  font-size: 16px;
 }
 
 /* Island MiniPlayer transparency (miniplayer.md §14.2) */
@@ -208,67 +335,15 @@ textarea {
   outline-offset: 4px;
 }
 
-/* ============== Card hover lift ============== */
-.card {
-  transition: transform var(--transition-normal), box-shadow var(--transition-normal);
-}
-
-.card:hover {
-  transform: translateY(calc(-2px * var(--hover-scale-enabled, 1)));
-  box-shadow: var(--shadow-lg);
-}
-
-/* ============== Ripple (click feedback) ============== */
-.ripple {
-  position: relative;
-  overflow: hidden;
-}
-
-.ripple::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.3) 10%, transparent 10%);
-  background-position: center;
-  background-repeat: no-repeat;
-  background-size: 0%;
-  opacity: 0;
-  transition: none;
-}
-
-.ripple:active::after {
-  background-size: 1000%;
-  opacity: 1;
-  transition: background-size 0.4s, opacity 0.3s;
-}
-
-/* ============== Skeleton shimmer ============== */
-.skeleton {
-  background: linear-gradient(90deg, var(--bg-surface) 25%, var(--bg-highlight) 50%, var(--bg-surface) 75%);
-  background-size: 200% 100%;
-  animation: skeleton-shimmer 1.5s infinite;
-  border-radius: var(--radius-sm);
-}
-
-@keyframes skeleton-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 /* Skip-to-content link (hidden until focused) */
 .skip-link {
   position: fixed;
   top: -100%;
-  left: 0;
-  z-index: 9999;
+  left: var(--safe-area-left, 0px);
+  z-index: var(--z-dialog, 5000);
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--accent-primary);
-  color: var(--text-on-accent, #fff);
+  color: var(--text-on-accent, #000000);
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-sm);
   border-radius: 0 0 var(--radius-md) 0;
@@ -276,7 +351,7 @@ textarea {
 }
 
 .skip-link:focus {
-  top: 0;
+  top: var(--safe-area-top, 0px);
 }
 
 /* Button base styles */
@@ -355,7 +430,7 @@ a:hover {
 
 .icon-btn:hover {
   color: var(--text-primary);
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: var(--surface-subtle-hover);
   transform: scale(1.1);
 }
 
@@ -446,7 +521,7 @@ a:hover {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.15) 10%, transparent 10%);
+  background: radial-gradient(circle, color-mix(in srgb, var(--text-primary) 18%, transparent) 10%, transparent 10%);
   background-position: center;
   background-repeat: no-repeat;
   opacity: 0;
@@ -536,6 +611,21 @@ a:hover {
 [data-page-transition="none"]  ::view-transition-new(root),
 [data-page-transition="none"]  ::view-transition-old(root) { animation: none; }
 
+/* Shared-element hero cover morph (MediaCard <-> AlbumDetail / ArtistDetail) */
+::view-transition-group(active-hero-art) {
+  animation-duration: 340ms;
+  animation-timing-function: var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+  z-index: 20;
+}
+
+::view-transition-old(active-hero-art),
+::view-transition-new(active-hero-art) {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  overflow: hidden;
+}
+
 /* Ultrawide constraint — max readable line length */
 @media (min-width: 1920px) {
   .main-view .view-content {
@@ -565,99 +655,84 @@ a:hover {
   display: none !important;
 }
 
-@media (max-width: 768px) {
-  :root:not(.layout-desktop) {
-    --sidebar-width: 0px;
-    --player-height: 64px;
-    --header-height: 48px;
-    --mobile-bottom-inset: 130px;
-    /* 60px nav + 64px player + 6px margin */
-  }
+html.layout-mobile {
+  --sidebar-width: 0px;
+  --player-height: 64px;
+  --header-height: 48px;
+  --mobile-bottom-inset: var(--bottom-chrome-inset);
+}
 
-  :root:not(.layout-desktop) .show-mobile {
-    display: initial !important;
-  }
+html.layout-mobile .hide-mobile {
+  display: none !important;
+}
 
-  :root.layout-desktop .show-mobile {
-    display: none !important;
-  }
+html.layout-mobile .show-mobile {
+  display: initial !important;
+}
 
-  /* Enforce minimum touch targets (44x44px per Apple/Google guidelines) */
-  button,
-  a,
-  [role="button"] {
-    min-height: 44px;
-    min-width: 44px;
-  }
+html.layout-mobile .icon-btn {
+  width: 44px;
+  height: 44px;
+}
 
-  /* Inline chips/pills hug their label; the 44px box turns them into squares */
-  :is(
-    .scheme-pill,
-    .source-pill,
-    .genre-pill,
-    .mb-chip,
-    .type-chip,
-    .theme-chip,
-    .snippet-chip,
-    .trial-pill-tag,
-    .artist-chip,
-    .artist-pill-btn,
-    .section-pill,
-    .pill-active,
-    .pill-inactive,
-    .category-chip,
-    .device-info-pill,
-    .latency-pill,
-    .stat-pill,
-    .sync-pill,
-    .recap-pill,
-    .sleep-fade-pill,
-    .btn-reset-skin,
-    .card-repo-btn,
-    .badge
-  ) {
-    min-width: 0;
-    min-height: 32px;
-  }
+html.layout-mobile .icon-btn:hover {
+  transform: none;
+}
 
-  /* Smaller icon buttons are OK as long as they have padding */
-  .icon-btn {
-    width: 44px;
-    height: 44px;
-  }
+/* Narrower scrollbars on mobile */
+html.layout-mobile ::-webkit-scrollbar {
+  width: 4px;
+}
 
-  /* Narrower scrollbars on mobile */
-  ::-webkit-scrollbar {
-    width: 4px;
-  }
+/* Cards: no hover lift on touch */
+html.layout-mobile .card:hover {
+  transform: none;
+  box-shadow: none;
+}
 
-  /* Cards: no hover transform on touch */
-  .card:hover {
-    transform: none;
-  }
+/* Prevent accidental text selection on swipeable areas */
+html.layout-mobile .carousel-container,
+html.layout-mobile .quick-play-grid,
+html.layout-mobile .mobile-library-tabs,
+html.layout-mobile .bottom-nav {
+  user-select: none;
+}
 
-  /* Bottom padding for scrollable content (above fixed nav + player) */
-  .main-view .view-content {}
-
-  /* Prevent accidental text selection on swipeable areas */
-  .carousel-container,
-  .quick-play-grid,
-  .mobile-library-tabs,
-  .bottom-nav {
-    user-select: none;
-  }
-
-  /* Hide scrollbars in carousels */
-  .carousel-container::-webkit-scrollbar {
-    display: none;
-  }
+/* Hide scrollbars in carousels */
+html.layout-mobile .carousel-container::-webkit-scrollbar {
+  display: none;
 }
 
 /* ============================================
    LIGHT MODE SUPPORT
    ============================================ */
+:root[data-theme="light"] {
+  --bg-base: #f5f5f5;
+  --bg-elevated: #ffffff;
+  --bg-surface: #e8e8e8;
+  --bg-highlight: #d4d4d4;
+  --bg-press: #c0c0c0;
+
+  --accent-primary: #1DB954;
+  --accent-hover: #17a447;
+  --accent-subtle: rgba(29, 185, 84, 0.12);
+
+  --text-primary: #121212;
+  --text-secondary: #333333;
+  --text-subdued: #555555;
+  --text-tertiary: #888888;
+
+  --border-color: #d0d0d0;
+  --error-color: #d32f2f;
+  --accent-error: #d32f2f;
+
+  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.08);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.12);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme="dark"]) {
     --bg-base: #f5f5f5;
     --bg-elevated: #ffffff;
     --bg-surface: #e8e8e8;
@@ -675,9 +750,132 @@ a:hover {
 
     --border-color: #d0d0d0;
     --error-color: #d32f2f;
+    --accent-error: #d32f2f;
 
     --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.08);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.12);
     --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.16);
   }
+}
+
+/* Sidebar Drag Resizing & Splitter Ergonomics */
+body.resizing-sidebar {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+body.resizing-sidebar * {
+  cursor: col-resize !important;
+}
+
+/* Shared mobile bottom sheet shell */
+html.layout-mobile .mobile-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(2px);
+  z-index: var(--z-sheet, 3000);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--safe-area-top, 16px) 0 0;
+}
+
+html.layout-mobile .mobile-menu-sheet {
+  position: relative;
+  top: auto;
+  left: auto;
+  right: auto;
+  width: 100%;
+  max-width: 560px;
+  max-height: 85dvh;
+  background: color-mix(in srgb, var(--bg-elevated) 98%, transparent);
+  color: var(--text-primary);
+  border-radius: 24px 24px 0 0;
+  border: none;
+  border-top: 1px solid var(--border-subtle, var(--border-color));
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
+  padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  contain: layout style;
+}
+
+html.platform-android .mobile-menu-sheet {
+  background: color-mix(in srgb, var(--bg-elevated) 97%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html.platform-android .mobile-menu-backdrop {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Disable backdrop-filter globally on Android to avoid GPU compositing overhead */
+html.platform-android *,
+html.platform-android *::before,
+html.platform-android *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.layout-mobile .mobile-menu-sheet::-webkit-scrollbar {
+  display: none;
+}
+
+html.layout-mobile .sheet-handle-zone {
+  padding: 12px 0 8px;
+  display: flex;
+  justify-content: center;
+  cursor: grab;
+  flex-shrink: 0;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html.layout-mobile .sheet-handle {
+  width: 36px;
+  height: 4px;
+  background: var(--text-tertiary, var(--bg-highlight));
+  border-radius: 2px;
+}
+
+/* Wide-mobile (landscape tablet) & Smart TV rail + full-width player tokens */
+html.layout-wide-mobile,
+html.layout-tv {
+  --mobile-rail-width: 88px;
+  --wide-player-height: 80px;
+  --bottom-chrome-inset: var(--safe-area-bottom, 0px);
+}
+
+html.layout-wide-mobile body.has-mini-player,
+html.layout-wide-mobile .has-mini-player,
+html.layout-tv body.has-mini-player,
+html.layout-tv .has-mini-player {
+  --bottom-chrome-inset: calc(var(--wide-player-height) + var(--safe-area-bottom, 0px));
+}
+
+/* Smart TV D-Pad focus visibility & overscan safe margins */
+html.layout-tv {
+  --mobile-rail-width: 96px;
+  --wide-player-height: 88px;
+  --tv-overscan-x: clamp(16px, 2.5vw, 36px);
+}
+
+html.layout-tv :focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Pause all infinite CSS animations & transitions while window is minimized/hidden
+   so WebView2 does not keep compositing blur/backdrop-filter layers in the background. */
+html.window-frozen *,
+html.window-frozen *::before,
+html.window-frozen *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
 }

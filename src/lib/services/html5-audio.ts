@@ -5,6 +5,18 @@ import { get } from 'svelte/store';
 import { equalizer, type EqualizerState, type FilterType } from '$lib/stores/equalizer';
 import { addToast } from '$lib/stores/toast';
 import { appSettings } from '$lib/stores/settings';
+import { isTauri } from '$lib/api/tauri';
+import {
+    detectIsIOS,
+    isIOSSync,
+    iosAudioPlayUrl,
+    iosAudioPause,
+    iosAudioResume,
+    iosAudioStop,
+    iosAudioSeek,
+    iosAudioSetVolume,
+    iosAudioGetState,
+} from '$lib/services/ios-audio';
 
 // =============================================================================
 // PUBLIC INTERFACE
@@ -16,6 +28,32 @@ export interface Html5Callbacks {
     onError: (message: string) => void;
     onTimeUpdate: (position: number, duration: number) => void;
     onPlayStateChange: (isPlaying: boolean) => void;
+    onBufferingChange?: (isBuffering: boolean) => void;
+}
+
+let html5PlaySeq = 0;
+let iosAvPlayerActive = false;
+let iosAvPlayerPlaying = false;
+let stallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+const STALL_TIMEOUT_MS = 20000;
+
+function clearStallWatchdog(): void {
+    if (stallWatchdogTimer) {
+        clearTimeout(stallWatchdogTimer);
+        stallWatchdogTimer = null;
+    }
+}
+
+function armStallWatchdog(audio: HTMLAudioElement): void {
+    clearStallWatchdog();
+    stallWatchdogTimer = setTimeout(() => {
+        stallWatchdogTimer = null;
+        if (audio === html5Audio && !audio.paused && audio.getAttribute('src')) {
+            console.warn('[Html5Audio] Stream stall watchdog timed out after 20s');
+            registeredCallbacks?.onBufferingChange?.(false);
+            registeredCallbacks?.onError('Stream stalled (connection timed out)');
+        }
+    }, STALL_TIMEOUT_MS);
 }
 
 export function html5SetCallbacks(callbacks: Html5Callbacks): void {
@@ -23,13 +61,16 @@ export function html5SetCallbacks(callbacks: Html5Callbacks): void {
 }
 
 export async function html5Play(path: string, volume: number, startTime = 0, replayGainDb: number | null = null): Promise<void> {
+    const seq = ++html5PlaySeq;
     html5ClearPreload();
+    cleanupFadeout();
+    activeTargetVolume = volume;
     let audio = getHtml5Audio();
 
     html5SetTrackReplayGain(replayGainDb);
 
     // Pause and reset before switching tracks
-    audio.pause();
+    audio?.pause();
 
     // Destroy any existing dash player before switching tracks
     if (dashPlayer) {
@@ -39,10 +80,50 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
 
     const finalKind = classifyAudioPath(path);
 
+    if (finalKind === 'stream' && isTauri() && (await detectIsIOS())) {
+        if (seq !== html5PlaySeq) return;
+        const resolvedPath = await resolvePlaylistUrl(path);
+        if (seq !== html5PlaySeq) return;
+        if (!resolvedPath) {
+            throw new Error('Cannot play stream: resolved stream URL is empty');
+        }
+        if (html5Audio) {
+            clearAudioElementSource(html5Audio);
+        }
+        iosAvPlayerActive = true;
+        iosAvPlayerPlaying = true;
+        await iosAudioPlayUrl(resolvedPath, volume, startTime, {
+            onEnded: () => {
+                iosAvPlayerPlaying = false;
+                registeredCallbacks?.onEnded();
+            },
+            onError: (msg) => {
+                iosAvPlayerPlaying = false;
+                registeredCallbacks?.onError(msg);
+            },
+            onTimeUpdate: (pos, dur) => {
+                registeredCallbacks?.onTimeUpdate(pos, dur);
+            },
+            onPlayStateChange: (playing) => {
+                iosAvPlayerPlaying = playing;
+                registeredCallbacks?.onPlayStateChange(playing);
+            },
+        });
+        return;
+    }
+
+    if (iosAvPlayerActive) {
+        iosAvPlayerActive = false;
+        iosAvPlayerPlaying = false;
+        iosAudioStop();
+    }
+
     const isDash = finalKind === 'blob' && (await isDashManifest(path));
+    if (seq !== html5PlaySeq) return;
 
     if (isDash) {
         audio = await prepareHtml5AudioForPath(audio, path);
+        if (seq !== html5PlaySeq) return;
         audio.volume = volume;
 
         // startTime is forwarded to playWithDash so dash.js can seek to the
@@ -52,7 +133,17 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
     } else {
         // Resolve playlist-format URLs (.m3u, .pls, .m3u8) to direct stream URLs
         const resolvedPath = await resolvePlaylistUrl(path);
+        if (seq !== html5PlaySeq) return;
+        if (!resolvedPath) {
+            throw new Error('Cannot play stream: resolved stream URL is empty');
+        }
         audio = await prepareHtml5AudioForPath(audio, resolvedPath);
+        if (seq !== html5PlaySeq) return;
+
+        const prevSrc = audio.getAttribute('src') || audio.src;
+        if (prevSrc && prevSrc !== resolvedPath) {
+            revokeRawBlobUrlIfTracked(prevSrc);
+        }
 
         audio.src = resolvedPath;
         audio.volume = volume;
@@ -136,11 +227,17 @@ export async function html5Preload(path: string, trackId: string | number | null
     } else {
         isPreloadDash = false;
         const resolvedPath = await resolvePlaylistUrl(path);
-        // Mirror prepareHtml5AudioForPath: crossOrigin needed for all http streams (EQ on or off)
-        if (classifyAudioPath(resolvedPath) === 'stream') {
+        if (!resolvedPath || !preloadAudio) {
+            html5ClearPreload();
+            return;
+        }
+        // Only set crossOrigin when WebAudio EQ/graph will attach, so non-CORS streams still play/preload
+        const eqEnabled = get(equalizer).enabled;
+        const needsGraph = (eqEnabled && canUseHtml5EqForPath(resolvedPath)) || replayGainNeedsGraph(resolvedPath);
+        if (needsGraph) {
             preloadAudio.crossOrigin = 'anonymous';
-        } else if (get(equalizer).enabled && canUseHtml5EqForPath(resolvedPath)) {
-            preloadAudio.crossOrigin = 'anonymous';
+        } else {
+            preloadAudio.removeAttribute('crossorigin');
         }
         preloadAudio.src = resolvedPath;
         preloadAudio.load();
@@ -165,9 +262,10 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
         return false;
     }
 
-    if (html5Audio) {
-        html5Audio.pause();
-        html5Audio.src = '';
+    const prevAudio = html5Audio;
+    html5Audio = null;
+    if (prevAudio) {
+        clearAudioElementSource(prevAudio);
     }
     if (dashPlayer) {
         try { dashPlayer.destroy(); } catch (_) {}
@@ -217,6 +315,7 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
             await html5Audio.play();
         }
         console.log('[Html5Audio] Preloaded track swapped and started playing:', nextPath);
+        registeredCallbacks?.onPlayStateChange(true);
         return true;
     } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -239,8 +338,7 @@ export function html5ClearPreload(): void {
         canplayFallbackTimer = null;
     }
     if (preloadAudio) {
-        preloadAudio.pause();
-        preloadAudio.src = '';
+        clearAudioElementSource(preloadAudio);
         preloadAudio = null;
     }
     if (preloadDashPlayer) {
@@ -263,10 +361,10 @@ export function cleanupFadeout(): void {
         clearInterval(crossfadeRampTimer);
         crossfadeRampTimer = null;
     }
+    crossfadeProgress = 1;
     if (fadeoutAudio) {
         try {
-            fadeoutAudio.pause();
-            fadeoutAudio.src = '';
+            clearAudioElementSource(fadeoutAudio);
         } catch (_) {}
         fadeoutAudio = null;
     }
@@ -295,8 +393,11 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
     fadeoutAudio = html5Audio;
     fadeoutDashPlayer = dashPlayer;
     fadeoutSourceNode = html5AudioSourceNode;
+    html5AudioSourceNode = null;
+    html5AudioSourceElement = null;
 
     // 2. Promote preload to primary
+    const wasPreloadDash = isPreloadDash;
     html5Audio = preloadAudio;
     dashPlayer = preloadDashPlayer;
 
@@ -310,6 +411,7 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
     preloadTrackId = null;
     preloadReady = false;
     preloadReplayGainDb = null;
+    isPreloadDash = false;
 
     if (preloadTimeoutId) {
         clearTimeout(preloadTimeoutId);
@@ -324,32 +426,23 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
     setupHtml5AudioListeners(html5Audio);
 
     // Initial volumes for transition
+    activeTargetVolume = targetVolume;
     const startVolume = fadeoutAudio ? fadeoutAudio.volume : targetVolume;
     html5Audio.volume = 0;
 
-    // 3. Connect new audio to the EQ filters if EQ is enabled
+    // 3. Connect new audio to the full WebAudio graph (EQ + ReplayGain + Analyser) if needed
     const eqEnabled = get(equalizer).enabled;
     const canUseEq = nextPath ? canUseHtml5EqForPath(nextPath) : false;
+    const useGraph = (eqEnabled && canUseEq) || (nextPath ? replayGainNeedsGraph(nextPath) : false);
 
-    if (eqEnabled && canUseEq && html5AudioContext && html5EqFilters.length > 0) {
-        try {
-            // Keep fadeoutSourceNode connected to filters.
-            // Create a new source node for the new primary audio.
-            html5AudioSourceNode = html5AudioContext.createMediaElementSource(html5Audio);
-            html5AudioSourceElement = html5Audio;
-            html5AudioSourceNode.connect(html5EqFilters[0]);
-            await resumeHtml5AudioContext();
-        } catch (err) {
-            console.error('[Html5Audio] Failed to connect crossfade audio to EQ:', err);
-        }
-    } else {
-        html5AudioSourceNode = null;
-        html5AudioSourceElement = null;
+    if (useGraph) {
+        ensureHtml5EqGraph(html5Audio);
+        await resumeHtml5AudioContext();
     }
 
     // 4. Start play on the new primary audio
     try {
-        if (isPreloadDash && dashPlayer) {
+        if (wasPreloadDash && dashPlayer) {
             dashPlayer.play();
         } else {
             await html5Audio.play();
@@ -360,21 +453,23 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
         return false;
     }
 
-    // 5. Volume ramping loop in Javascript
+    // 5. Volume ramping loop in Javascript (reads live activeTargetVolume so slider changes aren't clobbered)
     const startTime = performance.now();
     const durationMs = durationSecs * 1000;
     const intervalMs = 30;
+    crossfadeProgress = 0;
 
     crossfadeRampTimer = setInterval(() => {
         const elapsed = performance.now() - startTime;
         const progress = Math.min(elapsed / durationMs, 1.0);
+        crossfadeProgress = progress;
 
         if (fadeoutAudio) {
             fadeoutAudio.volume = startVolume * (1.0 - progress);
         }
 
         if (html5Audio) {
-            html5Audio.volume = targetVolume * progress;
+            html5Audio.volume = activeTargetVolume * progress;
         }
 
         if (progress >= 1.0) {
@@ -393,10 +488,21 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
 }
 
 export function html5Pause(): void {
+    cleanupFadeout();
+    if (iosAvPlayerActive) {
+        iosAvPlayerPlaying = false;
+        iosAudioPause();
+        return;
+    }
     getHtml5Audio().pause();
 }
 
 export async function html5Resume(): Promise<void> {
+    if (iosAvPlayerActive) {
+        iosAvPlayerPlaying = true;
+        iosAudioResume();
+        return;
+    }
     await resumeHtml5AudioContext();
     await getHtml5Audio().play();
 }
@@ -404,10 +510,13 @@ export async function html5Resume(): Promise<void> {
 export function html5Stop(): void {
     html5ClearPreload();
     cleanupFadeout();
+    if (iosAvPlayerActive) {
+        iosAvPlayerActive = false;
+        iosAvPlayerPlaying = false;
+        iosAudioStop();
+    }
     if (!html5Audio) return; // Don't create the element just to stop it
-    const audio = html5Audio;
-    audio.pause();
-    audio.src = '';
+    clearAudioElementSource(html5Audio);
 
     if (dashPlayer) {
         try { dashPlayer.destroy(); } catch (_) { }
@@ -417,6 +526,13 @@ export function html5Stop(): void {
 
 /** position is a ratio 0-1 */
 export function html5Seek(positionRatio: number): void {
+    if (iosAvPlayerActive) {
+        const st = iosAudioGetState();
+        if (st.duration > 0) {
+            iosAudioSeek(positionRatio * st.duration);
+        }
+        return;
+    }
     const audio = getHtml5Audio();
     if (audio.duration) {
         audio.currentTime = positionRatio * audio.duration;
@@ -425,8 +541,13 @@ export function html5Seek(positionRatio: number): void {
 
 /** volume is already converted (logarithmic), not the raw slider value */
 export function html5SetVolume(audioVolume: number): void {
+    activeTargetVolume = audioVolume;
+    if (iosAvPlayerActive) {
+        iosAudioSetVolume(audioVolume);
+        return;
+    }
     if (!html5Audio) return; // Don't create the element just to set volume (mirrors old guard)
-    html5Audio.volume = audioVolume;
+    html5Audio.volume = crossfadeRampTimer ? audioVolume * crossfadeProgress : audioVolume;
 }
 
 export function html5SetEq(state: EqualizerState): void {
@@ -449,6 +570,14 @@ export function html5SetTrackReplayGain(replayGainDb: number | null): void {
 }
 
 export function html5GetState(): { position: number; duration: number; isPlaying: boolean } {
+    if (iosAvPlayerActive) {
+        const st = iosAudioGetState();
+        return {
+            position: st.position,
+            duration: st.duration,
+            isPlaying: iosAvPlayerPlaying,
+        };
+    }
     const audio = html5Audio;
     if (!audio) return { position: 0, duration: 0, isPlaying: false };
     return {
@@ -460,9 +589,10 @@ export function html5GetState(): { position: number; duration: number; isPlaying
 
 export function html5Cleanup(): void {
     cleanupFadeout();
-    if (html5Audio) {
-        html5Audio.pause();
-        html5Audio.src = '';
+    const prevAudio = html5Audio;
+    html5Audio = null;
+    if (prevAudio) {
+        clearAudioElementSource(prevAudio);
     }
     if (dashPlayer) {
         try { dashPlayer.destroy(); } catch (_) { }
@@ -505,6 +635,16 @@ const rawAudioBlobUrls = new Set<string>();
 /** Register a blob URL as raw audio (not a DASH manifest) so html5Play skips dash.js. */
 export function html5RegisterRawBlobUrl(url: string): void {
     rawAudioBlobUrls.add(url);
+}
+
+function revokeRawBlobUrlIfTracked(url: string | null | undefined): void {
+    if (!url || !url.startsWith('blob:') || !rawAudioBlobUrls.has(url)) return;
+    rawAudioBlobUrls.delete(url);
+    try {
+        URL.revokeObjectURL(url);
+    } catch {
+        // ignore
+    }
 }
 
 /**
@@ -560,6 +700,8 @@ let fadeoutDashPlayer: any | null = null;
 let fadeoutSourceNode: MediaElementAudioSourceNode | null = null;
 let fadeoutTimer: any = null;
 let crossfadeRampTimer: any = null;
+let activeTargetVolume = 1;
+let crossfadeProgress = 1;
 
 // =============================================================================
 // INTERNAL: AUDIO PATH CLASSIFICATION
@@ -612,7 +754,8 @@ async function playWithDash(blobUrl: string, audioElement: HTMLAudioElement, sta
 
     dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e: any) => {
         console.error('[Html5Audio] dash.js error:', e);
-        addToast(`Hi-Res playback error: ${e.error?.message || 'Unknown error'}`, 'error');
+        registeredCallbacks?.onBufferingChange?.(false);
+        registeredCallbacks?.onError(e.error?.message || 'DASH playback error');
     });
 }
 
@@ -653,10 +796,21 @@ function cleanupHtml5EqGraph(): void {
     }
 }
 
+/** Pause and detach media source without triggering an empty-src MEDIA_ELEMENT_ERROR. */
+function clearAudioElementSource(audio: HTMLAudioElement): void {
+    clearStallWatchdog();
+    const prevSrc = audio.getAttribute('src') || audio.src;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    revokeRawBlobUrlIfTracked(prevSrc);
+}
+
 function recreateHtml5AudioElement(): HTMLAudioElement {
-    if (html5Audio) {
-        html5Audio.pause();
-        html5Audio.src = '';
+    const prevAudio = html5Audio;
+    html5Audio = null;
+    if (prevAudio) {
+        clearAudioElementSource(prevAudio);
     }
 
     cleanupHtml5EqGraph();
@@ -670,12 +824,18 @@ function recreateHtml5AudioElement(): HTMLAudioElement {
 function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
     audio.addEventListener('ended', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
+        registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onEnded();
     });
 
     audio.addEventListener('error', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
+        // Ignore spurious error events fired when source was intentionally detached.
+        if (!audio.getAttribute('src')) return;
         console.error('[Html5Audio] Audio error:', audio.error);
+        registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onError(audio.error?.message || 'Unknown error');
     });
 
@@ -684,8 +844,34 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
         registeredCallbacks?.onPlayStateChange(true);
     });
 
-    audio.addEventListener('pause', () => {
+    audio.addEventListener('playing', () => {
         if (audio !== html5Audio) return;
+        clearStallWatchdog();
+        registeredCallbacks?.onBufferingChange?.(false);
+    });
+
+    audio.addEventListener('canplay', () => {
+        if (audio !== html5Audio) return;
+        clearStallWatchdog();
+        registeredCallbacks?.onBufferingChange?.(false);
+    });
+
+    audio.addEventListener('waiting', () => {
+        if (audio !== html5Audio || audio.paused) return;
+        armStallWatchdog(audio);
+        registeredCallbacks?.onBufferingChange?.(true);
+    });
+
+    audio.addEventListener('stalled', () => {
+        if (audio !== html5Audio || audio.paused) return;
+        armStallWatchdog(audio);
+        registeredCallbacks?.onBufferingChange?.(true);
+    });
+
+    audio.addEventListener('pause', () => {
+        if (audio !== html5Audio || audio.ended) return;
+        clearStallWatchdog();
+        registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onPlayStateChange(false);
     });
 
@@ -731,9 +917,11 @@ async function prepareHtml5AudioForPath(audio: HTMLAudioElement, path: string): 
     const canUseEq = canUseHtml5EqForPath(path);
     const useGraph = (eqEnabled && canUseEq) || replayGainNeedsGraph(path);
 
-    // Always set crossOrigin for stream URLs so Range requests work without CORS errors
-    if (classifyAudioPath(path) === 'stream') {
+    // Only set crossOrigin when attaching to WebAudio graph; forcing it on all streams breaks non-CORS servers
+    if (useGraph) {
         audio.crossOrigin = 'anonymous';
+    } else {
+        audio.removeAttribute('crossorigin');
     }
 
     if (useGraph) {
@@ -767,6 +955,7 @@ async function prepareHtml5AudioForPath(audio: HTMLAudioElement, path: string): 
 
 function ensureHtml5EqGraph(audio: HTMLAudioElement): void {
     if (typeof window === 'undefined') return;
+    if (isIOSSync() && !get(equalizer).enabled && !html5ReplayGainEnabled) return;
 
     // If the graph was built for a different element (e.g. native→html5 backend switch),
     // tear down the source node so it gets rebuilt for the current element below.

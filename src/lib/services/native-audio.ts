@@ -169,7 +169,11 @@ export type AudioEventType =
     | { type: 'TrackAdvanced'; data: { generation: number; new_path: string; duration: { secs: number; nanos: number } | null } }
     | { type: 'StateChanged'; data: { position: number } }
     | { type: 'DeviceListChanged'; data: { devices: DeviceList } }
+    | { type: 'DacConnected'; data: { device: AudioDeviceInfo } }
+    | { type: 'DacDisconnected'; data: { device_id: string; name: string } }
+    | { type: 'ActiveDeviceChanged'; data: { device_id: string | null; device_name: string } }
     | { type: 'ExclusiveStateChanged'; data: ExclusiveStatus }
+    | { type: 'BufferProgress'; data: { ratio: number } }
     | { type: 'Error'; data: { message: string } };
 
 /**
@@ -223,6 +227,8 @@ export interface AudioDeviceInfo {
     address: string | null;
     extended: string[];
     is_default: boolean;
+    is_external_dac?: boolean;
+    dac_badge?: string | null;
 }
 
 export interface DeviceList {
@@ -350,17 +356,14 @@ export async function shouldUseNativeAudio(): Promise<boolean> {
         // Ignore parse errors, use auto behavior
     }
 
-    // Auto mode: use native on Linux and mobile platforms, HTML5 elsewhere
+    // Auto mode: unified native rodio engine across all Tauri platforms
     try {
         const { platform } = await import('@tauri-apps/plugin-os');
         const os = await platform();
-        const useNative = os === 'linux' || os === 'android' || os === 'ios';
-        console.log(`[AUDIO] Auto mode: ${useNative ? `native (${os})` : 'html5'}`);
-        return useNative;
+        console.log(`[AUDIO] Auto mode: native (${os})`);
+        return true;
     } catch {
-        // Fallback to original Linux check
-        const onLinux = await isLinux();
-        console.log(`[AUDIO] Auto mode (fallback): ${onLinux ? 'native (Linux)' : 'html5'}`);
-        return onLinux;
+        console.log('[AUDIO] Auto mode (fallback): native');
+        return true;
     }
 }

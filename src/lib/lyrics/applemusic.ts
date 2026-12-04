@@ -56,6 +56,14 @@ interface AppleRawLine {
 // Search result shape
 // ---------------------------------------------------------------------------
 
+const ENABLE_APPLE_MUSIC_ERROR_LOGS = false;
+const amWarn = (...args: unknown[]) => {
+    if (ENABLE_APPLE_MUSIC_ERROR_LOGS) console.warn(...args);
+};
+const amError = (...args: unknown[]) => {
+    if (ENABLE_APPLE_MUSIC_ERROR_LOGS) console.error(...args);
+};
+
 interface AppleMusicSearchResult {
     // lyrics.paxsenix.org shape
     id?:         string;
@@ -165,9 +173,9 @@ export class AppleMusic {
             if (data) {
                 return data;
             }
-            console.warn(`[AppleMusic] _search primary returned empty for "${query}"`);
+            amWarn(`[AppleMusic] _search primary returned empty for "${query}"`);
         } catch (e) {
-            console.warn(`[AppleMusic] _search primary failed for "${query}":`, e);
+            amWarn(`[AppleMusic] _search primary failed for "${query}":`, e);
         }
 
         // fallback: lyrics.paxsenix.org
@@ -178,10 +186,10 @@ export class AppleMusic {
             if (data) {
                 return data;
             }
-            console.warn(`[AppleMusic] _search fallback returned empty for "${query}"`);
+            amWarn(`[AppleMusic] _search fallback returned empty for "${query}"`);
             return null;
         } catch (e) {
-            console.warn(`[AppleMusic] _search fallback failed for "${query}":`, e);
+            amWarn(`[AppleMusic] _search fallback failed for "${query}":`, e);
             return null;
         }
     }
@@ -198,7 +206,7 @@ export class AppleMusic {
             const n = normaliseResult(r);
             if (n.isrc?.toUpperCase() === isrc.toUpperCase()) {
                 if (!n.hasLyrics) {
-                    console.warn(`[AppleMusic] ISRC match found (id=${n.id}) but Apple reports hasLyrics=false, skipping`);
+                    amWarn(`[AppleMusic] ISRC match found (id=${n.id}) but Apple reports hasLyrics=false, skipping`);
                     return null;
                 }
                 return n.id;
@@ -308,7 +316,7 @@ export class AppleMusic {
             if (results) {
                 const id = this._matchByIsrc(results, isrc);
                 if (id) { console.log(`[AppleMusic] ISRC matched on primary query — id=${id}`); return id; }
-                console.warn(`[AppleMusic] ISRC "${isrc}" not found in ${results.length} primary results:`, results.map(r => r.isrc));
+                amWarn(`[AppleMusic] ISRC "${isrc}" not found in ${results.length} primary results:`, results.map(r => r.isrc));
             }
 
             // retry with clean artist query (feat. stripped) if different from primary
@@ -317,7 +325,7 @@ export class AppleMusic {
                 if (cleanResults) {
                     const id = this._matchByIsrc(cleanResults, isrc);
                     if (id) { console.log(`[AppleMusic] ISRC matched on clean artist query — id=${id}`); return id; }
-                    console.warn(`[AppleMusic] ISRC "${isrc}" not found in ${cleanResults.length} clean artist results:`, cleanResults.map(r => r.isrc));
+                    amWarn(`[AppleMusic] ISRC "${isrc}" not found in ${cleanResults.length} clean artist results:`, cleanResults.map(r => r.isrc));
                 }
             }
 
@@ -326,11 +334,11 @@ export class AppleMusic {
             if (retryResults) {
                 const id = this._matchByIsrc(retryResults, isrc);
                 if (id) { console.log(`[AppleMusic] ISRC matched on title-only query — id=${id}`); return id; }
-                console.warn(`[AppleMusic] ISRC "${isrc}" not found in ${retryResults.length} title-only results:`, retryResults.map(r => r.isrc));
+                amWarn(`[AppleMusic] ISRC "${isrc}" not found in ${retryResults.length} title-only results:`, retryResults.map(r => r.isrc));
             }
 
             // ISRC provided but matched nothing . all results are wrong, bail out
-            console.warn('[AppleMusic] ISRC provided but no match found in any query, bailing');
+            amWarn('[AppleMusic] ISRC provided but no match found in any query, bailing');
             return null;
         }
 
@@ -339,7 +347,7 @@ export class AppleMusic {
         if (results) {
             const id = this._matchByMetadata(results, title, artist, album, duration);
             if (id) { console.log(`[AppleMusic] Fuzzy matched on primary query — id=${id}`); return id; }
-            console.warn(`[AppleMusic] Fuzzy match failed on primary query — best candidates:`, results.slice(0, 3).map(r => `"${r.songName}" by ${r.artistName} (${r.duration}ms)`));
+            amWarn(`[AppleMusic] Fuzzy match failed on primary query — best candidates:`, results.slice(0, 3).map(r => `"${r.songName}" by ${r.artistName} (${r.duration}ms)`));
         }
 
         // retry with clean artist query (feat. stripped) if different from primary
@@ -348,20 +356,20 @@ export class AppleMusic {
             if (cleanResults) {
                 const id = this._matchByMetadata(cleanResults, title, artist, album, duration);
                 if (id) { console.log(`[AppleMusic] Fuzzy matched on clean artist query — id=${id}`); return id; }
-                console.warn(`[AppleMusic] Fuzzy match failed on clean artist query — best candidates:`, cleanResults.slice(0, 3).map(r => `"${r.songName}" by ${r.artistName} (${r.duration}ms)`));
+                amWarn(`[AppleMusic] Fuzzy match failed on clean artist query — best candidates:`, cleanResults.slice(0, 3).map(r => `"${r.songName}" by ${r.artistName} (${r.duration}ms)`));
             }
         }
 
         // retry with title-only query
         const retryResults = await this._search(alternateQuery);
         if (!retryResults) {
-            console.warn(`[AppleMusic] Fuzzy path — title-only query also returned nothing, giving up`);
+            amWarn(`[AppleMusic] Fuzzy path — title-only query also returned nothing, giving up`);
             return null;
         }
 
         const id = this._matchByMetadata(retryResults, title, artist, album, duration);
         if (id) { console.log(`[AppleMusic] Fuzzy matched on title-only query — id=${id}`); }
-        else     { console.warn(`[AppleMusic] Fuzzy match failed on title-only query — best candidates:`, retryResults.slice(0, 3).map(r => `"${r.songName}" by ${r.artistName} (${r.duration}ms)`)); }
+        else     { amWarn(`[AppleMusic] Fuzzy match failed on title-only query — best candidates:`, retryResults.slice(0, 3).map(r => `"${r.songName}" by ${r.artistName} (${r.duration}ms)`)); }
         return id;
     }
 
@@ -379,9 +387,9 @@ export class AppleMusic {
             if (data && data.ok !== false && !data.error) {
                 return JSON.stringify(data);
             }
-            console.warn(`[AppleMusic] getRawLyrics primary returned no lyrics for trackId=${trackId}:`, { ok: data?.ok, error: data?.error, message: data?.message });
+            amWarn(`[AppleMusic] getRawLyrics primary returned no lyrics for trackId=${trackId}:`, { ok: data?.ok, error: data?.error, message: data?.message });
         } catch (e) {
-            console.warn(`[AppleMusic] getRawLyrics primary failed for trackId=${trackId}:`, e);
+            amWarn(`[AppleMusic] getRawLyrics primary failed for trackId=${trackId}:`, e);
         }
 
         // fallback
@@ -389,12 +397,12 @@ export class AppleMusic {
         try {
             const data = await this._fetchWithApiKey(fallbackUrl) as { ok?: boolean; error?: boolean; message?: string; [key: string]: unknown };
             if (!data || data.ok === false) {
-                console.warn(`[AppleMusic] getRawLyrics fallback returned ok=false for trackId=${trackId}`);
+                amWarn(`[AppleMusic] getRawLyrics fallback returned ok=false for trackId=${trackId}`);
                 return null;
             }
             return JSON.stringify(data);
         } catch (e) {
-            console.error(`[AppleMusic] getRawLyrics fallback failed for trackId=${trackId}:`, e);
+            amError(`[AppleMusic] getRawLyrics fallback failed for trackId=${trackId}:`, e);
             return null;
         }
     }
@@ -435,7 +443,7 @@ export class AppleMusic {
                 raw,
             };
         } catch (e) {
-            console.error('[AppleMusic] parse_apple_lyrics_json_cmd threw:', e);
+            amError('[AppleMusic] parse_apple_lyrics_json_cmd threw:', e);
             return null;
         }
     }

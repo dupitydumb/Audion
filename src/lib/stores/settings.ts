@@ -41,6 +41,9 @@ export interface AppSettings {
     showKofi: boolean;
     showPatreon: boolean;
     replayGainEnabled: boolean;
+    replayGainMode: 'track' | 'album' | 'smart';
+    replayGainPreampDb: number;
+    replayGainPreventClipping: boolean;
     /** master safety limiter after ReplayGain/volume/EQ
      * native backend only
      * off means audio is passed through untouched, so RG/EQ boosts can clip */
@@ -49,7 +52,11 @@ export interface AppSettings {
     automixEnabled: boolean;
     exclusiveMode: boolean;
     outputDevice: string | null;
+    autoSwitchDac: boolean;
+    pauseOnDisconnect: boolean;
     streamServerTracks: boolean;
+    /** Max ephemeral audio cache size in MB (0 = unlimited). */
+    audioCacheMaxMb: number;
     /** persisted keyboard shortcut bindings. null means use defaults. */
     keyboardBindings: ShortcutBinding[] | null;
     /** master toggle for keyboard shortcuts (including showHelp / Shift+/) */
@@ -93,12 +100,18 @@ const defaultSettings: AppSettings = {
     showKofi: true,
     showPatreon: true,
     replayGainEnabled: true,
+    replayGainMode: 'track',
+    replayGainPreampDb: 0,
+    replayGainPreventClipping: true,
     limiterEnabled: true,
     skipSilence: false,
     automixEnabled: false,
     exclusiveMode: false,
     outputDevice: null,
+    autoSwitchDac: false,
+    pauseOnDisconnect: true,
     streamServerTracks: true,
+    audioCacheMaxMb: 2048,
     keyboardBindings: null,
     shortcutsEnabled: true,
     alphabeticalJump: false,
@@ -290,6 +303,47 @@ function createSettingsStore() {
             });
         },
 
+        setAutoSwitchDac(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, autoSwitchDac: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setPauseOnDisconnect(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, pauseOnDisconnect: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setReplayGainMode(mode: 'track' | 'album' | 'smart') {
+            update(state => {
+                const newState = { ...state, replayGainMode: mode };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setReplayGainPreampDb(db: number) {
+            const clamped = Math.max(-6, Math.min(6, db));
+            update(state => {
+                const newState = { ...state, replayGainPreampDb: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setReplayGainPreventClipping(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, replayGainPreventClipping: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
         toggleListenBrainz() {
             update(state => {
                 const newState = { ...state, listenBrainzEnabled: !state.listenBrainzEnabled };
@@ -309,6 +363,14 @@ function createSettingsStore() {
         setStreamServerTracks(enabled: boolean) {
             update(state => {
                 const newState = { ...state, streamServerTracks: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setAudioCacheMaxMb(maxMb: number) {
+            update(state => {
+                const newState = { ...state, audioCacheMaxMb: maxMb };
                 saveSettings(newState);
                 return newState;
             });
@@ -343,6 +405,9 @@ function createSettingsStore() {
                 const newState = { ...state, crossfadeSeconds: seconds };
                 saveSettings(newState);
                 return newState;
+            });
+            import('$lib/services/native-audio').then(({ nativeAudioSetCrossfadeSeconds }) => {
+                nativeAudioSetCrossfadeSeconds(seconds).catch(() => {});
             });
         },
         setStartupPage(page: StartupPage) {

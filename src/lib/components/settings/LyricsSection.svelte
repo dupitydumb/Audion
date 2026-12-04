@@ -12,6 +12,8 @@
   import { addToast } from "$lib/stores/toast";
   import { confirm } from "$lib/stores/dialogs";
   import { tick, onDestroy } from "svelte";
+  import { getIsLinux } from "$lib/api/tauri";
+  import { isReducedMotion } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import { appSettings } from "$lib/stores/settings";
   import SettingRow from "./SettingRow.svelte";
@@ -27,7 +29,7 @@
   const SOURCE_HINTS: Record<string, string> = {
     user: 'Local .lrc files imported or added manually',
     embedded: 'Lyrics embedded in audio file metadata tags',
-    applejson: 'Apple Music synchronized syllables (requires Paxsenix API key)',
+    applejson: 'Syllable-synced lyrics (requires API key)',
     lrclib: 'Community synchronized and plain LRC lyrics',
     genius: 'Plain text lyrics and annotations from Genius',
   };
@@ -87,7 +89,7 @@
       priorityError = '';
     } else if (result === 'missing_api_key') {
       priorityError = $_('settings.lyricsPriorityMissingApiKey', {
-        default: 'Apple Music (applejson) needs a Paxsenix API key configured in Qobuz plugin settings before it can be used.',
+        default: 'Syllable-synced lyrics (applejson) require an API key configured in plugin settings before they can be used.',
       });
       addToast(priorityError, 'error');
     } else {
@@ -107,7 +109,7 @@
   // ---------------------------------------------------------------------
   function handleRenderModeToggle(checked: boolean) {
     const mode: LyricsRenderMode = checked ? 'dynamic' : 'legacy';
-    const canAnimate = typeof document !== 'undefined' && 'startViewTransition' in document;
+    const canAnimate = typeof document !== 'undefined' && 'startViewTransition' in document && !getIsLinux() && !isReducedMotion();
     if (canAnimate) {
       (document as any).startViewTransition(async () => {
         lyricsRenderMode.set(mode);
@@ -152,9 +154,9 @@
       addToast($_('settings.lyricsPrioritySaved', { default: 'Lyrics source priority saved' }), "success");
     } else if (result === 'missing_api_key') {
       priorityError = $_('settings.lyricsPriorityMissingApiKey', {
-        default: 'Apple Music (applejson) needs a Paxsenix API key configured in the Qobuz plugin settings before it can be used in the priority order.',
+        default: 'Syllable-synced lyrics (applejson) require an API key configured in plugin settings before they can be used in the priority order.',
       });
-      addToast($_('settings.lyricsPriorityMissingApiKeyToast', { default: 'Add a Paxsenix API key before using Apple Music in the priority order' }), "error");
+      addToast($_('settings.lyricsPriorityMissingApiKeyToast', { default: 'Add an API key before using syllable-synced lyrics in the priority order' }), "error");
     } else {
       priorityError = $_('settings.lyricsPriorityInvalidFormat', {
         values: { example: 'apple/imported/genius' },
@@ -427,7 +429,7 @@
   .lyrics-advanced-wrap {
     padding: 12px 16px 16px;
     border-top: 1px solid var(--border-color);
-    background: rgba(0, 0, 0, 0.08);
+    background: var(--surface-subtle, rgba(128, 128, 128, 0.08));
   }
 
   .advanced-card {
@@ -479,7 +481,7 @@
 
   .raw-priority-error {
     font-size: 12px;
-    color: var(--color-error, #ef4444);
+    color: var(--error-color, #ef4444);
     margin-top: 2px;
   }
 
@@ -517,7 +519,7 @@
     height: 34px;
     padding: 0 12px;
     background: var(--accent-primary);
-    color: #000;
+    color: var(--text-on-accent, #000);
     font-size: 13px;
     font-weight: 600;
     border: none;
@@ -534,7 +536,7 @@
     height: 34px;
     padding: 0 14px;
     background: rgba(239, 68, 68, 0.15);
-    color: #ef4444;
+    color: var(--error-color, #ef4444);
     font-size: 13px;
     font-weight: 500;
     border: 1px solid rgba(239, 68, 68, 0.3);
@@ -544,8 +546,8 @@
   }
 
   .btn-danger-compact:hover:not(:disabled) {
-    background: #ef4444;
-    color: #fff;
+    background: var(--error-color, #ef4444);
+    color: var(--text-on-accent, #fff);
   }
 
   .btn-danger-compact:disabled {
@@ -567,22 +569,26 @@
     to { transform: rotate(360deg); }
   }
 
-  @media (max-width: 580px) {
-    .raw-priority-row {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 10px;
-    }
+  :global(html.layout-mobile) .raw-priority-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
 
-    .raw-priority-control,
-    .raw-delete-control {
-      width: 100%;
-      justify-content: flex-start;
-    }
+  :global(html.layout-mobile) .raw-priority-control,
+  :global(html.layout-mobile) .raw-delete-control {
+    width: 100%;
+    justify-content: flex-start;
+  }
 
-    .lyrics-text-input {
-      flex: 1;
-      width: auto;
-    }
+  :global(html.layout-mobile) .lyrics-text-input {
+    flex: 1;
+    width: auto;
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .btn-save-compact,
+  :global(html.layout-mobile) .btn-danger-compact {
+    min-height: 44px;
   }
 </style>

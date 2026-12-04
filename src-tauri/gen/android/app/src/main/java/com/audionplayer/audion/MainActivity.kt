@@ -1,4 +1,4 @@
-package com.audion.app
+package com.audionplayer.audion
 
 import android.app.Activity
 import android.content.Intent
@@ -81,6 +81,16 @@ class MainActivity : TauriActivity() {
         }
       }
     })
+  }
+
+  override fun onPause() {
+    super.onPause()
+    // WryActivity.onPause() calls mWebView.onPause(), which suspends HTML5 <audio>
+    // and JS track-advance timers when minimized. Keep WebView active while playing.
+    if (MediaNotificationService.lastKnownIsPlaying) {
+      webViewRef?.onResume()
+      webViewRef?.resumeTimers()
+    }
   }
 
   override fun onDestroy() {

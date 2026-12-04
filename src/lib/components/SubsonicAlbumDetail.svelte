@@ -10,7 +10,7 @@
   } from '$lib/stores/subsonic';
   import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
   import { playTracks } from '$lib/stores/player';
-  import { goBack } from '$lib/stores/view';
+  import { goBack, activeHeroKey } from '$lib/stores/view';
   import type { Track } from '$lib/api/tauri';
 
   export let id: string | undefined;
@@ -72,7 +72,10 @@
       <Icon name="arrow-left" size={18} />
     </button>
 
-    <div class="header-art">
+    <div
+      class="header-art"
+      style:view-transition-name={$activeHeroKey === `subsonic-album:${id}` ? 'active-hero-art' : 'none'}
+    >
       {#if coverUrl}
         <img src={coverUrl} alt={albumName} class="cover-img" />
       {:else}
@@ -127,8 +130,9 @@
     display: flex;
     flex-direction: column;
     height: 100%;
+    max-width: 100%;
     overflow: hidden;
-    background: var(--bg-primary);
+    background: var(--bg-base, var(--bg-primary));
     color: var(--text-primary);
   }
 
@@ -138,7 +142,7 @@
     align-items: flex-end;
     gap: 20px;
     padding: 20px 24px 16px;
-    background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-primary));
+    background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-base, var(--bg-primary)));
     flex-shrink: 0;
   }
 
@@ -267,7 +271,60 @@
     align-items: center;
     gap: 8px;
     padding: 16px;
-    color: #ff6b6b;
+    color: var(--error-color, #ff6b6b);
     font-size: 0.875rem;
+  }
+
+  :global(html.layout-mobile) .detail-header {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 12px 16px;
+    position: relative;
+  }
+
+  :global(html.layout-mobile) .back-btn {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    margin-top: 0;
+  }
+
+  :global(html.layout-mobile) .header-art {
+    width: 120px;
+    height: 120px;
+    margin-top: 4px;
+  }
+
+  :global(html.layout-mobile) .header-meta {
+    width: 100%;
+  }
+
+  :global(html.layout-mobile) .meta-title {
+    font-size: 1.25rem;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  :global(html.layout-mobile) .meta-info {
+    margin: 0 0 10px;
+  }
+
+  :global(html.layout-mobile) .header-actions {
+    justify-content: center;
+    width: 100%;
+  }
+
+  :global(html.layout-mobile) .play-all-btn {
+    min-height: 44px;
+    padding: 10px 28px;
   }
 </style>

@@ -658,16 +658,9 @@ async fn run_scan_and_import(
         let mut tracks_sent = 0usize;
         let mut errors = Vec::new();
         let mut pending = Vec::new();
- 
-        let mut conn = match db_conn.lock() {
-            Ok(c) => c,
-            Err(e) => {
-                return (0, 0, 0, 0, 0, vec![format!("Failed to acquire DB lock: {}", e)]);
-            }
-        };
- 
+
         loop {
-            // Collect one batch from the channel
+            // Collect one batch from the channel (without holding db_conn lock!)
             let queue_depth = rx.len();
             let batch_size = calculate_batch_size(tracks_sent, total_files, queue_depth);
 
@@ -686,7 +679,15 @@ async fn run_scan_and_import(
             if pending.is_empty() {
                 break; // nothing left anywhere
             }
- 
+
+            let mut conn = match db_conn.lock() {
+                Ok(c) => c,
+                Err(e) => {
+                    errors.push(format!("Failed to acquire DB lock: {}", e));
+                    break;
+                }
+            };
+
             let tx_db = match conn.transaction() {
                 Ok(t) => t,
                 Err(e) => {
@@ -849,6 +850,7 @@ async fn run_scan_and_import(
                 tracks_duplicates += batch_duplicates;
                 batches_sent += 1;  // only count successfully committed batches
             }
+            drop(conn);
             batch_added = 0;   // reset for next batch regardless
             batch_updated = 0;
             batch_duplicates = 0;
@@ -904,12 +906,14 @@ async fn run_scan_and_import(
             }
         }
  
-        // Update folder timestamps for all scanned folders
-        for folder in &folders {
-            if let Err(e) = queries::update_folder_last_scanned(&conn, folder) {
-                errors.push(format!("Scan time update failed for {}: {}", folder, e));
+            // Update folder timestamps for all scanned folders (release/re-acquire cleanly)
+            if let Ok(conn) = db_conn.lock() {
+                for folder in &folders {
+                    if let Err(e) = queries::update_folder_last_scanned(&conn, folder) {
+                        errors.push(format!("Scan time update failed for {}: {}", folder, e));
+                    }
+                }
             }
-        }
 
         let tracks_failed =
             tracks_failed + extract_failed.load(std::sync::atomic::Ordering::Relaxed);
@@ -1186,6 +1190,9 @@ pub async fn remove_folder(
     };
     scanner::watcher::sync_watches(&watcher, &current_folders);
 
+    #[cfg(target_os = "ios")]
+    crate::integrations::ios_folder::release_folder_bookmark(&canonical_path);
+
     // background orphan cover art cleanup (non blocking)
     let db_conn_cleanup = Arc::clone(&db.conn);
     tauri::async_runtime::spawn(async move {
@@ -1195,6 +1202,52 @@ pub async fn remove_folder(
     });
 
     Ok(deleted)
+}
+
+#[derive(serde::Serialize)]
+pub struct LibrarySummary {
+    pub track_count: usize,
+    pub album_count: usize,
+    pub artists: Vec<queries::Artist>,
+}
+
+#[tauri::command]
+pub async fn get_library_summary(
+    db: State<'_, Database>,
+    sync_state: State<'_, crate::sync::SyncState>,
+) -> Result<LibrarySummary, String> {
+    let has_server = sync_state
+        .server_url
+        .lock()
+        .map(|u| !u.trim().is_empty())
+        .unwrap_or(false);
+    if has_server {
+        let lib = sync_state.active_provider().get_library().await?;
+        return Ok(LibrarySummary {
+            track_count: lib.tracks.len(),
+            album_count: lib.albums.len(),
+            artists: lib.artists,
+        });
+    }
+
+    let db_clone = db.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = db_clone.conn.lock().map_err(|e| e.to_string())?;
+        let track_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        let album_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM albums", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        let artists = queries::get_all_artists(&conn).map_err(|e| e.to_string())?;
+        Ok(LibrarySummary {
+            track_count: track_count.max(0) as usize,
+            album_count: album_count.max(0) as usize,
+            artists,
+        })
+    })
+    .await
+    .map_err(|e| format!("Failed to load library summary: {}", e))?
 }
 
 #[tauri::command]

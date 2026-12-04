@@ -1,7 +1,7 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import type { Album } from "$lib/api/tauri";
-    import { goToAlbumDetail, goToArtistDetail } from "$lib/stores/view";
+    import { goToAlbumDetail, goToArtistDetail, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "./ArtistLinks.svelte";
     import {
         getAlbumCoverFromTracks,
@@ -30,6 +30,7 @@
     });
 
     export let albums: Album[] = [];
+    export let externalScroll: boolean = false;
 
     // Playback state
     $: playingAlbumId = $currentAlbumId;
@@ -117,14 +118,13 @@
 
 <VirtualizedGrid
     items={sortedAlbums}
+    {externalScroll}
     bind:currentScrollTop
     initialScrollTop={currentScrollTop}
     onItemClick={handleAlbumClick}
     onItemContextMenu={handleAlbumContextMenu}
     onLoadMore={handleLoadMore}
     emptyStateConfig={emptyState}
-    columnsBreakpoint={480}
-    columnsBelow={2}
     let:item={album}
 >
     {@const cover = getAlbumCoverFromTracks(album.id)}
@@ -135,6 +135,7 @@
         {isNowPlaying}
         {isPaused}
         isPinned={isPinned("album", album.id, $pinnedItems)}
+        coverTransitionName={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : ""}
         playTooltip={$_("common.playAlbum")}
         resumeTooltip={$_("common.resumeAlbum")}
         pauseTooltip={$_("common.pause")}

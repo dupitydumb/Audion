@@ -218,6 +218,7 @@
   export let size: number | string = 16;
   export let strokeWidth: number = 2;
   export let className: string = '';
+  export let fill: string | undefined = undefined;
 
   const sizeMap: Record<string, number> = {
     xs: 12,
@@ -360,7 +361,7 @@
   this={component}
   size={px}
   {strokeWidth}
-  fill={isFilledHeart ? 'currentColor' : 'none'}
+  fill={fill ?? (isFilledHeart ? 'currentColor' : 'none')}
   class="{className} {isSpin ? 'icon-spin' : ''}"
   aria-hidden="true"
 />

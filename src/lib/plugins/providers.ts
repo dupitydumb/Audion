@@ -615,15 +615,25 @@ export class ProviderRegistry {
     }
 
     getAllStreamProviders(): StreamProvider[] {
-        const list: Array<{ provider: StreamProvider; priority: number }> = [];
+        const list: Array<{ id: string; provider: StreamProvider; priority: number }> = [];
         for (const [id, provider] of this.streamProviders.entries()) {
             const cfg = this.config.stream[id] || { enabled: true, priority: 999 };
             if (cfg.enabled) {
-                list.push({ provider, priority: cfg.priority });
+                list.push({ id, provider, priority: cfg.priority });
             }
         }
         list.sort((a, b) => a.priority - b.priority);
-        return list.map(item => item.provider);
+
+        const seen = new Set<string>();
+        const deduped: StreamProvider[] = [];
+        for (const item of list) {
+            const owner = this.streamOwners.get(item.id) || 'system';
+            const dedupeKey = `${owner}::${item.provider.name}`;
+            if (owner !== 'system' && seen.has(dedupeKey)) continue;
+            seen.add(dedupeKey);
+            deduped.push(item.provider);
+        }
+        return deduped;
     }
 
     async resolveStream(providerId: string, songId: string, quality?: string): Promise<StreamSourceResult | null> {
@@ -688,7 +698,7 @@ export class ProviderRegistry {
                         artist: track.artist || undefined,
                         album: track.album || undefined,
                         duration: track.duration || undefined
-                    }, quality)), 5000, `StreamProvider ${sp.id} resolveByQuery`);
+                    }, quality)), 10000, `StreamProvider ${sp.id} resolveByQuery`);
                     this.recordTelemetry(sp.id, Math.round(performance.now() - t0), !!full);
                     if (full) {
                         const formatted = typeof full === 'string' ? { url: full } : full;
@@ -696,7 +706,7 @@ export class ProviderRegistry {
                     }
                 } else {
                     const queryStr = `query:${track.title} ${track.artist || ''}`.trim();
-                    const full = await withTimeout(Promise.resolve(sp.getStream(queryStr, quality)), 5000, `StreamProvider ${sp.id} getStream`);
+                    const full = await withTimeout(Promise.resolve(sp.getStream(queryStr, quality)), 10000, `StreamProvider ${sp.id} getStream`);
                     this.recordTelemetry(sp.id, Math.round(performance.now() - t0), !!full);
                     if (full) {
                         const formatted = typeof full === 'string' ? { url: full } : full;
@@ -763,15 +773,25 @@ export class ProviderRegistry {
     }
 
     getAllMetadataProviders(): MetadataProvider[] {
-        const list: Array<{ provider: MetadataProvider; priority: number }> = [];
+        const list: Array<{ id: string; provider: MetadataProvider; priority: number }> = [];
         for (const [id, provider] of this.metadataProviders.entries()) {
             const cfg = this.config.metadata[id] || { enabled: true, priority: 999 };
             if (cfg.enabled) {
-                list.push({ provider, priority: cfg.priority });
+                list.push({ id, provider, priority: cfg.priority });
             }
         }
         list.sort((a, b) => a.priority - b.priority);
-        return list.map(item => item.provider);
+
+        const seen = new Set<string>();
+        const deduped: MetadataProvider[] = [];
+        for (const item of list) {
+            const owner = this.metadataOwners.get(item.id) || 'system';
+            const dedupeKey = `${owner}::${item.provider.name}`;
+            if (owner !== 'system' && seen.has(dedupeKey)) continue;
+            seen.add(dedupeKey);
+            deduped.push(item.provider);
+        }
+        return deduped;
     }
 
     async searchAllMetadata(query: string, type: 'all' | 'track' | 'album' | 'artist' = 'all', page: number = 1): Promise<MetadataSearchResult> {

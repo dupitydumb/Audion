@@ -1,6 +1,7 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
+    import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
     import {
         isShortcutsHelpVisible,
         hideShortcutsHelp,
@@ -270,7 +271,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
         class="shortcuts-overlay"
-        transition:fade={{ duration: 200 }}
+        transition:modalBackdropTransition
         on:click={handleClose}
         on:keydown={(e) => e.key === "Escape" && handleClose()}
         role="dialog"
@@ -281,7 +282,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
             class="shortcuts-modal"
-            transition:fly={{ y: 20, duration: 300 }}
+            transition:modalBoxTransition
             on:click|stopPropagation
             on:keydown|stopPropagation
         >
@@ -489,11 +490,12 @@
     .shortcuts-overlay {
         position: fixed;
         inset: 0;
-        z-index: 9999;
+        z-index: var(--z-modal, 4000);
         display: flex;
         align-items: center;
         justify-content: center;
-        background-color: rgba(0, 0, 0, 0.7);
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
+        background-color: var(--backdrop-modal, rgba(0, 0, 0, 0.7));
         backdrop-filter: blur(4px);
     }
 
@@ -502,7 +504,7 @@
         border-radius: var(--radius-lg);
         box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
         max-width: 720px;
-        max-height: 82vh;
+        max-height: 82dvh;
         width: 90%;
         display: flex;
         flex-direction: column;
@@ -552,12 +554,12 @@
     .edit-btn.active {
         background-color: var(--accent-primary);
         border-color: var(--accent-primary);
-        color: #fff;
+        color: var(--text-on-accent, #000000);
     }
 
     .btn-text-danger {
         font-size: var(--font-size-sm);
-        color: var(--color-error, #e05252);
+        color: var(--error-color);
         padding: var(--spacing-xs) var(--spacing-sm);
         border-radius: var(--radius-sm);
         transition: background-color var(--transition-fast);
@@ -679,7 +681,7 @@
         height: 16px;
         border-radius: 50%;
         background-color: var(--accent-primary);
-        color: #fff;
+        color: var(--text-on-accent, #000000);
         font-size: 0.625rem;
         font-weight: var(--font-weight-bold);
         margin-left: 4px;
@@ -745,12 +747,12 @@
     .global-btn.active {
         background-color: var(--accent-primary);
         border-color: var(--accent-primary);
-        color: #fff;
+        color: var(--text-on-accent, #000000);
     }
 
     .global-btn.error {
-        border-color: var(--color-error, #e05252);
-        color: var(--color-error, #e05252);
+        border-color: var(--error-color);
+        color: var(--error-color);
     }
 
     .global-btn:disabled {
@@ -780,7 +782,7 @@
 
     .binding-error {
         font-size: var(--font-size-xs);
-        color: var(--color-error, #e05252);
+        color: var(--error-color);
         margin: 2px 0 4px 0;
         padding-left: 4px;
     }
@@ -790,7 +792,7 @@
     .capture-overlay {
         position: fixed;
         inset: 0;
-        z-index: 10000; /* above the shortcuts modal */
+        z-index: calc(var(--z-modal, 4000) + 1); /* above the shortcuts modal */
         display: flex;
         align-items: center;
         justify-content: center;
@@ -827,7 +829,7 @@
         margin-top: var(--spacing-sm);
         padding: var(--spacing-md);
         background-color: rgba(224, 82, 82, 0.1);
-        border: 1px solid var(--color-error, #e05252);
+        border: 1px solid var(--error-color);
         border-radius: var(--radius-md);
         display: flex;
         flex-direction: column;
@@ -849,7 +851,7 @@
 
     .btn-danger {
         padding: var(--spacing-xs) var(--spacing-md);
-        background-color: var(--color-error, #e05252);
+        background-color: var(--error-color);
         color: #fff;
         border-radius: var(--radius-sm);
         font-size: var(--font-size-sm);
@@ -993,5 +995,20 @@
 
     .hint kbd {
         margin: 0 2px;
+    }
+
+    :global(html.layout-mobile) .shortcuts-modal {
+        width: 100%;
+        max-height: calc(100dvh - var(--safe-area-top, 0px) - var(--safe-area-bottom, 0px) - 32px);
+    }
+
+    :global(html.layout-mobile) .shortcuts-content {
+        grid-template-columns: 1fr;
+    }
+
+    :global(html.platform-android) .shortcuts-overlay,
+    :global(html.platform-android) .capture-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
     }
 </style>

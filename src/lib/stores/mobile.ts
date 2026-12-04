@@ -1,5 +1,7 @@
 import { writable, derived, get } from 'svelte/store';
+import { fly, scale } from 'svelte/transition';
 import { isMiniPlayer } from '$lib/stores/ui';
+import { isAndroid } from '$lib/api/tauri';
 
 /**
  * Mobile detection and responsive state management.
@@ -14,9 +16,34 @@ const LAYOUT_OVERRIDE_STORAGE_KEY = 'audion:layout-override';
 
 export type LayoutOverride = 'auto' | 'mobile' | 'desktop' | 'hybrid';
 
+export function appleSpring(t: number): number {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    return 1 - Math.exp(-8.5 * t) * Math.cos(7.5 * t);
+}
+
+export function modalSheetTransition(node: Element) {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        return { duration: 0 };
+    }
+    if (get(isMobile)) {
+        return fly(node, { y: 320, duration: 320, opacity: 1, easing: appleSpring });
+    }
+    return scale(node, { duration: 220, start: 0.95, easing: appleSpring });
+}
+
 // Core state: is the viewport mobile-sized? Kept for informational/responsive
 // use elsewhere in the UI but doesn't drive mobile/desktop layout
 export const isMobileViewport = writable(false);
+
+const initialW = typeof window !== 'undefined' ? window.innerWidth : 0;
+const initialH = typeof window !== 'undefined' ? window.innerHeight : 0;
+const viewportSize = writable({ width: initialW, height: initialH });
+
+export const isLandscape = derived(
+    viewportSize,
+    ({ width, height }) => width > height && width > 0
+);
 
 // Is the sidebar drawer open on mobile?
 export const isMobileSidebarOpen = writable(false);
@@ -31,35 +58,41 @@ export function detectIsMobileSync(): boolean {
 export const isMobilePlatform = writable(detectIsMobileSync());
 
 function loadLayoutOverride(): LayoutOverride {
-    if (typeof window === 'undefined') return 'desktop';
+    if (typeof window === 'undefined') return 'auto';
     try {
         const raw = localStorage.getItem(LAYOUT_OVERRIDE_STORAGE_KEY);
-        if (raw === 'mobile' || raw === 'desktop' || raw === 'hybrid') return raw;
+        if (raw === 'auto' || raw === 'mobile' || raw === 'desktop' || raw === 'hybrid') {
+            return raw;
+        }
     } catch {
         // ignore read failures
     }
-    // Default to desktop when opened on desktop, mobile when opened on mobile
-    return detectIsMobileSync() ? 'mobile' : 'desktop';
+    return 'auto';
 }
 
 function createLayoutOverrideStore() {
     const store = writable<LayoutOverride>(loadLayoutOverride());
     const { subscribe, set } = store;
 
-    if (typeof window !== 'undefined') {
-        subscribe((value) => {
+    function setAndPersist(value: LayoutOverride) {
+        set(value);
+        if (typeof window !== 'undefined') {
             try {
-                localStorage.setItem(LAYOUT_OVERRIDE_STORAGE_KEY, value);
+                if (value === 'auto') {
+                    localStorage.removeItem(LAYOUT_OVERRIDE_STORAGE_KEY);
+                } else {
+                    localStorage.setItem(LAYOUT_OVERRIDE_STORAGE_KEY, value);
+                }
             } catch {
                 // ignore write failures
             }
-        });
+        }
     }
 
     return {
         subscribe,
-        set,
-        reset: () => set(detectIsMobileSync() ? 'mobile' : 'desktop'),
+        set: setAndPersist,
+        reset: () => setAndPersist('auto'),
     };
 }
 
@@ -99,6 +132,36 @@ export const useDesktopTitleBar = derived(
     }
 );
 
+export const isCompactLandscape = derived(
+    [isMobile, isLandscape, viewportSize],
+    ([$mobile, $landscape, { height }]) => $mobile && $landscape && height > 0 && height <= 540
+);
+
+export const isWideMobile = derived(
+    [isMobile, isLandscape, viewportSize],
+    ([$mobile, $landscape, { width, height }]) => $mobile && $landscape && width >= 768 && height > 540
+);
+
+export function detectIsTVSync(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent.toLowerCase();
+    return /tv|leanback|aft|bravia|shield|mibox|chromecast|android tv/i.test(ua);
+}
+
+export const isTVPlatform = writable(detectIsTVSync());
+
+export const isTV = derived(
+    [isTVPlatform, isMobile, isLandscape, viewportSize],
+    ([$tvPlatform, $mobile, $landscape, { width, height }]) => {
+        if ($tvPlatform) return true;
+        if (!$mobile || !$landscape || width < 960 || height <= 540) return false;
+        if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches) {
+            return false;
+        }
+        return true;
+    }
+);
+
 // auto-close the mobile sidebar drawer whenever layout leaves mobile mode
 // (platform change, override change, or PIP engaging)
 isMobile.subscribe(($mobile) => {
@@ -111,11 +174,32 @@ isMobile.subscribe(($mobile) => {
 // @media blocks in component styles) can key off the same override-aware,
 // OS-based decision instead of independently re-deriving "mobile" from
 // window size
+export function syncAndroidPlatformClass(): boolean {
+    const android = isAndroid();
+    if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('platform-android', android);
+    }
+    return android;
+}
+
 if (typeof document !== 'undefined') {
+    syncAndroidPlatformClass();
     isMobile.subscribe(($mobile) => {
         const root = document.documentElement;
         root.classList.toggle('layout-mobile', $mobile);
         root.classList.toggle('layout-desktop', !$mobile);
+    });
+    isLandscape.subscribe(($landscape) => {
+        document.documentElement.classList.toggle('layout-landscape', $landscape);
+    });
+    isCompactLandscape.subscribe(($compact) => {
+        document.documentElement.classList.toggle('layout-compact-landscape', $compact);
+    });
+    isWideMobile.subscribe(($wide) => {
+        document.documentElement.classList.toggle('layout-wide-mobile', $wide);
+    });
+    isTV.subscribe(($tv) => {
+        document.documentElement.classList.toggle('layout-tv', $tv);
     });
 }
 
@@ -135,7 +219,10 @@ export async function applyWindowSizeLimits(override: LayoutOverride) {
         const { getCurrentWindow, LogicalSize } = await import('@tauri-apps/api/window');
         const appWindow = getCurrentWindow();
 
-        if (override === 'desktop') {
+        const effectiveDesktop =
+            override === 'desktop' || (override === 'auto' && !get(isMobilePlatform));
+
+        if (effectiveDesktop) {
             await appWindow.setMinSize(new LogicalSize(DESKTOP_MIN_WIDTH, DESKTOP_MIN_HEIGHT));
 
             const size = await appWindow.innerSize();
@@ -167,6 +254,12 @@ let mediaQuery: MediaQueryList | null = null;
 export function initMobileDetection() {
     // 1. Media query detection (informational only => does not drive layout)
     if (typeof window !== 'undefined') {
+        const updateViewport = () => {
+            viewportSize.set({ width: window.innerWidth, height: window.innerHeight });
+        };
+        updateViewport();
+        window.addEventListener('resize', updateViewport);
+
         mediaQuery = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`);
         isMobileViewport.set(mediaQuery.matches);
 
@@ -200,19 +293,7 @@ async function detectMobilePlatform() {
     }
 
     isMobilePlatform.set(isMob);
-
-    // If no explicit user override was saved in localStorage, default to OS platform layout
-    if (typeof window !== 'undefined') {
-        try {
-            const raw = localStorage.getItem(LAYOUT_OVERRIDE_STORAGE_KEY);
-            if (!raw || raw === 'auto') {
-                const targetLayout: LayoutOverride = isMob ? 'mobile' : 'desktop';
-                layoutOverride.set(targetLayout);
-            }
-        } catch {
-            // ignore localStorage failures
-        }
-    }
+    void applyWindowSizeLimits(get(layoutOverride));
 }
 
 export function toggleMobileSidebar() {
@@ -227,5 +308,43 @@ export function openMobileSidebar() {
     isMobileSidebarOpen.set(true);
 }
 
-// Mobile search state (for bottom nav Search tab)
+// Mobile search state (for top-bar / unified search)
 export const mobileSearchOpen = writable(false);
+
+export type BackHandler = () => boolean;
+const backHandlers: BackHandler[] = [];
+
+/**
+ * Register a hardware-back handler on a LIFO stack.
+ * Most recently registered handlers execute first; returning `true` consumes the back event.
+ * Returns an unregister function.
+ */
+export function registerBackHandler(handler: BackHandler): () => void {
+    backHandlers.push(handler);
+    return () => {
+        const idx = backHandlers.lastIndexOf(handler);
+        if (idx !== -1) {
+            backHandlers.splice(idx, 1);
+        }
+    };
+}
+
+/**
+ * Run registered back handlers in LIFO order.
+ * Returns `true` if any handler consumed the back press.
+ */
+export function dispatchBackHandlers(): boolean {
+    const snapshot = [...backHandlers];
+    for (let i = snapshot.length - 1; i >= 0; i--) {
+        const handler = snapshot[i];
+        if (!backHandlers.includes(handler)) continue;
+        try {
+            if (handler()) {
+                return true;
+            }
+        } catch (err) {
+            console.error('[Mobile] Back handler threw:', err);
+        }
+    }
+    return false;
+}

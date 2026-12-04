@@ -1,4 +1,3 @@
-use std::f32::consts::PI;
 use std::num::NonZero;
 use serde::{Deserialize, Serialize};
 
@@ -70,15 +69,15 @@ pub fn db_to_linear(db: f32) -> f32 {
 
 #[derive(Clone)]
 pub struct BiquadFilter {
-    b0: f32, b1: f32, b2: f32, a1: f32, a2: f32,
-    x1: f32, x2: f32, y1: f32, y2: f32,
+    b0: f64, b1: f64, b2: f64, a1: f64, a2: f64,
+    x1: f64, x2: f64, y1: f64, y2: f64,
 }
 
 impl BiquadFilter {
     pub fn new_peaking(freq: f32, gain_db: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let a = 10.0f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq / sample_rate.get() as f32;
-        let alpha = w0.sin() / (2.0 * q);
+        let a = 10.0f64.powf(gain_db as f64 / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
+        let alpha = w0.sin() / (2.0 * q as f64);
         let cos = w0.cos();
         let b0 = 1.0 + alpha * a;
         let b1 = -2.0 * cos;
@@ -90,37 +89,39 @@ impl BiquadFilter {
     }
 
     pub fn new_low_shelf(freq: f32, gain_db: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let a = 10.0f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq / sample_rate.get() as f32;
+        let a = 10.0f64.powf(gain_db as f64 / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
         let cos = w0.cos();
-        let alpha = w0.sin() / 2.0 * (1.0 / q).sqrt();
-        let b0 =  a * ((a + 1.0) - (a - 1.0) * cos + 2.0 * alpha * a.sqrt());
+        let alpha = w0.sin() / 2.0 * (1.0 / q as f64).sqrt();
+        let two_sqrt_a_alpha = 2.0 * alpha * a.sqrt();
+        let b0 =  a * ((a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha);
         let b1 =  2.0 * a * ((a - 1.0) - (a + 1.0) * cos);
-        let b2 =  a * ((a + 1.0) - (a - 1.0) * cos - 2.0 * alpha * a.sqrt());
-        let a0 =       (a + 1.0) + (a - 1.0) * cos + 2.0 * alpha * a.sqrt();
+        let b2 =  a * ((a + 1.0) - (a - 1.0) * cos - two_sqrt_a_alpha);
+        let a0 =       (a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha;
         let a1 = -2.0 * ((a - 1.0) + (a + 1.0) * cos);
-        let a2 =        (a + 1.0) + (a - 1.0) * cos - 2.0 * alpha * a.sqrt();
+        let a2 =        (a + 1.0) + (a - 1.0) * cos - two_sqrt_a_alpha;
         Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
     pub fn new_high_shelf(freq: f32, gain_db: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let a = 10.0f32.powf(gain_db / 40.0);
-        let w0 = 2.0 * PI * freq / sample_rate.get() as f32;
+        let a = 10.0f64.powf(gain_db as f64 / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
         let cos = w0.cos();
-        let alpha = w0.sin() / 2.0 * (1.0 / q).sqrt();
-        let b0 =  a * ((a + 1.0) + (a - 1.0) * cos + 2.0 * alpha * a.sqrt());
+        let alpha = w0.sin() / 2.0 * (1.0 / q as f64).sqrt();
+        let two_sqrt_a_alpha = 2.0 * alpha * a.sqrt();
+        let b0 =  a * ((a + 1.0) + (a - 1.0) * cos + two_sqrt_a_alpha);
         let b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cos);
-        let b2 =  a * ((a + 1.0) + (a - 1.0) * cos - 2.0 * alpha * a.sqrt());
-        let a0 =       (a + 1.0) - (a - 1.0) * cos + 2.0 * alpha * a.sqrt();
+        let b2 =  a * ((a + 1.0) + (a - 1.0) * cos - two_sqrt_a_alpha);
+        let a0 =       (a + 1.0) - (a - 1.0) * cos + two_sqrt_a_alpha;
         let a1 =  2.0 * ((a - 1.0) - (a + 1.0) * cos);
-        let a2 =        (a + 1.0) - (a - 1.0) * cos - 2.0 * alpha * a.sqrt();
+        let a2 =        (a + 1.0) - (a - 1.0) * cos - two_sqrt_a_alpha;
         Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
     pub fn new_low_pass(freq: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let w0    = 2.0 * PI * freq / sample_rate.get() as f32;
+        let w0    = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
         let cos   = w0.cos();
-        let alpha = w0.sin() / (2.0 * q);
+        let alpha = w0.sin() / (2.0 * q as f64);
         let b0 = (1.0 - cos) / 2.0;
         let b1 =  1.0 - cos;
         let b2 = (1.0 - cos) / 2.0;
@@ -131,9 +132,9 @@ impl BiquadFilter {
     }
 
     pub fn new_high_pass(freq: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let w0    = 2.0 * PI * freq / sample_rate.get() as f32;
+        let w0    = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
         let cos   = w0.cos();
-        let alpha = w0.sin() / (2.0 * q);
+        let alpha = w0.sin() / (2.0 * q as f64);
         let b0 =  (1.0 + cos) / 2.0;
         let b1 = -(1.0 + cos);
         let b2 =  (1.0 + cos) / 2.0;
@@ -144,8 +145,8 @@ impl BiquadFilter {
     }
 
     pub fn new_band_pass(freq: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let w0    = 2.0 * PI * freq / sample_rate.get() as f32;
-        let alpha = w0.sin() / (2.0 * q);
+        let w0    = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
+        let alpha = w0.sin() / (2.0 * q as f64);
         let b0 =  w0.sin() / 2.0;
         let b1 =  0.0;
         let b2 = -w0.sin() / 2.0;
@@ -156,8 +157,8 @@ impl BiquadFilter {
     }
 
     pub fn new_notch(freq: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let w0    = 2.0 * PI * freq / sample_rate.get() as f32;
-        let alpha = w0.sin() / (2.0 * q);
+        let w0    = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
+        let alpha = w0.sin() / (2.0 * q as f64);
         let cos   = w0.cos();
         let b0 =  1.0;
         let b1 = -2.0 * cos;
@@ -169,8 +170,8 @@ impl BiquadFilter {
     }
 
     pub fn new_all_pass(freq: f32, q: f32, sample_rate: NonZero<u32>) -> Self {
-        let w0    = 2.0 * PI * freq / sample_rate.get() as f32;
-        let alpha = w0.sin() / (2.0 * q);
+        let w0    = 2.0 * std::f64::consts::PI * freq as f64 / sample_rate.get() as f64;
+        let alpha = w0.sin() / (2.0 * q as f64);
         let cos   = w0.cos();
         let b0 =  1.0 - alpha;
         let b1 = -2.0 * cos;
@@ -181,8 +182,8 @@ impl BiquadFilter {
         Self::from_coeffs(b0, b1, b2, a0, a1, a2)
     }
 
-    fn from_coeffs(b0: f32, b1: f32, b2: f32, a0: f32, a1: f32, a2: f32) -> Self {
-        if a0.abs() < 1e-10 {
+    fn from_coeffs(b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) -> Self {
+        if a0.abs() < 1e-12 {
             return Self { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0,
                         x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 };
         }
@@ -194,6 +195,7 @@ impl BiquadFilter {
 
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
+        let x = x as f64;
         let y = self.b0 * x + self.b1 * self.x1 + self.b2 * self.x2
             - self.a1 * self.y1
             - self.a2 * self.y2;
@@ -201,7 +203,7 @@ impl BiquadFilter {
         self.x1 = x;
         self.y2 = self.y1;
         self.y1 = y;
-        y
+        y as f32
     }
 }
 

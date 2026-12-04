@@ -17,23 +17,34 @@
         goToAlbumDetail,
         goToArtistDetail,
         goToPlaylistDetail,
+        activeHeroKey,
     } from "$lib/stores/view";
-    import { playTracks } from "$lib/stores/player";
+    import { playTracks, addToQueue } from "$lib/stores/player";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import MarqueeText from "$lib/components/MarqueeText.svelte";
-    import { formatDuration } from "$lib/api/tauri";
+    import {
+        formatDuration,
+        getPlaylistTracks,
+        deletePlaylist,
+        type Playlist,
+    } from "$lib/api/tauri";
     import {
         albums,
+        loadPlaylists,
         getAlbumCoverFromTracks,
         resolveTrackCover,
     } from "$lib/stores/library";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { contextMenu } from "$lib/stores/ui";
+    import { confirm } from "$lib/stores/dialogs";
+    import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
     import { playlistCovers } from "$lib/stores/playlistCovers";
     import {
         buildTrackContextMenu,
         buildAlbumContextMenu,
         buildArtistContextMenu,
+        buildPlaylistContextMenu,
         isTrackUnavailable,
     } from "$lib/menus/contextMenus";
 
@@ -156,6 +167,14 @@
         goToArtistDetail(artistName);
     }
 
+    function handleCardKeydown(e: KeyboardEvent, action: () => void) {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            action();
+        }
+    }
+
     function handlePlaylistClick(playlistId: number, name: string) {
         addItemToHistory({ type: 'playlist', id: playlistId });
         clearSearch();
@@ -170,12 +189,13 @@
         e: MouseEvent,
         track: any,
         index: number,
+        anchorRect?: DOMRect,
     ) {
         e.preventDefault();
         contextMenu.set({
             visible: true,
-            x: e.clientX,
-            y: e.clientY,
+            x: anchorRect ? anchorRect.left : e.clientX,
+            y: anchorRect ? anchorRect.bottom : e.clientY,
             items: buildTrackContextMenu({
                 track,
                 trackIndex: index,
@@ -185,6 +205,82 @@
                 t: $_,
             }),
         });
+    }
+
+    function openTrackMore(e: MouseEvent, track: any, index: number) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        handleTrackContextMenu(e, track, index, rect);
+    }
+
+    async function handlePlayPlaylist(playlist: Playlist) {
+        try {
+            const tracks = await getPlaylistTracks(playlist.id);
+            if (tracks.length > 0) {
+                playTracks(tracks, 0, {
+                    type: "playlist",
+                    playlistId: playlist.id,
+                    displayName: playlist.name,
+                });
+            }
+        } catch (err) {
+            console.error("Failed to play playlist:", err);
+        }
+    }
+
+    async function handleAddPlaylistToQueue(playlist: Playlist) {
+        try {
+            const tracks = await getPlaylistTracks(playlist.id);
+            if (tracks.length > 0) addToQueue(tracks);
+        } catch (err) {
+            console.error("Failed to add playlist to queue:", err);
+        }
+    }
+
+    async function handleDeletePlaylist(playlist: Playlist) {
+        if (
+            !(await confirm(
+                $_("playlists.deleteConfirm", { values: { name: playlist.name } }),
+                {
+                    title: $_("playlists.deletePlaylist"),
+                    confirmLabel: $_("playlists.delete"),
+                    danger: true,
+                },
+            ))
+        ) {
+            return;
+        }
+        try {
+            await deletePlaylist(playlist.id);
+            await loadPlaylists();
+        } catch (err) {
+            console.error("Failed to delete playlist:", err);
+        }
+    }
+
+    function handlePlaylistContextMenu(
+        e: MouseEvent,
+        playlist: Playlist,
+        anchorRect?: DOMRect,
+    ) {
+        e.preventDefault();
+        contextMenu.set({
+            visible: true,
+            x: anchorRect ? anchorRect.left : e.clientX,
+            y: anchorRect ? anchorRect.bottom : e.clientY,
+            items: buildPlaylistContextMenu({
+                playlist,
+                variant: 'grid',
+                onPlay: () => handlePlayPlaylist(playlist),
+                onAddToQueue: () => handleAddPlaylistToQueue(playlist),
+                onDelete: () => handleDeletePlaylist(playlist),
+                t: $_,
+            }),
+        });
+    }
+
+    function openPlaylistMore(e: MouseEvent, playlist: Playlist) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        handlePlaylistContextMenu(e, playlist, rect);
     }
 
     function handleAlbumContextMenu(e: MouseEvent, album: any) {
@@ -232,10 +328,10 @@
                 {#if key === "tracks" && $searchResults.tracks.length > 0}
                     <section class="result-section">
                         <h2 class="section-title">
-                            <button class="section-pill pill-inactive" aria-pressed="false" title={$_("common.tracks")}>
+                            <span class="section-pill pill-inactive">
                                 <span class="pill-label">{$_("common.tracks")}</span>
                                 <span class="pill-count">{$searchResults.tracks.length}</span>
-                            </button>
+                            </span>
                         </h2>
                         <div class="tracks-list">
                             {#each $searchResults.tracks.slice(0, visibleTracks) as track, index}
@@ -245,15 +341,29 @@
                                     role="button"
                                     tabindex="0"
                                     on:click={() => handleTrackClick(index)}
-                                    on:keydown={(e) => {
-                                        if (e.key === "Enter" || e.key === " ") {
-                                            handleTrackClick(index);
-                                        }
-                                    }}
+                                    on:keydown={(e) =>
+                                        handleCardKeydown(e, () =>
+                                            handleTrackClick(index),
+                                        )}
                                     on:contextmenu={(e) =>
                                         handleTrackContextMenu(e, track, index)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handleTrackContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                track,
+                                                index,
+                                            ),
+                                    }}
                                     on:mouseenter={() => (hoveredTrackIndex = index)}
                                     on:mouseleave={() => (hoveredTrackIndex = null)}
+                                    on:focusin={() => (hoveredTrackIndex = index)}
+                                    on:focusout={() => (hoveredTrackIndex = null)}
                                 >
                                     <div class="track-art">
                                         {#if albumArt}
@@ -301,6 +411,16 @@
                                     <span class="track-duration"
                                         >{formatDuration(track.duration)}</span
                                     >
+                                    {#if $isMobile}
+                                        <button
+                                            type="button"
+                                            class="row-more-btn"
+                                            aria-label={$_("playlist.moreOptions")}
+                                            on:click|stopPropagation={(e) => openTrackMore(e, track, index)}
+                                        >
+                                            <Icon name="more-vertical" size={20} />
+                                        </button>
+                                    {/if}
                                 </div>
                             {/each}
                             {#if $searchResults.tracks.length > visibleTracks}
@@ -314,10 +434,10 @@
                 {:else if key === "albums" && $searchResults.albums.length > 0}
                     <section class="result-section">
                         <h2 class="section-title">
-                            <button class="section-pill pill-inactive" aria-pressed="false" title={$_("sidebar.albums")}>
+                            <span class="section-pill pill-inactive">
                                 <span class="pill-label">{$_("sidebar.albums")}</span>
                                 <span class="pill-count">{$searchResults.albums.length}</span>
-                            </button>
+                            </span>
                         </h2>
                         <div class="albums-grid">
                             {#each $searchResults.albums.slice(0, visibleAlbums) as album}
@@ -327,17 +447,33 @@
                                     role="button"
                                     tabindex="0"
                                     on:click={() => handleAlbumClick(album.id)}
-                                    on:keydown={(e) => {
-                                        if (e.key === "Enter" || e.key === " ") {
-                                            handleAlbumClick(album.id);
-                                        }
-                                    }}
+                                    on:keydown={(e) =>
+                                        handleCardKeydown(e, () =>
+                                            handleAlbumClick(album.id),
+                                        )}
                                     on:contextmenu={(e) =>
                                         handleAlbumContextMenu(e, album)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handleAlbumContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                album,
+                                            ),
+                                    }}
                                     on:mouseenter={() => (hoveredAlbumId = album.id)}
                                     on:mouseleave={() => (hoveredAlbumId = null)}
+                                    on:focusin={() => (hoveredAlbumId = album.id)}
+                                    on:focusout={() => (hoveredAlbumId = null)}
                                 >
-                                    <div class="album-art">
+                                    <div
+                                        class="album-art"
+                                        style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
+                                    >
                                         {#if coverSrc}
                                             <img
                                                 src={coverSrc}
@@ -386,10 +522,10 @@
                 {:else if key === "artists" && $searchResults.artists.length > 0}
                     <section class="result-section">
                         <h2 class="section-title">
-                            <button class="section-pill pill-inactive" aria-pressed="false" title={$_("sidebar.artists")}>
+                            <span class="section-pill pill-inactive">
                                 <span class="pill-label">{$_("sidebar.artists")}</span>
                                 <span class="pill-count">{$searchResults.artists.length}</span>
-                            </button>
+                            </span>
                         </h2>
                         <div class="artists-grid">
                             {#each $searchResults.artists.slice(0, visibleArtists) as artist}
@@ -398,8 +534,23 @@
                                     on:click={() => handleArtistClick(artist.name)}
                                     on:contextmenu={(e) =>
                                         handleArtistContextMenu(e, artist)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handleArtistContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                artist,
+                                            ),
+                                    }}
                                 >
-                                    <div class="artist-avatar">
+                                    <div
+                                        class="artist-avatar"
+                                        style:view-transition-name={$activeHeroKey === `artist:${artist.name}` ? "active-hero-art" : "none"}
+                                    >
                                         <span class="artist-initial"
                                             >{getArtistInitial(artist.name)}</span
                                         >
@@ -431,19 +582,41 @@
                 {:else if key === "playlists" && $searchResults.playlists?.length > 0}
                     <section class="result-section">
                         <h2 class="section-title">
-                            <button class="section-pill pill-inactive" aria-pressed="false" title={$_("sidebar.playlists")}>
+                            <span class="section-pill pill-inactive">
                                 <span class="pill-label">{$_("sidebar.playlists")}</span>
                                 <span class="pill-count">{$searchResults.playlists.length}</span>
-                            </button>
+                            </span>
                         </h2>
                         <div class="playlists-grid">
                             {#each $searchResults.playlists.slice(0, visiblePlaylists) as playlist}
                                 {@const coverSrc = getPlaylistCover(playlist)}
-                                <button
+                                <div
                                     class="playlist-card"
+                                    role="button"
+                                    tabindex="0"
                                     on:click={() => handlePlaylistClick(playlist.id, playlist.name)}
+                                    on:keydown={(e) =>
+                                        handleCardKeydown(e, () =>
+                                            handlePlaylistClick(playlist.id, playlist.name),
+                                        )}
+                                    on:contextmenu={(e) => handlePlaylistContextMenu(e, playlist)}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) =>
+                                            handlePlaylistContextMenu(
+                                                new MouseEvent("contextmenu", {
+                                                    clientX,
+                                                    clientY,
+                                                    bubbles: true,
+                                                    cancelable: true,
+                                                }),
+                                                playlist,
+                                            ),
+                                    }}
                                 >
-                                    <div class="playlist-cover">
+                                    <div
+                                        class="playlist-cover"
+                                        style:view-transition-name={$activeHeroKey === `playlist:${playlist.id}` ? "active-hero-art" : "none"}
+                                    >
                                         <img
                                             src={coverSrc}
                                             alt={playlist.name}
@@ -455,8 +628,18 @@
                                         <span class="playlist-name truncate"
                                             >{playlist.name}</span
                                         >
+                                        {#if $isMobile}
+                                            <button
+                                                type="button"
+                                                class="card-more-btn"
+                                                aria-label={$_("playlist.moreOptions")}
+                                                on:click|stopPropagation={(e) => openPlaylistMore(e, playlist)}
+                                            >
+                                                <Icon name="more-vertical" size={18} />
+                                            </button>
+                                        {/if}
                                     </div>
-                                </button>
+                                </div>
                             {/each}
                         </div>
                         {#if $searchResults.playlists.length > visiblePlaylists}
@@ -474,33 +657,6 @@
 <style>
     .search-results {
         padding: var(--spacing-md);
-    }
-
-    :global(html.layout-mobile) .search-results {
-        padding-bottom: calc(
-            var(--mobile-bottom-inset, 130px) + var(--spacing-md)
-        );
-    }
-
-    .no-results {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: var(--spacing-xl);
-        color: var(--text-subdued);
-        text-align: center;
-        gap: var(--spacing-sm);
-    }
-
-    .no-results h3 {
-        font-size: 1.25rem;
-        font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-    }
-
-    .no-results p {
-        font-size: var(--font-size-base);
     }
 
     .result-section {
@@ -533,11 +689,16 @@
         font-size: 0.95rem;
     }
 
-    .section-pill:focus,
     .section-pill:hover {
         background: var(--bg-elevated);
         color: var(--text-primary);
-        outline: none;
+    }
+
+    .section-pill:focus-visible {
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .section-pill.pill-active {
@@ -583,12 +744,23 @@
         gap: var(--spacing-md);
         padding: var(--spacing-sm);
         border-radius: var(--radius-sm);
-        transition: background-color var(--transition-fast);
+        transition: background-color var(--transition-fast),
+                    transform 120ms var(--ease-spring-snappy);
         text-align: left;
+        -webkit-touch-callout: none;
     }
 
     .track-item:hover {
         background-color: var(--bg-elevated);
+    }
+
+    .track-item:active {
+        transform: scale(0.985);
+    }
+
+    .track-item:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: -2px;
     }
 
     .track-art {
@@ -667,10 +839,34 @@
         text-align: right;
     }
 
-    @media (max-width: 640px) {
-        .track-album {
-            display: none;
-        }
+    :global(html.layout-mobile) .track-album {
+        display: none;
+    }
+
+    :global(html.layout-mobile) .track-item {
+        gap: var(--spacing-sm);
+        padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-sm);
+        min-height: 56px;
+    }
+
+    .row-more-btn,
+    .card-more-btn {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        color: var(--text-subdued);
+        flex-shrink: 0;
+    }
+
+    .row-more-btn:active,
+    .card-more-btn:active {
+        background-color: var(--surface-subtle-hover, rgba(255, 255, 255, 0.12));
+        color: var(--text-primary);
     }
 
     .load-more {
@@ -699,12 +895,36 @@
         background-color: var(--bg-elevated);
         border-radius: var(--radius-md);
         padding: var(--spacing-sm);
-        transition: background-color var(--transition-normal);
+        transition: background-color var(--transition-normal), transform var(--transition-fast);
         text-align: left;
+        -webkit-touch-callout: none;
     }
 
     .album-card:hover {
         background-color: var(--bg-surface);
+    }
+
+    .album-card:focus-visible,
+    .artist-card:focus-visible,
+    .playlist-card:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+        background-color: var(--bg-surface);
+    }
+
+    :global(html.layout-tv) .album-card:focus-visible,
+    :global(html.layout-tv) .artist-card:focus-visible,
+    :global(html.layout-tv) .playlist-card:focus-visible {
+        transform: scale(1.03);
+    }
+
+    .load-more:focus-visible,
+    .track-album:focus-visible,
+    .row-more-btn:focus-visible,
+    .card-more-btn:focus-visible,
+    .link-text:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .album-art {
@@ -757,6 +977,7 @@
         flex-direction: column;
         align-items: center;
         gap: var(--spacing-sm);
+        -webkit-touch-callout: none;
     }
 
     .artist-card:hover {
@@ -821,6 +1042,8 @@
         padding: var(--spacing-sm);
         transition: background-color var(--transition-normal);
         text-align: left;
+        cursor: pointer;
+        -webkit-touch-callout: none;
     }
 
     .playlist-card:hover {
@@ -844,15 +1067,71 @@
 
     .playlist-info {
         display: flex;
-        flex-direction: column;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
         gap: var(--spacing-xs);
         width: 100%;
+        min-width: 0;
     }
 
     .playlist-name {
         font-size: var(--font-size-base);
         font-weight: var(--font-weight-semibold);
         color: var(--text-primary);
+        flex: 1;
+        min-width: 0;
+    }
+
+    :global(html.layout-mobile) .search-results {
+        padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+        overflow-x: hidden;
+    }
+
+    :global(html.layout-mobile) .albums-grid,
+    :global(html.layout-mobile) .artists-grid,
+    :global(html.layout-mobile) .playlists-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    :global(html.layout-mobile) .artist-card {
+        padding: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .artist-avatar {
+        width: 64px;
+        height: 64px;
+    }
+
+    :global(html.layout-mobile) .load-more {
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+    }
+
+    :global(html.layout-wide-mobile) .albums-grid,
+    :global(html.layout-wide-mobile) .artists-grid,
+    :global(html.layout-wide-mobile) .playlists-grid {
+        grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+        gap: var(--spacing-md);
+    }
+
+    :global(html.layout-tv) .albums-grid,
+    :global(html.layout-tv) .artists-grid,
+    :global(html.layout-tv) .playlists-grid {
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        gap: var(--spacing-lg);
+    }
+
+    :global(html.layout-wide-mobile) .track-album,
+    :global(html.layout-tv) .track-album {
+        display: block;
+    }
+
+    :global(html.layout-tv) .search-results {
+        padding-left: max(var(--spacing-xl), var(--tv-overscan-x, 24px));
+        padding-right: max(var(--spacing-xl), var(--tv-overscan-x, 24px));
     }
     .link-text {
         background: none;

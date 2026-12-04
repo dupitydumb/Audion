@@ -1,86 +1,67 @@
-## [v1.5.0] - 2026-11-23
+## [v1.6.2] - 2026-12-04
 
-### Highlights: Desktop PlayerBar Responsive Overhaul, WebView2 Performance & Memory Optimization, Album Grid Layout Refinements, Curated Plugin Logos, and Cross-Platform Audio Resilience
+### Highlights: Unified Native `rodio` Playback Across All Platforms (No More HTML5 Audio Unless Native Is Unavailable), Streaming via `stream-download`, iOS Folder Scanning, Unified Mobile Bottom Sheets, and UI/UX Consistency
 
-### New Features & Improvements
+### 🔄 New Audio Workflow — 100% Native `rodio` First
+Audion now runs **entirely on the native Rust `rodio` audio engine** across Desktop, Android, and iOS for both local files and streaming tracks. **HTML5 / WebView audio is no longer used** unless native playback is unavailable (live manifest streams, unsupported codec fallback, or manual Compatibility Mode).
 
-* **Responsive Desktop PlayerBar & Staggered Collapsing**:
-  * Upgraded PlayerBar layout to an inline-size container query grid with shrinkable columns (`minmax(0, ...)`), eliminating overlapping controls when resizing desktop windows.
-  * Staggered collapsing sequence starting at 1525px:
-    * Collapses view controls (fullscreen, mini-player) into a new overflow `"⋯"` menu.
-    * Collapses horizontal volume slider, lossless badge, and time labels progressively.
-    * Centers playback controls down to essential skip/play controls at compact sizes.
-  * Added a dedicated quick-actions overflow popover menu containing lyrics, queue, cast, sleep timer, plugin actions, device selector, shuffle, repeat, and a compact volume slider.
-* **WebView2 Performance & Resource Optimization**:
-  * Dramatic reduction in memory (up to 1GB saved) and CPU overhead (dropped idle background usage from ~20% to ~0%).
-  * Background mesh gradient worker now pauses continuous CPU ray calculation and `requestAnimationFrame` loops when audio is paused or when the application is minimized/hidden (`document.hidden`).
-  * Fixed MiniPlayer visualizer re-allocating state and looping continuously when paused.
-  * Added `--enable-gpu-rasterization --enable-zero-copy` hardware acceleration flags in Tauri configuration.
-* **Album Tab Grid Sizing**:
-  * Replaced the rigid 924px 2-column breakpoint with responsive auto-flowing columns, keeping album covers square (1:1 aspect ratio) without awkward wide rectangular stretching.
-* **Curated Plugin Logos**:
-  * Curated marketplace plugins now automatically resolve raw GitHub asset paths for relative icon references, displaying logos properly prior to installation.
-* **Cross-Platform Audio Engine & Resilience**:
-  * Safe cross-platform `is_exclusive()` capability detection for `OutputSink` across Windows, Linux, macOS, and Android.
-  * Corrected negative full-scale conversions in WASAPI exclusive mode and aligned buffer periods.
-  * Protected against zip-slip path traversal in archive extraction.
+```
+Track Source (Local File / Audion Server / Subsonic / YouTube / Plugin Stream)
+   │
+   ├─► Native `rodio` Pipeline (Primary Engine on All Platforms)
+   │      ├─► Local File ──────────┐
+   │      └─► HTTP(S) Stream ──► `stream-download` (`TempStorageProvider` + disk cache)
+   │                               │
+   │                               ▼
+   │                 `SymphoniaSource` / `OpusSource`
+   │                               │
+   │                               ▼
+   │         `GatedSource` Slots + `SharedClock` + `DecisionThread`
+   │             (sample-accurate gapless & equal-power crossfade)
+   │                               │
+   │                               ▼
+   │             `EqSource` + `LimiterSource` + ReplayGain
+   │             (bypassed in WASAPI Exclusive Mode)
+   │                               │
+   │                               ▼
+   │                       Audio Output Device
+   │
+   └─► HTML5 / AVPlayer Fallback (Only When Native Is Unavailable)
+          • Unsupported native codec profile (per-track automatic fallback)
+          • Live radio / manifest streams (.m3u8, .m3u, .pls, .mpd)
+          • Repeated native failures or manual Compatibility Mode
+```
 
----
+### 🎧 New Audio Playback Architecture
+* **Gated Dual-Track Mixer & Frame-Accurate `SharedClock`**:
+  * Rebuilt native playback around a single `rodio::mixer::Mixer` and `ClockAdvancingSource` (`SharedClock`) where every rendered sample drives timing, position, seek, and transition scheduling.
+  * Replaced separate overlapping output streams with `GatedSource` slots and a unified `DecisionThread` that schedules sample-accurate gapless transitions (`crossfade_seconds = 0`) and equal-power crossfade ramps (`fade_in_gain` / `fade_out_gain`) for both automatic and manual skips.
+  * Stream-wide `EqSource` and `LimiterSource` wrap the summed mixer output so EQ and limiting stay seamless across crossfades; WASAPI exclusive mode bypasses EQ, limiter, resampling, and crossfade for bit-pure output.
+  * Seamless live output device switching preserves exact playback frame position—including active mid-crossfade envelopes—when moving between audio devices.
+* **Unified Native Progressive Streaming (`stream-download`)**:
+  * Routed progressive HTTP/HTTPS streams—including Audion Server, Subsonic, YouTube, and plugin/catalog streams—through `stream-download` (`reqwest-rustls` + `TempStorageProvider`) into the same Rust `SymphoniaSource` / `OpusSource` + DSP pipeline as local files on Windows, macOS, Linux, Android, and iOS.
+  * Skipped unnecessary JS `blob:` proxying when native audio is active (and unwrapped `api.fetchBlob` URLs back to direct HTTP(S)), while keeping live radio and manifest streams (`.m3u`, `.m3u8`, `.pls`, `.mpd`) on HTML5 / `AVPlayer`.
+  * Added streaming buffer progress events (`BufferProgress`) and one-shot disk cache persistence for completed streams.
+  * Added per-track HTML5/AVPlayer fallback (`fallbackCurrentTrackToHtml5`) when native decoding rejects unsupported codec profiles (e.g., complex AAC), keeping metadata, duration ticker, play-history/scrobble timing, and native stop state in sync across track transitions.
+  * Attached matching YouTube client `User-Agent` headers in `stream_source` for `googlevideo.com` streams, forwarded download options (`forDownload`) to stream providers, and guarded all playback and preload paths against falling back to short preview URLs.
+  * Bounded consecutive playback error skips (`trySkipOnPlaybackError`) to prevent queue cascade-skipping on network/offline failures, and gated Windows Jump List updates behind `isWindows()`.
 
-## [v1.4.4] - 2026-11-19
+### 📱 iOS & Mobile Experience
+* **iOS Background Playback, Downloads & Lyrics Polish**:
+  * Added iOS `UIBackgroundTask` lifecycle handling (`ios_audio.m`) and eager plugin stream preloading for uninterrupted background playback, set iOS default downloads to `appDataDir/Downloads`, and hid the iOS WebKit text caret on tapped fullscreen lyric lines.
+* **iOS Native Folder Picker & Security-Scoped Scanning**:
+  * Added native `UIDocumentPickerViewController` (`UTTypeFolder`) integration with persistent security-scoped bookmarks so users can pick, scan, rescan, and play local music folders on iOS across app restarts.
+* **Unified Bottom Sheets & Directional Animations**:
+  * Standardized mobile `QueuePanel`, `ConnectPanel`, `MetadataModal`, `PluginUpdateDialog`, `UpdatePopup`, `LoginModal`, `LyricCardModal`, `PlaylistImportModal`, `StatsForNerdsModal`, `PluginManager`, `ContextMenu`, and `FullScreenMobileBottomSheet` onto the shared `.mobile-menu-backdrop` / `.mobile-menu-sheet` shell with drag-to-dismiss (`sheetDragDismiss`) and symmetric vertical enter/exit transitions.
+  * Aligned mobile `FullScreenPlayer` exit animations, drag-dismiss behavior, and `ContextMenu` inline submenus with their icon directions; added horizontal drag feedback on `MobileMiniPlayer` swipe-to-skip and kept `LyricsPanel` full-screen on mobile.
+* **Mobile Fullscreen Lyrics & Layout**:
+  * Fixed fullscreen mobile lyrics scrolling and auto-scroll on iOS by constraining `.mobile-lyrics-wrapper` as a flex column, configuring `gestureGuard` to target `.lyrics-content`, and resetting active-line tracking on track changes.
+  * Eliminated double top bars on mobile Home and detail views, added `--bottom-chrome-inset` + safe-area clearance on `MobileHome` and `Settings`, and enforced 44px touch targets across mobile navigation and sidebar controls.
 
-### Highlights: Dynamic Island Mini-Player, Provider Ecosystem, Exclusive DAC Output, Plugin Marketplace Taxonomy, and Per-ABI Android APKs
-
-### New Features
-
-* **Island Mini-Player & Notch Mode**:
-  * Brand-new Apple Dynamic Island-inspired Mini-Player featuring fluid morphing geometry across compact, peek, HUD volume feedback, and expanded states.
-  * Dual display modes: Floating Island and Top Notch mode with screen anchoring and seamless mode switching.
-  * Two-line micro-stack layout with animated luminous audio visualizer and Dynamic Island transport glyphs.
-  * Native OS-level click-through support using Win32 GDI region masking (`SetWindowRgn`) so areas outside the island pill do not intercept mouse clicks on background apps.
-* **Provider Ecosystem**:
-  * Dedicated provider management in Settings, separate from the plugin manager, with priority reordering and per-provider enable/disable toggles.
-  * Cross-provider stream handoff and resolver bridging, so playback can fall back between streaming sources transparently.
-  * Discover now searches across providers and navigates to streamable entities directly.
-* **Exclusive DAC Output**:
-  * Real exclusive-mode output on Windows (WASAPI) and Linux (ALSA), bypassing the OS mixer for bit-perfect playback.
-* **Plugin Marketplace**:
-  * Human-readable plugin names, authors, and descriptions in every card and install modal.
-  * Canonical plugin categories (Streaming, Metadata, Lyrics, Library, Integration, Appearance, Utility) with category chips, alias support, and multi-value capability badges (`stream`, `metadata`, `lyrics`) — a plugin can now surface under several capabilities at once.
-  * Marketplace search matches human labels, not just raw identifiers.
-  * Plugin Manager tabs and permission modal are now mobile friendly.
-* **Android Per-ABI & Universal APKs**:
-  * Android build pipeline now runs on dedicated parallel runners per ABI to build and publish individual architecture APKs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`), significantly reducing download and install size for users who know their device hardware.
-  * A combined `universal` Android APK is also generated and published for users who are unsure which architecture their hardware uses.
-* **Skin Studio**:
-  * Added custom local skin directory support with built-in default skins and an appearance settings refactor.
-
-### Improvements and Bug Fixes
-
-* **Appearance**:
-  * Theme now defaults to following the OS light/dark setting for new installs, switches live when the OS appearance changes, and custom color defaults resolve against the active appearance.
-* **Last.fm**:
-  * Fixed the core API credentials rejected by Last.fm (error 10) and completed the browser auth flow through `audionplayer.com/lastfm`.
-  * Connection and disconnection strings are now translated in every supported language.
-* **Localization**:
-  * Filled in missing Last.fm and ListenBrainz strings across English, Russian, French, and Spanish, and removed hardcoded labels from the scrobbling settings.
-* **Mini-Player**:
-  * Eliminated faint black/transparent theme background box artifact around the island by hiding background layers in MiniPlayer mode.
-  * Fixed missing toggle icons by registering custom Notch and Floating mode icons.
-  * Resolved horizontal repositioning jumps and outline glitches during island expansion.
-  * Disabled native DWM window shadows in island mode for clean borderless presentation.
-* **Queue & Playback**:
-  * Filled section height for virtualized queue and added element resize observation.
-  * Added `queueExhausted` event handling and prevented premature audio preload eviction on natural track end.
-  * Preload now resolves the full stream instead of briefly playing the 30-second preview.
-  * Next-up and shuffle indices stay in sync when skipping tracks.
-* **Library & Window**:
-  * Restored wheel scrolling over album track rows.
-  * PiP-sized windows no longer reopen in the normal layout.
-* **Database & Performance**:
-  * Improved tracklist performance and resolved layout glitches on mobile screens.
-  * Added busy timeout and duplicate merging resilience during audio hash migrations.
-* **Linux Compatibility**:
-  * Added automated Linux smoke-test verification and status reporting after release build across supported distributions.
-
-Thanks to @SmileofHaven and @hunty-97 for helping me with the release.
+### 🎨 UI Consistency, Player Controls & Accessibility
+* **Design Tokens & Theme Contrast**:
+  * Synced dark/light text contrast tokens in `theme.ts` with `app.css`, fixed undefined CSS variables across settings/sidebar/inspector, unified modal backdrops (`--backdrop-modal`) and popover surfaces, and fixed light-mode contrast in `ConnectPanel`, `QueuePanel`, `LyricsPanel`, and accent buttons (`--text-on-accent`).
+* **Player Controls & Safety**:
+  * Fixed duplicate repeat-"1" badges, added local seek drag-preview with commit-on-release and floating time tooltips in fullscreen, restored `lastNonZeroVolume` on unmute, added mobile fullscreen lyrics source switching/retry, and added Sleep Timer Fade Out parity in the fullscreen bottom sheet.
+  * Added confirmation prompts before clearing the upcoming queue, blocked backdrop/drag-dismiss during plugin installation, prevented accidental `Enter` confirmation on destructive dialogs, and added `aria-label`, `title`, and `:focus-visible` rings across controls and views.
+  * Clamped error toast messages (160-char truncation + mobile 3-line clamp) so long errors never fill the screen, silenced noisy Apple Music lyric warning/error logs, and added a Developer Mode **Logs** settings category to inspect live console errors and backend log files on-device.

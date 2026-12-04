@@ -1,8 +1,29 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
-    import { isQueueVisible, toggleQueue } from "$lib/stores/ui";
+    import {
+        modalBackdropTransition,
+        sheetInTransition,
+        sheetOutTransition,
+    } from "$lib/motion";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+
+    function queueBackdropTransition(node: Element) {
+        return $isMobile && !forceVisible ? modalBackdropTransition(node) : { duration: 0 };
+    }
+
+    function queueSheetIn(node: Element) {
+        return $isMobile && !forceVisible ? sheetInTransition(node) : { duration: 0 };
+    }
+
+    function queueSheetOut(node: Element) {
+        return $isMobile && !forceVisible ? sheetOutTransition(node) : { duration: 0 };
+    }
+    import { isQueueVisible, toggleQueue, isFullScreen, closeFullScreen, contextMenu } from "$lib/stores/ui";
     import { isMobile } from "$lib/stores/mobile";
+    import { longpress } from "$lib/actions/longpress";
+    import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
+    import { get } from "svelte/store";
     import {
         queue,
         queueIndex,
@@ -41,6 +62,11 @@
     let historyContainerHeight = 300;
     let historyScrollTop = 0;
     let historyContainerElement: HTMLDivElement;
+
+    // Unified scroll tracking on mobile (single outer scroll container)
+    let queueContentElement: HTMLDivElement;
+    let mobileContentScrollTop = 0;
+    let mobileContentHeight = 600;
     let isAndroid = false;
 
     // Create album map for art lookup
@@ -118,13 +144,28 @@
         visibleTracks: [] as typeof upcomingTracks,
     };
 
+    $: useUnifiedMobileScroll = $isMobile && !forceVisible;
+
     $: {
         const totalHeight = upcomingTracks.length * TRACK_ROW_HEIGHT;
-        const startIndex = Math.max(0, Math.floor(upcomingScrollTop / TRACK_ROW_HEIGHT) - OVERSCAN);
-        const endIndex = Math.min(
-            upcomingTracks.length,
-            Math.ceil((upcomingScrollTop + upcomingContainerHeight) / TRACK_ROW_HEIGHT) + OVERSCAN
-        );
+        let startIndex: number;
+        let endIndex: number;
+        if (useUnifiedMobileScroll) {
+            const offsetTop = upcomingContainerElement?.offsetTop ?? 0;
+            const relStart = mobileContentScrollTop - offsetTop;
+            const relEnd = relStart + mobileContentHeight;
+            startIndex = Math.max(0, Math.floor(relStart / TRACK_ROW_HEIGHT) - OVERSCAN);
+            endIndex = Math.min(
+                upcomingTracks.length,
+                Math.max(0, Math.ceil(relEnd / TRACK_ROW_HEIGHT) + OVERSCAN)
+            );
+        } else {
+            startIndex = Math.max(0, Math.floor(upcomingScrollTop / TRACK_ROW_HEIGHT) - OVERSCAN);
+            endIndex = Math.min(
+                upcomingTracks.length,
+                Math.ceil((upcomingScrollTop + upcomingContainerHeight) / TRACK_ROW_HEIGHT) + OVERSCAN
+            );
+        }
         const visibleTracks = upcomingTracks.slice(startIndex, endIndex);
         const offsetY = startIndex * TRACK_ROW_HEIGHT;
         upcomingVirtualState = { totalHeight, startIndex, endIndex, offsetY, visibleTracks };
@@ -141,11 +182,24 @@
 
     $: {
         const totalHeight = historyTracks.length * TRACK_ROW_HEIGHT;
-        const startIndex = Math.max(0, Math.floor(historyScrollTop / TRACK_ROW_HEIGHT) - OVERSCAN);
-        const endIndex = Math.min(
-            historyTracks.length,
-            Math.ceil((historyScrollTop + historyContainerHeight) / TRACK_ROW_HEIGHT) + OVERSCAN
-        );
+        let startIndex: number;
+        let endIndex: number;
+        if (useUnifiedMobileScroll) {
+            const offsetTop = historyContainerElement?.offsetTop ?? 0;
+            const relStart = mobileContentScrollTop - offsetTop;
+            const relEnd = relStart + mobileContentHeight;
+            startIndex = Math.max(0, Math.floor(relStart / TRACK_ROW_HEIGHT) - OVERSCAN);
+            endIndex = Math.min(
+                historyTracks.length,
+                Math.max(0, Math.ceil(relEnd / TRACK_ROW_HEIGHT) + OVERSCAN)
+            );
+        } else {
+            startIndex = Math.max(0, Math.floor(historyScrollTop / TRACK_ROW_HEIGHT) - OVERSCAN);
+            endIndex = Math.min(
+                historyTracks.length,
+                Math.ceil((historyScrollTop + historyContainerHeight) / TRACK_ROW_HEIGHT) + OVERSCAN
+            );
+        }
         const visibleTracks = historyTracks.slice(startIndex, endIndex);
         const offsetY = startIndex * TRACK_ROW_HEIGHT;
         historyVirtualState = { totalHeight, startIndex, endIndex, offsetY, visibleTracks };
@@ -157,6 +211,17 @@
 
     function handleHistoryScroll(e: Event) {
         historyScrollTop = (e.target as HTMLElement).scrollTop;
+    }
+
+    function handleMobileContentScroll(e: Event) {
+        if (!useUnifiedMobileScroll) return;
+        mobileContentScrollTop = (e.target as HTMLElement).scrollTop;
+    }
+
+    function handleArtistSelect(artistName: string) {
+        if (get(isQueueVisible)) isQueueVisible.set(false);
+        if (get(isFullScreen)) closeFullScreen();
+        goToArtistDetail(artistName);
     }
 
     function observeHeight(node: HTMLElement, onHeight: (h: number) => void) {
@@ -184,12 +249,63 @@
         if (cleanupDragListeners) cleanupDragListeners();
     });
 
+    function handleClearUpcoming() {
+        if (!hasUpcoming) return;
+        if (confirm($_('player.clearUpcomingConfirm', { default: 'Clear all upcoming tracks from the queue?' }))) {
+            clearUpcoming();
+        }
+    }
+
     function handlePlayTrack(index: number) {
         playFromQueue(index);
     }
 
     function handleRemove(index: number) {
         removeFromQueue(index);
+    }
+
+    function handleTrackContextMenu(
+        e: MouseEvent,
+        track: Track,
+        trackIndex: number,
+        list: Track[],
+    ) {
+        e.preventDefault();
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: buildTrackContextMenu({
+                track,
+                trackIndex,
+                sortedTracks: list,
+                isUnavailable: isTrackUnavailable(track),
+                variant: "full",
+                t: $_,
+            }),
+        });
+    }
+
+    function handleTrackLongPress(
+        { clientX, clientY, target }: { clientX: number; clientY: number; target: EventTarget | null },
+        track: Track,
+        trackIndex: number,
+        list: Track[],
+    ) {
+        if (target instanceof HTMLElement && target.closest(".drag-handle, .remove-btn")) {
+            return;
+        }
+        handleTrackContextMenu(
+            new MouseEvent("contextmenu", {
+                clientX,
+                clientY,
+                bubbles: true,
+                cancelable: true,
+            }),
+            track,
+            trackIndex,
+            list,
+        );
     }
 
     // Pointer-based drag and drop (works better in Tauri webview)
@@ -199,51 +315,138 @@
     let cleanupDragListeners: (() => void) | null = null;
     let hoveredCurrentTrack = false;
     let hoveredQueueKey: string | null = null;
+    let dragGhost: HTMLElement | null = null;
+    let dragGrabOffsetY = 0;
+    let dragRowHeight = TRACK_ROW_HEIGHT;
+    let dragShifts: Record<number, number> = {};
+
+    function computeShifts(dragged: number, over: number | null): Record<number, number> {
+        if (over === null) return {};
+        const dragPos = upcomingTracks.findIndex((t) => t.index === dragged);
+        const overPos = upcomingTracks.findIndex((t) => t.index === over);
+        if (dragPos === -1 || overPos === -1 || dragPos === overPos) return {};
+        const shifts: Record<number, number> = {};
+        const dir = overPos > dragPos ? 1 : -1;
+        const lo = Math.min(dragPos, overPos);
+        const hi = Math.max(dragPos, overPos);
+        for (let pos = lo; pos <= hi; pos++) {
+            if (pos === dragPos) continue;
+            shifts[upcomingTracks[pos].index] = dir > 0 ? -dragRowHeight : dragRowHeight;
+        }
+        return shifts;
+    }
+
+    function createGhost(sourceRow: HTMLElement, clientY: number): HTMLElement {
+        const rect = sourceRow.getBoundingClientRect();
+        dragRowHeight = rect.height + 4; // include --spacing-xs gap
+        dragGrabOffsetY = clientY - rect.top;
+
+        const ghost = sourceRow.cloneNode(true) as HTMLElement;
+        ghost.classList.remove("dragging", "drag-over", "current");
+        ghost.style.cssText = [
+            `position: fixed`,
+            `top: ${rect.top}px`,
+            `left: ${rect.left}px`,
+            `width: ${rect.width}px`,
+            `height: ${rect.height}px`,
+            `pointer-events: none`,
+            `z-index: 9999`,
+            `opacity: 0.95`,
+            `border-radius: var(--radius-md, 8px)`,
+            `box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.25)`,
+            `transform: rotate(1.5deg) scale(1.02)`,
+            `transform-origin: center center`,
+            `background: var(--bg-highlight)`,
+            `transition: none`,
+            `will-change: top`,
+        ].join("; ");
+        document.body.appendChild(ghost);
+        return ghost;
+    }
+
+    function removeGhost() {
+        if (!dragGhost) return;
+        dragGhost.style.transition = "opacity 120ms ease, transform 120ms ease";
+        dragGhost.style.opacity = "0";
+        dragGhost.style.transform = "scale(0.96)";
+        const g = dragGhost;
+        setTimeout(() => g.remove(), 130);
+        dragGhost = null;
+    }
 
     function handlePointerDown(e: PointerEvent, actualIndex: number) {
         e.preventDefault();
         e.stopPropagation();
+
+        const target = e.currentTarget as HTMLElement;
+        const row = target.closest(".queue-track") as HTMLElement | null;
+        if (row) dragGhost = createGhost(row, e.clientY);
+
         isDragging = true;
         draggedIndex = actualIndex;
+        dragOverIndex = null;
+        dragShifts = {};
 
         // Capture pointer events
-        const target = e.currentTarget as HTMLElement;
-        target.setPointerCapture(e.pointerId);
+        try {
+            target.setPointerCapture(e.pointerId);
+        } catch {}
+
+        // Clean up any stale listeners before attaching new ones
+        if (cleanupDragListeners) cleanupDragListeners();
 
         // Add global listeners
         window.addEventListener("pointermove", handlePointerMove);
         window.addEventListener("pointerup", handlePointerUp);
+        window.addEventListener("pointercancel", handlePointerCancel);
 
         cleanupDragListeners = () => {
             window.removeEventListener("pointermove", handlePointerMove);
             window.removeEventListener("pointerup", handlePointerUp);
+            window.removeEventListener("pointercancel", handlePointerCancel);
+            try {
+                target.releasePointerCapture(e.pointerId);
+            } catch {}
         };
     }
 
     function handlePointerMove(e: PointerEvent) {
         if (!isDragging || draggedIndex === null) return;
 
-        // Find element under pointer
-        const elementsUnderPointer = document.elementsFromPoint(
-            e.clientX,
-            e.clientY,
-        );
-        const queueTrack = elementsUnderPointer.find((el) =>
-            el.classList.contains("queue-track"),
-        );
+        if (dragGhost) {
+            dragGhost.style.top = `${e.clientY - dragGrabOffsetY}px`;
+        }
 
-        if (queueTrack) {
-            const indexAttr = queueTrack.getAttribute("data-index");
-            if (indexAttr !== null) {
-                const overIndex = parseInt(indexAttr, 10);
-                if (overIndex !== draggedIndex) {
-                    dragOverIndex = overIndex;
-                } else {
-                    dragOverIndex = null;
-                }
+        let newOver: number | null = null;
+        if (upcomingContainerElement && upcomingTracks.length > 0) {
+            const rect = upcomingContainerElement.getBoundingClientRect();
+            const relY = useUnifiedMobileScroll
+                ? e.clientY - rect.top
+                : e.clientY - rect.top + upcomingContainerElement.scrollTop;
+            const idx = Math.floor(relY / TRACK_ROW_HEIGHT);
+            const clamped = Math.max(0, Math.min(upcomingTracks.length - 1, idx));
+            const targetItem = upcomingTracks[clamped];
+            if (targetItem && targetItem.index !== draggedIndex) {
+                newOver = targetItem.index;
             }
-        } else {
-            dragOverIndex = null;
+        }
+
+        if (newOver !== dragOverIndex) {
+            dragOverIndex = newOver;
+            dragShifts = computeShifts(draggedIndex, dragOverIndex);
+        }
+    }
+
+    function resetDragState() {
+        removeGhost();
+        isDragging = false;
+        draggedIndex = null;
+        dragOverIndex = null;
+        dragShifts = {};
+
+        if (cleanupDragListeners) {
+            cleanupDragListeners();
+            cleanupDragListeners = null;
         }
     }
 
@@ -258,30 +461,40 @@
             reorderQueue(draggedIndex, dragOverIndex);
         }
 
-        // Cleanup
-        isDragging = false;
-        draggedIndex = null;
-        dragOverIndex = null;
-        
-        if (cleanupDragListeners) {
-            cleanupDragListeners();
-            cleanupDragListeners = null;
-        }
+        resetDragState();
+    }
+
+    function handlePointerCancel() {
+        resetDragState();
     }
 </script>
 
-{#if true}
+{#if !$isMobile || forceVisible || $isQueueVisible}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div
+        class:queue-panel-host={!$isMobile || forceVisible}
+        class:mobile-menu-backdrop={$isMobile && !forceVisible}
+        on:click|self={() => {
+            if ($isMobile && !forceVisible) toggleQueue();
+        }}
+        in:queueBackdropTransition
+        out:queueBackdropTransition
+    >
     <aside
         class="queue-panel"
         class:mobile={$isMobile}
+        class:mobile-menu-sheet={$isMobile && !forceVisible}
         class:android-lite={isAndroid && $isMobile}
         class:closed={!$isQueueVisible && !forceVisible}
-        transition:fly={{
-            x: $isMobile ? 0 : 300,
-            y: $isMobile ? (isAndroid ? 0 : 100) : 0,
-            duration: $isMobile && isAndroid ? 180 : 300,
-        }}
+        use:sheetDragDismiss={{ enabled: $isMobile && !forceVisible, onClose: toggleQueue }}
+        in:queueSheetIn
+        out:queueSheetOut
     >
+    {#if $isMobile && !forceVisible}
+        <div class="sheet-handle-zone">
+            <div class="sheet-handle"></div>
+        </div>
+    {/if}
     {#if !hideheader}
         <header class="queue-header">
             <h3>{$_('player.queue')}</h3>
@@ -289,7 +502,7 @@
                 {#if hasUpcoming}
                     <button
                         class="clear-btn"
-                        on:click={clearUpcoming}
+                        on:click={handleClearUpcoming}
                         title={$_('player.clearUpcoming')}
                     >
                         {$_('common.clear')}
@@ -307,7 +520,13 @@
         </header>
     {/if}
 
-        <div class="queue-content">
+        <div
+            class="queue-content"
+            class:unified-mobile={useUnifiedMobileScroll}
+            bind:this={queueContentElement}
+            on:scroll={handleMobileContentScroll}
+            use:observeHeight={(h) => (mobileContentHeight = h)}
+        >
             {#if $currentTrack}
                 <section class="queue-section now-playing-section">
                     <h4 class="section-title">{$_('player.nowPlaying')}</h4>
@@ -315,6 +534,12 @@
                         <div class="queue-track current"
                             on:mouseenter={() => (hoveredCurrentTrack = true)}
                             on:mouseleave={() => (hoveredCurrentTrack = false)}
+                            on:contextmenu={(e) =>
+                                $currentTrack && handleTrackContextMenu(e, $currentTrack, 0, [$currentTrack])}
+                            use:longpress={{
+                                onLongPress: (detail) =>
+                                    $currentTrack && handleTrackLongPress(detail, $currentTrack, 0, [$currentTrack]),
+                            }}
                         >
                             <div class="track-art">
                                 {#if getTrackArt($currentTrack)}
@@ -350,7 +575,7 @@
                                     marqueeTrigger="external"
                                     marqueeActive={hoveredCurrentTrack}
                                     resetKey={$currentTrack.id}
-                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                    on:select={(e) => handleArtistSelect(e.detail)}
                                 />
                             </div>
                             <span class="track-duration"
@@ -386,10 +611,26 @@
                                         class:priority={item.isPriority}
                                         data-index={item.index}
                                         role="listitem"
-                                        style="height: {TRACK_ROW_HEIGHT}px;"
+                                        style="height: {TRACK_ROW_HEIGHT}px;{dragShifts[item.index] ? ` transform: translateY(${dragShifts[item.index]}px);` : ''}"
                                         on:mouseenter={() =>
                                             (hoveredQueueKey = item.track.id + "-next-" + item.index)}
                                         on:mouseleave={() => (hoveredQueueKey = null)}
+                                        on:contextmenu={(e) =>
+                                            handleTrackContextMenu(
+                                                e,
+                                                item.track,
+                                                upcomingVirtualState.startIndex + i,
+                                                upcomingTracks.map((t) => t.track),
+                                            )}
+                                        use:longpress={{
+                                            onLongPress: (detail) =>
+                                                handleTrackLongPress(
+                                                    detail,
+                                                    item.track,
+                                                    upcomingVirtualState.startIndex + i,
+                                                    upcomingTracks.map((t) => t.track),
+                                                ),
+                                        }}
                                     >
                                         <div
                                             class="drag-handle"
@@ -434,7 +675,7 @@
                                                     marqueeTrigger="external"
                                                     marqueeActive={hoveredQueueKey === item.track.id + "-next-" + item.index}
                                                     resetKey={item.track.id}
-                                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                                    on:select={(e) => handleArtistSelect(e.detail)}
                                                 />
                                             </div>
                                         </button>
@@ -480,6 +721,22 @@
                                         on:mouseenter={() =>
                                             (hoveredQueueKey = item.track.id + "-history-" + item.index)}
                                         on:mouseleave={() => (hoveredQueueKey = null)}
+                                        on:contextmenu={(e) =>
+                                            handleTrackContextMenu(
+                                                e,
+                                                item.track,
+                                                historyVirtualState.startIndex + i,
+                                                historyTracks.map((t) => t.track),
+                                            )}
+                                        use:longpress={{
+                                            onLongPress: (detail) =>
+                                                handleTrackLongPress(
+                                                    detail,
+                                                    item.track,
+                                                    historyVirtualState.startIndex + i,
+                                                    historyTracks.map((t) => t.track),
+                                                ),
+                                        }}
                                     >
                                         <button
                                             class="track-btn"
@@ -512,7 +769,7 @@
                                                     marqueeTrigger="external"
                                                     marqueeActive={hoveredQueueKey === item.track.id + "-history-" + item.index}
                                                     resetKey={item.track.id}
-                                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                                    on:select={(e) => handleArtistSelect(e.detail)}
                                                 />
                                             </div>
                                         </button>
@@ -536,6 +793,7 @@
             {/if}
         </div>
     </aside>
+    </div>
 {/if}
 
 <style>
@@ -602,7 +860,7 @@
 
     .clear-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .close-btn {
@@ -618,7 +876,7 @@
 
     .close-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .queue-content {
@@ -722,12 +980,16 @@
         gap: var(--spacing-sm);
         padding: var(--spacing-xs);
         border-radius: var(--radius-md);
-        transition: background-color var(--transition-fast);
+        transition:
+            background-color var(--transition-fast),
+            transform 180ms var(--ease-spring-gentle),
+            opacity var(--transition-fast);
         box-sizing: border-box;
+        -webkit-touch-callout: none;
     }
 
     .queue-track:hover {
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .queue-track.current {
@@ -744,13 +1006,8 @@
     }
 
     .queue-track.dragging {
-        opacity: 0.5;
+        opacity: 0.25;
         background-color: var(--bg-highlight);
-    }
-
-    .queue-track.drag-over {
-        border-top: 2px solid var(--accent-primary);
-        margin-top: -2px;
     }
 
     .drag-handle {
@@ -935,44 +1192,95 @@
         white-space: nowrap;
     }
 
-    /* Mobile: full-screen overlay (z-index above FullScreenPlayer at 2000) */
-    .queue-panel.mobile {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
+    .queue-panel-host {
+        display: contents;
+    }
+
+    /* Mobile: bottom sheet matching app.css .mobile-menu-sheet */
+    .queue-panel.mobile.mobile-menu-sheet {
+        width: 100%;
+        max-width: 560px;
+        min-width: 0;
+        height: 82dvh;
+        max-height: 85dvh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding-bottom: 0;
+        border-left: none;
+    }
+
+    .queue-panel.mobile:not(.mobile-menu-sheet) {
         width: 100%;
         max-width: 100%;
         min-width: 0;
-        z-index: 2100;
         border-left: none;
-        border-radius: 0;
-    }
-
-    .queue-panel.mobile.android-lite {
-        transform: translateZ(0);
-        backface-visibility: hidden;
-        -webkit-backface-visibility: hidden;
     }
 
     .queue-panel.mobile .queue-header {
-        padding: var(--spacing-md) var(--spacing-md);
-        padding-top: calc(var(--spacing-md) + var(--safe-area-top));
+        padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
     }
 
     .queue-panel.mobile .close-btn {
         width: 44px;
         height: 44px;
+        min-width: 44px;
+        min-height: 44px;
     }
 
-    /* On mobile, always show drag handles since hover dosen't exist */
-    .queue-panel.mobile .drag-handle {
+    .queue-panel.mobile .queue-content.unified-mobile {
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding-bottom: calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
+    }
+
+    .queue-panel.mobile .queue-content.unified-mobile .queue-section.upcoming-section {
+        flex: none;
+    }
+
+    .queue-panel.mobile .queue-content.unified-mobile .queue-section.history {
+        max-height: none;
         opacity: 1;
     }
 
-    /* On mobile virtualized lists use full available height */
-    .queue-panel.mobile .queue-list.virtualized {
+    .queue-panel.mobile .queue-content.unified-mobile .queue-list.virtualized {
+        overflow: visible;
+        flex: none;
+        height: auto;
         max-height: none;
+    }
+
+    /* On mobile, always show drag handles and remove buttons since hover doesn't exist */
+    .queue-panel.mobile .clear-btn {
+        min-height: 44px;
+        min-width: 44px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .queue-panel.mobile .drag-handle {
+        opacity: 1;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    .queue-panel.mobile .remove-btn {
+        opacity: 1;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    @media (hover: none), (pointer: coarse) {
+        .drag-handle,
+        .remove-btn {
+            opacity: 1;
+            min-width: 44px;
+            min-height: 44px;
+        }
     }
 </style>

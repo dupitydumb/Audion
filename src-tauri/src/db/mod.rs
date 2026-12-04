@@ -60,6 +60,16 @@ impl Database {
         Ok(db)
     }
 
+    #[cfg(test)]
+    pub fn new_in_memory() -> Self {
+        let conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        schema::init_schema(&conn).expect("init schema");
+        Self {
+            conn: Arc::new(Mutex::new(conn)),
+            db_path: PathBuf::new(),
+        }
+    }
+
     /// open a second, independent connection to the same database file
     ///
     /// 'conn' above is a single connection shared by every command through an in-process Mutex

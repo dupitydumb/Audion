@@ -1,7 +1,7 @@
 // All writable/derived store declarations, shared types, and pure helpers.
 // No side-effects. Import this from every sub-module.
 import { writable, derived, get } from 'svelte/store';
-import type { Track } from '$lib/api/tauri';
+import { audioSetCacheLimit, type Track } from '$lib/api/tauri';
 import { EventEmitter, type PluginEvents } from '$lib/plugins/event-emitter';
 import { equalizer } from '$lib/stores/equalizer';
 import { appSettings } from '$lib/stores/settings';
@@ -46,6 +46,7 @@ export const currentTrackId = derived(currentTrack, ($t) => $t?.id ?? null);
 
 // Playing state
 export const isPlaying = writable(false);
+export const isTrackLoading = writable(false);
 
 // Queue
 export const queue = writable<Track[]>([]);
@@ -60,16 +61,17 @@ export const shuffledIndex = writable<number>(0);
 export const volume = writable(0.7);
 
 export function sliderToAudioVolume(sliderValue: number): number {
-    return Math.pow(sliderValue, 2);
+    return Math.pow(sliderValue, 3);
 }
 
 export function audioVolumeToSlider(audioVolume: number): number {
-    return Math.sqrt(audioVolume);
+    return Math.cbrt(audioVolume);
 }
 
-// Current time and duration
+// Current time, duration, and stream download buffer ratio (0-1)
 export const currentTime = writable(0);
 export const duration = writable(0);
+export const bufferedProgress = writable(0);
 
 // Shuffle and repeat
 export const shuffle = writable(false);
@@ -169,8 +171,13 @@ equalizer.subscribe((state) => {
     }, 200);
 });
 
-// Sync replayGain + crossfade to native when settings change
+// Sync replayGain + crossfade + cache limit when settings change
+let _lastSyncedCacheMaxMb: number | null = null;
 appSettings.subscribe((settings) => {
+    if (_lastSyncedCacheMaxMb !== settings.audioCacheMaxMb) {
+        _lastSyncedCacheMaxMb = settings.audioCacheMaxMb;
+        audioSetCacheLimit(settings.audioCacheMaxMb).catch(() => {});
+    }
     if (get(activeBackend) === 'native') {
         nativeAudioSetReplayGainEnabled(settings.replayGainEnabled).catch(console.error);
         nativeAudioSetCrossfadeSeconds(settings.crossfadeSeconds).catch(console.error);

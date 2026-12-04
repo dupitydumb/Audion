@@ -1,6 +1,6 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
-    import { mobileSearchOpen } from "$lib/stores/mobile";
+    import { mobileSearchOpen, isWideMobile, isTV } from "$lib/stores/mobile";
     import {
         currentView,
         goToHome,
@@ -39,12 +39,30 @@
 
     // Derive active tab from current state
     $: activeTab = deriveActiveTab($currentView.type);
+    $: activeTabIndex = activeTab === "home" ? 0 : activeTab === "library" ? 1 : activeTab === "discover" ? 2 : activeTab === "plugins" ? 3 : -1;
 
-    function deriveActiveTab(viewType: string): MobileTab {
+    function deriveActiveTab(viewType: string): MobileTab | null {
         if (viewType === "home") return "home";
         if (viewType === "discover") return "discover";
-        if (viewType === "plugins" || viewType === "settings") return "plugins";
-        return "library";
+        if (viewType === "plugins") return "plugins";
+        if (viewType === "settings" || viewType === "listenbrainz") return null;
+        if (
+            viewType === "tracks" ||
+            viewType === "tracks-multiselect" ||
+            viewType === "albums" ||
+            viewType === "album-detail" ||
+            viewType === "artists" ||
+            viewType === "artist-detail" ||
+            viewType === "playlists" ||
+            viewType === "playlist-detail" ||
+            viewType === "liked-songs" ||
+            viewType === "subsonic" ||
+            viewType === "subsonic-album" ||
+            viewType === "subsonic-artist"
+        ) {
+            return "library";
+        }
+        return null;
     }
 
     function handleTabClick(tab: MobileTab) {
@@ -82,6 +100,22 @@
         }
     }
 
+    function handleNavKeydown(e: KeyboardEvent) {
+        const isRail = $isWideMobile || $isTV;
+        const prevKey = isRail ? "ArrowUp" : "ArrowLeft";
+        const nextKey = isRail ? "ArrowDown" : "ArrowRight";
+        if (e.key !== prevKey && e.key !== nextKey) return;
+        const nav = e.currentTarget as HTMLElement | null;
+        if (!nav) return;
+        const buttons = Array.from(nav.querySelectorAll<HTMLButtonElement>("button.nav-item"));
+        const currentIndex = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (currentIndex === -1) return;
+        e.preventDefault();
+        const delta = e.key === nextKey ? 1 : -1;
+        const nextIndex = (currentIndex + delta + buttons.length) % buttons.length;
+        buttons[nextIndex]?.focus();
+    }
+
     onMount(() => {
         if (pluginSlot) {
             uiSlotManager.registerContainer("mobile:bottomnav", pluginSlot);
@@ -92,8 +126,12 @@
     });
 </script>
 
-<nav class="bottom-nav" class:has-player={!!$currentTrack}>
+<nav class="bottom-nav" class:has-player={!!$currentTrack} style="--active-tab-idx: {activeTabIndex};" on:keydown={handleNavKeydown}>
+    {#if activeTabIndex >= 0}
+        <div class="active-pill-slider" aria-hidden="true"></div>
+    {/if}
     <button
+        type="button"
         class="nav-item"
         class:active={activeTab === "home"}
         on:click={() => handleTabClick("home")}
@@ -103,6 +141,7 @@
     </button>
 
     <button
+        type="button"
         class="nav-item"
         class:active={activeTab === "library"}
         on:click={() => handleTabClick("library")}
@@ -112,6 +151,7 @@
     </button>
 
     <button
+        type="button"
         class="nav-item"
         class:active={activeTab === "discover"}
         on:click={() => handleTabClick("discover")}
@@ -121,6 +161,7 @@
     </button>
 
     <button
+        type="button"
         class="nav-item"
         class:active={activeTab === "plugins"}
         on:click={() => handleTabClick("plugins")}
@@ -138,44 +179,160 @@
         position: fixed;
         bottom: 0;
         left: 0;
+        right: 0;
         width: 100%;
-        height: calc(60px + env(safe-area-inset-bottom));
+        height: calc(var(--mobile-nav-height, 64px) + var(--safe-area-bottom, 0px));
         background-color: var(--bg-base);
-        background: color-mix(in srgb, var(--bg-base) 82%, transparent);
+        background: color-mix(in srgb, var(--bg-base) 88%, transparent);
         backdrop-filter: blur(28px) saturate(190%);
         -webkit-backdrop-filter: blur(28px) saturate(190%);
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
-        box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.35);
+        border-top: 1px solid var(--border-subtle);
+        box-shadow: var(--shadow-md);
         display: flex;
-        justify-content: space-around;
+        justify-content: stretch;
         align-items: flex-start;
         padding-top: 6px;
-        padding-bottom: env(safe-area-inset-bottom);
-        z-index: 1000;
+        padding-left: var(--tv-overscan-x, var(--safe-area-left, 0px));
+        padding-right: var(--tv-overscan-x, var(--safe-area-right, 0px));
+        padding-bottom: var(--safe-area-bottom, 0px);
+        z-index: var(--z-bottom-nav, 1000);
         -webkit-tap-highlight-color: transparent;
         user-select: none;
     }
 
+    :global(html.platform-android) .bottom-nav {
+        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .active-pill-slider {
+        position: absolute;
+        top: 8px;
+        left: var(--tv-overscan-x, var(--safe-area-left, 0px));
+        width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 4);
+        height: 28px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        z-index: 0;
+        pointer-events: none;
+        transform: translate3d(calc(var(--active-tab-idx, 0) * 100%), 0, 0);
+        transition: transform 0.32s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+        will-change: transform;
+    }
+
+    :global(html.layout-wide-mobile) .bottom-nav,
+    :global(html.layout-tv) .bottom-nav {
+        top: 0;
+        left: 0;
+        right: auto;
+        bottom: 0;
+        width: var(--mobile-rail-width, 88px);
+        height: auto;
+        flex-direction: column;
+        justify-content: flex-start;
+        align-items: stretch;
+        gap: 12px;
+        padding-top: calc(var(--spacing-lg, 24px) + var(--safe-area-top, 0px));
+        padding-left: var(--safe-area-left, 0px);
+        padding-right: 0;
+        padding-bottom: calc(var(--spacing-md, 16px) + var(--safe-area-bottom, 0px));
+        border-top: none;
+        border-right: 1px solid var(--border-subtle);
+        border-radius: 0;
+    }
+
+    :global(html.layout-tv) .bottom-nav {
+        width: var(--mobile-rail-width, 96px);
+    }
+
+    :global(html.layout-wide-mobile) .bottom-nav.has-player,
+    :global(html.layout-tv) .bottom-nav.has-player {
+        bottom: calc(var(--wide-player-height, 80px) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-tv) .bottom-nav.has-player {
+        bottom: calc(var(--wide-player-height, 88px) + var(--safe-area-bottom, 0px));
+    }
+
+    :global(html.layout-wide-mobile) .active-pill-slider,
+    :global(html.layout-tv) .active-pill-slider {
+        top: calc(var(--spacing-lg, 24px) + var(--safe-area-top, 0px));
+        left: 0;
+        width: calc(100% - 16px);
+        height: 56px;
+        transform: translate3d(8px, calc(var(--active-tab-idx, 0) * 68px), 0);
+    }
+
+    :global(html.layout-wide-mobile) .active-pill-slider::after,
+    :global(html.layout-tv) .active-pill-slider::after {
+        width: 100%;
+        height: 100%;
+        border-radius: var(--radius-md, 10px);
+    }
+
+    :global(html.layout-wide-mobile) .nav-item,
+    :global(html.layout-tv) .nav-item {
+        flex: 0 0 56px;
+        width: 100%;
+        height: 56px;
+        min-height: 56px;
+        padding: 6px 8px;
+        gap: 4px;
+        z-index: 1;
+    }
+
+    .active-pill-slider::after {
+        content: "";
+        width: 52px;
+        height: 28px;
+        background: var(--surface-subtle-hover);
+        border-radius: var(--radius-full, 9999px);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .active-pill-slider {
+            transition: none !important;
+        }
+    }
+
     .nav-item {
         position: relative;
+        flex: 1 1 0;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         color: var(--text-subdued);
         text-align: center;
-        font-size: 10px;
+        font-size: var(--font-size-xs, 12px);
         font-weight: var(--font-weight-medium);
         gap: 3px;
-        padding: 4px 12px;
+        padding: 4px 6px;
         border-radius: var(--radius-sm);
         transition: transform 140ms cubic-bezier(0.34, 1.56, 0.64, 1), color 150ms ease;
         background: none;
         border: none;
         cursor: pointer;
-        min-width: 64px;
         min-height: 48px;
         -webkit-tap-highlight-color: transparent;
+    }
+
+    .nav-item span {
+        display: block;
+        max-width: 100%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        line-height: 1.2;
+    }
+
+    .nav-item:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: -2px;
+        color: var(--text-primary);
     }
 
     .nav-item:active {
@@ -185,17 +342,6 @@
     .nav-item.active {
         color: var(--text-primary);
         font-weight: var(--font-weight-semibold);
-    }
-
-    .nav-item.active::before {
-        content: "";
-        position: absolute;
-        top: 2px;
-        width: 48px;
-        height: 28px;
-        background: rgba(255, 255, 255, 0.08);
-        border-radius: var(--radius-full, 9999px);
-        z-index: -1;
     }
 
     .nav-item.active :global(.nav-icon) {
