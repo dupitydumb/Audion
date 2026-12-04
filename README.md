@@ -194,6 +194,7 @@ Get the latest builds from [Releases](https://github.com/dupitydumb/Audion/relea
 | Linux (Flatpak) | `audion_<version>_linux.flatpak` |
 | Arch Linux (AUR, community maintained) | `yay -S audion-bin` |
 | Android | `Audion.apk` (per-ABI builds and universal APK also published) |
+| iOS | `Audion.ipa` (sideload via SideStore, AltStore, Sideloadly, or TrollStore) |
 
 ### First Run
 
@@ -227,6 +228,20 @@ Virtual machines (VirtualBox, VMware, QEMU) and Flatpak/AppImage sandbox restric
 ### Android Notes
 
 Install builds only from the official Releases page, and enable "Install unknown apps" for whichever app you download the APK with. Individual per-ABI APKs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) are smaller; use the `universal` APK if you are unsure of your device architecture.
+
+### iOS Sideloading Guide (SideStore, AltStore, Sideloadly, etc.)
+
+Audion is distributed for iOS as an unsigned `.ipa` (`Audion.ipa`) on the [Releases](https://github.com/dupitydumb/Audion/releases/latest) page. You can install it on your iPhone or iPad using any standard sideloading tool:
+
+1. **Download** `Audion.ipa` from the latest GitHub Release onto your iOS device (or computer).
+2. **Install using your preferred sideloader:**
+   * **SideStore (recommended, on-device):** Open **SideStore** → **My Apps** → tap **`+`** → select `Audion.ipa` and sign with your Apple ID. Keep your pairing VPN (e.g., StosVPN / WireGuard) active when refreshing every 7 days.
+   * **AltStore:** Ensure **AltServer** is running on your computer on the same Wi-Fi (or via USB), then open **AltStore** → **My Apps** → **`+`** → select `Audion.ipa`.
+   * **Sideloadly (PC/Mac):** Connect your iOS device via USB, drag `Audion.ipa` into **Sideloadly**, enter your Apple ID, and click **Start**.
+   * **TrollStore / LiveContainer (if supported):** Share or open `Audion.ipa` directly in TrollStore or LiveContainer.
+3. **Trust & Developer Mode (first launch):**
+   * On iOS 16+, enable **Settings → Privacy & Security → Developer Mode** if prompted.
+   * Trust your signing profile under **Settings → General → VPN & Device Management** before opening Audion.
 
 ---
 
