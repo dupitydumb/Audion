@@ -1902,7 +1902,7 @@ export class PluginRuntime {
 
     if (provider) {
       try {
-        const res = await provider.getStream(externalId, options?.quality);
+        const res = await (provider.getStream as any)(externalId, options?.quality, options);
         if (res) {
           rawResult = typeof res === 'string'
             ? { url: res }

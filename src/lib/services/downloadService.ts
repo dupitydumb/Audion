@@ -1,6 +1,6 @@
 // Download service for streaming tracks
 import { invoke } from '@tauri-apps/api/core';
-import { join } from '@tauri-apps/api/path';
+import { appDataDir, join } from '@tauri-apps/api/path';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { get } from 'svelte/store';
 import { appSettings } from '$lib/stores/settings';
@@ -65,6 +65,16 @@ export function hasDownloadableTracks(tracks: Track[]): boolean {
     return tracks.some(track => canDownload(track));
 }
 
+function isIOSDevice(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    return /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isAndroidDevice(): boolean {
+    return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+}
+
 /**
  * Get the download location from settings
  */
@@ -73,9 +83,23 @@ export function getDownloadLocation(): string | null {
     if (location) return location;
 
     // Detect mobile platform (see $lib/stores/mobile)
-    if (get(isMobilePlatform)) {
-        // Use the public Downloads directory for better compatibility
-        return '/storage/emulated/0/Download'; // Android public Downloads directory
+    if (get(isMobilePlatform) && isAndroidDevice()) {
+        // Use the public Downloads directory for Android
+        return '/storage/emulated/0/Download';
+    }
+    return null;
+}
+
+async function resolveDownloadLocation(): Promise<string | null> {
+    const syncLoc = getDownloadLocation();
+    if (syncLoc) return syncLoc;
+
+    if (isIOSDevice()) {
+        try {
+            return await join(await appDataDir(), 'Downloads');
+        } catch {
+            return null;
+        }
     }
     return null;
 }
@@ -84,6 +108,7 @@ export function getDownloadLocation(): string | null {
  * Check if download location is configured
  */
 export function needsDownloadLocation(): boolean {
+    if (isIOSDevice()) return false;
     return !getDownloadLocation();
 }
 
@@ -133,7 +158,7 @@ export async function downloadTrack(
         }
     }
 
-    const downloadLocation = getDownloadLocation();
+    const downloadLocation = await resolveDownloadLocation();
     if (!downloadLocation) {
         throw new Error('No download location configured. Please set one in Settings.');
     }
@@ -254,7 +279,7 @@ export async function downloadTracks(
         return { success: [], failed: [] };
     }
 
-    const downloadLocation = getDownloadLocation();
+    const downloadLocation = await resolveDownloadLocation();
     if (!downloadLocation) {
         throw new Error('No download location configured. Please set one in Settings.');
     }
