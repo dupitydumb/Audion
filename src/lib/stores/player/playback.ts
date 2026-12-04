@@ -1766,6 +1766,42 @@ export function resetPlayerNativeErrorCount(): void { _nativeErrCount = 0; }
 export const PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD = 3;
 
 /**
+ * Fallback a single track to HTML5/AVPlayer when the native Symphonia decoder
+ * rejects an unsupported codec profile (e.g. HE-AAC / complex AAC), without
+ * downgrading native audio for subsequent tracks.
+ */
+export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {
+    const rawPath = track.local_src || (track as any).stream_url || track.path;
+    if (!rawPath) return false;
+
+    const kind = classifyAudioPath(rawPath);
+    if (kind === 'custom-scheme') return false;
+
+    const playUrl = kind === 'local' ? convertFileSrc(rawPath) : rawPath;
+    const vol = sliderToAudioVolume(get(volume));
+    const rgDb = resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null);
+
+    try {
+        activeBackend.set('html5');
+        await html5Play(playUrl, vol, 0, rgDb);
+        if (get(currentTrack)?.id !== track.id) {
+            html5Stop();
+            return false;
+        }
+        isPlaying.set(true);
+        updateMediaSessionPlaybackState('playing');
+        updateMediaSessionPosition();
+        updateSmtcPlaybackState('playing');
+        _scheduleHtml5Preload();
+        return true;
+    } catch (err) {
+        console.warn('[Player] Per-track HTML5/AVPlayer fallback failed:', err);
+        activeBackend.set('none');
+        return false;
+    }
+}
+
+/**
  * remove a fetched cover_url from the copies of tracks held by the player
  * (current track and queue)
  * those are snapshots, so they'd otherwise keep showing a cover that was just cleared

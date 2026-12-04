@@ -38,7 +38,8 @@ import {
     handleTrackEnd, nextTrack, previousTrack,
     togglePlay, pause, resume, setPlayerNativeAudioUsed,
     getPlayerNativeAudioUsed, incrementPlayerNativeErrorCount,
-    PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, syncPlayerQueue,
+    resetPlayerNativeErrorCount,
+    PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
 } from './playback';
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
@@ -202,6 +203,7 @@ export async function initAudioBackend(): Promise<void> {
                 _stopReckoning(get(currentTime));
             } else if (event.type === 'TrackAdvanced') {
                 if (get(activeBackend) !== 'native') return;
+                resetPlayerNativeErrorCount();
                 _startReckoning(0);
                 if (event.data.duration != null) {
                     const secs = event.data.duration.secs + (event.data.duration.nanos ?? 0) / 1e9;
@@ -266,7 +268,24 @@ export async function initAudioBackend(): Promise<void> {
                 if (get(activeBackend) !== 'native') return;
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
-                const errCount = incrementPlayerNativeErrorCount();
+                const msg = String(event.data?.message ?? '');
+                const track = get(currentTrack);
+                if (track && /decoder|unsupported|aac|complex/i.test(msg)) {
+                    _stopReckoning(get(currentTime));
+                    console.warn('[Player] Unsupported native codec, falling back to HTML5/AVPlayer for track:', track.title);
+                    fallbackCurrentTrackToHtml5(track).then((ok) => {
+                        if (!ok && get(currentTrack)?.id === track.id) {
+                            isPlaying.set(false);
+                            updateMediaSessionPlaybackState('paused');
+                            updateSmtcPlaybackState('paused');
+                            addToast(`Audio error: ${msg}`, 'error');
+                            nextTrack();
+                        }
+                    });
+                    return;
+                }
+                const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|timeout|network/i.test(msg);
+                const errCount = isStreamOrDecodeError ? 0 : incrementPlayerNativeErrorCount();
                 _stopReckoning(get(currentTime));
                 isPlaying.set(false);
                 updateMediaSessionPlaybackState('paused');
