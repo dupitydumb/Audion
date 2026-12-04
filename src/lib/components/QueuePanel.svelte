@@ -1,7 +1,24 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
-    import { isReducedMotion } from "$lib/motion";
+    import {
+        modalBackdropTransition,
+        sheetInTransition,
+        sheetOutTransition,
+    } from "$lib/motion";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+
+    function queueBackdropTransition(node: Element) {
+        return $isMobile && !forceVisible ? modalBackdropTransition(node) : { duration: 0 };
+    }
+
+    function queueSheetIn(node: Element) {
+        return $isMobile && !forceVisible ? sheetInTransition(node) : { duration: 0 };
+    }
+
+    function queueSheetOut(node: Element) {
+        return $isMobile && !forceVisible ? sheetOutTransition(node) : { duration: 0 };
+    }
     import { isQueueVisible, toggleQueue, isFullScreen, closeFullScreen, contextMenu } from "$lib/stores/ui";
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
@@ -452,18 +469,32 @@
     }
 </script>
 
-{#if true}
+{#if !$isMobile || forceVisible || $isQueueVisible}
+    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
+    <div
+        class:queue-panel-host={!$isMobile || forceVisible}
+        class:mobile-menu-backdrop={$isMobile && !forceVisible}
+        on:click|self={() => {
+            if ($isMobile && !forceVisible) toggleQueue();
+        }}
+        in:queueBackdropTransition
+        out:queueBackdropTransition
+    >
     <aside
         class="queue-panel"
         class:mobile={$isMobile}
+        class:mobile-menu-sheet={$isMobile && !forceVisible}
         class:android-lite={isAndroid && $isMobile}
         class:closed={!$isQueueVisible && !forceVisible}
-        transition:fly={{
-            x: $isMobile ? 0 : 300,
-            y: $isMobile ? (isAndroid ? 0 : 100) : 0,
-            duration: isReducedMotion() ? 0 : ($isMobile && isAndroid ? 180 : 300),
-        }}
+        use:sheetDragDismiss={{ enabled: $isMobile && !forceVisible, onClose: toggleQueue }}
+        in:queueSheetIn
+        out:queueSheetOut
     >
+    {#if $isMobile && !forceVisible}
+        <div class="sheet-handle-zone">
+            <div class="sheet-handle"></div>
+        </div>
+    {/if}
     {#if !hideheader}
         <header class="queue-header">
             <h3>{$_('player.queue')}</h3>
@@ -762,6 +793,7 @@
             {/if}
         </div>
     </aside>
+    </div>
 {/if}
 
 <style>
@@ -1160,52 +1192,33 @@
         white-space: nowrap;
     }
 
-    /* Mobile: full-screen overlay (z-index above FullScreenPlayer at 2000) */
-    .queue-panel.mobile {
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
+    .queue-panel-host {
+        display: contents;
+    }
+
+    /* Mobile: bottom sheet matching app.css .mobile-menu-sheet */
+    .queue-panel.mobile.mobile-menu-sheet {
+        width: 100%;
+        max-width: 560px;
+        min-width: 0;
+        height: 82dvh;
+        max-height: 85dvh;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        padding-bottom: 0;
+        border-left: none;
+    }
+
+    .queue-panel.mobile:not(.mobile-menu-sheet) {
         width: 100%;
         max-width: 100%;
         min-width: 0;
-        z-index: var(--z-panel, 2100);
         border-left: none;
-        border-radius: 0;
-        transform: translate3d(0, 0, 0);
-        opacity: 1;
-        transition:
-            transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
-            opacity 0.22s ease;
-    }
-
-    .queue-panel.mobile.closed {
-        width: 100% !important;
-        min-width: 0 !important;
-        max-width: 100% !important;
-        padding: 0;
-        border-left: none;
-        opacity: 0;
-        transform: translate3d(0, 100%, 0);
-        pointer-events: none;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .queue-panel.mobile {
-            transition: none;
-        }
-    }
-
-    .queue-panel.mobile.android-lite {
-        transform: translateZ(0);
-        backface-visibility: hidden;
-        -webkit-backface-visibility: hidden;
     }
 
     .queue-panel.mobile .queue-header {
-        padding: var(--spacing-md) var(--spacing-md);
-        padding-top: calc(var(--spacing-md) + var(--safe-area-top, 0px));
+        padding: var(--spacing-sm) var(--spacing-md) var(--spacing-md);
     }
 
     .queue-panel.mobile .close-btn {

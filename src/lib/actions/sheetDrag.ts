@@ -36,7 +36,8 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
     fromHandle = Boolean(target?.closest('.sheet-handle-zone, .sheet-handle'));
 
     // Outside the handle, only allow drag-down when scrolled to the top
-    if (!fromHandle && node.scrollTop > 1) return;
+    const scrollableChild = target?.closest('.queue-content, .lyrics-content') as HTMLElement | null;
+    if (!fromHandle && (node.scrollTop > 1 || (scrollableChild && scrollableChild.scrollTop > 1))) return;
 
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
