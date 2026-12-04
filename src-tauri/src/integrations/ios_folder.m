@@ -8,26 +8,21 @@ static NSString *const kAudionIosFolderBookmarksKey = @"audion_ios_folder_bookma
 
 static UIViewController *audion_top_view_controller(void) {
     UIWindow *keyWindow = nil;
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if (scene.activationState == UISceneActivationStateForegroundActive &&
-                [scene isKindOfClass:[UIWindowScene class]]) {
-                UIWindowScene *ws = (UIWindowScene *)scene;
-                for (UIWindow *w in ws.windows) {
-                    if (w.isKeyWindow) {
-                        keyWindow = w;
-                        break;
-                    }
+    for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+        if (scene.activationState == UISceneActivationStateForegroundActive &&
+            [scene isKindOfClass:[UIWindowScene class]]) {
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            for (UIWindow *w in ws.windows) {
+                if (w.isKeyWindow) {
+                    keyWindow = w;
+                    break;
                 }
-                if (!keyWindow) {
-                    keyWindow = ws.windows.firstObject;
-                }
-                if (keyWindow) break;
             }
+            if (!keyWindow) {
+                keyWindow = ws.windows.firstObject;
+            }
+            if (keyWindow) break;
         }
-    }
-    if (!keyWindow) {
-        keyWindow = [UIApplication sharedApplication].keyWindow;
     }
 
     UIViewController *vc = keyWindow.rootViewController;

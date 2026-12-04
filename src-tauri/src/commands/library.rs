@@ -552,9 +552,6 @@ pub async fn add_folder(
     };
     scanner::watcher::sync_watches(&watcher, &current_folders);
 
-    #[cfg(target_os = "ios")]
-    crate::integrations::ios_folder::release_folder_bookmark(&canonical_path);
-
     Ok(())
 }
 
