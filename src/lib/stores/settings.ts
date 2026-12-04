@@ -88,7 +88,7 @@ const defaultSettings: AppSettings = {
     closeToTray: false,
     minimizeToTray: false,
     autoplay: false,
-    audioBackend: 'auto',
+    audioBackend: 'html5',
     listenBrainzEnabled: false,
     listenBrainzTokenSet: false,
     listenBrainzUsername: '',

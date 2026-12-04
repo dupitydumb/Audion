@@ -958,7 +958,11 @@
     .interactive-seek {
         cursor: pointer;
         outline: none;
-        user-select: text;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+        caret-color: transparent;
     }
 
     .interactive-seek:hover {
