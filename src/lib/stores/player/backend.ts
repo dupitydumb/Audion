@@ -10,6 +10,7 @@ import { appSettings } from '$lib/stores/settings';
 import { equalizer, deviceProfiles, toNativeBands } from '$lib/stores/equalizer';
 import { initReplayGainListeners } from '$lib/stores/replayGain';
 import { addToast } from '$lib/stores/toast';
+import { isWindows } from '$lib/api/tauri';
 import { wsStore } from '$lib/stores/websocket';
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import {
@@ -463,6 +464,7 @@ export async function initAudioBackend(): Promise<void> {
     };
 
     const syncJumpList = () => {
+        if (!isWindows()) return;
         const $queue = get(queue);
         const currentIdx = get(queueIndex);
         const nextItems = $queue
@@ -483,8 +485,10 @@ export async function initAudioBackend(): Promise<void> {
                 .catch((e) => handleJumpListError('clear', e));
         }
     };
-    audioBackendUnsubscribers.push(queue.subscribe(syncJumpList));
-    audioBackendUnsubscribers.push(queueIndex.subscribe(syncJumpList));
+    if (isWindows()) {
+        audioBackendUnsubscribers.push(queue.subscribe(syncJumpList));
+        audioBackendUnsubscribers.push(queueIndex.subscribe(syncJumpList));
+    }
 
     listen<string>('app://play-track', ({ payload }) => {
         const trackId = Number(payload);

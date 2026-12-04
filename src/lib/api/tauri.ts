@@ -58,6 +58,12 @@ async function detectWindows(): Promise<boolean> {
     return isWindowsPlatform;
 }
 
+export function isWindows(): boolean {
+    if (isWindowsPlatform !== null) return isWindowsPlatform;
+    return typeof navigator !== 'undefined' &&
+        navigator.userAgent.toLowerCase().includes('windows');
+}
+
 // Initialize platform detection early - call this on app startup
 export async function initPlatformDetection(): Promise<void> {
     await detectLinux();
