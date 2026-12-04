@@ -420,6 +420,11 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
 
     if (!isPreviewOrCatalog || globalProviders.getAllStreamProviders().length === 0) return null;
 
+    // If a full non-preview stream URL was already resolved earlier this session, reuse it
+    if ((track as any).stream_url && audioPath === (track as any).stream_url && !_looksLikePreviewUrl(audioPath, track)) {
+        return null;
+    }
+
     try {
         console.log(`[Player] Attempting full stream handoff for catalog track: "${track.title}" by "${track.artist}"`);
         const fullStream = await _withTimeout(
@@ -594,7 +599,7 @@ export async function playTrack(
     }
 
     try {
-        let audioPath = (!skipLocalSrc ? track.local_src : null) || track.path;
+        let audioPath = (!skipLocalSrc ? track.local_src : null) || (track as any).stream_url || track.path;
 
         // Subsonic streams: direct URL — html5-audio sets crossOrigin='anonymous' for all stream URLs
 
@@ -645,7 +650,10 @@ export async function playTrack(
         // attempt to resolve a full-length audio stream via active StreamProviders!
         const fullStreamUrl = await _resolveCatalogStream(track, audioPath);
         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-        if (fullStreamUrl) audioPath = fullStreamUrl;
+        if (fullStreamUrl) {
+            audioPath = fullStreamUrl;
+            _syncCurrentTrackStream(track.id, fullStreamUrl, track);
+        }
 
         // never play a catalog preview from the library: full stream or skip
         if (!track.local_src && _looksLikePreviewUrl(audioPath, track)) {
@@ -751,6 +759,8 @@ export async function playTrack(
                     }
                     if (resolved) {
                         _applyInferredStreamAudioInfo(trackForPlugins, resolvedMeta?.url || resolved, resolvedMeta);
+                        (track as any).stream_url = resolved;
+                        _syncCurrentTrackStream(track.id, resolved, trackForPlugins);
                         audioPath = resolved;
                     } else {
                         throw new Error(`Failed to resolve stream URL for ${sourceType}`);
@@ -1823,9 +1833,29 @@ export function trySkipOnPlaybackError(reason: string): boolean {
  * rejects an unsupported codec profile (e.g. HE-AAC / complex AAC), without
  * downgrading native audio for subsequent tracks.
  */
+function _syncCurrentTrackStream(trackId: number, streamUrl: string, sourceTrack?: Track): void {
+    currentTrack.update(t => {
+        if (!t || t.id !== trackId) return t;
+        return {
+            ...t,
+            stream_url: streamUrl,
+            format: sourceTrack?.format ?? t.format,
+            bitrate: sourceTrack?.bitrate ?? t.bitrate,
+        } as Track;
+    });
+}
+
 export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {
-    const rawPath = track.local_src || (track as any).stream_url || track.path;
+    let rawPath = track.local_src || (track as any).stream_url || track.path;
     if (!rawPath) return false;
+
+    if (!track.local_src && _looksLikePreviewUrl(rawPath, track)) {
+        const fullStreamUrl = await _resolveCatalogStream(track, rawPath);
+        if (fullStreamUrl) {
+            rawPath = fullStreamUrl;
+            _syncCurrentTrackStream(track.id, fullStreamUrl, track);
+        }
+    }
 
     const kind = classifyAudioPath(rawPath);
     if (kind === 'custom-scheme') return false;
