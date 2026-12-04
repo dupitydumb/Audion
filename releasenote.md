@@ -1,6 +1,36 @@
 ## [v1.6.2] - 2026-12-04
 
-### Highlights: New Gated-Mixer Audio Engine & Unified Native Streaming (`rodio` + `stream-download`), iOS Folder Scanning, Unified Mobile Bottom Sheets, and UI/UX Consistency
+### Highlights: Unified Native `rodio` Playback Across All Platforms (No More HTML5 Audio Unless Native Is Unavailable), Streaming via `stream-download`, iOS Folder Scanning, Unified Mobile Bottom Sheets, and UI/UX Consistency
+
+### 🔄 New Audio Workflow — 100% Native `rodio` First
+Audion now runs **entirely on the native Rust `rodio` audio engine** across Desktop, Android, and iOS for both local files and streaming tracks. **HTML5 / WebView audio is no longer used** unless native playback is unavailable (live manifest streams, unsupported codec fallback, or manual Compatibility Mode).
+
+```
+Track Source (Local File / Audion Server / Subsonic / YouTube / Plugin Stream)
+   │
+   ├─► Native `rodio` Pipeline (Primary Engine on All Platforms)
+   │      ├─► Local File ──────────┐
+   │      └─► HTTP(S) Stream ──► `stream-download` (`TempStorageProvider` + disk cache)
+   │                               │
+   │                               ▼
+   │                 `SymphoniaSource` / `OpusSource`
+   │                               │
+   │                               ▼
+   │         `GatedSource` Slots + `SharedClock` + `DecisionThread`
+   │             (sample-accurate gapless & equal-power crossfade)
+   │                               │
+   │                               ▼
+   │             `EqSource` + `LimiterSource` + ReplayGain
+   │             (bypassed in WASAPI Exclusive Mode)
+   │                               │
+   │                               ▼
+   │                       Audio Output Device
+   │
+   └─► HTML5 / AVPlayer Fallback (Only When Native Is Unavailable)
+          • Unsupported native codec profile (per-track automatic fallback)
+          • Live radio / manifest streams (.m3u8, .m3u, .pls, .mpd)
+          • Repeated native failures or manual Compatibility Mode
+```
 
 ### 🎧 New Audio Playback Architecture
 * **Gated Dual-Track Mixer & Frame-Accurate `SharedClock`**:
