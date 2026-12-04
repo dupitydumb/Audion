@@ -368,6 +368,21 @@ registerReorderCallback(() => { _schedulePreload(); syncPlayerQueue(); });
 // ─── Catalog → full-stream handoff ────────────────────────────────────────────
 
 const PREVIEW_URL_RE = /apple\.com|itunes|\/preview\/|cdns-preview|mp3-preview|[?&]preview=/i;
+const MANIFEST_FORMATS = new Set(['hls', 'dash', 'm3u8', 'm3u', 'pls', 'mpd']);
+
+function _isManifestOrBlobStream(audioPath: string, format?: string | null): boolean {
+    if (audioPath.startsWith('blob:')) return true;
+    const normalizedFormat = format?.trim().toLowerCase();
+    if (normalizedFormat && MANIFEST_FORMATS.has(normalizedFormat)) return true;
+    const cleanPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
+    return (
+        cleanPath.endsWith('.m3u') ||
+        cleanPath.endsWith('.m3u8') ||
+        cleanPath.endsWith('.pls') ||
+        cleanPath.endsWith('.mpd') ||
+        cleanPath.includes('.sndcdn.com/playlist/')
+    );
+}
 
 function _looksLikePreviewUrl(p: string | null | undefined, track?: Track | null): boolean {
     if (!p) return false;
@@ -723,11 +738,11 @@ export async function playTrack(
                 await nativeAudioStop().catch(() => { });
                 if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
 
+                let resolvedMeta: Partial<StreamSourceResult> | null = null;
                 if (classifyAudioPath(audioPath) === 'custom-scheme') {
                     const sourceType = track.source_type;
                     const externalId = track.external_id;
                     let resolved: string | null = null;
-                    let resolvedMeta: Partial<StreamSourceResult> | null = null;
                     if (runtime && sourceType && externalId) {
                         console.log(`[Player] Resolving custom scheme via runtime: ${audioPath}`);
                         const preferHttp = _nativeAudioUsed || (await detectIsIOS());
@@ -813,13 +828,7 @@ export async function playTrack(
                 }
 
                 const isRadio = track.source_type === 'radio';
-                const cleanStreamPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
-                const isManifestOrBlob =
-                    audioPath.startsWith('blob:') ||
-                    cleanStreamPath.endsWith('.m3u') ||
-                    cleanStreamPath.endsWith('.m3u8') ||
-                    cleanStreamPath.endsWith('.pls') ||
-                    cleanStreamPath.endsWith('.mpd');
+                const isManifestOrBlob = _isManifestOrBlobStream(audioPath, resolvedMeta?.format || trackForPlugins.format || track.format);
                 const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
 
                 let playedViaNative = false;
@@ -1613,6 +1622,7 @@ export function _schedulePreload(): void {
             if (fullStreamUrl) audioPath = fullStreamUrl;
             if (!audioPath || _looksLikePreviewUrl(audioPath, nextTrackObj)) return;
 
+            let resolvedFormat: string | null | undefined = nextTrackObj.format;
             if (classifyAudioPath(audioPath) === 'custom-scheme') {
                 const runtime = pluginStore.getRuntime();
                 const sourceType = nextTrackObj.source_type;
@@ -1631,6 +1641,7 @@ export function _schedulePreload(): void {
                         if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                         if (info?.url) {
                             resolved = info.url;
+                            if (info.format) resolvedFormat = info.format;
                         }
                     } else {
                         resolved = await _withTimeout(
@@ -1649,7 +1660,12 @@ export function _schedulePreload(): void {
                     );
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                     if (streamRes) {
-                        resolved = typeof streamRes === 'string' ? streamRes : streamRes.url;
+                        if (typeof streamRes === 'string') {
+                            resolved = streamRes;
+                        } else {
+                            resolved = streamRes.url;
+                            if (streamRes.format) resolvedFormat = streamRes.format;
+                        }
                     }
                 }
                 if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
@@ -1661,6 +1677,7 @@ export function _schedulePreload(): void {
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                     if (queryStream?.isFullStream && queryStream.url) {
                         resolved = queryStream.url;
+                        if (queryStream.format) resolvedFormat = queryStream.format;
                     }
                 }
                 if (resolved) {
@@ -1669,14 +1686,8 @@ export function _schedulePreload(): void {
             }
 
             if (!audioPath || preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
-            const cleanPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
             const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
-            const isManifestOrBlob =
-                audioPath.startsWith('blob:') ||
-                cleanPath.endsWith('.m3u') ||
-                cleanPath.endsWith('.m3u8') ||
-                cleanPath.endsWith('.pls') ||
-                cleanPath.endsWith('.mpd');
+            const isManifestOrBlob = _isManifestOrBlobStream(audioPath, resolvedFormat);
             if (!isHttpStream || isManifestOrBlob) return;
 
             (nextTrackObj as any).stream_url = audioPath;

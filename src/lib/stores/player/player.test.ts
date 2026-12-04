@@ -353,6 +353,20 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(mocks.html5Play).toHaveBeenCalled();
         expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
         expect(get(activeBackend)).toBe('html5');
+
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const extensionlessHlsTrack: Track = {
+            ...httpTrack,
+            id: 33,
+            path: 'https://cf-hls-media.sndcdn.com/playlist/track-123/manifest',
+            format: 'HLS',
+        };
+        await playTrack(extensionlessHlsTrack);
+        expect(mocks.html5Play).toHaveBeenCalled();
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('html5');
     });
 
     it('fallbackCurrentTrackToHtml5 plays full stream_url rather than 30s preview path', async () => {

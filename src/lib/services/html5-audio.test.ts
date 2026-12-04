@@ -201,4 +201,124 @@ describe('html5-audio raw blob URL lifecycle', () => {
         mockIsTauri.mockReturnValue(false);
         mockDetectIsIOS.mockResolvedValue(false);
     });
+
+    it('plays VOD fMP4 HLS playlists via MediaSource when native HLS is unsupported', async () => {
+        const appendedBuffers: Uint8Array[] = [];
+        let createdSourceMime = '';
+        let mediaSourceEnded = false;
+
+        class MockSourceBuffer {
+            mode = 'segments';
+            updating = false;
+            timestampOffset = 0;
+            private listeners = new Map<string, Array<() => void>>();
+
+            addEventListener(ev: string, cb: () => void) {
+                const list = this.listeners.get(ev) ?? [];
+                list.push(cb);
+                this.listeners.set(ev, list);
+            }
+
+            removeEventListener(ev: string, cb: () => void) {
+                this.listeners.set(ev, (this.listeners.get(ev) ?? []).filter(fn => fn !== cb));
+            }
+
+            appendBuffer(buf: ArrayBuffer) {
+                appendedBuffers.push(new Uint8Array(buf));
+                queueMicrotask(() => {
+                    for (const fn of this.listeners.get('updateend') ?? []) fn();
+                });
+            }
+        }
+
+        class MockMediaSource {
+            readyState: 'open' | 'ended' = 'open';
+            duration = NaN;
+            private listeners = new Map<string, Array<() => void>>();
+
+            static isTypeSupported(mime: string) {
+                return mime.includes('audio/mp4');
+            }
+
+            addEventListener(ev: string, cb: () => void) {
+                const list = this.listeners.get(ev) ?? [];
+                list.push(cb);
+                this.listeners.set(ev, list);
+                if (ev === 'sourceopen') {
+                    queueMicrotask(() => cb());
+                }
+            }
+
+            removeEventListener(ev: string, cb: () => void) {
+                this.listeners.set(ev, (this.listeners.get(ev) ?? []).filter(fn => fn !== cb));
+            }
+
+            addSourceBuffer(mime: string) {
+                createdSourceMime = mime;
+                return new MockSourceBuffer();
+            }
+
+            endOfStream() {
+                this.readyState = 'ended';
+                mediaSourceEnded = true;
+            }
+        }
+
+        class HlsCapableMockAudio extends MockAudio {
+            removeEventListener() {}
+            canPlayType() {
+                return '';
+            }
+        }
+
+        vi.stubGlobal('Audio', HlsCapableMockAudio);
+        vi.stubGlobal('MediaSource', MockMediaSource);
+        const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hls-mse-1');
+
+        const playlistUrl = 'https://playback.media-streaming.soundcloud.cloud/track-1/aac_96k/playlist.m3u8?expires=123';
+        const m3u8Text = [
+            '#EXTM3U',
+            '#EXT-X-VERSION:7',
+            '#EXT-X-MAP:URI="https://cdn.example.com/init.mp4"',
+            '#EXTINF:10.0,',
+            'https://cdn.example.com/data000.m4s',
+            '#EXTINF:12.0,',
+            'https://cdn.example.com/data001.m4s',
+            '#EXT-X-ENDLIST',
+        ].join('\n');
+
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+            const u = String(input);
+            if (u === playlistUrl) {
+                return new Response(m3u8Text, { status: 200 });
+            }
+            if (u.endsWith('init.mp4')) {
+                return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+            }
+            if (u.endsWith('data000.m4s')) {
+                return new Response(new Uint8Array([4, 5]), { status: 200 });
+            }
+            if (u.endsWith('data001.m4s')) {
+                return new Response(new Uint8Array([6, 7]), { status: 200 });
+            }
+            return new Response('', { status: 404 });
+        });
+
+        try {
+            const { html5Play, html5Stop } = await import('./html5-audio');
+            await html5Play(playlistUrl, 0.75);
+            // Allow background lookahead pump to append segment 1 and seal stream
+            await new Promise((r) => setTimeout(r, 25));
+
+            expect(createdSourceMime).toContain('audio/mp4');
+            expect(appendedBuffers.length).toBeGreaterThanOrEqual(2);
+            expect(mediaSourceEnded).toBe(true);
+
+            html5Stop();
+            expect(revokeSpy).toHaveBeenCalledWith('blob:hls-mse-1');
+        } finally {
+            fetchSpy.mockRestore();
+            createObjectUrlSpy.mockRestore();
+        }
+    });
 });

@@ -36,6 +36,17 @@ let iosAvPlayerActive = false;
 let iosAvPlayerPlaying = false;
 let stallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 const STALL_TIMEOUT_MS = 20000;
+let hlsMseCleanup: (() => void) | null = null;
+let hlsMseAudioElement: HTMLAudioElement | null = null;
+
+function cleanupHlsMseSession(): void {
+    if (hlsMseCleanup) {
+        const fn = hlsMseCleanup;
+        hlsMseCleanup = null;
+        hlsMseAudioElement = null;
+        try { fn(); } catch (_) { }
+    }
+}
 
 function clearStallWatchdog(): void {
     if (stallWatchdogTimer) {
@@ -64,6 +75,7 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
     const seq = ++html5PlaySeq;
     html5ClearPreload();
     cleanupFadeout();
+    cleanupHlsMseSession();
     activeTargetVolume = volume;
     let audio = getHtml5Audio();
 
@@ -132,11 +144,25 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         await playWithDash(path, audio, startTime);
     } else {
         // Resolve playlist-format URLs (.m3u, .pls, .m3u8) to direct stream URLs
-        const resolvedPath = await resolvePlaylistUrl(path);
+        const { resolvedUrl: resolvedPath, hlsManifestText } = await resolvePlaylistInternal(path);
         if (seq !== html5PlaySeq) return;
         if (!resolvedPath) {
             throw new Error('Cannot play stream: resolved stream URL is empty');
         }
+
+        if (hlsManifestText && !supportsNativeHls(audio) && typeof MediaSource !== 'undefined') {
+            const playedViaMse = await playWithHlsMse(
+                resolvedPath,
+                hlsManifestText,
+                audio,
+                volume,
+                startTime,
+                seq,
+            );
+            if (seq !== html5PlaySeq) return;
+            if (playedViaMse) return;
+        }
+
         audio = await prepareHtml5AudioForPath(audio, resolvedPath);
         if (seq !== html5PlaySeq) return;
 
@@ -274,6 +300,7 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
 
     const prevAudio = html5Audio;
     html5Audio = null;
+    cleanupHlsMseSession();
     if (prevAudio) {
         clearAudioElementSource(prevAudio);
     }
@@ -398,6 +425,7 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
 
     // Clean up any existing fadeout first
     cleanupFadeout();
+    cleanupHlsMseSession();
 
     // 1. Move current primary audio to fadeout
     fadeoutAudio = html5Audio;
@@ -520,6 +548,7 @@ export async function html5Resume(): Promise<void> {
 export function html5Stop(): void {
     html5ClearPreload();
     cleanupFadeout();
+    cleanupHlsMseSession();
     if (iosAvPlayerActive) {
         iosAvPlayerActive = false;
         iosAvPlayerPlaying = false;
@@ -603,6 +632,7 @@ export function html5GetState(): { position: number; duration: number; isPlaying
 
 export function html5Cleanup(): void {
     cleanupFadeout();
+    cleanupHlsMseSession();
     if (iosAvPlayerActive) {
         iosAvPlayerActive = false;
         iosAvPlayerPlaying = false;
@@ -610,6 +640,7 @@ export function html5Cleanup(): void {
     }
     const prevAudio = html5Audio;
     html5Audio = null;
+    cleanupHlsMseSession();
     if (prevAudio) {
         clearAudioElementSource(prevAudio);
     }
@@ -818,6 +849,9 @@ function cleanupHtml5EqGraph(): void {
 /** Pause and detach media source without triggering an empty-src MEDIA_ELEMENT_ERROR. */
 function clearAudioElementSource(audio: HTMLAudioElement): void {
     clearStallWatchdog();
+    if (audio === hlsMseAudioElement) {
+        cleanupHlsMseSession();
+    }
     const prevSrc = audio.getAttribute('src') || audio.src;
     audio.pause();
     audio.removeAttribute('src');
@@ -828,6 +862,7 @@ function clearAudioElementSource(audio: HTMLAudioElement): void {
 function recreateHtml5AudioElement(): HTMLAudioElement {
     const prevAudio = html5Audio;
     html5Audio = null;
+    cleanupHlsMseSession();
     if (prevAudio) {
         clearAudioElementSource(prevAudio);
     }
@@ -1213,18 +1248,356 @@ equalizer.subscribe((state) => {
 });
 
 // =============================================================================
-// INTERNAL: PLAYLIST URL RESOLUTION
+// INTERNAL: PLAYLIST URL RESOLUTION & HLS VOD MSE FALLBACK
 // =============================================================================
 
 const PLAYLIST_EXTENSIONS = ['.m3u', '.m3u8', '.pls'];
 
 function isPlaylistUrl(url: string): boolean {
+    const lower = url.toLowerCase().split('?')[0].split('#')[0];
+    if (PLAYLIST_EXTENSIONS.some(ext => lower.endsWith(ext))) return true;
+    return lower.includes('.sndcdn.com/playlist/') || lower.includes('media-streaming.soundcloud.cloud/');
+}
+
+function supportsNativeHls(audio: HTMLAudioElement): boolean {
+    if (typeof audio.canPlayType !== 'function') return false;
+    return Boolean(
+        audio.canPlayType('application/vnd.apple.mpegurl') ||
+        audio.canPlayType('application/x-mpegURL')
+    );
+}
+
+async function fetchHlsText(url: string, signal?: AbortSignal): Promise<string> {
     try {
-        const pathname = new URL(url).pathname.toLowerCase();
-        return PLAYLIST_EXTENSIONS.some(ext => pathname.endsWith(ext));
-    } catch {
-        const lower = url.toLowerCase().split('?')[0].split('#')[0];
-        return PLAYLIST_EXTENSIONS.some(ext => lower.endsWith(ext));
+        const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.text();
+    } catch (err) {
+        if (signal?.aborted || !isTauri()) throw err;
+        const { invoke } = await import('@tauri-apps/api/core');
+        const b64 = await invoke<string>('proxy_fetch_bytes', { url });
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new TextDecoder().decode(bytes);
+    }
+}
+
+async function fetchHlsBytes(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    try {
+        const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.arrayBuffer();
+    } catch (err) {
+        if (signal?.aborted || !isTauri()) throw err;
+        const { invoke } = await import('@tauri-apps/api/core');
+        const b64 = await invoke<string>('proxy_fetch_bytes', { url });
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+    }
+}
+
+function parseHlsMasterBestVariant(text: string, baseUrl: string): string | null {
+    const lines = text.split(/\r?\n/);
+    let bestBw = -1;
+    let bestUrl: string | null = null;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+        const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        const bw = bwMatch ? Number(bwMatch[1]) : 0;
+        let nextUri = '';
+        for (let j = i + 1; j < lines.length; j++) {
+            const candidate = lines[j].trim();
+            if (!candidate) continue;
+            if (!candidate.startsWith('#')) {
+                nextUri = candidate;
+                break;
+            }
+        }
+        if (nextUri && bw >= bestBw) {
+            bestBw = bw;
+            try {
+                bestUrl = new URL(nextUri, baseUrl).toString();
+            } catch {
+                bestUrl = nextUri;
+            }
+        }
+    }
+    return bestUrl;
+}
+
+interface HlsSegmentEntry {
+    url: string;
+    startTime: number;
+    duration: number;
+}
+
+function parseHlsMediaPlaylist(text: string, baseUrl: string): {
+    initUrl: string | null;
+    segments: HlsSegmentEntry[];
+    totalDuration: number;
+} {
+    const lines = text.split(/\r?\n/);
+    let initUrl: string | null = null;
+    const segments: HlsSegmentEntry[] = [];
+    let pendingDuration = 0;
+    let runningTime = 0;
+
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith('#EXT-X-MAP:')) {
+            const uriMatch = line.match(/URI="([^"]+)"/i) || line.match(/URI=([^,\s]+)/i);
+            if (uriMatch && !initUrl) {
+                try {
+                    initUrl = new URL(uriMatch[1], baseUrl).toString();
+                } catch {
+                    initUrl = uriMatch[1];
+                }
+            }
+        } else if (line.startsWith('#EXTINF:')) {
+            const durStr = line.slice('#EXTINF:'.length).split(',')[0].trim();
+            const parsed = Number.parseFloat(durStr);
+            pendingDuration = Number.isFinite(parsed) && parsed > 0 ? parsed : 10;
+        } else if (!line.startsWith('#')) {
+            let segUrl = line;
+            try {
+                segUrl = new URL(line, baseUrl).toString();
+            } catch {
+                // keep literal
+            }
+            const segDur = pendingDuration > 0 ? pendingDuration : 10;
+            segments.push({ url: segUrl, startTime: runningTime, duration: segDur });
+            runningTime += segDur;
+            pendingDuration = 0;
+        }
+    }
+
+    return { initUrl, segments, totalDuration: runningTime };
+}
+
+function selectHlsMseMime(initUrl: string | null, firstSegUrl: string | undefined): string | null {
+    if (initUrl) {
+        const candidates = ['audio/mp4; codecs="mp4a.40.2"', 'audio/mp4'];
+        return candidates.find(m => MediaSource.isTypeSupported(m)) ?? null;
+    }
+    if (firstSegUrl) {
+        const clean = firstSegUrl.toLowerCase().split('?')[0].split('#')[0];
+        if (clean.endsWith('.aac') && MediaSource.isTypeSupported('audio/aac')) {
+            return 'audio/aac';
+        }
+    }
+    return null;
+}
+
+async function playWithHlsMse(
+    playlistUrl: string,
+    initialText: string,
+    audio: HTMLAudioElement,
+    volume: number,
+    startTime: number,
+    seq: number,
+): Promise<boolean> {
+    let mediaText = initialText;
+    let mediaUrl = playlistUrl;
+
+    for (let depth = 0; depth < 2; depth++) {
+        if (!mediaText.includes('#EXT-X-STREAM-INF')) break;
+        const variantUrl = parseHlsMasterBestVariant(mediaText, mediaUrl);
+        if (!variantUrl) return false;
+        mediaText = await fetchHlsText(variantUrl);
+        mediaUrl = variantUrl;
+        if (seq !== html5PlaySeq) return true;
+    }
+
+    const parsed = parseHlsMediaPlaylist(mediaText, mediaUrl);
+    if (parsed.segments.length === 0) return false;
+
+    const mime = selectHlsMseMime(parsed.initUrl, parsed.segments[0]?.url);
+    if (!mime) return false;
+
+    const controller = new AbortController();
+    const mediaSource = new MediaSource();
+    const msUrl = URL.createObjectURL(mediaSource);
+
+    const prevSrc = audio.getAttribute('src') || audio.src;
+    if (prevSrc && prevSrc !== msUrl) {
+        revokeRawBlobUrlIfTracked(prevSrc);
+    }
+
+    audio = await prepareHtml5AudioForPath(audio, msUrl);
+    if (seq !== html5PlaySeq) {
+        URL.revokeObjectURL(msUrl);
+        return true;
+    }
+
+    let sourceBuffer: SourceBuffer | null = null;
+    const appended = new Set<number>();
+    let pumping = false;
+    let pumpRequested = false;
+    let cleaned = false;
+
+    const onTimeOrSeek = () => {
+        if (cleaned || seq !== html5PlaySeq) return;
+        void pumpAround(audio.currentTime);
+    };
+
+    const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        controller.abort();
+        audio.removeEventListener('timeupdate', onTimeOrSeek);
+        audio.removeEventListener('seeking', onTimeOrSeek);
+        if (sourceBuffer && mediaSource.readyState === 'open' && !sourceBuffer.updating) {
+            try { mediaSource.endOfStream(); } catch (_) { }
+        }
+        try { URL.revokeObjectURL(msUrl); } catch (_) { }
+    };
+
+    hlsMseCleanup = cleanup;
+    hlsMseAudioElement = audio;
+
+    const appendBytes = (buf: ArrayBuffer): Promise<void> =>
+        new Promise((resolve, reject) => {
+            if (!sourceBuffer || cleaned || mediaSource.readyState !== 'open') {
+                reject(new DOMException('Aborted', 'AbortError'));
+                return;
+            }
+            const sb = sourceBuffer;
+            const onEnd = () => {
+                sb.removeEventListener('updateend', onEnd);
+                sb.removeEventListener('error', onErr);
+                resolve();
+            };
+            const onErr = () => {
+                sb.removeEventListener('updateend', onEnd);
+                sb.removeEventListener('error', onErr);
+                reject(new Error('SourceBuffer append failed'));
+            };
+            sb.addEventListener('updateend', onEnd);
+            sb.addEventListener('error', onErr);
+            try {
+                sb.appendBuffer(buf);
+            } catch (err) {
+                sb.removeEventListener('updateend', onEnd);
+                sb.removeEventListener('error', onErr);
+                reject(err);
+            }
+        });
+
+    const findStartIdx = (t: number): number => {
+        for (let i = 0; i < parsed.segments.length; i++) {
+            const seg = parsed.segments[i];
+            if (t < seg.startTime + seg.duration) return i;
+        }
+        return 0;
+    };
+
+    const pumpAround = async (cursorTime: number): Promise<void> => {
+        if (cleaned || !sourceBuffer || seq !== html5PlaySeq) return;
+        if (pumping) {
+            pumpRequested = true;
+            return;
+        }
+        pumping = true;
+        try {
+            do {
+                pumpRequested = false;
+                const cursorIdx = findStartIdx(Math.max(0, cursorTime));
+                const lookAheadEnd = cursorTime + 45;
+                for (let i = cursorIdx; i < parsed.segments.length; i++) {
+                    if (cleaned || seq !== html5PlaySeq) return;
+                    if (appended.has(i)) continue;
+                    const seg = parsed.segments[i];
+                    if (i > cursorIdx && seg.startTime > lookAheadEnd) break;
+                    const segBytes = await fetchHlsBytes(seg.url, controller.signal);
+                    if (cleaned || seq !== html5PlaySeq) return;
+                    if (!parsed.initUrl && sourceBuffer.mode !== 'sequence') {
+                        sourceBuffer.timestampOffset = seg.startTime;
+                    }
+                    await appendBytes(segBytes);
+                    appended.add(i);
+                    if (pumpRequested) break;
+                }
+
+                if (
+                    !cleaned &&
+                    seq === html5PlaySeq &&
+                    appended.size === parsed.segments.length &&
+                    mediaSource.readyState === 'open' &&
+                    !sourceBuffer.updating
+                ) {
+                    try { mediaSource.endOfStream(); } catch (_) { }
+                }
+            } while (pumpRequested && !cleaned && seq === html5PlaySeq);
+        } catch (err) {
+            if (!(err instanceof DOMException && err.name === 'AbortError') && !cleaned) {
+                console.warn('[Html5Audio] HLS MSE segment load warning:', err);
+            }
+        } finally {
+            pumping = false;
+        }
+    };
+
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const onOpen = () => {
+                mediaSource.removeEventListener('sourceopen', onOpen);
+                resolve();
+            };
+            mediaSource.addEventListener('sourceopen', onOpen);
+            audio.addEventListener('timeupdate', onTimeOrSeek);
+            audio.addEventListener('seeking', onTimeOrSeek);
+            audio.src = msUrl;
+            audio.volume = volume;
+            if (controller.signal.aborted) {
+                mediaSource.removeEventListener('sourceopen', onOpen);
+                reject(new DOMException('Aborted', 'AbortError'));
+            }
+        });
+
+        if (cleaned || seq !== html5PlaySeq) return true;
+
+        if (parsed.totalDuration > 0 && Number.isFinite(parsed.totalDuration)) {
+            try { mediaSource.duration = parsed.totalDuration; } catch (_) { }
+        }
+        sourceBuffer = mediaSource.addSourceBuffer(mime);
+        if (!parsed.initUrl) {
+            sourceBuffer.mode = 'sequence';
+        }
+
+        if (parsed.initUrl) {
+            const initBytes = await fetchHlsBytes(parsed.initUrl, controller.signal);
+            if (cleaned || seq !== html5PlaySeq) return true;
+            await appendBytes(initBytes);
+        }
+
+        const firstIdx = findStartIdx(startTime);
+        const firstBytes = await fetchHlsBytes(parsed.segments[firstIdx].url, controller.signal);
+        if (cleaned || seq !== html5PlaySeq) return true;
+        await appendBytes(firstBytes);
+        appended.add(firstIdx);
+
+        if (startTime > 0) {
+            audio.currentTime = startTime;
+        }
+
+        try {
+            await audio.play();
+        } catch (err) {
+            if (!(err instanceof DOMException && err.name === 'AbortError')) {
+                throw err;
+            }
+        }
+
+        void pumpAround(startTime);
+        return true;
+    } catch (err) {
+        cleanupHlsMseSession();
+        throw err;
     }
 }
 
@@ -1254,41 +1627,43 @@ function parseM3uPlaylist(text: string): string | null {
     return null;
 }
 
-async function resolvePlaylistUrl(url: string): Promise<string> {
-    if (!isPlaylistUrl(url)) return url;
+async function resolvePlaylistInternal(url: string): Promise<{ resolvedUrl: string; hlsManifestText?: string }> {
+    if (!isPlaylistUrl(url)) return { resolvedUrl: url };
 
     console.log(`[Html5Audio] Resolving playlist URL: ${url}`);
 
     try {
-        const response = await fetch(url, {
-            signal: AbortSignal.timeout(8000),
-        });
-
-        if (!response.ok) {
-            console.warn(`[Html5Audio] Playlist fetch failed (${response.status}), using original URL`);
-            return url;
-        }
-
-        const text = await response.text();
+        const text = await fetchHlsText(url);
         const lower = url.toLowerCase().split('?')[0].split('#')[0];
-        let resolved: string | null = null;
 
         if (lower.endsWith('.pls')) {
-            resolved = parsePlsPlaylist(text);
-        } else {
-            resolved = parseM3uPlaylist(text);
+            const resolved = parsePlsPlaylist(text);
+            if (resolved) {
+                console.log(`[Html5Audio] Resolved playlist URL: ${url} → ${resolved}`);
+                return { resolvedUrl: resolved };
+            }
+            return { resolvedUrl: url };
         }
 
+        const isHls = text.split(/\r?\n/).some(l => l.trim().startsWith('#EXT-X-'));
+        if (isHls) {
+            return { resolvedUrl: url, hlsManifestText: text };
+        }
+
+        const resolved = parseM3uPlaylist(text);
         if (resolved) {
             console.log(`[Html5Audio] Resolved playlist URL: ${url} → ${resolved}`);
-            return resolved;
+            return { resolvedUrl: resolved };
         }
 
-        console.log(`[Html5Audio] Playlist did not yield a direct URL (may be HLS), using original`);
-        return url;
-
+        return { resolvedUrl: url };
     } catch (err) {
         console.warn(`[Html5Audio] Playlist resolution failed, using original URL:`, err);
-        return url;
+        return { resolvedUrl: url };
     }
+}
+
+async function resolvePlaylistUrl(url: string): Promise<string> {
+    const res = await resolvePlaylistInternal(url);
+    return res.resolvedUrl;
 }
