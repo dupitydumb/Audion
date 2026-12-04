@@ -478,20 +478,36 @@ pub async fn audio_play(
     db: State<'_, Database>,
     sync_state: State<'_, SyncState>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        crate::integrations::ios_audio::ensure_session_active();
+        crate::integrations::ios_audio::begin_bg_task();
+    }
     let seq = AUDIO_PLAY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     let resolved_path = match resolve_audio_path_with_seq(&path, track_id, &db, &sync_state, Some(seq)).await {
         Ok(p) => p,
         Err(_) if AUDIO_PLAY_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq => {
             tracing::debug!("[AUDIO] Discarding superseded audio_play download for {}", path);
+            #[cfg(target_os = "ios")]
+            crate::integrations::ios_audio::end_bg_task();
             return Ok(());
         }
-        Err(e) => return Err(e),
+        Err(e) => {
+            #[cfg(target_os = "ios")]
+            crate::integrations::ios_audio::end_bg_task();
+            return Err(e);
+        }
     };
     if AUDIO_PLAY_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
         tracing::debug!("[AUDIO] Discarding superseded audio_play for {}", path);
+        #[cfg(target_os = "ios")]
+        crate::integrations::ios_audio::end_bg_task();
         return Ok(());
     }
-    state.send(AudioCommand::Play(resolved_path, replay_gain_db))
+    let res = state.send(AudioCommand::Play(resolved_path, replay_gain_db));
+    #[cfg(target_os = "ios")]
+    crate::integrations::ios_audio::end_bg_task();
+    res
 }
 
 #[tauri::command]
@@ -525,6 +541,8 @@ pub fn audio_pause(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn audio_resume(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    crate::integrations::ios_audio::ensure_session_active();
     state.send(AudioCommand::Resume)
 }
 

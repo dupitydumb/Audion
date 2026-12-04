@@ -335,10 +335,12 @@ registerReorderCallback(() => { _schedulePreload(); syncPlayerQueue(); });
 
 // ─── Catalog → full-stream handoff ────────────────────────────────────────────
 
-const PREVIEW_URL_RE = /apple\.com|itunes|\/preview\//i;
+const PREVIEW_URL_RE = /apple\.com|itunes|\/preview\/|cdns-preview|mp3-preview|[?&]preview=/i;
 
-function _looksLikePreviewUrl(p: string | null | undefined): boolean {
-    return !!p && PREVIEW_URL_RE.test(p);
+function _looksLikePreviewUrl(p: string | null | undefined, track?: Track | null): boolean {
+    if (!p) return false;
+    if (track && (track as any).preview_url && p === (track as any).preview_url) return true;
+    return PREVIEW_URL_RE.test(p);
 }
 
 function _applyInferredStreamAudioInfo(
@@ -410,7 +412,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
         track.source_type === 'musicbrainz' ||
         track.source_type === 'plugin' ||
         !hasDirectResolver ||
-        _looksLikePreviewUrl(audioPath)
+        _looksLikePreviewUrl(audioPath, track)
     );
 
     if (!isPreviewOrCatalog || globalProviders.getAllStreamProviders().length === 0) return null;
@@ -548,6 +550,9 @@ export async function playTrack(
     console.log('[Player] Preparing MediaSession metadata for:', trackForPlugins.title);
     await updateMediaSessionMetadata(trackForPlugins);
     await updateSmtcMetadata(trackForPlugins, direction).catch(e => console.warn('[Player] SMTC metadata update failed:', e));
+    // Pause lock-screen/SMTC clock until the new stream/file actually begins playing
+    updateMediaSessionPlaybackState('paused');
+    updateSmtcPlaybackState('paused');
 
     if (
         get(appSettings).coverAutoFetch &&
@@ -640,7 +645,7 @@ export async function playTrack(
         if (fullStreamUrl) audioPath = fullStreamUrl;
 
         // never play a catalog preview from the library: full stream or skip
-        if (!track.local_src && _looksLikePreviewUrl(audioPath)) {
+        if (!track.local_src && _looksLikePreviewUrl(audioPath, track)) {
             if (++_autoSkipCount > 5) {
                 addToast('No playable stream found for the queued tracks', 'error');
                 isPlaying.set(false);
@@ -734,7 +739,7 @@ export async function playTrack(
                             'Query stream handoff',
                         );
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        if (queryStream && queryStream.url) {
+                        if (queryStream && queryStream.isFullStream && queryStream.url) {
                             const preferHttp = _nativeAudioUsed || (await detectIsIOS());
                             const isHttpUrl = queryStream.url.startsWith('http://') || queryStream.url.startsWith('https://');
                             resolved = (preferHttp && isHttpUrl) ? queryStream.url : (queryStream.rawBlobUrl || queryStream.url);
@@ -749,6 +754,20 @@ export async function playTrack(
                     }
                 } else {
                     _applyInferredStreamAudioInfo(trackForPlugins, audioPath);
+                }
+
+                // Re-check after custom-scheme resolution in case a metadata plugin resolved to a 30s preview URL
+                if (!track.local_src && _looksLikePreviewUrl(audioPath, track)) {
+                    if (++_autoSkipCount > 5) {
+                        addToast('No playable stream found for the queued tracks', 'error');
+                        isPlaying.set(false);
+                        updateMediaSessionPlaybackState('paused');
+                        updateSmtcPlaybackState('paused');
+                        return;
+                    }
+                    addToast(`No full stream found for "${track.title}" — skipping`, 'warning');
+                    nextTrack();
+                    return;
                 }
 
                 const isRadio = track.source_type === 'radio';
@@ -892,6 +911,8 @@ export async function playTrack(
         console.error('[Player] Playback failed JSON:', JSON.stringify(err));
         isPlaying.set(false);
         activeBackend.set('none');
+        updateMediaSessionPlaybackState('paused');
+        updateSmtcPlaybackState('paused');
         addToast(`Playback failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
         if (sessionId === _currentSessionId) {
@@ -1484,18 +1505,131 @@ export function _schedulePreload(): void {
     if (nextIdx === null || nextIdx >= q.length) return;
 
     const nextTrackObj = q[nextIdx];
-    if (!nextTrackObj || isStreaming(nextTrackObj)) return;
+    if (!nextTrackObj) return;
 
-    const nextPath = nextTrackObj.local_src || nextTrackObj.path;
-    if (!nextPath) return;
+    if (!isStreaming(nextTrackObj)) {
+        const nextPath = nextTrackObj.local_src || nextTrackObj.path;
+        if (!nextPath) return;
 
-    // no setNativePreloadScheduled bookkeeping here
-    // engine's own decision.next_slot (DecisionThread, rust)
-    // nothing in js tracks it in parallel
-    // prevents this flag going stale bug
-    nativeAudioPreload(nextPath, nextTrackObj.id, resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null), get(appSettings).crossfadeSeconds).catch(e => {
-        console.warn('[Player] Preload failed (non-fatal):', e);
-    });
+        // no setNativePreloadScheduled bookkeeping here
+        // engine's own decision.next_slot (DecisionThread, rust)
+        // nothing in js tracks it in parallel
+        // prevents this flag going stale bug
+        nativeAudioPreload(nextPath, nextTrackObj.id, resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null), get(appSettings).crossfadeSeconds).catch(e => {
+            console.warn('[Player] Preload failed (non-fatal):', e);
+        });
+        return;
+    }
+
+    // Pre-resolve & preload progressive HTTP streams (plugin/catalog/server/subsonic)
+    // while the current track is actively playing so background/locked transitions on iOS
+    // happen natively in Rust without waking WKWebView for JS stream resolution.
+    if (nextTrackObj.source_type === 'radio') return;
+    const preloadSessionId = _currentSessionId;
+    (async () => {
+        try {
+            _ensureNumericId(nextTrackObj);
+            let audioPath = nextTrackObj.local_src || (nextTrackObj as any).stream_url || nextTrackObj.path;
+
+            if (nextTrackObj.source_type === 'server' && !nextTrackObj.local_src) {
+                audioPath = get(appSettings).streamServerTracks
+                    ? await audioGetStreamUrl(audioPath, nextTrackObj.id)
+                    : await audioResolvePath(audioPath, nextTrackObj.id);
+                if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+            }
+
+            if (!audioPath && (nextTrackObj as any).stream_url) {
+                audioPath = (nextTrackObj as any).stream_url;
+            }
+            if (!audioPath && nextTrackObj.external_id && (nextTrackObj.external_id.startsWith('http://') || nextTrackObj.external_id.startsWith('https://'))) {
+                audioPath = nextTrackObj.external_id;
+            }
+            if (!audioPath && nextTrackObj.source_type && nextTrackObj.external_id) {
+                audioPath = `${nextTrackObj.source_type}://${nextTrackObj.external_id}`;
+            }
+
+            const fullStreamUrl = await _resolveCatalogStream(nextTrackObj, audioPath);
+            if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+            if (fullStreamUrl) audioPath = fullStreamUrl;
+            if (!audioPath || _looksLikePreviewUrl(audioPath, nextTrackObj)) return;
+
+            if (classifyAudioPath(audioPath) === 'custom-scheme') {
+                const runtime = pluginStore.getRuntime();
+                const sourceType = nextTrackObj.source_type;
+                const externalId = nextTrackObj.external_id;
+                const fullTrack = await getFullTrack(nextTrackObj.id, true);
+                if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                const trackForPlugins = fullTrack || nextTrackObj;
+                let resolved: string | null = null;
+                if (runtime && sourceType && externalId) {
+                    if (typeof (runtime as any).resolveStreamInfo === 'function') {
+                        const info = await _withTimeout(
+                            (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins, preferHttp: true }) as Promise<Partial<StreamSourceResult> | null>,
+                            STREAM_RESOLVE_TIMEOUT_MS,
+                            `Preload stream resolver (${sourceType})`,
+                        );
+                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                        if (info?.url) {
+                            resolved = info.url;
+                        }
+                    } else {
+                        resolved = await _withTimeout(
+                            runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins, preferHttp: true }),
+                            STREAM_RESOLVE_TIMEOUT_MS,
+                            `Preload stream resolver (${sourceType})`,
+                        );
+                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                    }
+                }
+                if (!resolved && sourceType && externalId) {
+                    const streamRes = await _withTimeout(
+                        globalProviders.resolveStream(sourceType, externalId),
+                        STREAM_RESOLVE_TIMEOUT_MS,
+                        `Preload provider stream (${sourceType})`,
+                    );
+                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                    if (streamRes) {
+                        resolved = typeof streamRes === 'string' ? streamRes : streamRes.url;
+                    }
+                }
+                if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
+                    const queryStream = await _withTimeout(
+                        globalProviders.resolveTrackStream(nextTrackObj as any),
+                        STREAM_RESOLVE_TIMEOUT_MS,
+                        'Preload query stream handoff',
+                    );
+                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                    if (queryStream?.isFullStream && queryStream.url) {
+                        resolved = queryStream.url;
+                    }
+                }
+                if (resolved) {
+                    audioPath = resolved;
+                }
+            }
+
+            if (!audioPath || preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+            const cleanPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
+            const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+            const isManifestOrBlob =
+                audioPath.startsWith('blob:') ||
+                cleanPath.endsWith('.m3u') ||
+                cleanPath.endsWith('.m3u8') ||
+                cleanPath.endsWith('.pls') ||
+                cleanPath.endsWith('.mpd');
+            if (!isHttpStream || isManifestOrBlob) return;
+
+            (nextTrackObj as any).stream_url = audioPath;
+            await nativeAudioPreload(
+                audioPath,
+                nextTrackObj.id,
+                resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null),
+                get(appSettings).crossfadeSeconds,
+            );
+        } catch (e) {
+            console.warn('[Player] Stream preload failed (non-fatal):', e);
+        }
+    })();
 }
 
 async function _scheduleHtml5Preload(): Promise<void> {
@@ -1547,7 +1681,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
     if (fullStreamUrl) audioPath = fullStreamUrl;
 
     // never cache a preview: no preload, advance falls back to playTrack which toasts + skips
-    if (!nextTrackObj.local_src && _looksLikePreviewUrl(audioPath)) {
+    if (!nextTrackObj.local_src && _looksLikePreviewUrl(audioPath, nextTrackObj)) {
         console.log('[Player] Skipping preload for catalog track without full stream:', nextTrackObj.title);
         return;
     }
@@ -1600,7 +1734,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
                         'Preload query stream handoff',
                     );
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
-                    if (fullStream && fullStream.url) {
+                    if (fullStream && fullStream.isFullStream && fullStream.url) {
                         resolved = fullStream.rawBlobUrl || fullStream.url;
                     }
                 }
@@ -1614,6 +1748,10 @@ async function _scheduleHtml5Preload(): Promise<void> {
     }
 
     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+    if (!nextTrackObj.local_src && _looksLikePreviewUrl(audioPath, nextTrackObj)) {
+        console.log('[Player] Skipping HTML5 preload for preview URL:', nextTrackObj.title);
+        return;
+    }
     console.log('[Player] Preloading next HTML5 track:', nextTrackObj.title, audioPath);
     html5Preload(audioPath, nextTrackObj.id, resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null)).catch(e => {
         console.warn('[Player] HTML5 Preload failed (non-fatal):', e);

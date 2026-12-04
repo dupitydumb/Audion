@@ -47,6 +47,8 @@ pub struct IosAvPlayerState {
 unsafe extern "C" {
     fn audion_ios_audio_init();
     fn audion_ios_audio_activate();
+    fn audion_ios_begin_bg_task();
+    fn audion_ios_end_bg_task();
     fn audion_ios_now_playing_set_metadata(
         title: *const c_char,
         artist: *const c_char,
@@ -77,6 +79,20 @@ pub fn init(app: AppHandle) {
 pub fn ensure_session_active() {
     unsafe {
         audion_ios_audio_activate();
+    }
+}
+
+/// Begin an iOS UIBackgroundTask so background track transitions/downloads are not suspended.
+pub fn begin_bg_task() {
+    unsafe {
+        audion_ios_begin_bg_task();
+    }
+}
+
+/// End the active iOS UIBackgroundTask.
+pub fn end_bg_task() {
+    unsafe {
+        audion_ios_end_bg_task();
     }
 }
 

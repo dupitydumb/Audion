@@ -20,6 +20,31 @@ static double gAvCachedDur = 0.0;
 static int32_t gAvCachedPlaying = 0;
 static BOOL gAvShouldBePlaying = NO;
 static NSLock *gAvStateLock = nil;
+static UIBackgroundTaskIdentifier gAudionBgTask = UIBackgroundTaskInvalid;
+
+void audion_ios_begin_bg_task(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gAudionBgTask != UIBackgroundTaskInvalid) {
+            return;
+        }
+        UIApplication *app = [UIApplication sharedApplication];
+        gAudionBgTask = [app beginBackgroundTaskWithName:@"AudionAudioTransition" expirationHandler:^{
+            if (gAudionBgTask != UIBackgroundTaskInvalid) {
+                [app endBackgroundTask:gAudionBgTask];
+                gAudionBgTask = UIBackgroundTaskInvalid;
+            }
+        }];
+    });
+}
+
+void audion_ios_end_bg_task(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gAudionBgTask != UIBackgroundTaskInvalid) {
+            [[UIApplication sharedApplication] endBackgroundTask:gAudionBgTask];
+            gAudionBgTask = UIBackgroundTaskInvalid;
+        }
+    });
+}
 
 static void audion_ensure_state_lock(void) {
     static dispatch_once_t lockOnce;

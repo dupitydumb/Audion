@@ -698,7 +698,7 @@ export class ProviderRegistry {
                         artist: track.artist || undefined,
                         album: track.album || undefined,
                         duration: track.duration || undefined
-                    }, quality)), 5000, `StreamProvider ${sp.id} resolveByQuery`);
+                    }, quality)), 10000, `StreamProvider ${sp.id} resolveByQuery`);
                     this.recordTelemetry(sp.id, Math.round(performance.now() - t0), !!full);
                     if (full) {
                         const formatted = typeof full === 'string' ? { url: full } : full;
@@ -706,7 +706,7 @@ export class ProviderRegistry {
                     }
                 } else {
                     const queryStr = `query:${track.title} ${track.artist || ''}`.trim();
-                    const full = await withTimeout(Promise.resolve(sp.getStream(queryStr, quality)), 5000, `StreamProvider ${sp.id} getStream`);
+                    const full = await withTimeout(Promise.resolve(sp.getStream(queryStr, quality)), 10000, `StreamProvider ${sp.id} getStream`);
                     this.recordTelemetry(sp.id, Math.round(performance.now() - t0), !!full);
                     if (full) {
                         const formatted = typeof full === 'string' ? { url: full } : full;
