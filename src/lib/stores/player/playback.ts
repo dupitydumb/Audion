@@ -43,7 +43,7 @@ import {
     type PlaybackContext,
 } from './stores';
 import {
-    _startReckoning, _stopReckoning, _correctReckoning,
+    _startReckoning, _stopReckoning, _correctReckoning, _startHtml5Ticker,
     resetCrossfadeFlags,
 } from './reckoning';
 import {
@@ -1459,17 +1459,23 @@ export function handleTrackEnd(): void {
 async function _advanceUiToTrack(track: Track): Promise<void> {
     const previousTrackObj = get(currentTrack);
 
-    const fullTrack = await getFullTrack(track.id, true);
-    const trackForPlugins = fullTrack || track;
-
     resetCrossfadeFlags();
-    currentTrack.set(trackForPlugins);
+    _playStartTime = Date.now();
+    currentTrack.set(track);
     currentTime.set(0);
     duration.set(track.duration || 0);
     isPlaying.set(true);
 
     if (get(activeBackend) === 'native') {
         _startReckoning(0);
+    } else if (get(activeBackend) === 'html5') {
+        _startHtml5Ticker();
+    }
+
+    const fullTrack = await getFullTrack(track.id, true);
+    const trackForPlugins = fullTrack || track;
+    if (fullTrack && get(currentTrack)?.id === track.id) {
+        currentTrack.set(fullTrack);
     }
 
     pluginEvents.emit('trackChange', { track: trackForPlugins, previousTrack: previousTrackObj });
@@ -1829,6 +1835,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
     const rgDb = resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null);
 
     try {
+        nativeAudioStop().catch(() => { });
         activeBackend.set('html5');
         await html5Play(playUrl, vol, 0, rgDb);
         if (get(currentTrack)?.id !== track.id) {
@@ -1836,6 +1843,8 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
             return false;
         }
         isPlaying.set(true);
+        _playStartTime = Date.now();
+        _startHtml5Ticker();
         updateMediaSessionPlaybackState('playing');
         updateMediaSessionPosition();
         updateSmtcPlaybackState('playing');

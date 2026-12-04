@@ -262,8 +262,10 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
         return false;
     }
 
-    if (html5Audio) {
-        clearAudioElementSource(html5Audio);
+    const prevAudio = html5Audio;
+    html5Audio = null;
+    if (prevAudio) {
+        clearAudioElementSource(prevAudio);
     }
     if (dashPlayer) {
         try { dashPlayer.destroy(); } catch (_) {}
@@ -313,6 +315,7 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
             await html5Audio.play();
         }
         console.log('[Html5Audio] Preloaded track swapped and started playing:', nextPath);
+        registeredCallbacks?.onPlayStateChange(true);
         return true;
     } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -586,8 +589,10 @@ export function html5GetState(): { position: number; duration: number; isPlaying
 
 export function html5Cleanup(): void {
     cleanupFadeout();
-    if (html5Audio) {
-        clearAudioElementSource(html5Audio);
+    const prevAudio = html5Audio;
+    html5Audio = null;
+    if (prevAudio) {
+        clearAudioElementSource(prevAudio);
     }
     if (dashPlayer) {
         try { dashPlayer.destroy(); } catch (_) { }
@@ -802,8 +807,10 @@ function clearAudioElementSource(audio: HTMLAudioElement): void {
 }
 
 function recreateHtml5AudioElement(): HTMLAudioElement {
-    if (html5Audio) {
-        clearAudioElementSource(html5Audio);
+    const prevAudio = html5Audio;
+    html5Audio = null;
+    if (prevAudio) {
+        clearAudioElementSource(prevAudio);
     }
 
     cleanupHtml5EqGraph();
@@ -862,7 +869,7 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
     });
 
     audio.addEventListener('pause', () => {
-        if (audio !== html5Audio) return;
+        if (audio !== html5Audio || audio.ended) return;
         clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onPlayStateChange(false);
