@@ -128,6 +128,13 @@ html.layout-mobile .view-header h1 {
 
 .settings-section {
   margin-bottom: var(--spacing-md, 16px);
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
+  padding-bottom: var(--spacing-sm);
+}
+
+.settings-section:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
 }
 
 .section-header-row {
@@ -205,7 +212,7 @@ html.layout-mobile .view-header h1 {
 .mode-btn.active {
   border-color: var(--accent-primary);
   color: var(--accent-primary);
-  background-color: rgba(var(--accent-rgb), 0.1);
+  background-color: rgba(var(--accent-primary-rgb), 0.1);
 }
 
 .mode-btn span {
@@ -425,7 +432,7 @@ html.layout-mobile .view-header h1 {
 }
 
 .eq-band-label-btn.active {
-  background-color: rgba(var(--accent-rgb, 29, 185, 84), 0.15);
+  background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.15);
   color: var(--accent-primary);
 }
 
@@ -707,53 +714,9 @@ html.layout-mobile .view-header h1 {
 }
 
 .preset-pill.active {
-  background-color: rgba(var(--accent-rgb, 29, 185, 84), 0.15);
+  background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.15);
   color: var(--accent-primary);
   border-color: var(--accent-primary);
-}
-
-/* Segmented Pill Control */
-.segmented-pill {
-  display: flex;
-  background-color: var(--bg-base);
-  padding: 3px;
-  border-radius: var(--radius-full);
-  gap: 2px;
-  border: 1px solid var(--border-color);
-}
-
-.segment-btn {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 12px;
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--text-secondary);
-  border-radius: var(--radius-full);
-  transition: all var(--transition-fast);
-  background: transparent;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  cursor: pointer;
-  min-height: 30px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.segment-btn:hover:not(.active) {
-  background-color: var(--surface-subtle, rgba(255, 255, 255, 0.05));
-  color: var(--text-primary);
-  border-color: var(--border-color);
-}
-
-.segment-btn.active {
-  background-color: var(--bg-surface);
-  color: var(--text-primary);
-  border-color: var(--border-color);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
 /* Compact Action Buttons */
@@ -1188,16 +1151,6 @@ html.layout-mobile .accordion-title {
   border-color: var(--text-subdued);
 }
 
-.settings-section {
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
-  padding-bottom: var(--spacing-sm);
-}
-
-.settings-section:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
 .settings-card {
   background-color: var(--bg-surface);
   border-radius: var(--radius-lg);
@@ -1486,12 +1439,6 @@ html.layout-mobile .account-options-grid {
 }
 
 /* Enhanced Progress Bars */
-.tier-limit-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-}
-
 .limit-bar-thick-wrap {
   height: 8px;
   background: rgba(255, 255, 255, 0.08);
@@ -1756,7 +1703,7 @@ html.layout-mobile .account-options-grid {
 .modal-header h2 {
   font-size: 1.25rem;
   font-weight: var(--font-weight-semibold);
-  color: #dc3545;
+  color: var(--error-color);
   margin: 0;
 }
 
@@ -1789,7 +1736,7 @@ html.layout-mobile .account-options-grid {
 }
 
 .warning-box svg {
-  color: #dc3545;
+  color: var(--error-color);
   margin-bottom: var(--spacing-sm);
 }
 
@@ -1810,7 +1757,7 @@ html.layout-mobile .account-options-grid {
 }
 
 .warning-note {
-  color: #dc3545 !important;
+  color: var(--error-color) !important;
   font-weight: var(--font-weight-semibold);
 }
 
@@ -1826,7 +1773,7 @@ html.layout-mobile .account-options-grid {
 }
 
 .confirm-input label strong {
-  color: #dc3545;
+  color: var(--error-color);
   font-family: monospace;
 }
 
@@ -1843,7 +1790,7 @@ html.layout-mobile .account-options-grid {
 
 .confirm-input input:focus {
   outline: none;
-  border-color: #dc3545;
+  border-color: var(--error-color);
 }
 
 .confirm-input input:disabled {
@@ -1852,7 +1799,7 @@ html.layout-mobile .account-options-grid {
 }
 
 .error-message {
-  color: #dc3545;
+  color: var(--error-color);
   font-size: var(--font-size-base);
   margin-top: var(--spacing-sm);
   text-align: center;
@@ -1888,7 +1835,7 @@ html.layout-mobile .account-options-grid {
 
 .confirm-danger-btn {
   padding: var(--spacing-sm) var(--spacing-lg);
-  background-color: #dc3545;
+  background-color: var(--error-color);
   color: white;
   border: none;
   border-radius: var(--radius-sm);
@@ -1898,7 +1845,7 @@ html.layout-mobile .account-options-grid {
 }
 
 .confirm-danger-btn:hover:not(:disabled) {
-  background-color: #c82333;
+  background-color: color-mix(in srgb, var(--error-color) 85%, black);
 }
 
 .confirm-danger-btn:disabled {
@@ -2155,6 +2102,11 @@ html.layout-mobile .account-options-grid {
   gap: 4px;
 }
 
+.segment-btn:hover:not(.active) {
+  background-color: var(--surface-subtle, rgba(255, 255, 255, 0.05));
+  color: var(--text-primary);
+}
+
 .segment-btn.active {
   background-color: var(--bg-elevated);
   color: var(--accent-primary);
@@ -2287,7 +2239,7 @@ html.layout-mobile .account-options-grid {
 .error-icon {
   width: 20px;
   height: 20px;
-  color: #dc3545;
+  color: var(--error-color);
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -2377,7 +2329,7 @@ html.layout-mobile .account-options-grid {
   height: 100%;
   background: linear-gradient(90deg,
       var(--accent-primary),
-      var(--accent-light, #1ed760));
+      var(--accent-hover, #1ed760));
   transition: width 0.3s ease;
   border-radius: 3px;
 }
@@ -2542,7 +2494,7 @@ html.layout-mobile .account-options-grid {
   left: 0;
   right: 0;
   z-index: 200;
-  background-color: var(--bg-card, var(--bg-surface));
+  background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow:
@@ -3003,7 +2955,7 @@ html.layout-mobile .device-item-badge {
   right: 0;
   max-height: 260px;
   overflow-y: auto;
-  background: var(--bg-card, var(--bg-surface));
+  background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow:
@@ -3038,7 +2990,7 @@ html.layout-mobile .device-item-badge {
 }
 
 .dropdown-item:hover {
-  background: var(--bg-hover);
+  background: var(--surface-subtle-hover);
 }
 
 .dropdown-item.selected {
@@ -3101,7 +3053,7 @@ html.layout-mobile .device-item-badge {
 .device-info-button.active {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
-  color: #fff;
+  color: var(--text-on-accent, #000000);
 }
 
 .device-info-popover {
@@ -3111,7 +3063,7 @@ html.layout-mobile .device-item-badge {
   min-width: 220px;
   max-width: 300px;
   z-index: 300;
-  background: var(--bg-card, var(--bg-surface));
+  background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   box-shadow:
@@ -3346,16 +3298,16 @@ html.layout-mobile .device-info-popover {
   height: 38px;
   flex-shrink: 0;
   border-radius: var(--radius-sm);
-  border: 1px solid #dc3545;
+  border: 1px solid var(--error-color);
   background: rgba(220, 53, 69, 0.1);
-  color: #dc3545;
+  color: var(--error-color);
   cursor: pointer;
   transition: all var(--transition-fast);
   margin-left: auto;
 }
 
 .lyrics-delete-btn:hover:not(:disabled) {
-  background: #dc3545;
+  background: var(--error-color);
   color: #fff;
 }
 
@@ -3527,7 +3479,7 @@ html.layout-mobile .eq-back-btn {
 }
 
 .preset-delete-btn:hover {
-  color: var(--danger, #e33);
+  color: var(--error-color);
 }
 
 /* save preset modal */
@@ -3535,7 +3487,8 @@ html.layout-mobile .eq-back-btn {
   position: fixed;
   inset: 0;
   padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--backdrop-modal);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3543,9 +3496,10 @@ html.layout-mobile .eq-back-btn {
 }
 
 .eq-modal {
-  background: var(--bg-highlight);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
   padding: var(--spacing-lg);
   display: flex;
   flex-direction: column;

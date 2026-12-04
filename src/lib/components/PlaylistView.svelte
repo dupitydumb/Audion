@@ -321,7 +321,7 @@
                 {$_("playlists.importFolder")}
             </button>
             <button
-            class="btn-secondary"
+            class="btn-primary"
             on:click={() => (showCreateForm = !showCreateForm)}
             aria-expanded={showCreateForm}
             aria-controls="create-form"
@@ -456,8 +456,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: var(--spacing-md) var(--spacing-md) 0;
-        margin-bottom: var(--spacing-sm);
+        padding: var(--spacing-lg) var(--spacing-md);
         flex-shrink: 0;
         gap: var(--spacing-sm);
     }
@@ -474,7 +473,8 @@
         flex-wrap: wrap;
     }
 
-    .header-actions .btn-secondary {
+    .header-actions .btn-secondary,
+    .header-actions .btn-primary {
         white-space: nowrap;
         flex-shrink: 0;
     }
@@ -507,7 +507,8 @@
         display: none;
     }
 
-    :global(html.layout-mobile) .header-actions .btn-secondary {
+    :global(html.layout-mobile) .header-actions .btn-secondary,
+    :global(html.layout-mobile) .header-actions .btn-primary {
         min-height: 44px;
         padding: var(--spacing-xs) var(--spacing-md);
         font-size: var(--font-size-sm);

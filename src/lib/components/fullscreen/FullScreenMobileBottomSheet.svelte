@@ -1,15 +1,14 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
-  import { fade, fly, slide, type TransitionConfig } from "svelte/transition";
-  import { cubicOut } from "svelte/easing";
+  import { fly, slide } from "svelte/transition";
   import {
     modalBackdropTransition,
     sheetInTransition,
     sheetOutTransition,
     isReducedMotion,
-    MOTION_DURATION,
   } from "$lib/motion";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { get } from "svelte/store";
   import { currentTrack, addToQueue } from "$lib/stores/player";
   import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
@@ -23,15 +22,17 @@
   import { formatArtists } from "$lib/utils/artists";
   import Icon from "$lib/components/Icon.svelte";
   import AudioQualityBadge from "$lib/components/AudioQualityBadge.svelte";
-  import { gestureGuard, isGestureGuarded } from "$lib/utils/gestureGuard";
   import {
     sleepTimerActive,
+    sleepTimerLastDurationMinutes,
     sleepTimerRemainingMs,
     sleepTimerMode,
+    sleepTimerFadeEnabled,
     SLEEP_TIMER_PRESETS,
     startSleepTimer,
     startSleepTimerEndOfTrack,
     stopSleepTimer,
+    toggleSleepTimerFade,
   } from "$lib/stores/sleepTimer";
   import { addTrackToPlaylist } from "$lib/api/tauri";
 
@@ -42,12 +43,6 @@
   const dispatch = createEventDispatcher<{ trackInfo: void; equalizer: void; lyricCard: void }>();
 
   let showPlaylistPicker = false;
-  let sheetEl: HTMLDivElement | null = null;
-  let dragY = 0;
-  let dismissStartY = 0;
-  let isDraggingSheet = false;
-  let touchStartY = 0;
-  let touchStartX = 0;
 
   $: connectedDevices = $wsStore.devices.length;
   $: isCurrentLiked = $currentTrack ? $likedTrackIds.has($currentTrack.id) : false;
@@ -107,63 +102,6 @@
       addToast($_('player.addToPlaylistFailed'), "error");
     }
   }
-
-  function handleSheetTouchStart(e: TouchEvent) {
-    if (e.touches.length !== 1) return;
-    touchStartY = e.touches[0].clientY;
-    touchStartX = e.touches[0].clientX;
-    dragY = 0;
-    touchStartTime = Date.now();
-    isDraggingSheet = true;
-  }
-
-  let touchStartTime = 0;
-
-  function handleSheetTouchMove(e: TouchEvent) {
-    if (!isDraggingSheet || e.touches.length !== 1) return;
-    if (isGestureGuarded(e) || (sheetEl && sheetEl.scrollTop > 1)) {
-      dragY = 0;
-      return;
-    }
-    const dy = e.touches[0].clientY - touchStartY;
-    const dx = e.touches[0].clientX - touchStartX;
-    if (dragY === 0 && (Math.abs(dx) > Math.abs(dy) || dy < 6)) {
-      return;
-    }
-    dragY = Math.max(0, dy);
-  }
-
-  function handleSheetTouchEnd() {
-    if (!isDraggingSheet) return;
-    isDraggingSheet = false;
-    const elapsed = Date.now() - touchStartTime;
-    const velocity = dragY / Math.max(1, elapsed);
-
-    // Dismiss if dragged down far or flicked downwards with speed
-    if (dragY > 80 || (dragY > 30 && velocity > 0.45)) {
-      dismissStartY = dragY;
-      showMobileMenu = false;
-      return;
-    }
-    dragY = 0;
-  }
-
-  function sheetOutFromDrag(node: Element): TransitionConfig {
-    if (isReducedMotion()) return { duration: 0 };
-    if (dismissStartY > 0) {
-      const startY = dismissStartY;
-      const targetY = Math.max(320, node.getBoundingClientRect().height || 320);
-      const remaining = Math.max(0, targetY - startY);
-      dismissStartY = 0;
-      dragY = 0;
-      return {
-        duration: MOTION_DURATION.sheetExit,
-        easing: cubicOut,
-        css: (t) => `transform: translate3d(0, ${startY + (1 - t) * remaining}px, 0);`,
-      };
-    }
-    return sheetOutTransition(node);
-  }
 </script>
 
 <!-- svelte-ignore a11y-click-events-have-key-events -->
@@ -176,16 +114,10 @@
   <!-- svelte-ignore a11y-click-events-have-key-events -->
   <div
     class="mobile-menu-sheet"
-    bind:this={sheetEl}
-    use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true }}
-    on:touchstart={handleSheetTouchStart}
-    on:touchmove={handleSheetTouchMove}
-    on:touchend={handleSheetTouchEnd}
-    on:touchcancel={handleSheetTouchEnd}
+    use:sheetDragDismiss={{ enabled: showMobileMenu, onClose: () => (showMobileMenu = false) }}
     on:click|stopPropagation
-    style={dragY > 0 ? `transform: translate3d(0, ${dragY}px, 0); transition: none;` : "transform: translate3d(0, 0, 0);"}
     in:sheetInTransition
-    out:sheetOutFromDrag
+    out:sheetOutTransition
     role="dialog"
     aria-modal="true"
     tabindex="-1"
@@ -356,7 +288,7 @@
           <button
             type="button"
             class="sheet-timer-btn"
-            class:active={$sleepTimerMode === 'duration' && Math.ceil($sleepTimerRemainingMs / 60000) === minutes}
+            class:active={$sleepTimerMode === 'duration' && $sleepTimerLastDurationMinutes === minutes}
             on:click={() => { startSleepTimer(minutes); showMobileMenu = false; }}
           >
             {minutes}m
@@ -380,6 +312,16 @@
           </button>
         {/if}
       </div>
+      <button
+        type="button"
+        class="sheet-timer-fade-toggle"
+        class:active={$sleepTimerFadeEnabled}
+        on:click={() => toggleSleepTimerFade()}
+      >
+        <Icon name="volume-2" size={14} />
+        <span class="sheet-timer-fade-label">{$_('player.sleepTimerFade')}</span>
+        <span class="sheet-timer-fade-pill">{$sleepTimerFadeEnabled ? 'ON' : 'OFF'}</span>
+      </button>
     </div>
 
     <!-- Equalizer -->
@@ -430,58 +372,6 @@
 </div>
 
 <style>
-  .mobile-menu-backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    z-index: var(--z-sheet, 3000);
-    display: flex;
-    align-items: flex-end;
-    justify-content: center;
-  }
-
-  .mobile-menu-sheet {
-    width: 100%;
-    max-width: 560px;
-    background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
-    color: var(--text-primary);
-    backdrop-filter: blur(32px) saturate(190%);
-    -webkit-backdrop-filter: blur(32px) saturate(190%);
-    border-radius: 24px 24px 0 0;
-    border-top: 1px solid var(--border-subtle, var(--border-color));
-    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.45);
-    padding: 0 0 calc(20px + var(--safe-area-bottom, 0px));
-    max-height: 75dvh;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    scrollbar-width: none;
-    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-
-  :global(html.platform-android) .mobile-menu-sheet {
-    background: color-mix(in srgb, var(--bg-elevated) 97%, transparent);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-
-  .mobile-menu-sheet::-webkit-scrollbar {
-    display: none;
-  }
-
-  .sheet-handle-zone {
-    padding: 12px 0 8px;
-    display: flex;
-    justify-content: center;
-    cursor: grab;
-  }
-
-  .sheet-handle {
-    width: 36px;
-    height: 4px;
-    background: var(--text-tertiary, var(--bg-highlight));
-    border-radius: 2px;
-  }
-
   .sheet-track-info {
     display: flex;
     align-items: center;
@@ -593,7 +483,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mobile-menu-sheet,
     .sheet-item .sheet-chevron {
       transition: none;
     }
@@ -716,5 +605,48 @@
   .sheet-timer-btn.cancel {
     border-color: var(--error-color, #e53935);
     color: var(--error-color, #e53935);
+  }
+
+  .sheet-timer-fade-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 0 36px;
+    padding: 8px 12px;
+    min-height: 40px;
+    width: calc(100% - 36px);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle, var(--border-color));
+    background: var(--surface-subtle, var(--bg-surface));
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: all 0.15s ease;
+  }
+
+  .sheet-timer-fade-toggle.active {
+    border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
+    color: var(--text-primary);
+  }
+
+  .sheet-timer-fade-label {
+    flex: 1;
+    text-align: left;
+  }
+
+  .sheet-timer-fade-pill {
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    background: var(--bg-highlight);
+    color: var(--text-subdued);
+  }
+
+  .sheet-timer-fade-toggle.active .sheet-timer-fade-pill {
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
   }
 </style>

@@ -506,12 +506,17 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-modal, 4000);
-    background: rgba(0, 0, 0, 0.72);
+    background: var(--backdrop-modal);
     backdrop-filter: blur(12px);
     display: flex;
     align-items: center;
     justify-content: center;
     padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
+  }
+
+  :global(html.platform-android) .modal-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   .modal-container {
@@ -520,7 +525,7 @@
     max-height: 90dvh;
     background: var(--bg-elevated);
     border: 1px solid var(--border-color);
-    border-radius: 16px;
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.6));
     display: flex;
     flex-direction: column;
@@ -695,6 +700,12 @@
     resize: vertical;
   }
 
+  .paste-zone textarea:focus,
+  .paste-zone textarea:focus-visible {
+    outline: none;
+    border-color: var(--accent-primary);
+  }
+
   .paste-actions {
     display: flex;
     justify-content: flex-end;
@@ -780,6 +791,12 @@
     color: var(--text-primary);
     font-size: 0.95rem;
     font-weight: 600;
+  }
+
+  .name-edit-group input:focus,
+  .name-edit-group input:focus-visible {
+    outline: none;
+    border-color: var(--accent-primary);
   }
 
   .stats-strip {
@@ -951,6 +968,12 @@
     padding: 0.35rem 0.5rem;
     font-size: 0.78rem;
     color: var(--text-primary);
+  }
+
+  .search-input-wrap input:focus,
+  .search-input-wrap input:focus-visible {
+    outline: none;
+    border-color: var(--accent-primary);
   }
 
   .btn-sm {

@@ -534,6 +534,9 @@
                     title={isCurrentLiked
                         ? $_('player.removeFromLiked')
                         : $_('player.addToLiked')}
+                    aria-label={isCurrentLiked
+                        ? $_('player.removeFromLiked')
+                        : $_('player.addToLiked')}
                 >
                     <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={16} />
                 </button>
@@ -554,6 +557,7 @@
                     class:active={$shuffle}
                     on:click={toggleShuffle}
                     title={$_('player.shuffle')}
+                    aria-label={$_('player.shuffle')}
                 >
                     {#key $shuffle}
                         <span class="icon-pop" in:iconPopTransition>
@@ -565,6 +569,7 @@
                     class="icon-btn"
                     on:click={previousTrack}
                     title={$_('player.previous')}
+                    aria-label={$_('player.previous')}
                 >
                     <Icon name="skip-back" size={24} />
                 </button>
@@ -573,6 +578,7 @@
                     class:loading={$isTrackLoading}
                     on:click={togglePlay}
                     title={$isTrackLoading ? "Loading stream..." : $isPlaying ? $_('common.pause') : $_('common.play')}
+                    aria-label={$isTrackLoading ? "Loading stream..." : $isPlaying ? $_('common.pause') : $_('common.play')}
                     aria-busy={$isTrackLoading}
                 >
                     {#if $isTrackLoading}
@@ -581,7 +587,12 @@
                         <Icon name={$isPlaying ? "pause" : "play"} size={24} fill="currentColor" />
                     {/if}
                 </button>
-                <button class="icon-btn" on:click={nextTrack} title={$_('player.next')}>
+                <button
+                    class="icon-btn"
+                    on:click={nextTrack}
+                    title={$_('player.next')}
+                    aria-label={$_('player.next')}
+                >
                     <Icon name="skip-forward" size={24} />
                 </button>
                 <button
@@ -598,10 +609,20 @@
                                       : $_('player.repeatOff'),
                         },
                     })}
+                    aria-label={$_('player.repeatMode', {
+                        values: {
+                            mode:
+                                $repeat === 'one'
+                                    ? $_('player.repeatOne')
+                                    : $repeat === 'all'
+                                      ? $_('player.repeatAll')
+                                      : $_('player.repeatOff'),
+                        },
+                    })}
                 >
                     {#key $repeat}
                         <span class="icon-pop" in:iconPopTransition>
-                            <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={20} />
+                            <Icon name="repeat" size={20} />
                         </span>
                     {/key}
                     {#if $repeat === "one"}
@@ -702,7 +723,7 @@
                     title={$_('audionChain.title', { default: 'Audion Chain' })}
                     aria-label={$_('audionChain.title', { default: 'Audion Chain' })}
                 >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                         <path d="M3 12h3l2-6 4 12 3-8 2 2h4" />
                     </svg>
                 </button>
@@ -712,6 +733,7 @@
                     class:active={connectedDevices > 0}
                     on:click={() => (showConnectPanel = !showConnectPanel)}
                     title={$_('connect.title')}
+                    aria-label={$_('connect.title')}
                 >
                     <Icon name="cast" size={18} />
                     {#if connectedDevices > 0}
@@ -726,8 +748,11 @@
                         title={$sleepTimerActive
                             ? $_('player.sleepTimerRemaining', { values: { remaining: formatSleepTimerRemaining($sleepTimerRemainingMs) } })
                             : $_('player.sleepTimer')}
+                        aria-label={$sleepTimerActive
+                            ? $_('player.sleepTimerRemaining', { values: { remaining: formatSleepTimerRemaining($sleepTimerRemainingMs) } })
+                            : $_('player.sleepTimer')}
                     >
-                        <Icon name="moon" size={20} />
+                        <Icon name="moon" size={18} />
                     </button>
 
                     {#if showSleepTimerMenu}
@@ -796,6 +821,7 @@
                     class:active={$isInspectorOpen && $activeInspectorTab === 'queue'}
                     on:click={() => toggleInspectorTab('queue')}
                     title={$_('player.queueShortcut')}
+                    aria-label={$_('player.queueShortcut')}
                 >
                     <Icon name="queue" size={18} />
                 </button>
@@ -804,6 +830,7 @@
                     class:active={$isInspectorOpen && $activeInspectorTab === 'lyrics'}
                     on:click={() => toggleInspectorTab('lyrics')}
                     title={$_('player.lyricsShortcut')}
+                    aria-label={$_('player.lyricsShortcut')}
                 >
                     <Icon name="lyrics" size={18} />
                 </button>
@@ -812,6 +839,7 @@
                     class:active={$pluginDrawerOpen}
                     on:click={() => pluginDrawerOpen.set(true)}
                     title={$_('player.pluginActions')}
+                    aria-label={$_('player.pluginActions')}
                 >
                     <Icon name="plugin" size={18} />
                 </button>
@@ -822,6 +850,7 @@
                     class="icon-btn"
                     on:click={toggleMute}
                     title={$volume > 0 ? $_('player.mute') : $_('player.unmute')}
+                    aria-label={$volume > 0 ? $_('player.mute') : $_('player.unmute')}
                 >
                     <Icon name={$volume === 0 ? "volume-x" : $volume < 0.5 ? "volume-1" : "volume-2"} size={20} />
                 </button>
@@ -915,6 +944,7 @@
                     class:active={$isFullScreen}
                     on:click={toggleFullScreen}
                     title={$_('player.fullscreen')}
+                    aria-label={$_('player.fullscreen')}
                 >
                     <Icon name={$isFullScreen ? "minimize" : "fullscreen"} size={18} />
                 </button>
@@ -922,6 +952,7 @@
                     class="icon-btn"
                     on:click={toggleMiniPlayer}
                     title={$_('player.miniPlayer')}
+                    aria-label={$_('player.miniPlayer')}
                 >
                     <Icon name="monitor" size={18} />
                 </button>
@@ -960,7 +991,7 @@
                             class:active={$repeat !== "none"}
                             on:click={() => { cycleRepeat(); }}
                         >
-                            <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={16} />
+                            <Icon name="repeat" size={16} />
                             <span>{$_('player.repeatMode', { values: { mode: $repeat === 'one' ? $_('player.repeatOne') : $repeat === 'all' ? $_('player.repeatAll') : $_('player.repeatOff') } })}</span>
                             {#if $repeat !== "none"}
                                 <span class="overflow-badge">{$repeat === 'one' ? '1' : 'ALL'}</span>
@@ -1176,7 +1207,7 @@
     }
 
     .album-art:focus-visible {
-        outline: 2px solid var(--accent, #1db954);
+        outline: 2px solid var(--accent-primary);
         outline-offset: 2px;
     }
 
@@ -1271,7 +1302,7 @@
 
     .player-bar .icon-btn.active,
     .player-bar .icon-btn.active:hover {
-        color: var(--player-accent, var(--accent-primary, #1db954));
+        color: var(--accent-primary);
     }
 
     .connect-btn {
@@ -1359,18 +1390,13 @@
         justify-content: center;
     }
 
-    .controls-buttons .icon-btn svg {
-        width: 18px;
-        height: 18px;
-    }
-
     .play-btn {
         width: 44px;
         height: 44px;
         position: relative;
         border-radius: var(--radius-full);
         background-color: var(--accent-primary);
-        color: #ffffff;
+        color: var(--text-on-accent, #000000);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1694,7 +1720,7 @@
         font-weight: var(--font-weight-bold);
         letter-spacing: 0.06em;
         color: #fff;
-        background: #e53935;
+        background: var(--error-color, #e53935);
         padding: 2px 8px;
         border-radius: 4px;
         flex-shrink: 0;
@@ -1729,7 +1755,7 @@
 
     .live-fill {
         width: 100% !important;
-        background: linear-gradient(90deg, #e53935, #ff7043, #e53935);
+        background: linear-gradient(90deg, var(--error-color, #e53935), var(--accent-warning, #ff7043), var(--error-color, #e53935));
         background-size: 200% 100%;
         animation: live-bar-shimmer 3s ease-in-out infinite;
     }
@@ -1747,7 +1773,7 @@
     }
 
     .live-time {
-        color: #e53935;
+        color: var(--error-color, #e53935);
     }
 
     /* Volume controls */

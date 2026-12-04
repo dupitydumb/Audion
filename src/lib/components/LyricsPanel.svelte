@@ -302,7 +302,7 @@
                                         on:click={() => handleSourceSelect('user')}
                                         on:keydown={(e) => e.key === 'Enter' && handleSourceSelect('user')}
                                     >
-                                        <span class="source-menu-label">Imported</span>
+                                        <span class="source-menu-label">{$_('lyrics.imported')}</span>
                                         <span class="source-menu-format">
                                             {#if $lyricsData?.source === 'user' && $lyricsData?.format}
                                                 {$lyricsData.format.toUpperCase()}
@@ -315,8 +315,8 @@
                                             class="source-menu-delete"
                                             disabled={!isCached}
                                             title={isCached ? 'Delete imported lyrics file' : 'No cached file'}
-                                            aria-label="Delete Imported lyrics"
-                                            on:click={(e) => handleDeleteSource('user', 'Imported', e)}
+                                            aria-label={`Delete ${$_('lyrics.imported')} lyrics`}
+                                            on:click={(e) => handleDeleteSource('user', $_('lyrics.imported'), e)}
                                         >
                                             <Icon name="trash" size={13} />
                                         </button>
@@ -466,7 +466,7 @@
                             <div class="no-lyrics-source-btns">
                                 {#if $availableSources.includes('user')}
                                     <button class="source-try-btn" on:click={() => handleSourceSelect('user')}>
-                                        Imported
+                                        {$_('lyrics.imported')}
                                     </button>
                                 {/if}
                                 {#if $availableSources.includes('embedded')}
@@ -665,7 +665,7 @@
         background: var(--bg-elevated);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+        box-shadow: var(--shadow-lg);
         padding: 4px;
         z-index: 200;
         list-style: none;
@@ -754,7 +754,7 @@
     .icon-btn:hover,
     .close-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
         transform: scale(1.05);
     }
 

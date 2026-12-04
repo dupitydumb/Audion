@@ -236,7 +236,10 @@
   let touchStartTime = 0;
   let dragX = 0;
   let dragY = 0;
+  let rawDx = 0;
+  let rawDy = 0;
   let isDragging = false;
+  let swipeAxis: "x" | "y" | null = null;
 
   function handleTouchStart(e: TouchEvent) {
     if (e.touches.length !== 1) return;
@@ -245,6 +248,9 @@
     touchStartTime = Date.now();
     dragX = 0;
     dragY = 0;
+    rawDx = 0;
+    rawDy = 0;
+    swipeAxis = null;
     isDragging = true;
   }
 
@@ -255,28 +261,46 @@
     const dx = currentX - touchStartX;
     const dy = currentY - touchStartY;
 
-    // Apply soft spring damping on pull
-    dragX = dx * 0.35;
-    dragY = Math.min(0, dy * 0.35); // upwards only
+    if (swipeAxis === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      swipeAxis = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+    }
+
+    rawDx = dx;
+    rawDy = dy;
+
+    if (swipeAxis === "x") {
+      // Visual horizontal drag feedback with soft damping
+      dragX = Math.max(-120, Math.min(120, dx * 0.55));
+      dragY = 0;
+    } else {
+      // Upwards pull only
+      dragX = 0;
+      dragY = Math.min(0, dy * 0.35);
+    }
   }
 
   function handleTouchEnd() {
     if (!isDragging) return;
     isDragging = false;
     const elapsed = Date.now() - touchStartTime;
-    const finalDx = dragX / 0.35;
-    const finalDy = dragY / 0.35;
+    const finalDx = rawDx;
+    const finalDy = rawDy;
+    const axis = swipeAxis;
     dragX = 0;
     dragY = 0;
+    rawDx = 0;
+    rawDy = 0;
+    swipeAxis = null;
 
     // Swipe Up => Expand full player
-    if (finalDy < -40 || (finalDy < -25 && elapsed < 250)) {
+    if (axis === "y" && (finalDy < -40 || (finalDy < -25 && elapsed < 250))) {
       handleOpenPlayer();
       return;
     }
 
     // Horizontal Swipe => Next / Previous track
-    if (Math.abs(finalDx) > 50 && Math.abs(finalDx) > Math.abs(finalDy)) {
+    if (axis === "x" && Math.abs(finalDx) > 50 && Math.abs(finalDx) > Math.abs(finalDy)) {
       if (finalDx < 0) {
         nextTrack();
       } else {
@@ -289,12 +313,16 @@
     isDragging = false;
     dragX = 0;
     dragY = 0;
+    rawDx = 0;
+    rawDy = 0;
+    swipeAxis = null;
   }
 </script>
 
 {#if $currentTrack}
   <div
     class="mobile-mini-player"
+    class:dragging={isDragging}
     on:click={handleOpenPlayer}
     on:touchstart={handleTouchStart}
     on:touchmove={handleTouchMove}
@@ -307,7 +335,7 @@
         handleOpenPlayer();
       }
     }}
-    style={dragX !== 0 || dragY !== 0 ? `transform: translate3d(${dragX}px, ${dragY}px, 0);` : ""}
+    style={dragX !== 0 || dragY !== 0 ? `transform: translate3d(${dragX}px, ${dragY}px, 0);${swipeAxis === 'x' ? ` opacity: ${Math.max(0.55, 1 - Math.abs(dragX) / 220)};` : ''}` : ""}
     role="button"
     tabindex="0"
     aria-label={$_('player.openFullPlayer')}
@@ -532,6 +560,10 @@
     cursor: pointer;
     touch-action: pan-y;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  .mobile-mini-player.dragging {
+    transition: none;
   }
 
   :global(html.platform-android) .mobile-mini-player {

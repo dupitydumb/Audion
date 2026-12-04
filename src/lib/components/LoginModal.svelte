@@ -402,12 +402,17 @@
         position: fixed;
         inset: 0;
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-        background: rgba(0, 0, 0, 0.65);
+        background: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
         z-index: var(--z-modal, 4000);
         backdrop-filter: blur(4px);
+    }
+
+    :global(html.platform-android) .overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
     }
 
     .modal {
@@ -891,7 +896,8 @@
     }
 
     .btn-primary:focus-visible {
-        outline: 2px solid #fff;
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .btn-primary:disabled {

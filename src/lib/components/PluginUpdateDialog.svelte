@@ -222,7 +222,7 @@
     .modal-overlay {
         position: fixed;
         inset: 0;
-        background-color: rgba(0, 0, 0, 0.75);
+        background-color: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -231,8 +231,13 @@
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
+    :global(html.platform-android) .modal-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .modal-content {
-        background-color: var(--bg-surface);
+        background-color: var(--bg-elevated);
         width: 100%;
         max-width: 500px;
         max-height: 90dvh;
@@ -252,7 +257,7 @@
         display: flex;
         justify-content: space-between;
         align-items: center;
-        background-color: var(--bg-surface);
+        background-color: var(--bg-elevated);
     }
 
     .modal-header h2 {
@@ -381,7 +386,7 @@
         display: flex;
         justify-content: flex-end;
         gap: var(--spacing-md);
-        background-color: var(--bg-surface);
+        background-color: var(--bg-elevated);
     }
 
     .btn-primary {
@@ -392,7 +397,7 @@
         cursor: pointer;
         transition: all 0.2s;
         background-color: var(--accent-primary);
-        color: white;
+        color: var(--text-on-accent, #000000);
         border: none;
         display: flex;
         align-items: center;
@@ -441,7 +446,7 @@
         height: 7px;
         border-radius: 2px;
         pointer-events: none;
-        z-index: 9999;
+        z-index: var(--z-modal, 4000);
         animation: confetti-burst 1.2s ease-out forwards;
     }
 

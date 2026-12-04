@@ -17,6 +17,8 @@
         goToArtists,
         goToAlbumDetail,
         goToArtistDetail,
+        goBack,
+        navigationHistory,
         activeHeroKey,
     } from "$lib/stores/view";
     import AlbumGrid from "./AlbumGrid.svelte";
@@ -41,12 +43,14 @@
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
+    import EmptyState from "./EmptyState.svelte";
 
     export let artistName: string;
 
     let albums: Album[] = [];
     let tracks: Track[] = [];
     let loading = true;
+    let loadError: string | null = null;
     let activeTab: "albums" | "tracks" | "about" = "albums";
 
     // MusicBrainz artist info
@@ -143,8 +147,22 @@
 
     $: totalDuration = tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
 
+    function handleBack() {
+        if ($navigationHistory.canGoBack) {
+            goBack();
+        } else {
+            goToArtists();
+        }
+    }
+
+    function retryMbInfo() {
+        mbFetched = false;
+        loadMbInfo();
+    }
+
     async function loadArtistData() {
         loading = true;
+        loadError = null;
         try {
             const [albumData, trackData] = await Promise.all([
                 getAlbumsByArtist(artistName),
@@ -152,8 +170,9 @@
             ]);
             albums = albumData;
             tracks = trackData;
-        } catch (error) {
+        } catch (error: any) {
             console.error("Failed to load artist:", error);
+            loadError = error?.message || error?.toString?.() || $_("common.error", { default: "Failed to load artist" });
         } finally {
             loading = false;
         }
@@ -407,6 +426,14 @@
                 {/each}
             </div>
         </div>
+    {:else if loadError}
+        <EmptyState
+            icon="alert-circle"
+            title={$_("artist.loadError", { default: "Failed to load artist" })}
+            description={loadError}
+            actionLabel={$_("common.retry", { default: "Retry" })}
+            onAction={loadArtistData}
+        />
     {:else}
         <!-- Sticky 56px Top Bar -->
         <div
@@ -417,7 +444,7 @@
             <div class="sticky-left">
                 <button
                     class="top-bar-btn"
-                    on:click={goToArtists}
+                    on:click={handleBack}
                     aria-label={$_("common.back")}
                     title={$_("common.back")}
                 >
@@ -558,18 +585,32 @@
 
         <div class="artist-content">
             {#if activeTab === "albums"}
-                <AlbumGrid {albums} externalScroll={true} />
+                {#if albums.length === 0}
+                    <EmptyState
+                        icon="disc"
+                        title={$_("albums.emptyTitle", { default: "No albums found" })}
+                    />
+                {:else}
+                    <AlbumGrid {albums} externalScroll={true} />
+                {/if}
             {:else if activeTab === "tracks"}
-                <TrackList
-                    {tracks}
-                    showAlbum={true}
-                    externalScroll={true}
-                    playbackContext={{
-                        type: "artist",
-                        artistName,
-                        displayName: artistName,
-                    }}
-                />
+                {#if tracks.length === 0}
+                    <EmptyState
+                        icon="music"
+                        title={$_("tracks.emptyTitle", { default: "No tracks found" })}
+                    />
+                {:else}
+                    <TrackList
+                        {tracks}
+                        showAlbum={true}
+                        externalScroll={true}
+                        playbackContext={{
+                            type: "artist",
+                            artistName,
+                            displayName: artistName,
+                        }}
+                    />
+                {/if}
             {:else}
                 <!-- About tab: MusicBrainz info -->
                 <div class="about-panel">
@@ -579,7 +620,13 @@
                             <span>{$_('artist.lookingUp')}</span>
                         </div>
                     {:else if mbError}
-                        <p class="about-error">{mbError}</p>
+                        <EmptyState
+                            icon="alert-circle"
+                            title={$_("artist.loadError", { default: "Failed to load artist info" })}
+                            description={mbError}
+                            actionLabel={$_("common.retry", { default: "Retry" })}
+                            onAction={retryMbInfo}
+                        />
                     {:else if mbInfo}
                         {#if mbInfo.genres.length > 0}
                             <section class="about-section">
@@ -619,9 +666,10 @@
 
                         <p class="mb-attribution">{$_('artist.dataFromMusicBrainz')}</p>
                     {:else}
-                        <div class="about-empty">
-                            <p>{$_('artist.noInfoFound')}</p>
-                        </div>
+                        <EmptyState
+                            icon="user"
+                            title={$_('artist.noInfoFound')}
+                        />
                     {/if}
 
                     <!-- ── Similar / Related Artists ── -->
@@ -927,10 +975,10 @@
     }
 
     .sticky-play-btn {
-        width: 40px;
-        height: 40px;
-        min-width: 40px;
-        min-height: 40px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
         border-radius: var(--radius-full);
         background: var(--accent-primary);
         color: var(--text-on-accent, #fff);
@@ -946,6 +994,14 @@
     .sticky-play-btn:hover {
         transform: scale(1.06);
         filter: brightness(1.1);
+    }
+
+    .top-bar-btn:focus-visible,
+    .sticky-play-btn:focus-visible,
+    .artist-detail button:focus-visible,
+    .wiki-link:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .sticky-meta {
@@ -1502,8 +1558,8 @@
     :global(html.layout-mobile) .skeleton-cards-grid,
     :global(html.layout-mobile) .similar-list,
     :global(html.layout-mobile) .disco-grid {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 12px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--spacing-sm);
     }
 
     :global(html.layout-mobile) .skeleton-cards-grid {

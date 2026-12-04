@@ -33,6 +33,7 @@
     import MobileHome from "./MobileHome.svelte";
     import DesktopHome from "./DesktopHome.svelte";
     import LikedSongs from "./LikedSongs.svelte";
+    import EmptyState from "./EmptyState.svelte";
 
     import TrackList from "./track-list/TrackList.svelte";
     import AlbumGrid from "./AlbumGrid.svelte";
@@ -782,7 +783,7 @@
     {/if}
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
-    {#if $isMobile && !$useDesktopTitleBar && ($currentView.type !== "settings" || $mobileSearchOpen || isSearching)}
+    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
         <header class="mobile-top-bar">
             {#if $mobileSearchOpen || isSearching}
                 <div
@@ -1096,11 +1097,7 @@
                     </div>
                 {:else}
                     <div class="view-container">
-                        <div class="empty-state">
-                            <h2>
-                                {$_("main.selectView")}
-                            </h2>
-                        </div>
+                        <EmptyState icon="music" title={$_("main.selectView")} />
                     </div>
                 {/if}
             </div>
@@ -1303,14 +1300,6 @@
         overflow-y: auto;
         overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
-    }
-
-    .empty-state {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        color: var(--text-subdued);
     }
 
     .scan-status {

@@ -266,6 +266,13 @@
     !$lyricsData.hasSyllableSync &&
     $lyricsData.lines.some((l) => l.time > 0);
 
+  function handleClearUpcoming() {
+    if (upcomingCount <= 0) return;
+    if (confirm($_("player.clearUpcomingConfirm", { default: "Clear all upcoming tracks from the queue?" }))) {
+      clearUpcoming();
+    }
+  }
+
   async function handleSourceSelect(sourceId: string) {
     sourceMenuOpen = false;
     if ($lyricsData?.source === sourceId) return;
@@ -720,17 +727,30 @@
               {#if sourceMenuOpen}
                 <ul class="source-menu" role="listbox">
                   {#if $availableSources.includes("user")}
+                    {@const isActive = $lyricsData?.source === "user"}
+                    {@const isCached = $availableSources.includes("user")}
                     <li
                       class="source-menu-item"
-                      class:active={$lyricsData?.source === "user"}
+                      class:active={isActive}
                       role="option"
-                      aria-selected={$lyricsData?.source === "user"}
+                      aria-selected={isActive}
                       on:click={() => handleSourceSelect("user")}
                     >
-                      <span>Imported</span>
+                      <span class="source-menu-label">{$_("lyrics.imported")}</span>
+                      <span class="source-menu-format">
+                        {#if $lyricsData?.source === "user" && $lyricsData?.format}
+                          {$lyricsData.format.toUpperCase()}
+                        {/if}
+                      </span>
+                      {#if isActive}
+                        <Icon name="check" size={13} className="source-menu-check" />
+                      {/if}
                       <button
                         class="source-menu-delete"
-                        on:click={(e) => handleDeleteSource("user", "Imported", e)}
+                        disabled={!isCached}
+                        title={isCached ? "Delete imported lyrics file" : "No cached file"}
+                        aria-label={`Delete ${$_("lyrics.imported")} lyrics`}
+                        on:click={(e) => handleDeleteSource("user", $_("lyrics.imported"), e)}
                       >
                         <Icon name="trash" size={12} />
                       </button>
@@ -738,26 +758,52 @@
                   {/if}
 
                   {#if $availableSources.includes("embedded")}
+                    {@const isActive = $lyricsData?.source === "embedded"}
                     <li
                       class="source-menu-item"
-                      class:active={$lyricsData?.source === "embedded"}
+                      class:active={isActive}
                       role="option"
-                      aria-selected={$lyricsData?.source === "embedded"}
+                      aria-selected={isActive}
                       on:click={() => handleSourceSelect("embedded")}
                     >
-                      <span>Embedded</span>
+                      <span class="source-menu-label">{$_("lyrics.embedded")}</span>
+                      <span class="source-menu-format">
+                        {#if $lyricsData?.source === "embedded" && $lyricsData?.format}
+                          {$lyricsData.format.toUpperCase()}
+                        {/if}
+                      </span>
+                      {#if isActive}
+                        <Icon name="check" size={13} className="source-menu-check" />
+                      {/if}
                     </li>
                   {/if}
 
                   {#each LYRICS_SOURCES as src}
+                    {@const isActive = $lyricsData?.source === src.id}
+                    {@const isCached = $availableSources.includes(src.id)}
                     <li
                       class="source-menu-item"
-                      class:active={$lyricsData?.source === src.id}
+                      class:active={isActive}
                       role="option"
-                      aria-selected={$lyricsData?.source === src.id}
+                      aria-selected={isActive}
                       on:click={() => handleSourceSelect(src.id)}
                     >
-                      <span>{src.label}</span>
+                      <span class="source-menu-label">{src.label}</span>
+                      <span class="source-menu-format">{src.format.toUpperCase()}</span>
+                      {#if isActive}
+                        <Icon name="check" size={13} className="source-menu-check" />
+                      {:else if isCached}
+                        <span class="source-menu-cached" title={$_("lyrics.cached")}>●</span>
+                      {/if}
+                      <button
+                        class="source-menu-delete"
+                        disabled={!isCached}
+                        title={isCached ? `Delete ${src.label} lyrics file` : "No cached file"}
+                        aria-label={`Delete ${src.label} lyrics`}
+                        on:click={(e) => handleDeleteSource(src.id, src.label, e)}
+                      >
+                        <Icon name="trash" size={12} />
+                      </button>
                     </li>
                   {/each}
                 </ul>
@@ -907,7 +953,7 @@
         {#if upcomingCount > 0}
           <button
             class="clear-queue-action"
-            on:click={clearUpcoming}
+            on:click={handleClearUpcoming}
             title={$_("player.clearUpcoming", { default: "Clear upcoming tracks" })}
           >
             <Icon name="trash" size={13} />
@@ -1060,7 +1106,7 @@
   }
 
   .close-btn:hover {
-    background: var(--bg-hover);
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
   }
 
@@ -1193,7 +1239,7 @@
   }
 
   .quick-action-btn:hover {
-    background: var(--bg-hover);
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
     border-color: var(--border-color);
   }
@@ -1454,7 +1500,7 @@
   }
 
   .lyrics-action-btn:hover {
-    background: var(--bg-hover);
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
   }
 
@@ -1480,7 +1526,7 @@
   }
 
   .empty-import-btn:hover {
-    background: var(--bg-hover);
+    background: var(--surface-subtle-hover);
     border-color: var(--accent-primary);
     color: var(--accent-primary);
   }
@@ -1545,7 +1591,7 @@
   }
 
   .clear-queue-action:hover {
-    background: var(--bg-hover);
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
   }
 
@@ -1695,11 +1741,11 @@
     top: calc(100% + 4px);
     left: 0;
     right: auto;
-    min-width: 150px;
+    min-width: 220px;
     background: var(--bg-elevated);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    box-shadow: var(--shadow-lg);
     list-style: none;
     padding: 4px;
     margin: 0;
@@ -1711,8 +1757,8 @@
   .source-menu-item {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 6px 10px;
+    gap: 6px;
+    padding: 6px 8px 6px 10px;
     font-size: 0.78rem;
     color: var(--text-secondary);
     border-radius: var(--radius-sm);
@@ -1720,7 +1766,7 @@
   }
 
   .source-menu-item:hover {
-    background: var(--bg-hover);
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
   }
 
@@ -1729,16 +1775,58 @@
     font-weight: 600;
   }
 
-  .source-menu-delete {
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
-    padding: 2px;
+  .source-menu-label {
+    flex: 1;
   }
 
-  .source-menu-delete:hover {
-    color: #ff5555;
+  .source-menu-format {
+    font-size: 0.62rem;
+    font-weight: var(--font-weight-bold, 700);
+    letter-spacing: 0.4px;
+    color: var(--text-subdued);
+    background: var(--bg-highlight);
+    border-radius: 3px;
+    padding: 1px 4px;
+    flex-shrink: 0;
+  }
+
+  :global(.source-menu-check) {
+    color: var(--accent-primary);
+    flex-shrink: 0;
+  }
+
+  .source-menu-cached {
+    font-size: 0.5rem;
+    color: var(--accent-primary);
+    opacity: 0.5;
+    flex-shrink: 0;
+  }
+
+  .source-menu-delete {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    border-radius: var(--radius-full);
+    background: transparent;
+    border: none;
+    color: var(--error-color, #e05555);
+    cursor: pointer;
+    padding: 2px;
+    transition: all var(--transition-fast);
+  }
+
+  .source-menu-delete:hover:not(:disabled) {
+    background: rgba(224, 85, 85, 0.15);
+    color: var(--error-color, #ff4d4d);
+  }
+
+  .source-menu-delete:disabled {
+    color: var(--text-subdued);
+    opacity: 0.3;
+    cursor: not-allowed;
   }
 
   /* Spinners */

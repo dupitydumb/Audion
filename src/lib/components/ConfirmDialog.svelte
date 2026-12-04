@@ -34,9 +34,7 @@
 
         if (e.key === "Escape") {
             closeConfirmDialog(false);
-        } else if (e.key === "Enter") {
-            // Only confirm on Enter if it's not a danger action context, or we can just require clicks for safety.
-            // For now, let's allow Enter for convenience but user can modify if needed.
+        } else if (e.key === "Enter" && !$confirmDialogStore.danger) {
             closeConfirmDialog(true);
         }
     }
@@ -59,9 +57,10 @@
             bind:this={dialogElement}
             role="dialog"
             aria-modal="true"
+            aria-labelledby="confirm-dialog-title"
             tabindex="-1"
         >
-            <h3 class="dialog-title">{$confirmDialogStore.title}</h3>
+            <h3 id="confirm-dialog-title" class="dialog-title">{$confirmDialogStore.title}</h3>
             <p class="dialog-message">{$confirmDialogStore.message}</p>
 
             <div class="dialog-actions">
@@ -88,7 +87,7 @@
         position: fixed;
         inset: 0;
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-        background-color: rgba(0, 0, 0, 0.5);
+        background-color: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -96,10 +95,15 @@
         backdrop-filter: blur(4px);
     }
 
+    :global(html.platform-android) .dialog-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .dialog-box {
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-lg);
         padding: var(--spacing-lg);
         width: 100%;
         max-width: 400px;

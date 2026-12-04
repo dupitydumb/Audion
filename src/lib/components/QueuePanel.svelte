@@ -232,6 +232,13 @@
         if (cleanupDragListeners) cleanupDragListeners();
     });
 
+    function handleClearUpcoming() {
+        if (!hasUpcoming) return;
+        if (confirm($_('player.clearUpcomingConfirm', { default: 'Clear all upcoming tracks from the queue?' }))) {
+            clearUpcoming();
+        }
+    }
+
     function handlePlayTrack(index: number) {
         playFromQueue(index);
     }
@@ -464,7 +471,7 @@
                 {#if hasUpcoming}
                     <button
                         class="clear-btn"
-                        on:click={clearUpcoming}
+                        on:click={handleClearUpcoming}
                         title={$_('player.clearUpcoming')}
                     >
                         {$_('common.clear')}
@@ -821,7 +828,7 @@
 
     .clear-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .close-btn {
@@ -837,7 +844,7 @@
 
     .close-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .queue-content {
@@ -950,7 +957,7 @@
     }
 
     .queue-track:hover {
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .queue-track.current {

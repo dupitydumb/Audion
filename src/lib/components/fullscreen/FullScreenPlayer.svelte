@@ -38,11 +38,17 @@
   import MarqueeText from "$lib/components/MarqueeText.svelte";
   import {
     lyricsData,
+    lyricsLoading,
+    availableSources,
+    selectedSource,
+    fetchLyricsForTrack,
+    switchLyricsSource,
     activeLine,
     wordSyncState,
     getLineSyncState,
     type LineSyncState,
   } from "$lib/stores/lyrics";
+  import { LYRICS_SOURCES } from "$lib/lyrics";
   import { formatDuration, getIsLinux } from "$lib/api/tauri";
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
@@ -81,8 +87,13 @@
 
   let albumArt: string | null = null;
   let isSeeking = false;
+  let seekPos = 0;
+  let seekStartSecs = 0;
   let isAndroid = false;
   let isLinux = false;
+
+  $: displayProgress = isSeeking ? seekPos : $progress;
+  $: displayCurrentTime = isSeeking ? seekPos * ($duration || 0) : $currentTime;
 
   // mobile lyrics live inside this view; leaving it must not leave the
   // desktop-style side panel open behind the main layout
@@ -137,28 +148,46 @@
   }
 
   // --- Unified pointer-based seeking ---
+  function getSeekPosFromPointer(e: PointerEvent): number {
+    const bar = e.currentTarget as HTMLDivElement;
+    const rect = bar.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  }
+
   function handleSeekPointerDown(e: PointerEvent) {
     if (e.button !== 0) return; // primary button only
+    if (!$currentTrack || !$duration || $duration <= 0) return;
     isSeeking = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    handleSeekPointerMove(e);
+    seekStartSecs = get(currentTime);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
+    seekPos = getSeekPosFromPointer(e);
   }
 
   function handleSeekPointerMove(e: PointerEvent) {
     if (!isSeeking) return;
-    const bar = e.currentTarget as HTMLDivElement;
-    const rect = bar.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
-    seek(Math.max(0, Math.min(1, pos)));
+    seekPos = getSeekPosFromPointer(e);
   }
 
   function handleSeekPointerUp(e: PointerEvent) {
-    if (isSeeking) {
-      isSeeking = false;
-      try {
-        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {}
+    if (!isSeeking) return;
+    isSeeking = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {}
+    if (e.type === "pointerup" && $duration > 0) {
+      const targetPos = seekPos;
+      currentTime.set(targetPos * $duration);
+      void seek(targetPos, seekStartSecs);
     }
+  }
+
+  async function handleMobileSourceSelect(sourceId: string) {
+    if ($lyricsData?.source === sourceId) return;
+    selectedSource.set(sourceId);
+    await switchLyricsSource(sourceId);
   }
 
   // --- Tab Management ---
@@ -642,7 +671,11 @@
             in:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300) }}
             out:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 120 : 200) }}
           >
-            {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
+            {#if $lyricsLoading && !($lyricsData?.lines && $lyricsData.lines.length > 0)}
+              <div class="no-lyrics">
+                <p>{$_('lyrics.searching')}</p>
+              </div>
+            {:else if $lyricsData?.lines && $lyricsData.lines.length > 0}
               <LyricsView
                 transparent
                 reducedMotion={isAndroid}
@@ -654,7 +687,62 @@
                   + " " + lyricsDarkPalette}
               />
             {:else}
-              <div class="no-lyrics"><p>{$_('lyrics.unavailable')}</p></div>
+              <div class="no-lyrics">
+                <p>{$_('lyrics.unavailable')}</p>
+                <button
+                  type="button"
+                  class="mobile-lyrics-retry-btn"
+                  on:click={() => fetchLyricsForTrack()}
+                  disabled={$lyricsLoading}
+                >
+                  <Icon name="refresh" size={14} />
+                  <span>{$_('common.retry', { default: 'Retry' })}</span>
+                </button>
+              </div>
+            {/if}
+            {#if LYRICS_SOURCES.length > 1 || $availableSources.includes('embedded') || $availableSources.includes('user')}
+              <div class="mobile-lyrics-source-bar" role="listbox" aria-label="Lyrics source">
+                {#if $availableSources.includes('user')}
+                  <button
+                    type="button"
+                    class="mobile-source-pill"
+                    class:active={$lyricsData?.source === 'user'}
+                    on:click={() => handleMobileSourceSelect('user')}
+                  >
+                    {$_('lyrics.imported')}
+                  </button>
+                {/if}
+                {#if $availableSources.includes('embedded')}
+                  <button
+                    type="button"
+                    class="mobile-source-pill"
+                    class:active={$lyricsData?.source === 'embedded'}
+                    on:click={() => handleMobileSourceSelect('embedded')}
+                  >
+                    {$_('lyrics.embedded')}
+                  </button>
+                {/if}
+                {#each LYRICS_SOURCES as source}
+                  <button
+                    type="button"
+                    class="mobile-source-pill"
+                    class:active={$lyricsData?.source === source.id}
+                    on:click={() => handleMobileSourceSelect(source.id)}
+                  >
+                    {source.label}
+                  </button>
+                {/each}
+                <button
+                  type="button"
+                  class="mobile-source-pill retry-pill"
+                  on:click={() => fetchLyricsForTrack()}
+                  disabled={$lyricsLoading}
+                  aria-label="Retry lyrics"
+                  title="Retry lyrics"
+                >
+                  <Icon name="refresh" size={12} />
+                </button>
+              </div>
             {/if}
           </div>
         {/if}
@@ -662,7 +750,7 @@
         {#if !$lyricsVisible || $isWideMobile}
         <div class="player-controls">
           <div class="progress-bar-container">
-            <span class="time">{formatDuration($currentTime)}</span>
+            <span class="time">{formatDuration(displayCurrentTime)}</span>
             <div
               class="progress-bar hairline-scrubber"
               class:active-seeking={isSeeking}
@@ -673,7 +761,7 @@
               on:keydown={handleSeekKeydown}
               role="slider"
               aria-label="Seek"
-              aria-valuenow={Math.round($progress * 100)}
+              aria-valuenow={Math.round(displayProgress * 100)}
               aria-valuemin="0"
               aria-valuemax="100"
               tabindex="0"
@@ -681,7 +769,7 @@
               <div class="progress-track" class:loading={$isTrackLoading}>
                 <div
                   class="progress-fill"
-                  style="width: {$progress * 100}%"
+                  style="width: {displayProgress * 100}%"
                 >
                   <div class="progress-shimmer"></div>
                 </div>
@@ -696,7 +784,7 @@
               </div>
               <div
                 class="progress-thumb"
-                style="left: {$progress * 100}%"
+                style="left: {displayProgress * 100}%"
               ></div>
             </div>
             <span class="time">{formatDuration($duration)}</span>
@@ -757,7 +845,7 @@
             >
               {#key $repeat}
                 <span class="icon-pop" in:iconPopTransition>
-                  <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={22} />
+                  <Icon name="repeat" size={22} />
                 </span>
               {/key}
               {#if $repeat === "one"}<span class="repeat-one-badge">1</span
@@ -844,6 +932,7 @@
             style="position: static;"
             on:click={toggleFullScreen}
             aria-label="Close FullScreen"
+            title={$_('common.close')}
           >
             <Icon name="x" size={24} />
           </button>
@@ -922,6 +1011,7 @@
                     : false}
                   on:click={() => $currentTrack && toggleLike($currentTrack.id)}
                   aria-label="Like"
+                  title={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
                 >
                   {#if $currentTrack && $likedTrackIds.has($currentTrack.id)}
                     <Icon name="heart-filled" size={24} />
@@ -933,6 +1023,7 @@
                   class="action-btn"
                   on:click={(e) => showTrackMenu(e, true)}
                   aria-label="Add to Playlist"
+                  title={$_('contextMenu.addToPlaylist')}
                 >
                   <Icon name="plus" size={24} />
                 </button>
@@ -940,6 +1031,7 @@
                   class="action-btn"
                   on:click={(e) => showTrackMenu(e)}
                   aria-label="More Options"
+                  title="More Options"
                 >
                   <Icon name="more-horizontal" size={24} />
                 </button>
@@ -948,6 +1040,7 @@
                   class:active={connectedDevices > 0}
                   on:click={() => (showConnectPanel = !showConnectPanel)}
                   aria-label="Connect"
+                  title={$_('connect.title')}
                 >
                   <Icon name="connect" size={24} />
                   {#if connectedDevices > 0}
@@ -1348,7 +1441,7 @@
   }
 
   .action-btn.active {
-    color: var(--error-color, #ff4d4d);
+    color: var(--accent-primary);
   }
 
   @media (max-height: 900px) {
@@ -2063,10 +2156,68 @@
   .no-lyrics {
     height: 100%;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 12px;
     color: var(--fs-text-subdued);
     text-align: center;
+  }
+
+  .mobile-lyrics-retry-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--fs-surface, rgba(255, 255, 255, 0.12));
+    color: var(--fs-text, #ffffff);
+    border: 1px solid var(--fs-border, rgba(255, 255, 255, 0.16));
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mobile-lyrics-source-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 0 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 0;
+  }
+
+  .mobile-lyrics-source-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-source-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 5px 12px;
+    min-height: 30px;
+    border-radius: var(--radius-full, 9999px);
+    border: 1px solid var(--fs-border, rgba(255, 255, 255, 0.16));
+    background: var(--fs-surface, rgba(255, 255, 255, 0.08));
+    color: var(--fs-text-muted, rgba(255, 255, 255, 0.7));
+    font-size: 0.74rem;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .mobile-source-pill.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
+  }
+
+  .mobile-source-pill.retry-pill {
+    padding: 5px 10px;
   }
 
   .compact-lyrics-mobile {

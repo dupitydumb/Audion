@@ -26,28 +26,70 @@
   import { appSettings } from "$lib/stores/settings";
 
   let isSeeking = false;
+  let seekPos = 0;
+  let seekStartSecs = 0;
+  let isScrubberHovered = false;
+  let hoverRatio = 0;
+
+  $: displayProgress = isSeeking ? seekPos : $progress;
+  $: displayCurrentTime = isSeeking ? seekPos * ($duration || 0) : $currentTime;
+  $: displayHoverRatio = isSeeking ? seekPos : hoverRatio;
+  $: hoverTime = displayHoverRatio * ($duration || 0);
+  $: showScrubberTooltip = (isScrubberHovered || isSeeking) && ($duration > 0);
+
+  function getPosFromPointer(e: PointerEvent | MouseEvent): number {
+    const bar = e.currentTarget as HTMLDivElement;
+    const rect = bar.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+  }
 
   function handleSeekPointerDown(e: PointerEvent) {
     if (e.button !== 0) return; // primary button only
+    if (!$currentTrack || !$duration || $duration <= 0) return;
     isSeeking = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    handleSeekPointerMove(e);
+    seekStartSecs = get(currentTime);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {}
+    seekPos = getPosFromPointer(e);
+    hoverRatio = seekPos;
   }
 
   function handleSeekPointerMove(e: PointerEvent) {
-    if (!isSeeking) return;
-    const bar = e.currentTarget as HTMLDivElement;
-    const rect = bar.getBoundingClientRect();
-    const pos = (e.clientX - rect.left) / rect.width;
-    seek(Math.max(0, Math.min(1, pos)));
+    const pos = getPosFromPointer(e);
+    hoverRatio = pos;
+    if (isSeeking) {
+      seekPos = pos;
+    }
   }
 
   function handleSeekPointerUp(e: PointerEvent) {
-    if (isSeeking) {
-      isSeeking = false;
-      try {
-        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {}
+    if (!isSeeking) return;
+    isSeeking = false;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {}
+    if (e.type === "pointerup" && $duration > 0) {
+      const targetPos = seekPos;
+      currentTime.set(targetPos * $duration);
+      void seek(targetPos, seekStartSecs);
+    }
+  }
+
+  let lastNonZeroVolume = 0.7;
+  $: if ($volume >= 0.05) {
+    lastNonZeroVolume = $volume;
+  }
+
+  function toggleMute() {
+    if ($volume > 0) {
+      if ($volume >= 0.05) {
+        lastNonZeroVolume = $volume;
+      }
+      setVolume(0);
+    } else {
+      setVolume(lastNonZeroVolume >= 0.05 ? lastNonZeroVolume : 0.7);
     }
   }
 
@@ -124,14 +166,24 @@
       on:pointermove={handleSeekPointerMove}
       on:pointerup={handleSeekPointerUp}
       on:pointercancel={handleSeekPointerUp}
+      on:pointerenter={() => (isScrubberHovered = true)}
+      on:pointerleave={() => (isScrubberHovered = false)}
       on:keydown={handleSeekKeydown}
       role="slider"
       aria-label="Seek track"
-      aria-valuenow={Math.round($progress * 100)}
+      aria-valuenow={Math.round(displayProgress * 100)}
       aria-valuemin="0"
       aria-valuemax="100"
       tabindex="0"
     >
+      {#if showScrubberTooltip}
+        <div
+          class="scrubber-tooltip"
+          style="left: clamp(28px, {displayHoverRatio * 100}%, calc(100% - 28px));"
+        >
+          {formatDuration(hoverTime)}
+        </div>
+      {/if}
       <div class="progress-track" class:loading={$isTrackLoading}>
         {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
           <div
@@ -141,7 +193,7 @@
         {/if}
         <div
           class="progress-fill"
-          style="width: {$progress * 100}%"
+          style="width: {displayProgress * 100}%"
         >
           <div class="progress-shimmer"></div>
         </div>
@@ -156,11 +208,11 @@
       </div>
       <div
         class="progress-thumb-dot"
-        style="left: {$progress * 100}%"
+        style="left: {displayProgress * 100}%"
       ></div>
     </div>
     <div class="time-row">
-      <span>{formatDuration($currentTime)}</span>
+      <span>{formatDuration(displayCurrentTime)}</span>
       <span>{formatDuration($duration)}</span>
     </div>
   </div>
@@ -170,6 +222,7 @@
       class="control-btn"
       class:track-active={$shuffle}
       on:click={toggleShuffle}
+      title="Shuffle"
       aria-label="Shuffle"
     >
       {#key $shuffle}
@@ -181,6 +234,7 @@
     <button
       class="control-btn secondary"
       on:click={previousTrack}
+      title="Previous"
       aria-label="Previous"
     >
       <Icon name="skip-back" size={22} />
@@ -188,6 +242,7 @@
     <button
       class="control-btn play-pause-main"
       on:click={togglePlay}
+      title={$isPlaying ? "Pause" : "Play"}
       aria-label={$isPlaying ? "Pause" : "Play"}
     >
       <Icon name={$isPlaying ? "pause" : "play"} size={32} />
@@ -195,6 +250,7 @@
     <button
       class="control-btn secondary"
       on:click={nextTrack}
+      title="Next"
       aria-label="Next"
     >
       <Icon name="skip-forward" size={22} />
@@ -203,11 +259,12 @@
       class="control-btn"
       class:track-active={$repeat !== "none"}
       on:click={cycleRepeat}
+      title="Repeat"
       aria-label="Repeat"
     >
       {#key $repeat}
         <span class="icon-pop" in:iconPopTransition>
-          <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={18} />
+          <Icon name="repeat" size={18} />
         </span>
       {/key}
       {#if $repeat === "one"}<span class="repeat-indicator">1</span>{/if}
@@ -217,43 +274,15 @@
   <div class="desktop-volume-row">
     <button
       class="volume-mute-btn"
-      on:click={() => setVolume($volume > 0 ? 0 : 1)}
+      on:click={toggleMute}
+      title={$volume > 0 ? "Mute" : "Unmute"}
       aria-label={$volume > 0 ? "Mute" : "Unmute"}
     >
-      {#if $volume === 0}
-        <svg
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          width="18"
-          height="18"
-          class="volume-icon"
-          ><path
-            d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"
-          /></svg
-        >
-      {:else if $volume < 0.5}
-        <svg
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          width="18"
-          height="18"
-          class="volume-icon"
-          ><path
-            d="M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 9v6h4l5 5V4L9 9H5z"
-          /></svg
-        >
-      {:else}
-        <svg
-          viewBox="0 0 24 24"
-          fill="currentColor"
-          width="18"
-          height="18"
-          class="volume-icon"
-          ><path
-            d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"
-          /></svg
-        >
-      {/if}
+      <Icon
+        name={$volume === 0 ? "volume-x" : $volume < 0.5 ? "volume-1" : "volume-2"}
+        size={18}
+        className="volume-icon"
+      />
     </button>
     <div
       class="volume-bar"
@@ -298,6 +327,24 @@
     cursor: pointer;
     touch-action: none;
     margin-bottom: 0.4rem;
+  }
+
+  .scrubber-tooltip {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    transform: translateX(-50%);
+    background: var(--bg-elevated, rgba(24, 24, 24, 0.95));
+    color: var(--text-primary, #ffffff);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+    padding: 3px 8px;
+    border-radius: var(--radius-sm, 6px);
+    font-size: 0.72rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    white-space: nowrap;
+    box-shadow: var(--shadow-md, 0 4px 12px rgba(0, 0, 0, 0.35));
+    z-index: 10;
   }
 
   .progress-track {
@@ -522,7 +569,8 @@
     opacity: 1;
   }
 
-  .volume-icon {
+  :global(.volume-icon),
+  .volume-mute-btn :global(svg) {
     color: var(--fs-text-muted, rgba(255, 255, 255, 0.7));
     flex-shrink: 0;
   }

@@ -209,7 +209,7 @@
     .modal-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.6);
+        background: var(--backdrop-modal);
         backdrop-filter: blur(6px);
         display: flex;
         align-items: center;
@@ -476,11 +476,11 @@
     }
 
     :global(html.layout-mobile) .modal {
-        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+        border-radius: 24px 24px 0 0;
         width: 100%;
-        max-height: 90dvh;
+        max-height: 85dvh;
         border-bottom: none;
-        padding-bottom: var(--safe-area-bottom, 0px);
+        padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
     }
 
     @keyframes modal-in-mobile {

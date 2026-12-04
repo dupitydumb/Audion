@@ -202,7 +202,7 @@
     .modal-overlay {
         position: fixed;
         inset: 0;
-        background-color: rgba(0, 0, 0, 0.75);
+        background-color: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -211,8 +211,13 @@
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
+    :global(html.platform-android) .modal-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .modal-content {
-        background-color: var(--bg-surface);
+        background-color: var(--bg-elevated);
         width: 100%;
         max-width: 600px;
         max-height: 85dvh;
@@ -233,7 +238,7 @@
         justify-content: space-between;
         align-items: flex-start;
         gap: var(--spacing-md);
-        background-color: var(--bg-surface);
+        background-color: var(--bg-elevated);
         flex-shrink: 0;
     }
 
@@ -261,7 +266,7 @@
 
     .tag {
         background-color: var(--accent-primary);
-        color: white;
+        color: var(--text-on-accent, #000000);
         padding: 2px 8px;
         border-radius: 12px;
         font-size: var(--font-size-xs);
@@ -430,7 +435,7 @@
     .download-btn:hover {
         background-color: var(--accent-primary);
         border-color: var(--accent-primary);
-        color: white;
+        color: var(--text-on-accent, #000000);
     }
 
     .no-notes {
@@ -475,7 +480,7 @@
         flex: 1;
         padding: 10px 20px;
         background-color: var(--accent-primary);
-        color: #000;
+        color: var(--text-on-accent, #000000);
         border: none;
         border-radius: var(--radius-md);
         font-size: 0.9375rem;

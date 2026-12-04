@@ -713,7 +713,7 @@
                     on:click={openOtaPopup}
                     role="button"
                     tabindex="0"
-                    on:keydown={(e) => e.key === "Enter" && openOtaPopup()}
+                    on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openOtaPopup(); } }}
                 >
                     {$_('sidebar.restart')}
                 </div>
@@ -724,7 +724,7 @@
                     on:click={openOtaPopup}
                     role="button"
                     tabindex="0"
-                    on:keydown={(e) => e.key === "Enter" && openOtaPopup()}
+                    on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openOtaPopup(); } }}
                 >
                     {$otaState.progress}%
                 </div>
@@ -735,7 +735,7 @@
                     on:click={openOtaPopup}
                     role="button"
                     tabindex="0"
-                    on:keydown={(e) => e.key === "Enter" && openOtaPopup()}
+                    on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openOtaPopup(); } }}
                 >
                     {$_("sidebar.update")}
                 </div>
@@ -746,8 +746,7 @@
                     on:click={openGithubPopup}
                     role="button"
                     tabindex="0"
-                    on:keydown={(e) =>
-                        e.key === "Enter" && openGithubPopup()}
+                    on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openGithubPopup(); } }}
                 >
                     {$_("sidebar.update")}
                 </div>
@@ -1291,7 +1290,7 @@
         border-radius: var(--radius-sm);
         background: transparent;
         border: none;
-        color: var(--text-muted);
+        color: var(--text-subdued);
         cursor: pointer;
         transition: all var(--transition-fast);
         flex-shrink: 0;
@@ -1299,7 +1298,7 @@
     }
 
     .sidebar-toggle-btn:hover {
-        background: var(--bg-hover);
+        background: var(--surface-subtle-hover);
         color: var(--text-primary);
     }
 
@@ -1354,6 +1353,11 @@
         color: var(--text-on-accent, #fff);
         transform: translateY(-1px);
         box-shadow: 0 2px 8px var(--accent-subtle);
+    }
+
+    .update-badge:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .restart-badge {
@@ -1624,6 +1628,15 @@
     :global(html.layout-mobile) .nav-item {
         padding: 14px var(--spacing-md);
         min-height: 48px;
+    }
+
+    :global(html.layout-mobile) .sidebar-toggle-btn {
+        min-width: 44px;
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .add-folder-btn {
+        min-height: 44px;
     }
     .playlist-icon-container {
         width: 24px;

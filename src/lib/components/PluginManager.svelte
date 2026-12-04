@@ -978,22 +978,22 @@
 
 <!-- Permission Modal -->
 {#if showPermissionModal && selectedPlugin}
+  <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
   <div
     class="modal-overlay"
     class:mobile-menu-backdrop={$isMobile}
-    on:click={closePermissionModal}
+    on:click={() => installState !== "loading" && closePermissionModal()}
     transition:modalBackdropTransition
-    role="dialog"
-    aria-modal="true"
   >
     <div
       class="modal"
       class:mobile-menu-sheet={$isMobile}
-      use:sheetDragDismiss={{ enabled: $isMobile, onClose: closePermissionModal }}
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose: () => { if (installState !== "loading") closePermissionModal(); } }}
       on:click|stopPropagation
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
-      role="document"
+      role="dialog"
+      aria-modal="true"
     >
       {#if $isMobile}
         <div class="sheet-handle-zone" aria-hidden="true">
@@ -1785,10 +1785,10 @@
     top: calc(100% + 4px);
     right: 0;
     z-index: 200;
-    background: var(--bg-surface);
+    background: var(--bg-elevated);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-lg);
     min-width: 100%;
     overflow: hidden;
     transform-origin: top right;
@@ -1858,7 +1858,7 @@
     position: fixed;
     inset: 0;
     padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-    background: rgba(0, 0, 0, 0.7);
+    background: var(--backdrop-modal);
     display: flex;
     align-items: center;
     justify-content: center;

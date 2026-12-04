@@ -323,7 +323,7 @@
                     title={$_('sidebar.settings')}
                     aria-label={$_('sidebar.settings')}
                 >
-                    <Icon name="settings" size={24} />
+                    <Icon name="settings" size={22} />
                 </button>
             {/if}
         </div>
@@ -705,7 +705,31 @@
     {/if}
 
     <!-- Music Charts Carousel -->
-    {#if !loadingCharts && charts.length > 0}
+    {#if loadingCharts}
+        <section class="carousel-section charts-section" aria-busy="true" aria-label={$_('home.musicCharts')}>
+            <h2 class="section-title">{$_('home.musicCharts')}</h2>
+            <div class="carousel-container">
+                {#each Array(2) as _}
+                    <div class="chart-card chart-card-skeleton">
+                        <div class="chart-card-header">
+                            <div class="chart-skeleton-title shimmer-box"></div>
+                        </div>
+                        <div class="chart-card-items">
+                            {#each Array(3) as _}
+                                <div class="chart-mini-row">
+                                    <div class="mini-art shimmer-box"></div>
+                                    <div class="mini-info">
+                                        <div class="chart-skeleton-line shimmer-box"></div>
+                                        <div class="chart-skeleton-line short shimmer-box"></div>
+                                    </div>
+                                </div>
+                            {/each}
+                        </div>
+                    </div>
+                {/each}
+            </div>
+        </section>
+    {:else if charts.length > 0}
         <section class="carousel-section charts-section">
             <h2 class="section-title">{$_('home.musicCharts')}</h2>
             <div class="carousel-container">
@@ -729,7 +753,9 @@
                                             {#if item.coverUrl}
                                                 <img src={item.coverUrl} alt={item.title} />
                                             {:else}
-                                                <div class="mini-art-placeholder">🎵</div>
+                                                <div class="mini-art-placeholder">
+                                                    <Icon name="music" size={20} />
+                                                </div>
                                             {/if}
                                         </div>
                                         <div class="mini-info">
@@ -781,6 +807,7 @@
         -webkit-tap-highlight-color: transparent;
         user-select: none;
         scroll-padding-block: 16px;
+        padding-bottom: calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
     }
 
     .home-highlights {
@@ -1594,13 +1621,54 @@
     .chart-card {
         width: 280px;
         background: var(--surface-subtle);
-        border-radius: 12px;
+        border-radius: var(--radius-lg);
         padding: 16px;
         flex-shrink: 0;
         display: flex;
         flex-direction: column;
         gap: 12px;
         border: 1px solid var(--border-subtle);
+    }
+
+    .chart-skeleton-title {
+        width: 140px;
+        height: 18px;
+        border-radius: var(--radius-sm);
+    }
+
+    .chart-skeleton-line {
+        height: 12px;
+        width: 80%;
+        border-radius: var(--radius-sm);
+    }
+
+    .chart-skeleton-line.short {
+        width: 55%;
+        margin-top: 6px;
+    }
+
+    .shimmer-box {
+        position: relative;
+        overflow: hidden;
+        background: var(--surface-subtle-hover);
+    }
+
+    .shimmer-box::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            rgba(255, 255, 255, 0.07) 50%,
+            transparent 100%
+        );
+        animation: chart-shimmer 1.4s infinite;
+    }
+
+    @keyframes chart-shimmer {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(100%); }
     }
 
     .chart-card-header h3 {
@@ -1635,6 +1703,21 @@
         opacity: 0.7;
     }
 
+    .add-music-btn:focus-visible,
+    .settings-btn:focus-visible,
+    .quick-chip:focus-visible,
+    .liked-songs-banner:focus-visible,
+    .quick-play-card:focus-visible,
+    .spotify-card:focus-visible,
+    .wide-card:focus-visible,
+    .top-song-item:focus-visible,
+    .hero-card:focus-visible,
+    .recap-card:focus-visible,
+    .chart-mini-row:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+    }
+
     .mini-art {
         width: 48px;
         height: 48px;
@@ -1656,7 +1739,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 1.2rem;
+        color: var(--text-subdued);
     }
 
     .mini-info {

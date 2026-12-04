@@ -1368,7 +1368,7 @@
             }}
             aria-label={$_("common.back", { default: "Back" })}
           >
-            <Icon name="arrow-left" size={18} />
+            <Icon name="arrow-left" size={22} />
             <span>{$_("settings.title", { default: "Settings" })}</span>
           </button>
           <span class="mobile-header-title">
@@ -1384,7 +1384,7 @@
               on:click={goBack}
               aria-label={$_("common.back", { default: "Back" })}
             >
-              <Icon name="arrow-left" size={20} />
+              <Icon name="arrow-left" size={22} />
             </button>
             <h1>{$_("settings.title", { default: "Settings" })}</h1>
           </div>
@@ -1789,6 +1789,11 @@
     color: var(--text-primary);
   }
 
+  .sidebar-tab-btn:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+  }
+
   .sidebar-tab-btn.active {
     background: var(--bg-highlight);
     color: var(--text-primary);
@@ -2003,7 +2008,7 @@
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 8px calc(12px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(12px + var(--safe-area-left, 0px));
+    padding: 8px calc(12px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(12px + var(--safe-area-left, 0px));
     gap: 6px;
   }
 
@@ -2066,7 +2071,7 @@
   }
 
   .mobile-detail-pane {
-    padding: 16px calc(14px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(14px + var(--safe-area-left, 0px));
+    padding: 16px calc(14px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(14px + var(--safe-area-left, 0px));
   }
 
   /* Glow highlight animation when navigating directly to setting item */

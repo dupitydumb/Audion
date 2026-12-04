@@ -376,14 +376,14 @@
     position: fixed;
     inset: 0;
     z-index: var(--z-modal, 4000);
-    background: rgba(0, 0, 0, 0.5);
+    background: var(--backdrop-modal);
     backdrop-filter: blur(4px);
     -webkit-backdrop-filter: blur(4px);
     display: flex;
     justify-content: flex-end;
     align-items: flex-start;
-    padding-top: 56px;
-    padding-right: 20px;
+    padding-top: calc(56px + var(--safe-area-top, 0px));
+    padding-right: calc(20px + var(--safe-area-right, 0px));
     pointer-events: auto;
   }
 
@@ -591,12 +591,12 @@
   }
 
   .ok-val {
-    color: var(--success-color, #16a34a);
+    color: var(--accent-success);
     font-weight: 600;
   }
 
   .warn-val {
-    color: var(--warning-color, #d97706);
+    color: var(--accent-warning);
     font-weight: 600;
   }
 
@@ -661,11 +661,11 @@
   }
 
   .provider-status-dot.status-healthy {
-    background: var(--success-color, #16a34a);
+    background: var(--accent-success);
   }
 
   .provider-status-dot.status-degraded {
-    background: var(--warning-color, #d97706);
+    background: var(--accent-warning);
   }
 
   .provider-status-dot.status-offline {
@@ -764,11 +764,11 @@
   }
 
   .latency-pill.fast {
-    color: var(--success-color, #16a34a);
+    color: var(--accent-success);
   }
 
   .latency-pill.med {
-    color: var(--warning-color, #d97706);
+    color: var(--accent-warning);
   }
 
   .latency-pill.slow {

@@ -13,7 +13,7 @@
         type MbReleaseInfo,
     } from "$lib/api/tauri";
     import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
-    import { goToAlbums, goToArtistDetail, activeHeroKey } from "$lib/stores/view";
+    import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
     import { extractPalette } from "$lib/stores/palette";
@@ -32,6 +32,7 @@
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
     import Icon from "$lib/components/Icon.svelte";
+    import EmptyState from "./EmptyState.svelte";
 
     export let albumId: number;
 
@@ -39,6 +40,7 @@
     let tracks: Track[] = [];
     let groupedTracks: { disc: number; tracks: Track[] }[] = [];
     let loading = true;
+    let loadError: string | null = null;
 
     // MusicBrainz release info
     let mbRelease: MbReleaseInfo | null = null;
@@ -62,8 +64,17 @@
             .map(([disc, tracks]) => ({ disc, tracks }));
     }
 
+    function handleBack() {
+        if ($navigationHistory.canGoBack) {
+            goBack();
+        } else {
+            goToAlbums();
+        }
+    }
+
     async function loadAlbumData() {
         loading = true;
+        loadError = null;
         mbRelease = null;
         try {
             const [albumData, trackData] = await Promise.all([
@@ -81,8 +92,9 @@
             groupedTracks = groupTracksByDisc(tracks);
             // Background MB fetch — don't await so it doesn't block the UI
             if (album) fetchMbRelease(album.name, album.artist || "");
-        } catch (error) {
+        } catch (error: any) {
             console.error("Failed to load album:", error);
+            loadError = error?.message || error?.toString?.() || $_("common.error", { default: "Failed to load album" });
         } finally {
             loading = false;
         }
@@ -358,7 +370,7 @@
             <div class="sticky-left">
                 <button
                     class="top-bar-btn"
-                    on:click={goToAlbums}
+                    on:click={handleBack}
                     aria-label={$_("album.backToAlbums")}
                     title={$_("album.backToAlbums")}
                 >
@@ -565,13 +577,21 @@
                 />
             {/if}
         </section>
+    {:else if loadError}
+        <EmptyState
+            icon="alert-circle"
+            title={$_("album.loadError", { default: "Failed to load album" })}
+            description={loadError}
+            actionLabel={$_("common.retry", { default: "Retry" })}
+            onAction={loadAlbumData}
+        />
     {:else}
-        <div class="not-found">
-            <h2>{$_("album.notFound")}</h2>
-            <button class="btn-secondary" on:click={goToAlbums}>
-                {$_("album.backToAlbums")}
-            </button>
-        </div>
+        <EmptyState
+            icon="disc"
+            title={$_("album.notFound")}
+            actionLabel={$_("album.backToAlbums")}
+            onAction={handleBack}
+        />
     {/if}
 </div>
 
@@ -585,26 +605,6 @@
         -webkit-overflow-scrolling: touch;
         overscroll-behavior-y: contain;
         position: relative;
-    }
-
-    .loading,
-    .not-found {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        gap: var(--spacing-md);
-        color: var(--text-secondary);
-    }
-
-    .spinner {
-        width: 32px;
-        height: 32px;
-        border: 3px solid var(--bg-highlight);
-        border-top-color: var(--accent-primary);
-        border-radius: 50%;
-        animation: spin 1s linear infinite;
     }
 
     @keyframes spin {
@@ -752,10 +752,10 @@
     }
 
     .sticky-play-btn {
-        width: 40px;
-        height: 40px;
-        min-width: 40px;
-        min-height: 40px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
         border-radius: var(--radius-full);
         background: var(--accent-primary);
         color: var(--text-on-accent, #fff);
@@ -771,6 +771,13 @@
     .sticky-play-btn:hover {
         transform: scale(1.06);
         filter: brightness(1.1);
+    }
+
+    .top-bar-btn:focus-visible,
+    .sticky-play-btn:focus-visible,
+    .album-detail button:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .sticky-meta {

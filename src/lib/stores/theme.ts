@@ -692,8 +692,8 @@ export const darkDefaults: Record<keyof CustomColors, string> = {
     bgSurface: '#282828',
     bgHighlight: '#3e3e3e',
     textPrimary: '#ffffff',
-    textSecondary: '#b3b3b3',
-    textSubdued: '#6a6a6a',
+    textSecondary: '#c8c8c8',
+    textSubdued: '#8e8e8e',
     borderColor: '#404040',
     sidebarBg: '#121212',
     playerBg: '#181818',
@@ -706,8 +706,8 @@ export const lightDefaults: Record<keyof CustomColors, string> = {
     bgSurface: '#e8e8e8',
     bgHighlight: '#d4d4d4',
     textPrimary: '#121212',
-    textSecondary: '#535353',
-    textSubdued: '#8a8a8a',
+    textSecondary: '#333333',
+    textSubdued: '#555555',
     borderColor: '#d0d0d0',
     sidebarBg: '#f5f5f5',
     playerBg: '#ffffff',
@@ -778,7 +778,9 @@ export function applyTheme(state: ThemeState): void {
 
     // Accent colors
     root.style.setProperty('--accent-primary', state.accentColor);
-    root.style.setProperty('--accent-primary-rgb', hexToRgb(state.accentColor));
+    const accentRgb = hexToRgb(state.accentColor);
+    root.style.setProperty('--accent-primary-rgb', accentRgb);
+    root.style.setProperty('--accent-rgb', accentRgb);
     root.style.setProperty('--accent-hover', lightenColor(state.accentColor, 15));
     root.style.setProperty('--accent-subtle', state.accentColor + '20');
     root.style.setProperty('--text-on-accent', accentTextColor(state.accentColor));

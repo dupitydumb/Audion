@@ -659,27 +659,6 @@
         padding: var(--spacing-md);
     }
 
-    .no-results {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: var(--spacing-xl);
-        color: var(--text-subdued);
-        text-align: center;
-        gap: var(--spacing-sm);
-    }
-
-    .no-results h3 {
-        font-size: 1.25rem;
-        font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-    }
-
-    .no-results p {
-        font-size: var(--font-size-base);
-    }
-
     .result-section {
         margin-bottom: var(--spacing-xl);
     }
@@ -710,11 +689,16 @@
         font-size: 0.95rem;
     }
 
-    .section-pill:focus,
     .section-pill:hover {
         background: var(--bg-elevated);
         color: var(--text-primary);
-        outline: none;
+    }
+
+    .section-pill:focus-visible {
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     .section-pill.pill-active {

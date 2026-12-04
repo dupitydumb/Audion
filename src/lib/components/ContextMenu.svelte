@@ -38,18 +38,12 @@
             : submenuOutTransition(node);
     }
     import Icon from "$lib/components/Icon.svelte";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
     let menuElement: HTMLDivElement;
     let activeSubmenu: string | null = null;
     let adjustedX = 0;
     let adjustedY = 0;
-
-    // Mobile swipe-to-dismiss state
-    let dragY = 0;
-    let isDraggingSheet = false;
-    let touchStartY = 0;
-    let touchStartX = 0;
-    let forceHandleDrag = false;
 
     let unregisterBack: (() => void) | null = null;
     $: if ($contextMenu.visible && !unregisterBack) {
@@ -102,8 +96,6 @@
     }
 
     function closeMenu() {
-        dragY = 0;
-        isDraggingSheet = false;
         contextMenu.update((m) => ({ ...m, visible: false }));
         activeSubmenu = null;
     }
@@ -112,44 +104,11 @@
         activeSubmenu = label;
     }
 
-    function handleSheetTouchStart(e: TouchEvent, fromHandle = false) {
-        if (!$isMobile || e.touches.length !== 1) return;
-        touchStartY = e.touches[0].clientY;
-        touchStartX = e.touches[0].clientX;
-        dragY = 0;
-        touchStartTime = Date.now();
-        forceHandleDrag = fromHandle;
-        isDraggingSheet = true;
-    }
-
-    let touchStartTime = 0;
-
-    function handleSheetTouchMove(e: TouchEvent) {
-        if (!$isMobile || !isDraggingSheet || e.touches.length !== 1) return;
-        if (!forceHandleDrag && menuElement && menuElement.scrollTop > 1) {
-            dragY = 0;
-            return;
-        }
-        const dy = e.touches[0].clientY - touchStartY;
-        const dx = e.touches[0].clientX - touchStartX;
-        if (dragY === 0 && (Math.abs(dx) > Math.abs(dy) || dy < 6)) {
-            return;
-        }
-        dragY = Math.max(0, dy);
-    }
-
-    function handleSheetTouchEnd() {
-        if (!isDraggingSheet) return;
-        isDraggingSheet = false;
-        forceHandleDrag = false;
-        const elapsed = Date.now() - touchStartTime;
-        const velocity = dragY / Math.max(1, elapsed);
-
-        if (dragY > 70 || (dragY > 25 && velocity > 0.45)) {
+    function handleKeydown(e: KeyboardEvent) {
+        if ($contextMenu.visible && e.key === "Escape") {
+            e.preventDefault();
             closeMenu();
-            return;
         }
-        dragY = 0;
     }
   
     onMount(() => {
@@ -169,6 +128,8 @@
     }
 </script>
 
+<svelte:window on:keydown={handleKeydown} />
+
 {#if $contextMenu.visible}
     <!-- Backdrop for mobile -->
     {#if $isMobile}
@@ -187,25 +148,15 @@
         class="context-menu"
         class:mobile-menu-sheet={$isMobile}
         bind:this={menuElement}
+        use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeMenu }}
         style={$isMobile
-            ? (dragY > 0 ? `transform: translate3d(0, ${dragY}px, 0); transition: none;` : "transform: translate3d(0, 0, 0);")
+            ? undefined
             : `top: ${adjustedY}px; left: ${adjustedX}px;`}
-        on:touchstart={(e) => handleSheetTouchStart(e, false)}
-        on:touchmove={handleSheetTouchMove}
-        on:touchend={handleSheetTouchEnd}
-        on:touchcancel={handleSheetTouchEnd}
         in:sheetIn
         out:sheetOut
     >
         {#if $isMobile}
-            <div
-                class="sheet-handle-zone"
-                on:touchstart|stopPropagation={(e) => handleSheetTouchStart(e, true)}
-                on:touchmove|stopPropagation={handleSheetTouchMove}
-                on:touchend|stopPropagation={handleSheetTouchEnd}
-                on:touchcancel|stopPropagation={handleSheetTouchEnd}
-                role="presentation"
-            >
+            <div class="sheet-handle-zone" aria-hidden="true">
                 <div class="sheet-handle"></div>
             </div>
         {/if}
@@ -304,10 +255,10 @@
         position: fixed;
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-md);
         padding: var(--spacing-xs);
         min-width: 160px;
-        box-shadow: var(--shadow-md);
+        box-shadow: var(--shadow-lg);
         z-index: var(--z-sheet, 3000);
         display: flex;
         flex-direction: column;
@@ -398,9 +349,9 @@
         overflow-y: auto;
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-md);
         padding: var(--spacing-xs);
-        box-shadow: var(--shadow-md);
+        box-shadow: var(--shadow-lg);
         display: flex;
         flex-direction: column;
     }

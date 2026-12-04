@@ -35,6 +35,7 @@
   --surface-subtle: color-mix(in srgb, var(--text-primary) 7%, transparent);
   --surface-subtle-hover: color-mix(in srgb, var(--text-primary) 12%, transparent);
   --border-subtle: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --backdrop-modal: rgba(0, 0, 0, 0.6);
 
   /* Sizing */
   --sidebar-width: 280px;
@@ -66,9 +67,11 @@
   --spacing-xl: 32px;
 
   /* Border radius */
+  --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-full: 9999px;
 
   /* Typography scale */
@@ -228,6 +231,8 @@ html.layout-mobile .press-squish {
   padding: 0;
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bg-highlight) transparent;
 }
 
 html,
@@ -809,6 +814,14 @@ html.platform-android .mobile-menu-sheet {
 html.platform-android .mobile-menu-backdrop {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+/* Disable backdrop-filter globally on Android to avoid GPU compositing overhead */
+html.platform-android *,
+html.platform-android *::before,
+html.platform-android *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 html.layout-mobile .mobile-menu-sheet::-webkit-scrollbar {

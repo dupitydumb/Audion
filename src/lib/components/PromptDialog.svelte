@@ -73,9 +73,10 @@
             on:click|stopPropagation
             role="dialog"
             aria-modal="true"
+            aria-labelledby="prompt-dialog-title"
             tabindex="-1"
         >
-            <h3 class="dialog-title">{$promptDialogStore.title}</h3>
+            <h3 id="prompt-dialog-title" class="dialog-title">{$promptDialogStore.title}</h3>
             <p class="dialog-message">{$promptDialogStore.message}</p>
 
             <div class="input-container">
@@ -105,7 +106,7 @@
         position: fixed;
         inset: 0;
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-        background-color: rgba(0, 0, 0, 0.5);
+        background-color: var(--backdrop-modal);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -113,10 +114,15 @@
         backdrop-filter: blur(4px);
     }
 
+    :global(html.platform-android) .dialog-overlay {
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
     .dialog-box {
         background-color: var(--bg-elevated);
         border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
+        border-radius: var(--radius-lg);
         padding: var(--spacing-lg);
         width: 100%;
         max-width: 400px;
