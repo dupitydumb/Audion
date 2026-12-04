@@ -13,8 +13,8 @@ export const isLoadingActivity = writable<boolean>(false);
 
 // Record a play event for a track
 export async function recordTrackPlay(trackId: number, albumId: number | null, durationPlayed: number): Promise<void> {
-    // Only record for tracks with numeric IDs (library tracks)
-    if (typeof trackId !== 'number') {
+    // Only record for valid positive library track IDs
+    if (typeof trackId !== 'number' || !Number.isFinite(trackId) || trackId <= 0) {
         return;
     }
 

@@ -14,8 +14,12 @@ pub fn record_play(
     album_id: Option<i64>,
     duration_played: i64,
 ) -> Result<()> {
+    // Skip ephemeral/deleted tracks that have no row in `tracks` so play_history's
+    // FOREIGN KEY (track_id) constraint never fails.
     conn.execute(
-        "INSERT INTO play_history (track_id, album_id, duration_played) VALUES (?1, ?2, ?3)",
+        "INSERT INTO play_history (track_id, album_id, duration_played)
+         SELECT ?1, ?2, ?3
+         WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?1)",
         params![track_id, album_id, duration_played],
     )?;
     Ok(())
