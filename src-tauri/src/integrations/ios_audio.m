@@ -20,29 +20,33 @@ static double gAvCachedDur = 0.0;
 static int32_t gAvCachedPlaying = 0;
 static BOOL gAvShouldBePlaying = NO;
 static NSLock *gAvStateLock = nil;
-static UIBackgroundTaskIdentifier gAudionBgTask = UIBackgroundTaskInvalid;
+static UIBackgroundTaskIdentifier gAudionBgTask = 0;
+static BOOL gAudionBgTaskActive = NO;
 
 void audion_ios_begin_bg_task(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (gAudionBgTask != UIBackgroundTaskInvalid) {
+        if (gAudionBgTaskActive && gAudionBgTask != UIBackgroundTaskInvalid) {
             return;
         }
         UIApplication *app = [UIApplication sharedApplication];
         gAudionBgTask = [app beginBackgroundTaskWithName:@"AudionAudioTransition" expirationHandler:^{
-            if (gAudionBgTask != UIBackgroundTaskInvalid) {
+            if (gAudionBgTaskActive && gAudionBgTask != UIBackgroundTaskInvalid) {
                 [app endBackgroundTask:gAudionBgTask];
                 gAudionBgTask = UIBackgroundTaskInvalid;
+                gAudionBgTaskActive = NO;
             }
         }];
+        gAudionBgTaskActive = (gAudionBgTask != UIBackgroundTaskInvalid);
     });
 }
 
 void audion_ios_end_bg_task(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (gAudionBgTask != UIBackgroundTaskInvalid) {
+        if (gAudionBgTaskActive && gAudionBgTask != UIBackgroundTaskInvalid) {
             [[UIApplication sharedApplication] endBackgroundTask:gAudionBgTask];
             gAudionBgTask = UIBackgroundTaskInvalid;
         }
+        gAudionBgTaskActive = NO;
     });
 }
 
