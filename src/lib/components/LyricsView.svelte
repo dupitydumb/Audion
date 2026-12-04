@@ -80,11 +80,18 @@
     let resizeObserver: ResizeObserver | null = null;
     let lastObservedHeight = 0;
 
+    let lastLyricsDataRef: typeof $lyricsData = null;
+    $: if ($lyricsData !== lastLyricsDataRef) {
+        lastLyricsDataRef = $lyricsData;
+        prevActiveLine = -1;
+    }
+
     $: if (
         !isUnsynced &&
         $activeLine >= 0 &&
         lineElements[$activeLine] &&
         lyricsContainer &&
+        lyricsContainer.clientHeight > 0 &&
         $activeLine !== prevActiveLine
     ) {
         const isFirstSync = prevActiveLine === -1;
@@ -648,8 +655,12 @@
     .lyrics-content {
         position: relative;
         flex: 1;
+        min-height: 0;
         overflow-y: auto;
         overflow-anchor: none;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-y: contain;
         padding: var(--lyrics-content-padding, var(--spacing-xl) var(--spacing-md));
         mask-image: linear-gradient(
             to bottom,

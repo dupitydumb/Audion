@@ -552,6 +552,9 @@ pub async fn add_folder(
     };
     scanner::watcher::sync_watches(&watcher, &current_folders);
 
+    #[cfg(target_os = "ios")]
+    crate::integrations::ios_folder::release_folder_bookmark(&canonical_path);
+
     Ok(())
 }
 
@@ -1189,6 +1192,9 @@ pub async fn remove_folder(
         (deleted, current_folders)
     };
     scanner::watcher::sync_watches(&watcher, &current_folders);
+
+    #[cfg(target_os = "ios")]
+    crate::integrations::ios_folder::release_folder_bookmark(&canonical_path);
 
     // background orphan cover art cleanup (non blocking)
     let db_conn_cleanup = Arc::clone(&db.conn);

@@ -866,7 +866,12 @@ async function _pickFolderAndroid(): Promise<string | null> {
 }
 
 export async function pickFolder(): Promise<string | null> {
-    return isAndroid() ? _pickFolderAndroid() : _pickFolderDesktop();
+    if (isAndroid()) return _pickFolderAndroid();
+    const { detectIsIOS } = await import('$lib/services/ios-audio');
+    if (await detectIsIOS()) {
+        return await invoke<string | null>('ios_pick_folder');
+    }
+    return _pickFolderDesktop();
 }
 
 // save file dialog

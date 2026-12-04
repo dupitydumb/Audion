@@ -55,6 +55,12 @@ export interface GestureGuardOptions {
    * Optional callback when gesture completes.
    */
   onRelease?: () => void;
+
+  /**
+   * Optional CSS selector for a scrollable descendant when gestureGuard is attached
+   * to a non-scrolling wrapper (e.g. '.lyrics-content').
+   */
+  scrollSelector?: string;
 }
 
 /**
@@ -86,8 +92,16 @@ export function gestureGuard(
   let isLocked = false;
   let lockedDirection: 'up' | 'down' | 'left' | 'right' | null = null;
 
+  function getScrollTarget(): HTMLElement {
+    if (opts.scrollSelector) {
+      const found = node.querySelector<HTMLElement>(opts.scrollSelector);
+      if (found) return found;
+    }
+    return node;
+  }
+
   function canScrollVertically(deltaY: number): boolean {
-    const { scrollTop, scrollHeight, clientHeight } = node;
+    const { scrollTop, scrollHeight, clientHeight } = getScrollTarget();
     const maxScroll = scrollHeight - clientHeight;
 
     if (maxScroll <= 0) {
@@ -105,7 +119,7 @@ export function gestureGuard(
   }
 
   function canScrollHorizontally(deltaX: number): boolean {
-    const { scrollLeft, scrollWidth, clientWidth } = node;
+    const { scrollLeft, scrollWidth, clientWidth } = getScrollTarget();
     const maxScroll = scrollWidth - clientWidth;
 
     if (maxScroll <= 0) {

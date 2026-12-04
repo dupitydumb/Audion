@@ -743,6 +743,19 @@ fn ios_audio_set_volume(volume: f64) -> Result<(), String> {
 
 #[cfg(mobile)]
 #[tauri::command]
+async fn ios_pick_folder() -> Result<Option<String>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        return integrations::ios_folder::pick_folder().await;
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        Err("ios_pick_folder is only supported on iOS".to_string())
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
 fn ios_audio_get_state() -> IosStreamStateDto {
     #[cfg(target_os = "ios")]
     {
@@ -1107,6 +1120,7 @@ pub fn run() {
             #[cfg(target_os = "ios")]
             {
                 integrations::ios_audio::init(app.handle().clone());
+                integrations::ios_folder::init();
             }
 
             // =============================================================================
@@ -2041,6 +2055,7 @@ pub fn run() {
                     ios_audio_seek,
                     ios_audio_set_volume,
                     ios_audio_get_state,
+                    ios_pick_folder,
                 ]
             }
         })

@@ -423,7 +423,9 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
             'Catalog stream handoff',
         );
         if (fullStream && fullStream.isFullStream && fullStream.url) {
-            const resolved = fullStream.rawBlobUrl || fullStream.url;
+            const preferHttp = _nativeAudioUsed || (await detectIsIOS());
+            const isHttpUrl = fullStream.url.startsWith('http://') || fullStream.url.startsWith('https://');
+            const resolved = (preferHttp && isHttpUrl) ? fullStream.url : (fullStream.rawBlobUrl || fullStream.url);
             (track as any).stream_url = resolved;
             _applyInferredStreamAudioInfo(track, fullStream.url, fullStream);
             console.log(`[Player] Successfully resolved full-length audio stream (${fullStream.format || 'audio'}, ${fullStream.bitrate || 'adaptive'} bps)`);
@@ -655,7 +657,7 @@ export async function playTrack(
         bufferedProgress.set(streaming ? 0 : 1);
 
         let swapped = false;
-        if (startTime === 0 && (streaming || !_nativeAudioUsed)) {
+        if (startTime === 0 && !_nativeAudioUsed) {
             swapped = await html5SwapPreload(track.id, sliderToAudioVolume(get(volume)));
             if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
                 if (swapped) html5Stop();
@@ -683,22 +685,22 @@ export async function playTrack(
                     let resolvedMeta: Partial<StreamSourceResult> | null = null;
                     if (runtime && sourceType && externalId) {
                         console.log(`[Player] Resolving custom scheme via runtime: ${audioPath}`);
+                        const preferHttp = _nativeAudioUsed || (await detectIsIOS());
                         if (typeof (runtime as any).resolveStreamInfo === 'function') {
                             const info = await _withTimeout(
-                                (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins }) as Promise<Partial<StreamSourceResult> | null>,
+                                (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins, preferHttp }) as Promise<Partial<StreamSourceResult> | null>,
                                 STREAM_RESOLVE_TIMEOUT_MS,
                                 `Stream resolver (${sourceType})`,
                             );
                             if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                             if (info?.url) {
-                                const preferHttp = _nativeAudioUsed || (await detectIsIOS());
                                 const isHttpUrl = info.url.startsWith('http://') || info.url.startsWith('https://');
                                 resolved = (preferHttp && isHttpUrl) ? info.url : (info.rawBlobUrl || info.url);
                                 resolvedMeta = info;
                             }
                         } else {
                             resolved = await _withTimeout(
-                                runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins }),
+                                runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins, preferHttp }),
                                 STREAM_RESOLVE_TIMEOUT_MS,
                                 `Stream resolver (${sourceType})`,
                             );

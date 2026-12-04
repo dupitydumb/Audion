@@ -234,6 +234,7 @@ export class PluginRuntime {
   // Stream resolvers: map of source_type -> resolver function
   // Resolver takes (external_id, options?) and returns Promise<string | null> (stream URL)
   streamResolvers: Map<string, (externalId: string, options?: any) => Promise<string | null>> = new Map();
+  private blobSourceUrls: Map<string, string> = new Map();
 
   // search sources: map of sourceId => handler function
   private searchSources: Map<string, SearchSourceHandler> = new Map();
@@ -1385,6 +1386,7 @@ export class PluginRuntime {
           const blob = new Blob([bytes], { type: mimeType });
           const blobUrl = URL.createObjectURL(blob);
           html5RegisterRawBlobUrl(blobUrl);
+          this.blobSourceUrls.set(blobUrl, url);
           return blobUrl;
         } catch (error) {
           console.error(`[PluginRuntime] fetchBlob failed for ${pluginName}:`, error);
@@ -1929,15 +1931,26 @@ export class PluginRuntime {
       return null;
     }
 
-    const url = rawResult.url;
+    let url = rawResult.url;
+    if (options?.preferHttp && url.startsWith('blob:')) {
+      const originalHttpUrl = this.blobSourceUrls.get(url);
+      if (originalHttpUrl) {
+        this.blobSourceUrls.delete(url);
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        url = originalHttpUrl;
+        rawResult = { ...rawResult, url };
+      }
+    }
+
     // If the resolved URL is an external HTTP(S) URL (not already blob: or asset:),
-    // proxy it through Rust → blob: URL to bypass CORS restrictions for browser playback (unless downloading)
-    if ((url.startsWith('http://') || url.startsWith('https://')) && !options?.forDownload) {
+    // proxy it through Rust -> blob: URL to bypass CORS restrictions for browser/HTML5 playback.
+    // Skip proxying when downloading or when the caller prefers direct HTTP(S) (e.g. native rodio stream-download / iOS AVPlayer).
+    if ((url.startsWith('http://') || url.startsWith('https://')) && !options?.forDownload && !options?.preferHttp) {
       try {
         const mime = url.includes('webm') ? 'audio/webm' : 'audio/mp4';
         const blobUrl = await this.proxyToBlobUrl(url, mime);
         if (blobUrl) {
-          return { url: blobUrl, headers: rawResult.headers };
+          return { ...rawResult, url: blobUrl };
         }
       } catch (proxyErr) {
         console.warn(`[PluginRuntime] Blob proxy failed, returning raw URL (may hit CORS):`, proxyErr);

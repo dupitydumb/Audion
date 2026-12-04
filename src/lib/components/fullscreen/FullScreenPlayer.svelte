@@ -632,7 +632,7 @@
           <!-- In-place Lyrics for Mobile with nested gesture guard -->
           <div
             class="mobile-lyrics-wrapper"
-            use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true }}
+            use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true, scrollSelector: '.lyrics-content' }}
             in:fade={{ duration: isAndroid ? 140 : 300 }}
           >
             {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
@@ -2045,6 +2045,8 @@
   }
 
   .mobile-lyrics-wrapper {
+    display: flex;
+    flex-direction: column;
     flex: 1;
     min-height: 0;
     overflow: hidden;

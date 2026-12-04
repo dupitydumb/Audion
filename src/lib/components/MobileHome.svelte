@@ -215,6 +215,7 @@
                 return;
             }
 
+            await addFolder(path);
             await progressiveScan.startScan(true);
 
             const result = await rescanMusic();
