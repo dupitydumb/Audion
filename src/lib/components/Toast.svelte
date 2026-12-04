@@ -158,10 +158,15 @@
     }
 
     :global(html.layout-mobile) .message {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
         white-space: normal;
-        overflow: visible;
-        text-overflow: unset;
+        overflow: hidden;
+        text-overflow: ellipsis;
         overflow-wrap: anywhere;
+        max-height: calc(1.3em * 3);
     }
 
     :global(html.layout-mobile) .close-btn {

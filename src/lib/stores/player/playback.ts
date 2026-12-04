@@ -67,6 +67,9 @@ let _playStartTime: number = 0;
 let _nativeAudioUsed = false;
 let _nativeErrCount = 0;
 let _autoSkipCount = 0;
+let _errorSkipCount = 0;
+
+const MAX_CONSECUTIVE_ERROR_SKIPS = 2;
 
 const STREAM_RESOLVE_TIMEOUT_MS = 15000;
 
@@ -884,6 +887,7 @@ export async function playTrack(
         duration.set(track.duration || 0);
         isPlaying.set(true);
         _autoSkipCount = 0;
+        _errorSkipCount = 0;
 
         if (get(activeBackend) === 'native') {
             _startReckoning(startTime);
@@ -913,7 +917,13 @@ export async function playTrack(
         activeBackend.set('none');
         updateMediaSessionPlaybackState('paused');
         updateSmtcPlaybackState('paused');
-        addToast(`Playback failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (direction === 'next') {
+            trySkipOnPlaybackError(errMsg);
+        } else {
+            _errorSkipCount = 0;
+            addToast(`Playback failed: ${errMsg}`, 'error');
+        }
     } finally {
         if (sessionId === _currentSessionId) {
             isTrackLoading.set(false);
@@ -1764,6 +1774,43 @@ export function getPlayerNativeAudioUsed(): boolean { return _nativeAudioUsed; }
 export function incrementPlayerNativeErrorCount(): number { return ++_nativeErrCount; }
 export function resetPlayerNativeErrorCount(): void { _nativeErrCount = 0; }
 export const PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD = 3;
+
+export function resetPlaybackErrorSkipCount(): void {
+    _errorSkipCount = 0;
+}
+
+/**
+ * Skips to the next track after a track-level playback error, bounded by
+ * MAX_CONSECUTIVE_ERROR_SKIPS and halted immediately for offline/network
+ * failures, single-track queues, or repeat-one mode.
+ */
+export function trySkipOnPlaybackError(reason: string): boolean {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        _errorSkipCount = 0;
+        addToast('Offline — playback stopped', 'error');
+        return false;
+    }
+    if (/no internet|offline|dns|network error|connection refused|timed out|timeout/i.test(reason)) {
+        _errorSkipCount = 0;
+        addToast(`Playback stopped: ${reason}`, 'error');
+        return false;
+    }
+    const q = get(queue);
+    if (q.length <= 1 || get(repeatMode) === 'one') {
+        _errorSkipCount = 0;
+        addToast(`Audio error: ${reason}`, 'error');
+        return false;
+    }
+    if (_errorSkipCount >= MAX_CONSECUTIVE_ERROR_SKIPS) {
+        _errorSkipCount = 0;
+        addToast('Playback stopped after multiple track errors', 'error');
+        return false;
+    }
+    _errorSkipCount += 1;
+    addToast(`Skipping track: ${reason}`, 'warning');
+    nextTrack();
+    return true;
+}
 
 /**
  * Fallback a single track to HTML5/AVPlayer when the native Symphonia decoder

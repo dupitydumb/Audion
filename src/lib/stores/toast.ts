@@ -11,6 +11,15 @@ export interface Toast {
 }
 
 const MAX_TOASTS = 3;
+const MAX_TOAST_MESSAGE_LENGTH = 160;
+
+function normalizeToastMessage(message: string): string {
+    const normalized = String(message ?? '').replace(/\s+/g, ' ').trim();
+    if (normalized.length <= MAX_TOAST_MESSAGE_LENGTH) {
+        return normalized;
+    }
+    return `${normalized.slice(0, MAX_TOAST_MESSAGE_LENGTH - 1).trimEnd()}…`;
+}
 
 function createToastStore() {
     const { subscribe, update } = writable<Toast[]>([]);
@@ -41,10 +50,12 @@ function createToastStore() {
     return {
         subscribe,
         add: (message: string, type: ToastType = 'info', duration: number = 3000) => {
+            const safeMessage = normalizeToastMessage(message);
+            if (!safeMessage) return;
             let targetId: number | null = null;
 
             update(toasts => {
-                const existing = toasts.find(t => t.type === type && t.message === message);
+                const existing = toasts.find(t => t.type === type && t.message === safeMessage);
                 if (existing) {
                     targetId = existing.id;
                     return toasts.map(t =>
@@ -56,7 +67,7 @@ function createToastStore() {
 
                 const id = ++counter;
                 targetId = id;
-                const next = [...toasts, { id, type, message, duration, count: 1 }];
+                const next = [...toasts, { id, type, message: safeMessage, duration, count: 1 }];
                 if (next.length > MAX_TOASTS) {
                     const evicted = next.slice(0, next.length - MAX_TOASTS);
                     evicted.forEach(t => clearTimer(t.id));

@@ -40,6 +40,7 @@ import {
     getPlayerNativeAudioUsed, incrementPlayerNativeErrorCount,
     resetPlayerNativeErrorCount,
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
+    trySkipOnPlaybackError,
 } from './playback';
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
@@ -115,7 +116,10 @@ export async function initAudioBackend(): Promise<void> {
                 isPlaying.set(false);
                 isTrackLoading.set(false);
                 _stopHtml5Ticker();
-                addToast(`Streaming playback failed: ${message}`, 'error');
+                activeBackend.set('none');
+                updateMediaSessionPlaybackState('paused');
+                updateSmtcPlaybackState('paused');
+                trySkipOnPlaybackError(message);
             }
         },
         onTimeUpdate: (position, dur) => {
@@ -278,8 +282,7 @@ export async function initAudioBackend(): Promise<void> {
                             isPlaying.set(false);
                             updateMediaSessionPlaybackState('paused');
                             updateSmtcPlaybackState('paused');
-                            addToast(`Audio error: ${msg}`, 'error');
-                            nextTrack();
+                            trySkipOnPlaybackError(msg);
                         }
                     });
                     return;
@@ -298,11 +301,12 @@ export async function initAudioBackend(): Promise<void> {
                     console.warn('[Player] Native backend downgraded to HTML5 after repeated errors');
                 } else {
                     activeBackend.set('none');
-                    addToast(`Audio error: ${event.data.message}`, 'error');
                     const track = get(currentTrack);
                     if (track) {
-                        console.warn('[Player] Native error on track, attempting skip to next');
-                        nextTrack();
+                        console.warn('[Player] Native error on track, evaluating bounded skip');
+                        trySkipOnPlaybackError(msg);
+                    } else {
+                        addToast(`Audio error: ${msg}`, 'error');
                     }
                 }
             }
