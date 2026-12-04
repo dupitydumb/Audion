@@ -12,8 +12,13 @@
   * Routed progressive HTTP/HTTPS streams—including Audion Server, Subsonic, YouTube, and plugin/catalog streams—through `stream-download` (`reqwest-rustls` + `TempStorageProvider`) into the same Rust `SymphoniaSource` / `OpusSource` + DSP pipeline as local files on Windows, macOS, Linux, Android, and iOS.
   * Skipped unnecessary JS `blob:` proxying when native audio is active (and unwrapped `api.fetchBlob` URLs back to direct HTTP(S)), while keeping live radio and manifest streams (`.m3u`, `.m3u8`, `.pls`, `.mpd`) on HTML5 / `AVPlayer`.
   * Added streaming buffer progress events (`BufferProgress`) and one-shot disk cache persistence for completed streams.
+  * Added per-track HTML5/AVPlayer fallback (`fallbackCurrentTrackToHtml5`) when native decoding rejects unsupported codec profiles (e.g., complex AAC), keeping metadata, duration ticker, play-history/scrobble timing, and native stop state in sync across track transitions.
+  * Attached matching YouTube client `User-Agent` headers in `stream_source` for `googlevideo.com` streams, forwarded download options (`forDownload`) to stream providers, and guarded all playback and preload paths against falling back to short preview URLs.
+  * Bounded consecutive playback error skips (`trySkipOnPlaybackError`) to prevent queue cascade-skipping on network/offline failures, and gated Windows Jump List updates behind `isWindows()`.
 
 ### 📱 iOS & Mobile Experience
+* **iOS Background Playback, Downloads & Lyrics Polish**:
+  * Added iOS `UIBackgroundTask` lifecycle handling (`ios_audio.m`) and eager plugin stream preloading for uninterrupted background playback, set iOS default downloads to `appDataDir/Downloads`, and hid the iOS WebKit text caret on tapped fullscreen lyric lines.
 * **iOS Native Folder Picker & Security-Scoped Scanning**:
   * Added native `UIDocumentPickerViewController` (`UTTypeFolder`) integration with persistent security-scoped bookmarks so users can pick, scan, rescan, and play local music folders on iOS across app restarts.
 * **Unified Bottom Sheets & Directional Animations**:
@@ -29,3 +34,4 @@
 * **Player Controls & Safety**:
   * Fixed duplicate repeat-"1" badges, added local seek drag-preview with commit-on-release and floating time tooltips in fullscreen, restored `lastNonZeroVolume` on unmute, added mobile fullscreen lyrics source switching/retry, and added Sleep Timer Fade Out parity in the fullscreen bottom sheet.
   * Added confirmation prompts before clearing the upcoming queue, blocked backdrop/drag-dismiss during plugin installation, prevented accidental `Enter` confirmation on destructive dialogs, and added `aria-label`, `title`, and `:focus-visible` rings across controls and views.
+  * Clamped error toast messages (160-char truncation + mobile 3-line clamp) so long errors never fill the screen, silenced noisy Apple Music lyric warning/error logs, and added a Developer Mode **Logs** settings category to inspect live console errors and backend log files on-device.
