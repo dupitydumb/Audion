@@ -956,6 +956,8 @@
         animation: none;
         transform: translate3d(0, 0, 0);
         opacity: 1;
+        will-change: transform, opacity;
+        contain: layout style;
         transition:
             transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
             opacity 0.22s ease;

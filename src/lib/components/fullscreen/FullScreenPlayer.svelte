@@ -310,8 +310,14 @@
   let dismissTouchStartX = 0;
   let touchHistory: Array<{ y: number; time: number }> = [];
   let springRafId: number | null = null;
+  let dismissRafId: number | null = null;
+  let pendingSheetY = 0;
 
   function cancelSpringAnimation() {
+    if (dismissRafId !== null) {
+      cancelAnimationFrame(dismissRafId);
+      dismissRafId = null;
+    }
     if (springRafId !== null) {
       cancelAnimationFrame(springRafId);
       springRafId = null;
@@ -336,6 +342,10 @@
   function handleMobileTouchMove(e: TouchEvent) {
     if (!isDismissDragging || e.touches.length !== 1) return;
     if (isGestureGuarded(e)) {
+      if (dismissRafId !== null) {
+        cancelAnimationFrame(dismissRafId);
+        dismissRafId = null;
+      }
       isDismissDragging = false;
       sheetTranslateY = 0;
       return;
@@ -346,7 +356,7 @@
     const dx = currentX - dismissTouchStartX;
 
     // If gesture direction is primarily horizontal or within touch slop, don't hijack
-    if (sheetTranslateY === 0 && (Math.abs(dx) > Math.abs(dy) || Math.abs(dy) < 6)) {
+    if (sheetTranslateY === 0 && pendingSheetY === 0 && (Math.abs(dx) > Math.abs(dy) || Math.abs(dy) < 6)) {
       return;
     }
 
@@ -355,17 +365,25 @@
     touchHistory.push({ y: currentY, time: now });
     if (touchHistory.length > 8) touchHistory.shift();
 
-    if (dy > 0) {
-      // 1:1 direct downward tracking for responsive modal dismiss
-      sheetTranslateY = dy;
-    } else {
-      // Rubber-banding upward resistance
-      sheetTranslateY = dy * 0.22;
+    pendingSheetY = dy > 0 ? dy : dy * 0.22;
+    if (dismissRafId === null) {
+      dismissRafId = requestAnimationFrame(() => {
+        dismissRafId = null;
+        if (isDismissDragging) {
+          sheetTranslateY = pendingSheetY;
+        }
+      });
     }
   }
 
   function handleMobileTouchEnd() {
     if (!isDismissDragging) return;
+    if (dismissRafId !== null) {
+      cancelAnimationFrame(dismissRafId);
+      dismissRafId = null;
+      sheetTranslateY = pendingSheetY;
+    }
+    pendingSheetY = 0;
     isDismissDragging = false;
 
     // Calculate exit velocity in px/ms

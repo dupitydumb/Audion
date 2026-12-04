@@ -254,6 +254,29 @@
     isDragging = true;
   }
 
+  let dragRafId: number | null = null;
+  let pendingDragX = 0;
+  let pendingDragY = 0;
+
+  function cancelDragRaf() {
+    if (dragRafId !== null) {
+      cancelAnimationFrame(dragRafId);
+      dragRafId = null;
+    }
+  }
+
+  function scheduleDragUpdate(nextX: number, nextY: number) {
+    pendingDragX = nextX;
+    pendingDragY = nextY;
+    if (dragRafId !== null) return;
+    dragRafId = requestAnimationFrame(() => {
+      dragRafId = null;
+      if (!isDragging) return;
+      dragX = pendingDragX;
+      dragY = pendingDragY;
+    });
+  }
+
   function handleTouchMove(e: TouchEvent) {
     if (!isDragging || e.touches.length !== 1) return;
     const currentX = e.touches[0].clientX;
@@ -271,17 +294,16 @@
 
     if (swipeAxis === "x") {
       // Visual horizontal drag feedback with soft damping
-      dragX = Math.max(-120, Math.min(120, dx * 0.55));
-      dragY = 0;
+      scheduleDragUpdate(Math.max(-120, Math.min(120, dx * 0.55)), 0);
     } else {
       // Upwards pull only
-      dragX = 0;
-      dragY = Math.min(0, dy * 0.35);
+      scheduleDragUpdate(0, Math.min(0, dy * 0.35));
     }
   }
 
   function handleTouchEnd() {
     if (!isDragging) return;
+    cancelDragRaf();
     isDragging = false;
     const elapsed = Date.now() - touchStartTime;
     const finalDx = rawDx;
@@ -310,6 +332,7 @@
   }
 
   function handleTouchCancel() {
+    cancelDragRaf();
     isDragging = false;
     dragX = 0;
     dragY = 0;
@@ -564,6 +587,7 @@
 
   .mobile-mini-player.dragging {
     transition: none;
+    will-change: transform;
   }
 
   :global(html.platform-android) .mobile-mini-player {

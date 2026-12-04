@@ -790,10 +790,8 @@ html.layout-mobile .mobile-menu-sheet {
   width: 100%;
   max-width: 560px;
   max-height: 85dvh;
-  background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 98%, transparent);
   color: var(--text-primary);
-  backdrop-filter: blur(32px) saturate(190%);
-  -webkit-backdrop-filter: blur(32px) saturate(190%);
   border-radius: 24px 24px 0 0;
   border: none;
   border-top: 1px solid var(--border-subtle, var(--border-color));
@@ -802,7 +800,7 @@ html.layout-mobile .mobile-menu-sheet {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: none;
-  transition: transform var(--dur-enter, 320ms) var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+  contain: layout style;
 }
 
 html.platform-android .mobile-menu-sheet {

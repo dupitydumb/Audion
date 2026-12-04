@@ -1003,6 +1003,17 @@
     }
   }
 
+  let swipeRafId: number | null = null;
+  let pendingSwipeX = 0;
+
+  function flushSwipeTransform() {
+    swipeRafId = null;
+    if (swipingInner) {
+      swipingInner.style.transition = "none";
+      swipingInner.style.transform = pendingSwipeX === 0 ? "" : `translate3d(${pendingSwipeX}px, 0, 0)`;
+    }
+  }
+
   function handleSwipeTouchMove(e: TouchEvent) {
     if (!swipingRow || swipeCommitted) return;
 
@@ -1035,9 +1046,9 @@
 
     swipeDeltaX = Math.min(dx, SWIPE_MAX);
     swipingRow.classList.add("swiping");
-    if (swipingInner) {
-      swipingInner.style.transition = "none";
-      swipingInner.style.transform = `translateX(${swipeDeltaX}px)`;
+    pendingSwipeX = swipeDeltaX;
+    if (swipeRafId === null) {
+      swipeRafId = requestAnimationFrame(flushSwipeTransform);
     }
 
     // Visual feedback: change bg when past threshold
@@ -1049,6 +1060,10 @@
   }
 
   function handleSwipeTouchEnd() {
+    if (swipeRafId !== null) {
+      cancelAnimationFrame(swipeRafId);
+      swipeRafId = null;
+    }
     if (!swipingRow) return;
 
     const row = swipingRow;

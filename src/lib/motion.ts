@@ -64,25 +64,56 @@ export function responsiveModalOutTransition(node: Element): TransitionConfig {
   return get(isMobile) ? sheetOutTransition(node) : modalBoxTransition(node);
 }
 
+function getCurrentTranslateY(node: Element): number {
+  if (typeof window === "undefined" || !(node instanceof HTMLElement)) return 0;
+  const tf = window.getComputedStyle(node).transform;
+  if (!tf || tf === "none") return 0;
+  try {
+    if (typeof DOMMatrixReadOnly !== "undefined") {
+      return new DOMMatrixReadOnly(tf).m42;
+    }
+  } catch {
+    // Fallback below
+  }
+  const match = tf.match(/matrix\(([^)]+)\)/);
+  if (match) {
+    const parts = match[1].split(",");
+    return parseFloat(parts[5] || "0") || 0;
+  }
+  return 0;
+}
+
 /** Mobile bottom-sheet enter/exit (ContextMenu mobile, FullScreenMobileBottomSheet). */
 export function sheetInTransition(node: Element): TransitionConfig {
   if (isReducedMotion()) return NO_MOTION;
-  return fly(node, {
-    y: 320,
+  const height = node instanceof HTMLElement ? node.offsetHeight : 0;
+  const distance = Math.max(320, height || 480);
+  return {
     duration: MOTION_DURATION.sheetEnter,
-    opacity: 1,
     easing: appleSpring,
-  });
+    css: (t) => `transform: translate3d(0, ${(1 - t) * distance}px, 0);`,
+  };
 }
 
 export function sheetOutTransition(node: Element): TransitionConfig {
   if (isReducedMotion()) return NO_MOTION;
-  return fly(node, {
-    y: 320,
-    duration: MOTION_DURATION.sheetExit,
-    opacity: 1,
+  const startY = Math.max(0, getCurrentTranslateY(node));
+  const height = node instanceof HTMLElement ? node.offsetHeight : 0;
+  const endY = Math.max(360, (height || 480) + 24);
+  if (node instanceof HTMLElement) {
+    node.style.transition = "none";
+    node.style.transform = "";
+  }
+  const remaining = Math.max(1, endY - startY);
+  const ratio = Math.min(1, remaining / endY);
+  return {
+    duration: Math.max(120, Math.round(MOTION_DURATION.sheetExit * ratio)),
     easing: cubicOut,
-  });
+    css: (t) => {
+      const y = startY + (1 - t) * remaining;
+      return `transform: translate3d(0, ${y}px, 0);`;
+    },
+  };
 }
 
 /** Popover / dropdown / context-menu entrance & exit. */

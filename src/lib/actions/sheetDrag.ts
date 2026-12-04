@@ -16,13 +16,38 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
   let active = false;
   let fromHandle = false;
   let lockedAxis: 'vertical' | 'horizontal' | null = null;
+  let rafId: number | null = null;
+  let pendingY = 0;
+
+  function cancelPendingFrame() {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
 
   function applyTransform(y: number, animate: boolean) {
+    cancelPendingFrame();
     node.style.transition = animate ? 'transform 0.22s cubic-bezier(0.32, 0.72, 0, 1)' : 'none';
     node.style.transform = y === 0 ? '' : `translate3d(0, ${y}px, 0)`;
+    if (y === 0) {
+      node.style.willChange = '';
+    }
+  }
+
+  function scheduleTransform(y: number) {
+    pendingY = y;
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (!active) return;
+      node.style.transition = 'none';
+      node.style.transform = pendingY === 0 ? '' : `translate3d(0, ${pendingY}px, 0)`;
+    });
   }
 
   function reset() {
+    cancelPendingFrame();
     active = false;
     fromHandle = false;
     lockedAxis = null;
@@ -41,11 +66,12 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
 
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
-    startTime = Date.now();
+    startTime = performance.now();
     dragY = 0;
     lockedAxis = null;
     active = true;
     node.style.transition = 'none';
+    node.style.willChange = 'transform';
   }
 
   function onTouchMove(e: TouchEvent) {
@@ -81,21 +107,23 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
 
     // Dragging down moves 1:1; dragging up from the handle gives subtle rubber-band feedback
     dragY = dy >= 0 ? dy : Math.max(-20, dy * 0.2);
-    applyTransform(dragY, false);
+    scheduleTransform(dragY);
   }
 
   function onTouchEnd() {
     if (!active) return;
-    const elapsed = Math.max(1, Date.now() - startTime);
+    cancelPendingFrame();
+    const elapsed = Math.max(1, performance.now() - startTime);
     const velocity = dragY / elapsed;
 
     if (dragY > 75 || (dragY > 28 && velocity > 0.45)) {
       active = false;
       fromHandle = false;
       lockedAxis = null;
+      // Leave current translate3d in place so sheetOutTransition continues seamlessly without a 1-frame snap-back
+      node.style.transition = 'none';
+      node.style.transform = `translate3d(0, ${dragY}px, 0)`;
       dragY = 0;
-      node.style.transition = '';
-      node.style.transform = '';
       options.onClose();
       return;
     }
@@ -114,6 +142,8 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
       if (!options.enabled) reset();
     },
     destroy() {
+      cancelPendingFrame();
+      node.style.willChange = '';
       node.removeEventListener('touchstart', onTouchStart);
       node.removeEventListener('touchmove', onTouchMove);
       node.removeEventListener('touchend', onTouchEnd);

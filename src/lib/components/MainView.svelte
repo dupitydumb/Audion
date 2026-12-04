@@ -56,6 +56,7 @@
 
     import { tick, onMount } from "svelte";
     import { fade, fly } from "svelte/transition";
+    import { isReducedMotion } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
 
     function desktopDepth(
@@ -79,25 +80,36 @@
         };
     }
 
+    function mobileSlide(
+        _node: Element,
+        { duration, x }: { duration: number; x: number }
+    ) {
+        return {
+            duration,
+            easing: cubicOut,
+            css: (t: number) => `opacity: ${t}; transform: translate3d(${(1 - t) * x}px, 0, 0);`,
+        };
+    }
+
     function pageIn(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
         if (!$isMobile) {
             return desktopDepth(node, { duration: 220, isOut: false, back: $navDirection === "back" });
         }
-        return fly(node, {
+        return mobileSlide(node, {
             x: $navDirection === "back" ? -36 : 64,
             duration: 280,
-            easing: cubicOut,
         });
     }
 
     function pageOut(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
         if (!$isMobile) {
             return desktopDepth(node, { duration: 140, isOut: true, back: $navDirection === "back" });
         }
-        return fly(node, {
+        return mobileSlide(node, {
             x: $navDirection === "back" ? 64 : -36,
             duration: 220,
-            easing: cubicOut,
         });
     }
     import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -1120,6 +1132,8 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
+        will-change: transform, opacity;
+        contain: layout style;
     }
 
     .main-view {

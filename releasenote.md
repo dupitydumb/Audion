@@ -1,6 +1,6 @@
 ## [v1.6.2] - 2026-12-04
 
-### Highlights: New Gated-Mixer Audio Engine & Unified Native Streaming (`rodio` + `stream-download`), iOS Folder Scanning, and Mobile UI/Lyrics Polish
+### Highlights: New Gated-Mixer Audio Engine & Unified Native Streaming (`rodio` + `stream-download`), iOS Folder Scanning, Unified Mobile Bottom Sheets, and UI/UX Consistency
 
 ### 🎧 New Audio Playback Architecture
 * **Gated Dual-Track Mixer & Frame-Accurate `SharedClock`**:
@@ -13,9 +13,19 @@
   * Skipped unnecessary JS `blob:` proxying when native audio is active (and unwrapped `api.fetchBlob` URLs back to direct HTTP(S)), while keeping live radio and manifest streams (`.m3u`, `.m3u8`, `.pls`, `.mpd`) on HTML5 / `AVPlayer`.
   * Added streaming buffer progress events (`BufferProgress`) and one-shot disk cache persistence for completed streams.
 
-### 📱 iOS & Mobile Fixes
+### 📱 iOS & Mobile Experience
 * **iOS Native Folder Picker & Security-Scoped Scanning**:
   * Added native `UIDocumentPickerViewController` (`UTTypeFolder`) integration with persistent security-scoped bookmarks so users can pick, scan, rescan, and play local music folders on iOS across app restarts.
+* **Unified Bottom Sheets & Directional Animations**:
+  * Standardized mobile `QueuePanel`, `ConnectPanel`, `MetadataModal`, `PluginUpdateDialog`, `UpdatePopup`, `LoginModal`, `LyricCardModal`, `PlaylistImportModal`, `StatsForNerdsModal`, `PluginManager`, `ContextMenu`, and `FullScreenMobileBottomSheet` onto the shared `.mobile-menu-backdrop` / `.mobile-menu-sheet` shell with drag-to-dismiss (`sheetDragDismiss`) and symmetric vertical enter/exit transitions.
+  * Aligned mobile `FullScreenPlayer` exit animations, drag-dismiss behavior, and `ContextMenu` inline submenus with their icon directions; added horizontal drag feedback on `MobileMiniPlayer` swipe-to-skip and kept `LyricsPanel` full-screen on mobile.
 * **Mobile Fullscreen Lyrics & Layout**:
   * Fixed fullscreen mobile lyrics scrolling and auto-scroll on iOS by constraining `.mobile-lyrics-wrapper` as a flex column, configuring `gestureGuard` to target `.lyrics-content`, and resetting active-line tracking on track changes.
-  * Redesigned mobile layouts, safe-area sheets, long-press context menus, and 44px touch targets across all views.
+  * Eliminated double top bars on mobile Home and detail views, added `--bottom-chrome-inset` + safe-area clearance on `MobileHome` and `Settings`, and enforced 44px touch targets across mobile navigation and sidebar controls.
+
+### 🎨 UI Consistency, Player Controls & Accessibility
+* **Design Tokens & Theme Contrast**:
+  * Synced dark/light text contrast tokens in `theme.ts` with `app.css`, fixed undefined CSS variables across settings/sidebar/inspector, unified modal backdrops (`--backdrop-modal`) and popover surfaces, and fixed light-mode contrast in `ConnectPanel`, `QueuePanel`, `LyricsPanel`, and accent buttons (`--text-on-accent`).
+* **Player Controls & Safety**:
+  * Fixed duplicate repeat-"1" badges, added local seek drag-preview with commit-on-release and floating time tooltips in fullscreen, restored `lastNonZeroVolume` on unmute, added mobile fullscreen lyrics source switching/retry, and added Sleep Timer Fade Out parity in the fullscreen bottom sheet.
+  * Added confirmation prompts before clearing the upcoming queue, blocked backdrop/drag-dismiss during plugin installation, prevented accidental `Enter` confirmation on destructive dialogs, and added `aria-label`, `title`, and `:focus-visible` rings across controls and views.
