@@ -502,7 +502,9 @@ pub async fn server_get_status(
     db: State<'_, Database>,
     sync_state: State<'_, SyncState>,
 ) -> Result<ServerStatus, String> {
-    let connected = sync_state.is_connected.load(std::sync::atomic::Ordering::SeqCst);
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    let connected = mode == crate::sync::provider::ProviderMode::Server
+        && sync_state.is_connected.load(std::sync::atomic::Ordering::SeqCst);
     let url = sync_state.server_url.lock().unwrap().clone();
     
     let user = {

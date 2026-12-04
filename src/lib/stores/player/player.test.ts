@@ -113,6 +113,8 @@ vi.mock('./reckoning', () => ({
     _startReckoning: vi.fn(),
     _stopReckoning: vi.fn(),
     _correctReckoning: vi.fn(),
+    _startHtml5Ticker: vi.fn(),
+    _stopHtml5Ticker: vi.fn(),
     resetCrossfadeFlags: vi.fn(),
     registerHtml5CrossfadeCallback: vi.fn(),
 }));
@@ -146,7 +148,8 @@ import {
     isPlaying,
 } from './stores';
 import { _advanceQueueIndex } from './queue';
-import { playTrack, setPlayerNativeAudioUsed } from './playback';
+import { playTrack, fallbackCurrentTrackToHtml5, setPlayerNativeAudioUsed } from './playback';
+import * as playerBridge from './player';
 import type { Track } from '$lib/api/tauri';
 
 function makeTrack(overrides: Partial<Track> & { id: number }): Track {
@@ -348,5 +351,73 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(mocks.html5Play).toHaveBeenCalled();
         expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
         expect(get(activeBackend)).toBe('html5');
+    });
+
+    it('fallbackCurrentTrackToHtml5 plays full stream_url rather than 30s preview path', async () => {
+        setPlayerNativeAudioUsed(true);
+        const fullUrl = 'https://rr1---sn-example.googlevideo.com/videoplayback?dur=218';
+        const previewUrl = 'https://audio-ssl.itunes.apple.com/itunes-assets/preview.m4a';
+        const track: Track = {
+            ...makeTrack({ id: 40 }),
+            path: previewUrl,
+            source_type: 'itunes',
+            stream_url: fullUrl,
+        } as any;
+
+        currentTrack.set(track);
+        activeBackend.set('native');
+
+        const ok = await fallbackCurrentTrackToHtml5(track);
+        expect(ok).toBe(true);
+        expect(get(activeBackend)).toBe('html5');
+        expect(mocks.nativeAudioStop).toHaveBeenCalled();
+        expect(mocks.html5Play).toHaveBeenCalledWith(fullUrl, expect.any(Number), 0, null);
+    });
+
+    it('NativeNaturalEnd invokes playTrack and playerNativeStarted for streaming tracks, then recovers native after HTML5 fallback', async () => {
+        setPlayerNativeAudioUsed(true);
+        const trackA: Track = {
+            ...makeTrack({ id: 50 }),
+            path: 'https://stream.example.com/track-a.m4a',
+            source_type: 'youtube',
+        };
+        const trackB: Track = {
+            ...makeTrack({ id: 51 }),
+            path: 'https://stream.example.com/track-b.m4a',
+            source_type: 'youtube',
+        };
+
+        queue.set([trackA, trackB]);
+        queueIndex.set(0);
+
+        await playTrack(trackA);
+        expect(get(activeBackend)).toBe('native');
+
+        // Simulate native codec failure -> HTML5 fallback on trackA
+        const ok = await fallbackCurrentTrackToHtml5(trackA);
+        expect(ok).toBe(true);
+        expect(get(activeBackend)).toBe('html5');
+
+        mocks.nativeAudioPlay.mockClear();
+        (playerBridge.playerNativeStarted as any).mockClear();
+
+        // Simulate NativeNaturalEnd advancing to streaming trackB
+        (playerBridge as any).emitTestDirective({
+            type: 'Advance',
+            data: {
+                generation: 7,
+                reason: 'native_natural_end',
+                track: { id: trackB.id, path: trackB.path, duration_secs: 180, is_streaming: true },
+                queue_index: 1,
+                shuffled_index: null,
+            },
+        });
+
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(get(currentTrack)?.id).toBe(trackB.id);
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(trackB.path, trackB.id, null);
+        expect(get(activeBackend)).toBe('native');
+        expect(playerBridge.playerNativeStarted).toHaveBeenCalledWith(7, trackB.id);
     });
 });

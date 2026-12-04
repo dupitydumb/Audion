@@ -252,4 +252,20 @@
     min-width: 32px;
     text-align: right;
   }
+
+  :global(html.layout-mobile) .cache-controls {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  :global(html.layout-mobile) .cache-controls .setting-select {
+    flex: 1 1 140px;
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .cache-controls .btn-secondary {
+    min-height: 44px;
+    padding: 0 16px;
+  }
 </style>

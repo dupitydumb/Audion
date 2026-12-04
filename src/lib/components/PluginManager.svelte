@@ -1379,8 +1379,13 @@
   }
 
   :global(html.layout-mobile) .plugin-tab-pane {
-    padding-bottom: calc(var(--bottom-chrome-inset, 80px) + 16px);
+    padding-bottom: var(--spacing-lg);
     -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  :global(html.layout-mobile) .plugin-tab-pane::-webkit-scrollbar {
+    display: none;
   }
 
   .plugin-grid {

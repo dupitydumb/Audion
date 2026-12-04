@@ -38,6 +38,11 @@
 
 html.layout-mobile .settings-content .settings-pane.settings-container {
   padding-bottom: var(--spacing-lg);
+  scrollbar-width: none;
+}
+
+html.layout-mobile .settings-content .settings-pane.settings-container::-webkit-scrollbar {
+  display: none;
 }
 
 html.layout-mobile .view-header h1 {
@@ -1911,6 +1916,27 @@ html.layout-mobile .account-options-grid {
 .preset-select:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.setting-select {
+  padding: 6px 12px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  min-height: 36px;
+}
+
+.setting-select:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+
+html.layout-mobile .setting-select {
+  min-height: 44px;
+  font-size: var(--font-size-base);
 }
 
 .reset-btn {

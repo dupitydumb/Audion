@@ -1130,23 +1130,32 @@ pub fn run() {
                 tracing::info!("Registering sync state");
                 let sync_state = sync::SyncState::new_with_handle(app.handle().clone(), database.clone());
                 
-                let has_server_credentials = {
+                let should_start_sse = {
                     let conn = database.conn.lock().unwrap();
                     let server_url = crate::db::queries::get_sync_meta(&conn, "server_url").unwrap_or(None);
                     let access_token = crate::db::queries::get_sync_meta(&conn, "access_token").unwrap_or(None);
-                    
-                    if let (Some(url), Some(_token)) = (server_url, access_token) {
-                        *sync_state.server_url.lock().unwrap() = url;
-                        *sync_state.provider_mode.lock().unwrap() = crate::sync::provider::ProviderMode::Server;
-                        sync_state.is_connected.store(true, std::sync::atomic::Ordering::SeqCst);
-                        true
-                    } else {
-                        false
+
+                    match (server_url, access_token) {
+                        (Some(url), Some(_token))
+                            if url.trim_end_matches('/') != sync::DEFAULT_SERVER_URL.trim_end_matches('/') =>
+                        {
+                            *sync_state.server_url.lock().unwrap() = url;
+                            *sync_state.provider_mode.lock().unwrap() = crate::sync::provider::ProviderMode::Server;
+                            sync_state.is_connected.store(true, std::sync::atomic::Ordering::SeqCst);
+                            true
+                        }
+                        (_, Some(_token)) => {
+                            // Audion Cloud OAuth session: stay in Local provider mode so Account UI
+                            // shows the cloud account instead of Self-Hosted Server, while still
+                            // running the SSE listener for instant cloud delta sync.
+                            true
+                        }
+                        _ => false,
                     }
                 };
 
-                if has_server_credentials {
-                    tracing::info!("Found stored server credentials. Starting SSE listener for auto-connect.");
+                if should_start_sse {
+                    tracing::info!("Found stored sync credentials. Starting SSE listener.");
                     sync::start_sse_listener(&sync_state, database.clone());
                 }
 

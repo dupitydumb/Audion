@@ -276,3 +276,24 @@ pub fn set_playback(status: &str, position_secs: Option<f64>) {
         audion_ios_now_playing_set_playback(is_playing, pos);
     }
 }
+
+/// Update iOS lock-screen / Control Center metadata directly from Rust when the
+/// audio engine advances tracks while WKWebView JS may be suspended in background.
+pub fn notify_track_changed_by_id(track_id: i64, is_playing: bool) {
+    let Some(app) = APP_HANDLE.get() else { return };
+    let Some(db) = app.try_state::<crate::db::Database>() else { return };
+    let Ok(conn) = db.conn.lock() else { return };
+    if let Ok(Some(track)) = crate::db::tracks::get_track_by_id(&conn, track_id) {
+        drop(conn);
+        let title = track.title.as_deref().unwrap_or("Unknown");
+        let cover = track.track_cover_path.as_deref().or(track.cover_url.as_deref());
+        set_metadata(
+            title,
+            track.artist.as_deref(),
+            track.album.as_deref(),
+            track.duration.map(|d| d as f64),
+            cover,
+        );
+        set_playback(if is_playing { "playing" } else { "paused" }, Some(0.0));
+    }
+}

@@ -165,6 +165,10 @@
               <span class="setting-description">
                 {#if cacheStats}
                   {$_('settings.audioCacheUsage', {
+                    values: {
+                      size: formatBytes(cacheStats.total_bytes),
+                      count: cacheStats.entry_count,
+                    },
                     default: `Using ${formatBytes(cacheStats.total_bytes)} (${cacheStats.entry_count} cached tracks)`,
                   })}
                 {:else}
@@ -211,22 +215,23 @@
               <div class="avatar avatar-placeholder">{accountInitial}</div>
             {/if}
             <div class="account-details">
-              <span class="setting-title">{accountDisplayName}</span>
-              <span class="setting-description">{accountEmail}</span>
-              <span class="setting-description">
+              <div class="account-name-row">
+                <span class="setting-title">{accountDisplayName}</span>
                 {#if $isOnTrial}
-                  {$_('settings.trialPlan', { default: '7-Day Free Trial' })} &bull; {$trialDaysLeft} {$_('settings.daysLeft', { default: 'days left' })}
+                  <span class="account-tier-badge trial">
+                    {$_('settings.trialBadge', { default: 'TRIAL' })}
+                  </span>
                 {:else if $isSupporter}
-                  {$_('settings.supporterUntil')}
-                  {#if $authState.supporter_until}
-                    {formatSupporterUntil($authState.supporter_until)}
-                  {:else}
-                    {$_('settings.activeSubscription')}
-                  {/if}
+                  <span class="account-tier-badge pro">
+                    {$_('settings.proBadge', { default: 'PRO' })}
+                  </span>
                 {:else}
-                  {$_('settings.freePlan')}
+                  <span class="account-tier-badge free">
+                    {$_('settings.freeBadge', { default: 'FREE' })}
+                  </span>
                 {/if}
-              </span>
+              </div>
+              <span class="setting-description">{accountEmail}</span>
             </div>
             <button
               class="btn-outline-compact"
@@ -239,6 +244,35 @@
               }}
               aria-label={$_('settings.logout')}
             >{$_('settings.logout')}</button>
+          </div>
+
+          <div class="account-plan-banner" class:is-pro={$isSupporter && !$isOnTrial} class:is-trial={$isOnTrial}>
+            <div class="plan-banner-main">
+              <Icon name={$isSupporter ? "sparkles" : "cloud"} size={16} />
+              <div class="plan-banner-text">
+                <span class="plan-banner-title">
+                  {#if $isOnTrial}
+                    {$_('settings.trialPlan', { default: '7-Day Free Trial' })} &bull; {$trialDaysLeft} {$_('settings.daysLeft', { default: 'days left' })}
+                  {:else if $isSupporter}
+                    {$_('settings.proPlanTitle', { default: 'Audion Pro' })} &bull;
+                    {#if $authState.supporter_until}
+                      {$_('settings.supporterUntil')} {formatSupporterUntil($authState.supporter_until)}
+                    {:else}
+                      {$_('settings.activeSubscription')}
+                    {/if}
+                  {:else}
+                    {$_('settings.freePlan')}
+                  {/if}
+                </span>
+                <span class="plan-banner-sub">
+                  {#if $isSupporter}
+                    {$_('settings.proPlanDesc', { default: 'Unlimited tracks, playlists, and cloud sync across devices.' })}
+                  {:else}
+                    {$_('settings.freePlanDesc', { default: 'Up to 100 tracks and 3 playlists synced.' })}
+                  {/if}
+                </span>
+              </div>
+            </div>
           </div>
         {:else}
           <div class="account-options-grid">
@@ -309,3 +343,105 @@
       </div>
     </div>
 </section>
+
+<style>
+  .account-name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .account-tier-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.3;
+  }
+
+  .account-tier-badge.pro {
+    background: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.16);
+    color: var(--accent-primary);
+    border: 1px solid rgba(var(--accent-primary-rgb, 29, 185, 84), 0.4);
+  }
+
+  .account-tier-badge.trial {
+    background: rgba(255, 174, 66, 0.14);
+    color: var(--accent-warning, #ffae42);
+    border: 1px solid rgba(255, 174, 66, 0.35);
+  }
+
+  .account-tier-badge.free {
+    background: var(--bg-highlight);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+  }
+
+  .account-plan-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md, 8px);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+  }
+
+  .account-plan-banner.is-pro {
+    border-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.35);
+    background: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.07);
+  }
+
+  .account-plan-banner.is-trial {
+    border-color: rgba(255, 174, 66, 0.35);
+    background: rgba(255, 174, 66, 0.07);
+  }
+
+  .plan-banner-main {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .account-plan-banner.is-pro .plan-banner-main {
+    color: var(--accent-primary);
+  }
+
+  .account-plan-banner.is-trial .plan-banner-main {
+    color: var(--accent-warning, #ffae42);
+  }
+
+  .plan-banner-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .plan-banner-title {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .plan-banner-sub {
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+  }
+
+  :global(html.layout-mobile) .account-profile-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  :global(html.layout-mobile) .account-profile-row > .btn-outline-compact {
+    min-height: 44px;
+    width: 100%;
+  }
+</style>

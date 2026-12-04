@@ -2056,8 +2056,13 @@
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 8px calc(12px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(12px + var(--safe-area-left, 0px));
+    padding: 8px calc(12px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(12px + var(--safe-area-left, 0px));
     gap: 6px;
+    scrollbar-width: none;
+  }
+
+  .mobile-categories-list::-webkit-scrollbar {
+    display: none;
   }
 
   .mobile-category-row {
@@ -2119,7 +2124,12 @@
   }
 
   .mobile-detail-pane {
-    padding: 16px calc(14px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(14px + var(--safe-area-left, 0px));
+    padding: 12px calc(14px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(14px + var(--safe-area-left, 0px));
+    scrollbar-width: none;
+  }
+
+  .mobile-detail-pane::-webkit-scrollbar {
+    display: none;
   }
 
   /* Glow highlight animation when navigating directly to setting item */

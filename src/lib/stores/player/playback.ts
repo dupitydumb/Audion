@@ -326,6 +326,21 @@ registerPlayerDirectiveHandler((directive: PlayerDirective) => {
                     playTrack(track).catch(console.error);
                 }
             });
+        } else if (
+            reason === 'native_natural_end' &&
+            (isStreaming(track) ||
+                (!track.local_src && _looksLikePreviewUrl(track.path, track)) ||
+                (track.path && classifyAudioPath(track.path) === 'custom-scheme'))
+        ) {
+            // Streaming/catalog tracks need JS stream resolution (and HTML5 fallback if native rejects the codec),
+            // so player.rs defers playback to playTrack() on NativeNaturalEnd.
+            playTrack(track)
+                .then(() => {
+                    if (get(activeBackend) === 'native' && get(isPlaying) && get(currentTrack)?.id === track.id) {
+                        playerNativeStarted(generation, track.id).catch(() => { });
+                    }
+                })
+                .catch(console.error);
         } else {
             _advanceUiToTrack(track);
         }

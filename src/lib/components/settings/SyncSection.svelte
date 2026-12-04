@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { syncStatus, isSyncing, triggerSync } from "$lib/stores/sync";
+  import { syncStatus, isSyncing, triggerSync, isSupporter, isOnTrial } from "$lib/stores/sync";
   import { trackCount, playlists } from "$lib/stores/library";
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
@@ -9,8 +9,9 @@
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
 
-  $: libraryProgress = Math.min(($trackCount / 100) * 100, 100);
-  $: playlistProgress = Math.min(($playlists.length / 3) * 100, 100);
+  $: isUnlimitedTier = $isSupporter || $isOnTrial;
+  $: libraryProgress = isUnlimitedTier ? 100 : Math.min(($trackCount / 100) * 100, 100);
+  $: playlistProgress = isUnlimitedTier ? 100 : Math.min(($playlists.length / 3) * 100, 100);
 
   function formatTime(ms: number): string {
     if (!ms || ms === 0) return "0s";
@@ -101,9 +102,11 @@
       <div class="tier-limit-item">
         <div class="limit-header">
           <span id="limit-label-music" class="setting-title" style="font-size: 11px; opacity: 0.8">{$_('common.tracks')}</span>
-          <span class="setting-title" style="font-size: 11px; opacity: 0.8">{$trackCount} / 100</span>
+          <span class="setting-title" style="font-size: 11px; opacity: 0.8">
+            {$trackCount} / {isUnlimitedTier ? $_('settings.unlimited', { default: 'Unlimited' }) : '100'}
+          </span>
         </div>
-        <div class="limit-bar-thick-wrap" role="progressbar" aria-valuenow={$trackCount} aria-valuemin="0" aria-valuemax="100" aria-labelledby="limit-label-music">
+        <div class="limit-bar-thick-wrap" role="progressbar" aria-valuenow={$trackCount} aria-valuemin="0" aria-valuemax={isUnlimitedTier ? Math.max($trackCount, 1) : 100} aria-labelledby="limit-label-music">
           <div class="limit-bar-thick" style="width: {libraryProgress}%"></div>
         </div>
       </div>
@@ -111,9 +114,11 @@
       <div class="tier-limit-item">
         <div class="limit-header">
           <span id="limit-label-playlists" class="setting-title" style="font-size: 11px; opacity: 0.8">{$_('sidebar.playlists')}</span>
-          <span class="setting-title" style="font-size: 11px; opacity: 0.8">{$playlists.length} / 3</span>
+          <span class="setting-title" style="font-size: 11px; opacity: 0.8">
+            {$playlists.length} / {isUnlimitedTier ? $_('settings.unlimited', { default: 'Unlimited' }) : '3'}
+          </span>
         </div>
-        <div class="limit-bar-thick-wrap" role="progressbar" aria-valuenow={$playlists.length} aria-valuemin="0" aria-valuemax="3" aria-labelledby="limit-label-playlists">
+        <div class="limit-bar-thick-wrap" role="progressbar" aria-valuenow={$playlists.length} aria-valuemin="0" aria-valuemax={isUnlimitedTier ? Math.max($playlists.length, 1) : 3} aria-labelledby="limit-label-playlists">
           <div class="limit-bar-thick" style="width: {playlistProgress}%"></div>
         </div>
       </div>

@@ -203,12 +203,25 @@
 
       <!-- ── ACTIVE SKIN STATUS ROW (Flat, integrated, no nested card) ── -->
       <div class="active-status-row">
-        <div class="active-meta-col">
-          <span class="active-swatch-dot" style="background-color: {$theme.accentColor};"></span>
-          <span class="active-label">{$_("settings.activeSkin", { default: "Active" })}:</span>
-          <span class="active-name">{$theme.skinName || "Default Audion (Dark)"}</span>
-          {#if $theme.skinAuthor}
-            <span class="active-author">by {$theme.skinAuthor}</span>
+        <div class="active-status-header">
+          <div class="active-meta-col">
+            <span class="active-swatch-dot" style="background-color: {$theme.accentColor};"></span>
+            <span class="active-label">{$_("settings.activeSkin", { default: "Active" })}:</span>
+            <span class="active-name">{$theme.skinName || "Default Audion (Dark)"}</span>
+            {#if $theme.skinAuthor}
+              <span class="active-author">by {$theme.skinAuthor}</span>
+            {/if}
+          </div>
+
+          {#if $theme.skinName}
+            <button
+              type="button"
+              class="btn-reset-skin"
+              on:click={resetToDefault}
+              title="Reset to default Audion theme"
+            >
+              Reset
+            </button>
           {/if}
         </div>
 
@@ -233,17 +246,6 @@
               {/each}
             </div>
           </div>
-        {/if}
-
-        {#if $theme.skinName}
-          <button
-            type="button"
-            class="btn-reset-skin"
-            on:click={resetToDefault}
-            title="Reset to default Audion theme"
-          >
-            Reset
-          </button>
         {/if}
       </div>
 
@@ -569,6 +571,15 @@
     gap: 16px;
     padding: 8px 0;
     flex-wrap: wrap;
+  }
+
+  .active-status-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex: 1;
+    min-width: 0;
   }
 
   .active-meta-col {
@@ -1048,6 +1059,59 @@
     line-height: 1.4;
   }
 
+  :global(html.layout-mobile) .skins-toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  :global(html.layout-mobile) .skins-toolbar > button {
+    width: 100%;
+    justify-content: center;
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+
+  :global(html.layout-mobile) .btn-studio {
+    margin-left: 0;
+  }
+
+  :global(html.layout-mobile) .active-status-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 2px 0;
+  }
+
+  :global(html.layout-mobile) .active-status-header {
+    width: 100%;
+  }
+
+  :global(html.layout-mobile) .scheme-inline-selector {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  :global(html.layout-mobile) .scheme-pill-group {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  :global(html.layout-mobile) .skin-card-body {
+    padding: 10px 12px;
+    gap: 3px;
+  }
+
+  :global(html.layout-mobile) .skin-card-actions {
+    margin-top: 6px;
+    padding-top: 6px;
+  }
+
+  :global(html.layout-mobile) .action-icons {
+    margin-left: auto;
+  }
+
   :global(html.layout-mobile) .btn-tool,
   :global(html.layout-mobile) .scheme-pill,
   :global(html.layout-mobile) .btn-reset-skin,
@@ -1062,9 +1126,5 @@
     height: 44px;
     min-width: 44px;
     min-height: 44px;
-  }
-
-  :global(html.layout-mobile) .scheme-pill-group {
-    flex-wrap: wrap;
   }
 </style>
