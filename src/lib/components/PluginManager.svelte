@@ -1379,7 +1379,8 @@
   }
 
   :global(html.layout-mobile) .plugin-tab-pane {
-    padding-bottom: var(--spacing-lg);
+    padding-bottom: calc(var(--bottom-chrome-inset, 80px) + 16px);
+    -webkit-overflow-scrolling: touch;
   }
 
   .plugin-grid {
@@ -2190,10 +2191,8 @@
 
   /* ── Mobile ── */
   :global(html.layout-mobile) .plugin-view {
-    padding: 12px var(--spacing-md) calc(var(--bottom-chrome-inset, 80px) + 16px);
-    overflow-y: auto;
-    overflow-x: hidden;
-    -webkit-overflow-scrolling: touch;
+    padding: 12px var(--spacing-md) 0;
+    overflow: hidden;
   }
 
   :global(html.layout-mobile) .view-header {
