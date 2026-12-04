@@ -53,6 +53,17 @@ export function responsiveModalTransition(node: Element): TransitionConfig {
   return modalBoxTransition(node);
 }
 
+/** Asymmetric responsive modal enter/exit: spring sheet up + fast cubicOut down on mobile, scale on desktop. */
+export function responsiveModalInTransition(node: Element): TransitionConfig {
+  if (isReducedMotion()) return NO_MOTION;
+  return get(isMobile) ? sheetInTransition(node) : modalBoxTransition(node);
+}
+
+export function responsiveModalOutTransition(node: Element): TransitionConfig {
+  if (isReducedMotion()) return NO_MOTION;
+  return get(isMobile) ? sheetOutTransition(node) : modalBoxTransition(node);
+}
+
 /** Mobile bottom-sheet enter/exit (ContextMenu mobile, FullScreenMobileBottomSheet). */
 export function sheetInTransition(node: Element): TransitionConfig {
   if (isReducedMotion()) return NO_MOTION;

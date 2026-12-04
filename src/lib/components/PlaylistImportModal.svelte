@@ -1,10 +1,14 @@
 <script lang="ts">
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fade, scale } from "svelte/transition";
-  import { modalBackdropTransition } from "$lib/motion";
+  import {
+    modalBackdropTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
-  import { isMobile, registerBackHandler, modalSheetTransition } from "$lib/stores/mobile";
+  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
   import { addToast } from "$lib/stores/toast";
   import {
     parsePlaylistFile,
@@ -235,7 +239,8 @@
       class="modal-container"
       class:mobile-menu-sheet={$isMobile}
       use:sheetDragDismiss={{ enabled: $isMobile, onClose: handleClose }}
-      transition:modalSheetTransition
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
       role="dialog"
       aria-modal="true"
     >

@@ -21,8 +21,14 @@
   import { invoke, convertFileSrc } from "@tauri-apps/api/core";
   import { onDestroy } from "svelte";
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
-  import { isMobile, registerBackHandler, modalSheetTransition } from "$lib/stores/mobile";
-  import { modalBackdropTransition } from "$lib/motion";
+  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import {
+    modalBackdropTransition,
+    popoverInTransition,
+    popoverOutTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import { createSflxExtensionAdapter } from "$lib/plugins/sflx-adapter";
   import { globalProviders } from "$lib/plugins/providers";
@@ -620,7 +626,7 @@
           <Icon name="chevron-down" size={14} className="select-icon {sortOpen ? 'open' : ''}" />
         </button>
         {#if sortOpen}
-          <div class="sort-dropdown">
+          <div class="sort-dropdown" in:popoverInTransition out:popoverOutTransition>
             <button class="sort-option" class:active={sortBy === 'stars'} on:click={() => selectSort('stars')}>{$_('pluginManager.sortStars')}</button>
             <button class="sort-option" class:active={sortBy === 'downloads'} on:click={() => selectSort('downloads')}>{$_('pluginManager.sortDownloads')}</button>
             <button class="sort-option" class:active={sortBy === 'updated'} on:click={() => selectSort('updated')}>{$_('pluginManager.sortUpdated')}</button>
@@ -985,7 +991,8 @@
       class:mobile-menu-sheet={$isMobile}
       use:sheetDragDismiss={{ enabled: $isMobile, onClose: closePermissionModal }}
       on:click|stopPropagation
-      transition:modalSheetTransition
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
       role="document"
     >
       {#if $isMobile}
@@ -1785,7 +1792,6 @@
     min-width: 100%;
     overflow: hidden;
     transform-origin: top right;
-    animation: popoverIn 0.18s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
   }
 
   .sort-option {

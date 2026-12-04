@@ -2,7 +2,11 @@
     import { contextMenu, type ContextMenuItem } from "$lib/stores/ui";
     import { onMount, onDestroy, tick } from "svelte";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+    import { slide } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
     import {
+        isReducedMotion,
+        MOTION_DURATION,
         modalBackdropTransition,
         popoverInTransition,
         popoverOutTransition,
@@ -18,6 +22,20 @@
 
     function sheetOut(node: Element) {
         return $isMobile ? sheetOutTransition(node) : popoverOutTransition(node);
+    }
+
+    function submenuIn(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
+        return $isMobile
+            ? slide(node, { duration: MOTION_DURATION.fast, easing: cubicOut })
+            : submenuInTransition(node);
+    }
+
+    function submenuOut(node: Element) {
+        if (isReducedMotion()) return { duration: 0 };
+        return $isMobile
+            ? slide(node, { duration: MOTION_DURATION.instant, easing: cubicOut })
+            : submenuOutTransition(node);
     }
     import Icon from "$lib/components/Icon.svelte";
 
@@ -231,8 +249,8 @@
                     {#if activeSubmenu === item.label}
                         <div
                             class="submenu"
-                            in:submenuInTransition
-                            out:submenuOutTransition
+                            in:submenuIn
+                            out:submenuOut
                         >
                             {#each item.submenu as subitem}
                                 {#if subitem.type !== 'separator'}

@@ -7,8 +7,12 @@
   import { resolveTrackCover } from "$lib/stores/library";
   import { proxyFetchBytes, saveImageToGallery } from "$lib/api/tauri";
   import { addToast } from "$lib/stores/toast";
-  import { isMobile, registerBackHandler, modalSheetTransition } from "$lib/stores/mobile";
-  import { modalBackdropTransition } from "$lib/motion";
+  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import {
+    modalBackdropTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
   import Icon from "$lib/components/Icon.svelte";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
@@ -904,7 +908,8 @@
       class="lyric-card-modal"
       class:mobile-menu-sheet={$isMobile}
       use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
-      transition:modalSheetTransition
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
       role="dialog"
       aria-modal="true"
       aria-label="Shareable Lyric Card"

@@ -1,8 +1,15 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import { createEventDispatcher, onDestroy } from "svelte";
-  import { fade, fly } from "svelte/transition";
-  import { modalBackdropTransition, sheetInTransition, sheetOutTransition } from "$lib/motion";
+  import { fade, fly, slide, type TransitionConfig } from "svelte/transition";
+  import { cubicOut } from "svelte/easing";
+  import {
+    modalBackdropTransition,
+    sheetInTransition,
+    sheetOutTransition,
+    isReducedMotion,
+    MOTION_DURATION,
+  } from "$lib/motion";
   import { get } from "svelte/store";
   import { currentTrack, addToQueue } from "$lib/stores/player";
   import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
@@ -37,6 +44,7 @@
   let showPlaylistPicker = false;
   let sheetEl: HTMLDivElement | null = null;
   let dragY = 0;
+  let dismissStartY = 0;
   let isDraggingSheet = false;
   let touchStartY = 0;
   let touchStartX = 0;
@@ -133,11 +141,28 @@
 
     // Dismiss if dragged down far or flicked downwards with speed
     if (dragY > 80 || (dragY > 30 && velocity > 0.45)) {
-      dragY = 0;
+      dismissStartY = dragY;
       showMobileMenu = false;
       return;
     }
     dragY = 0;
+  }
+
+  function sheetOutFromDrag(node: Element): TransitionConfig {
+    if (isReducedMotion()) return { duration: 0 };
+    if (dismissStartY > 0) {
+      const startY = dismissStartY;
+      const targetY = Math.max(320, node.getBoundingClientRect().height || 320);
+      const remaining = Math.max(0, targetY - startY);
+      dismissStartY = 0;
+      dragY = 0;
+      return {
+        duration: MOTION_DURATION.sheetExit,
+        easing: cubicOut,
+        css: (t) => `transform: translate3d(0, ${startY + (1 - t) * remaining}px, 0);`,
+      };
+    }
+    return sheetOutTransition(node);
   }
 </script>
 
@@ -160,7 +185,7 @@
     on:click|stopPropagation
     style={dragY > 0 ? `transform: translate3d(0, ${dragY}px, 0); transition: none;` : "transform: translate3d(0, 0, 0);"}
     in:sheetInTransition
-    out:sheetOutTransition
+    out:sheetOutFromDrag
     role="dialog"
     aria-modal="true"
     tabindex="-1"
@@ -232,11 +257,13 @@
     >
       <Icon name="list-music" size={22} />
       <span>{$_('contextMenu.addToPlaylist')}</span>
-      <Icon name={showPlaylistPicker ? "chevron-down" : "chevron-right"} size={18} />
+      <span class="sheet-chevron" class:expanded={showPlaylistPicker}>
+        <Icon name="chevron-right" size={18} />
+      </span>
     </button>
 
     {#if showPlaylistPicker}
-      <div class="sheet-playlist-list">
+      <div class="sheet-playlist-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
         {#if $playlists.length === 0}
           <div class="sheet-playlist-empty">{$_('contextMenu.noPlaylists')}</div>
         {:else}
@@ -551,6 +578,25 @@
   .sheet-item span {
     flex: 1;
     text-align: left;
+  }
+
+  .sheet-item .sheet-chevron {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .sheet-item .sheet-chevron.expanded {
+    transform: rotate(90deg);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mobile-menu-sheet,
+    .sheet-item .sheet-chevron {
+      transition: none;
+    }
   }
 
   .sheet-playlist-list {

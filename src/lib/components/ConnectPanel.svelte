@@ -1,7 +1,14 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import { fade, fly, slide } from "svelte/transition";
-  import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
+  import {
+    modalBackdropTransition,
+    modalBoxTransition,
+    responsiveModalTransition,
+    sheetOutTransition,
+    isReducedMotion,
+  } from "$lib/motion";
+  import { isMobile } from "$lib/stores/mobile";
   import {
     wsStore,
     type RemoteDevice,
@@ -41,6 +48,10 @@
 
   function close() {
     dispatch("close");
+  }
+
+  function panelOutTransition(node: Element) {
+    return $isMobile ? sheetOutTransition(node) : modalBoxTransition(node);
   }
 
   function handleTransfer(device: RemoteDevice) {
@@ -103,7 +114,8 @@
 >
   <div
     class="connect-panel glass"
-    transition:modalBoxTransition
+    in:responsiveModalTransition
+    out:panelOutTransition
   >
     <header>
       <div class="title-wrap">
@@ -170,7 +182,7 @@
             <div
               class="device-card"
               class:active={$activeRemoteDevice === device.deviceId}
-              in:fly={{ y: 20, duration: 300 }}
+              in:fly={{ y: 20, duration: isReducedMotion() ? 0 : 300 }}
             >
               <div class="card-main">
                 <div class="platform-icon">

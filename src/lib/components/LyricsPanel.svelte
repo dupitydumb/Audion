@@ -669,7 +669,6 @@
         padding: 4px;
         z-index: 200;
         list-style: none;
-        animation: menuIn 0.15s ease;
     }
 
     @keyframes menuIn {
@@ -954,6 +953,30 @@
         z-index: var(--z-panel, 2100);
         border-left: none;
         border-radius: 0;
+        animation: none;
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+        transition:
+            transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+            opacity 0.22s ease;
+    }
+
+    .lyrics-panel.mobile.closed {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 0;
+        border-left: none;
+        opacity: 0;
+        transform: translate3d(0, 100%, 0);
+        pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .lyrics-panel.mobile,
+        .source-pill-chevron {
+            transition: none;
+        }
     }
     .lyrics-panel.mobile .lyrics-header {
         padding: var(--spacing-md);

@@ -6,6 +6,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { isLoggedIn } from "$lib/stores/sync";
   import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import { popoverInTransition, popoverOutTransition } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
   import "./settings/styles.css";
 
@@ -1196,6 +1197,8 @@
               class="settings-search-results"
               id="desktop-search-results"
               role="listbox"
+              in:popoverInTransition
+              out:popoverOutTransition
             >
               {#if searchResults.length === 0}
                 <div class="search-no-results">
@@ -1425,6 +1428,8 @@
                 class="settings-search-results mobile-search-dropdown"
                 id="mobile-search-results"
                 role="listbox"
+                in:popoverInTransition
+                out:popoverOutTransition
               >
                 {#if searchResults.length === 0}
                   <div class="search-no-results">

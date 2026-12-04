@@ -2,7 +2,7 @@
   import { _ } from "svelte-i18n";
   import { get } from "svelte/store";
   import { fly } from "svelte/transition";
-  import { artCrossfadeIn, artCrossfadeOut } from "$lib/motion";
+  import { artCrossfadeIn, artCrossfadeOut, isReducedMotion } from "$lib/motion";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
   import { goToArtistDetail } from "$lib/stores/view";
   import {
@@ -311,7 +311,7 @@
     role="button"
     tabindex="0"
     aria-label={$_('player.openFullPlayer')}
-    transition:fly={{ y: 50, duration: 250 }}
+    transition:fly={{ y: 50, duration: isReducedMotion() ? 0 : 250 }}
   >
     <!-- Display-only 2px hairline progress indicator at the top -->
     <div class="mini-progress-bar" class:loading={$isTrackLoading} aria-hidden="true">
@@ -996,5 +996,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mobile-mini-player,
+    .control-btn {
+      transition: none;
+    }
+    .control-btn.like-btn.liked {
+      animation: none;
+    }
   }
 </style>

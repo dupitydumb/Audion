@@ -1,8 +1,12 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import { fade } from "svelte/transition";
-  import { isMobile, modalSheetTransition } from "$lib/stores/mobile";
-  import { modalBackdropTransition } from "$lib/motion";
+  import { isMobile } from "$lib/stores/mobile";
+  import {
+    modalBackdropTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
   import { getAudioTelemetry, type AudioTelemetry, isTauri } from "$lib/api/tauri";
   import { nativeAudioListDevices, type DeviceList } from "$lib/services/native-audio";
   import { appSettings } from "$lib/stores/settings";
@@ -198,7 +202,8 @@
       class:mobile-menu-sheet={$isMobile}
       use:sheetDragDismiss={{ enabled: $isMobile, onClose: handleClose }}
       on:click|stopPropagation
-      transition:modalSheetTransition
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
       role="dialog"
       aria-modal="true"
       aria-label="Stats for Nerds Telemetry"

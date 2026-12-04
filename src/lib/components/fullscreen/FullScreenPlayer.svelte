@@ -3,7 +3,7 @@
   import { _ } from "svelte-i18n";
   import { fade, fly } from "svelte/transition";
   import { cubicInOut, cubicOut } from "svelte/easing";
-  import { artCrossfadeIn, artCrossfadeOut, iconPopTransition } from "$lib/motion";
+  import { artCrossfadeIn, artCrossfadeOut, iconPopTransition, isReducedMotion } from "$lib/motion";
   import { flip } from "svelte/animate";
   import {
     isFullScreen,
@@ -276,6 +276,7 @@
   let sheetTranslateY = 0;
   let isDismissDragging = false;
   let isDismissAnimating = false;
+  let dismissedByDrag = false;
   let dismissTouchStartY = 0;
   let dismissTouchStartX = 0;
   let touchHistory: Array<{ y: number; time: number }> = [];
@@ -296,6 +297,7 @@
       return;
     }
     cancelSpringAnimation();
+    dismissedByDrag = false;
     dismissTouchStartY = e.touches[0].clientY;
     dismissTouchStartX = e.touches[0].clientX;
     touchHistory = [{ y: dismissTouchStartY, time: performance.now() }];
@@ -385,9 +387,9 @@
       sheetTranslateY = pos;
 
       if (pos >= targetY) {
-        sheetTranslateY = 0;
         isDismissAnimating = false;
         springRafId = null;
+        dismissedByDrag = true;
         toggleFullScreen();
         return;
       }
@@ -442,7 +444,10 @@
     }
   });
 
-  $: if (!$isFullScreen) {
+  $: if ($isFullScreen) {
+    sheetTranslateY = 0;
+    dismissedByDrag = false;
+  } else {
     if (showMeshSettings) showMeshSettings = false;
     if (showMobileMenu) showMobileMenu = false;
     if (showLyricCardModal) showLyricCardModal = false;
@@ -454,7 +459,7 @@
   <div
     class="fullscreen-player"
     class:android-lite={isAndroid && $isMobile}
-    transition:fade={{ duration: ($nativeTransitionActive || isLinux) ? 0 : (isAndroid ? 180 : 300) }}
+    transition:fade={{ duration: ($nativeTransitionActive || isLinux || isReducedMotion()) ? 0 : (isAndroid ? 180 : 300) }}
   >
     <!-- Animated blurred background -->
     <MeshGradientBg lite={isAndroid && $isMobile} />
@@ -482,7 +487,8 @@
         class="mobile-player-container"
         class:is-dragging={isDismissDragging || isDismissAnimating}
         style={sheetTranslateY !== 0 ? `transform: translate3d(0, ${sheetTranslateY}px, 0);` : ""}
-        in:fly={{ y: 120, duration: $nativeTransitionActive ? 0 : 320, easing: cubicOut }}
+        in:fly={{ y: 120, duration: ($nativeTransitionActive || isReducedMotion()) ? 0 : (isAndroid ? 180 : 320), easing: cubicOut }}
+        out:fly={{ y: 120, duration: ($nativeTransitionActive || dismissedByDrag || isReducedMotion()) ? 0 : (isAndroid ? 180 : 240), easing: cubicOut }}
         on:touchstart={handleMobileTouchStart}
         on:touchmove={handleMobileTouchMove}
         on:touchend={handleMobileTouchEnd}
@@ -547,7 +553,7 @@
             class:playing={$isPlaying}
             in:fly={{
               y: isAndroid ? 8 : 16,
-              duration: isAndroid ? 160 : 240,
+              duration: isReducedMotion() ? 0 : (isAndroid ? 160 : 240),
               easing: cubicOut,
             }}
           >
@@ -633,7 +639,8 @@
           <div
             class="mobile-lyrics-wrapper"
             use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true, scrollSelector: '.lyrics-content' }}
-            in:fade={{ duration: isAndroid ? 140 : 300 }}
+            in:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300) }}
+            out:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 120 : 200) }}
           >
             {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
               <LyricsView
@@ -774,7 +781,7 @@
                 handleMobileLyricsToggle();
               }
             }}
-            in:fade
+            transition:fade={{ duration: isReducedMotion() ? 0 : 180 }}
           >
             {#each [$activeLine - 1, $activeLine, $activeLine + 1].filter((idx) => idx >= 0 && idx < $lyricsData.lines.length) as lineIdx (lineIdx)}
               {@const line = $lyricsData.lines[lineIdx]}
@@ -784,14 +791,14 @@
                 class="compact-line"
                 class:current={isCurrent}
                 class:dimmed={!isCurrent}
-                animate:flip={{ duration: isAndroid ? 150 : 300 }}
+                animate:flip={{ duration: isReducedMotion() ? 0 : (isAndroid ? 150 : 300) }}
                 in:fly={{
                   y: isAndroid ? 6 : 20,
-                  duration: isAndroid ? 160 : 300,
+                  duration: isReducedMotion() ? 0 : (isAndroid ? 160 : 300),
                 }}
                 out:fly={{
                   y: isAndroid ? -6 : -20,
-                  duration: isAndroid ? 140 : 300,
+                  duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300),
                 }}
               >
                 {#if isCurrent && hasWordSync && line.words}

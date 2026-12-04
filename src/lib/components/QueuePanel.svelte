@@ -1,6 +1,7 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
+    import { isReducedMotion } from "$lib/motion";
     import { isQueueVisible, toggleQueue, isFullScreen, closeFullScreen, contextMenu } from "$lib/stores/ui";
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
@@ -453,7 +454,7 @@
         transition:fly={{
             x: $isMobile ? 0 : 300,
             y: $isMobile ? (isAndroid ? 0 : 100) : 0,
-            duration: $isMobile && isAndroid ? 180 : 300,
+            duration: isReducedMotion() ? 0 : ($isMobile && isAndroid ? 180 : 300),
         }}
     >
     {#if !hideheader}
@@ -1165,6 +1166,28 @@
         z-index: var(--z-panel, 2100);
         border-left: none;
         border-radius: 0;
+        transform: translate3d(0, 0, 0);
+        opacity: 1;
+        transition:
+            transform 0.32s cubic-bezier(0.32, 0.72, 0, 1),
+            opacity 0.22s ease;
+    }
+
+    .queue-panel.mobile.closed {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        padding: 0;
+        border-left: none;
+        opacity: 0;
+        transform: translate3d(0, 100%, 0);
+        pointer-events: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .queue-panel.mobile {
+            transition: none;
+        }
     }
 
     .queue-panel.mobile.android-lite {

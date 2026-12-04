@@ -2,8 +2,12 @@
     import { onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
     import { showLoginModal, startLogin, connectCustomServerPassword, testCustomServerConnection, loginModalMode, customServerStatus } from "$lib/stores/sync";
-    import { isMobile, registerBackHandler, modalSheetTransition } from "$lib/stores/mobile";
-    import { modalBackdropTransition } from "$lib/motion";
+    import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
     import { fade, slide } from "svelte/transition";
     import Icon from "$lib/components/Icon.svelte";
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
@@ -133,7 +137,8 @@
             class="modal"
             class:mobile-menu-sheet={$isMobile}
             use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
-            transition:modalSheetTransition
+            in:responsiveModalInTransition
+            out:responsiveModalOutTransition
             on:click|stopPropagation
             role="dialog"
             aria-modal="true"
