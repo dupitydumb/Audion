@@ -30,6 +30,7 @@ import {
 import {
     html5Play, html5Pause, html5Resume, html5Stop, html5Seek,
     html5SetVolume, html5SwapPreload, html5Preload, html5StartCrossfade,
+    isIosAvPlayerActive,
 } from '$lib/services/html5-audio';
 import { detectIsIOS } from '$lib/services/ios-audio';
 import {
@@ -132,6 +133,10 @@ export function broadcastState(force = false) {
 let _crossfadeRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function _triggerHtml5Crossfade(): Promise<void> {
+    if (isIosAvPlayerActive()) {
+        // iOS AVPlayer handles remote streams natively in background; crossfade with WebKit <audio> is unsupported
+        return;
+    }
     const q = get(queue);
     const nextIdx = _advanceQueueIndex(true);
     if (nextIdx === null || nextIdx >= q.length) {
@@ -148,6 +153,15 @@ async function _triggerHtml5Crossfade(): Promise<void> {
 
     const started = await html5StartCrossfade(nextTrackObj.id, vol, settings.crossfadeSeconds);
     if (started) {
+        if (!isTauri()) {
+            queueIndex.set(nextIdx);
+            if (get(shuffle)) {
+                const ptr = get(shuffledIndices).indexOf(nextIdx);
+                if (ptr !== -1) shuffledIndex.set(ptr);
+            }
+            await _advanceUiToTrack(nextTrackObj);
+            return;
+        }
         // tell player.rs the transition happened
         // it owns the queue navigation decision and will emit an Advance directive back with the new generation,
         // which the registered handler applies via _advanceUiToTrack
@@ -916,6 +930,11 @@ export async function playTrack(
 
         if (get(activeBackend) === 'native') {
             _startReckoning(startTime);
+        } else if (get(activeBackend) === 'html5') {
+            // Re-commit metadata after duration.set() and html5Play() so iOS
+            // MPNowPlayingInfoCenter refreshes lock-screen metadata when AVPlayer starts.
+            updateMediaSessionMetadata(trackForPlugins).catch(() => { });
+            updateSmtcMetadata(trackForPlugins, direction).catch(() => { });
         }
 
         updateMediaSessionPlaybackState('playing');
@@ -1890,6 +1909,8 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
         isPlaying.set(true);
         _playStartTime = Date.now();
         _startHtml5Ticker();
+        updateMediaSessionMetadata(track).catch(() => { });
+        updateSmtcMetadata(track).catch(() => { });
         updateMediaSessionPlaybackState('playing');
         updateMediaSessionPosition();
         updateSmtcPlaybackState('playing');

@@ -18,6 +18,8 @@ static uint64_t gAvSessionSeq = 0;
 static double gAvCachedPos = 0.0;
 static double gAvCachedDur = 0.0;
 static int32_t gAvCachedPlaying = 0;
+static double gAvLastCenterDur = 0.0;
+static int32_t gAvLastCenterPlaying = -1;
 static BOOL gAvShouldBePlaying = NO;
 static NSLock *gAvStateLock = nil;
 static UIBackgroundTaskIdentifier gAudionBgTask = 0;
@@ -238,6 +240,8 @@ static void audion_cleanup_avplayer_locked_main(void) {
         [gAvPlayer replaceCurrentItemWithPlayerItem:nil];
     }
     audion_update_cached_state(0.0, 0.0, 0);
+    gAvLastCenterDur = 0.0;
+    gAvLastCenterPlaying = -1;
 }
 
 void audion_ios_avplayer_play(const char *url_c, double volume, double start_secs) {
@@ -314,6 +318,20 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
             if (!isfinite(dur) || dur < 0.0) dur = 0.0;
             int32_t playing = (weakPlayer.rate > 0.01f) ? 1 : 0;
             audion_update_cached_state(pos, dur, playing);
+            if ((dur > 0.0 && fabs(dur - gAvLastCenterDur) > 0.5) || playing != gAvLastCenterPlaying) {
+                gAvLastCenterDur = dur > 0.0 ? dur : gAvLastCenterDur;
+                gAvLastCenterPlaying = playing;
+                MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
+                NSMutableDictionary *info = center.nowPlayingInfo
+                    ? [center.nowPlayingInfo mutableCopy]
+                    : [NSMutableDictionary dictionary];
+                if (dur > 0.0) {
+                    info[MPMediaItemPropertyPlaybackDuration] = @(dur);
+                }
+                info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(pos);
+                info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? @(1.0) : @(0.0);
+                center.nowPlayingInfo = info;
+            }
             audion_ios_avplayer_event(4, pos, dur, playing ? "playing" : "paused");
         }];
 
@@ -324,11 +342,13 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
                 if (seq != gAvSessionSeq) return;
                 [gAvPlayer play];
                 audion_update_cached_state(start_secs, gAvCachedDur, 1);
+                audion_ios_now_playing_set_playback(1, start_secs);
                 audion_ios_avplayer_event(3, start_secs, gAvCachedDur, "playing");
             }];
         } else {
             [gAvPlayer play];
             audion_update_cached_state(0.0, 0.0, 1);
+            audion_ios_now_playing_set_playback(1, 0.0);
             audion_ios_avplayer_event(3, 0.0, 0.0, "playing");
         }
     });
@@ -407,9 +427,14 @@ void audion_ios_now_playing_set_metadata(
 
     dispatch_async(dispatch_get_main_queue(), ^{
         MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
-        NSMutableDictionary *info = center.nowPlayingInfo
+        NSMutableDictionary *prev = center.nowPlayingInfo
             ? [center.nowPlayingInfo mutableCopy]
             : [NSMutableDictionary dictionary];
+
+        NSString *prevTitle = prev[MPMediaItemPropertyTitle];
+        BOOL trackChanged = (title && (!prevTitle || ![prevTitle isEqualToString:title]));
+
+        NSMutableDictionary *info = trackChanged ? [NSMutableDictionary dictionary] : prev;
 
         if (title) {
             info[MPMediaItemPropertyTitle] = title;
@@ -426,8 +451,16 @@ void audion_ios_now_playing_set_metadata(
         }
         if (duration_secs > 0.0) {
             info[MPMediaItemPropertyPlaybackDuration] = @(duration_secs);
+            gAvLastCenterDur = duration_secs;
         } else {
             [info removeObjectForKey:MPMediaItemPropertyPlaybackDuration];
+        }
+
+        if (trackChanged) {
+            info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @(0.0);
+        }
+        if (!info[MPNowPlayingInfoPropertyPlaybackRate]) {
+            info[MPNowPlayingInfoPropertyPlaybackRate] = (gAvShouldBePlaying || gAvCachedPlaying) ? @(1.0) : @(0.0);
         }
 
         if (coverPath && coverPath.length > 0 && ![coverPath hasPrefix:@"http://"] && ![coverPath hasPrefix:@"https://"]) {
@@ -444,6 +477,10 @@ void audion_ios_now_playing_set_metadata(
             [info removeObjectForKey:MPMediaItemPropertyArtwork];
         }
 
+        if (trackChanged) {
+            // Brief nil reset forces iOS Lock Screen to invalidate cached track metadata immediately.
+            center.nowPlayingInfo = nil;
+        }
         center.nowPlayingInfo = info;
     });
 }

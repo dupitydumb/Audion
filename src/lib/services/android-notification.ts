@@ -1,6 +1,7 @@
 import { get } from 'svelte/store';
-import { currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById } from '$lib/stores/player';
+import { activeBackend, currentTrack, isPlaying, togglePlay, nextTrack, previousTrack, currentTime, duration, shuffle, repeat, toggleShuffle, cycleRepeat, playTrackById } from '$lib/stores/player';
 import { nativeAudioStop } from '$lib/services/native-audio';
+import { html5Stop } from '$lib/services/html5-audio';
 import { resolveTrackCover } from '$lib/stores/library';
 import { formatDuration } from '$lib/api/tauri';
 import { isAndroid, isTauri } from '$lib/api/tauri';
@@ -91,7 +92,9 @@ export async function initAndroidNotification() {
                 toggleCurrentTrackLike();
                 break;
             case 'stop':
-                nativeAudioStop();
+                html5Stop();
+                nativeAudioStop().catch(() => { });
+                activeBackend.set('none');
                 isPlaying.set(false);
                 break;
             case 'toggleShuffle':

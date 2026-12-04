@@ -1654,6 +1654,7 @@ pub fn run() {
                     commands::save_local_skin,
                     // Network commands
                     commands::proxy_fetch,
+                    commands::open_youtube_login,
                     // ListenBrainz commands
                     commands::set_listenbrainz_token,
                     commands::get_listenbrainz_token,
@@ -1944,6 +1945,7 @@ pub fn run() {
                     commands::save_local_skin,
                     // Network commands
                     commands::proxy_fetch,
+                    commands::open_youtube_login,
                     // ListenBrainz commands
                     commands::set_listenbrainz_token,
                     commands::get_listenbrainz_token,

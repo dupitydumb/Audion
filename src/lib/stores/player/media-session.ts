@@ -1,7 +1,8 @@
 // MediaSession API + Windows taskbar thumbar integration
 import { get } from 'svelte/store';
 import { currentTrack, currentTime, duration, isPlaying, activeBackend, volume } from './stores';
-import { convertFileSrc, listen, initWindowsThumbar, updateWindowsThumbarState } from '$lib/api/tauri';
+import { convertFileSrc, isTauri, listen, initWindowsThumbar, updateWindowsThumbarState } from '$lib/api/tauri';
+import { isIOSSync } from '$lib/services/ios-audio';
 import { getAlbumCoverFromTracks, resolveTrackCover } from '$lib/stores/library';
 import { customArtworks, getCustomArtworkSync } from '$lib/stores/customArtwork';
 import type { Track } from '$lib/api/tauri';
@@ -87,7 +88,12 @@ export async function initWindowsThumbarIntegration(): Promise<void> {
     }
 }
 
+function isNativeIosMediaManaged(): boolean {
+    return isTauri() && isIOSSync();
+}
+
 export function initMediaSessionHandlers(): void {
+    if (isNativeIosMediaManaged()) return;
     if (mediaSessionInitialized || !('mediaSession' in navigator)) return;
 
     const ms = navigator.mediaSession;
@@ -182,6 +188,7 @@ customArtworks.subscribe(() => {
 });
 
 export async function updateMediaSessionMetadata(track: Track): Promise<void> {
+    if (isNativeIosMediaManaged()) return;
     if (!('mediaSession' in navigator)) return;
 
     initMediaSessionHandlers();
@@ -229,6 +236,7 @@ export async function updateMediaSessionMetadata(track: Track): Promise<void> {
 }
 
 export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'none'): void {
+    if (isNativeIosMediaManaged()) return;
     if (!('mediaSession' in navigator)) return;
     try {
         navigator.mediaSession.playbackState = state;
@@ -238,6 +246,7 @@ export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'n
 }
 
 export function updateMediaSessionPosition(): void {
+    if (isNativeIosMediaManaged()) return;
     if (!('mediaSession' in navigator)) return;
 
     let dur = get(duration);

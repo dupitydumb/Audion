@@ -209,6 +209,12 @@ export async function html5Preload(path: string, trackId: string | number | null
 
     const finalKind = classifyAudioPath(path);
 
+    if (finalKind === 'stream' && isTauri() && (await detectIsIOS())) {
+        // iOS streams play via native AVPlayer (iosAudioPlayUrl); never preload them into WKWebView <audio>
+        html5ClearPreload();
+        return;
+    }
+
     if (finalKind === 'blob' && (await isDashManifest(path))) {
         isPreloadDash = true;
         try {
@@ -257,6 +263,10 @@ export async function html5Preload(path: string, trackId: string | number | null
 }
 
 export async function html5SwapPreload(trackId: string | number | null, volume: number): Promise<boolean> {
+    if (preloadPath && classifyAudioPath(preloadPath) === 'stream' && isTauri() && (await detectIsIOS())) {
+        html5ClearPreload();
+        return false;
+    }
     if (!preloadReady || !preloadAudio || preloadTrackId === null || String(preloadTrackId) !== String(trackId)) {
         console.log('[Html5Audio] Swap called but preload is not ready/matching trackId. preloadTrackId:', preloadTrackId, 'requested:', trackId);
         return false;
@@ -465,11 +475,11 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
         crossfadeProgress = progress;
 
         if (fadeoutAudio) {
-            fadeoutAudio.volume = startVolume * (1.0 - progress);
+            fadeoutAudio.volume = startVolume * Math.cos(progress * Math.PI * 0.5);
         }
 
         if (html5Audio) {
-            html5Audio.volume = activeTargetVolume * progress;
+            html5Audio.volume = activeTargetVolume * Math.sin(progress * Math.PI * 0.5);
         }
 
         if (progress >= 1.0) {
@@ -569,6 +579,10 @@ export function html5SetTrackReplayGain(replayGainDb: number | null): void {
     applyHtml5ReplayGain();
 }
 
+export function isIosAvPlayerActive(): boolean {
+    return iosAvPlayerActive;
+}
+
 export function html5GetState(): { position: number; duration: number; isPlaying: boolean } {
     if (iosAvPlayerActive) {
         const st = iosAudioGetState();
@@ -589,6 +603,11 @@ export function html5GetState(): { position: number; duration: number; isPlaying
 
 export function html5Cleanup(): void {
     cleanupFadeout();
+    if (iosAvPlayerActive) {
+        iosAvPlayerActive = false;
+        iosAvPlayerPlaying = false;
+        iosAudioStop();
+    }
     const prevAudio = html5Audio;
     html5Audio = null;
     if (prevAudio) {

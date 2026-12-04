@@ -159,9 +159,8 @@
 
   function handleToggleReplayGain(checked: boolean) {
     appSettings.setReplayGainEnabled(checked);
-    if ($appSettings.audioBackend === 'html5') {
-      html5SetReplayGainEnabled(checked);
-    } else {
+    html5SetReplayGainEnabled(checked);
+    if (!outputDeviceDisabled) {
       nativeAudioSetReplayGainEnabled(checked).catch(e => {
         console.warn('[AudioSection] Failed to set replay gain:', e);
       });
@@ -513,7 +512,7 @@
     <SettingRow
       id="setting-compatibility-mode"
       label={$_('settings.compatibilityMode', { default: 'Compatibility mode (HTML5 fallback)' })}
-      description={$_('settings.compatibilityModeDesc', { default: 'Force WebView HTML5 audio instead of the native engine. Disables exclusive mode, EQ, device selection, and stream caching.' })}
+      description={$_('settings.compatibilityModeDesc', { default: 'Force WebView HTML5 audio instead of the native engine. Disables exclusive DAC mode, output device selection, skip silence, automix, safety limiter, and stream caching.' })}
     >
       <div class="driver-control-wrap">
         <SettingToggle

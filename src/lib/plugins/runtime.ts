@@ -1393,6 +1393,12 @@ export class PluginRuntime {
           throw error;
         }
       };
+
+      api.auth = {
+        openYouTubeLogin: async (): Promise<string | null> => {
+          return await invoke<string | null>('open_youtube_login');
+        }
+      };
     }
 
     // Theme API (Always exposed to allow un-theming)

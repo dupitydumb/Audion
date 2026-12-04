@@ -7,7 +7,10 @@
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+
+use sha2::{Digest, Sha256};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -16,6 +19,7 @@ use crate::audio::worker::AudioCommand;
 use crate::audio::PlaybackStateSync;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
+static CURRENT_META_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "data")]
@@ -170,22 +174,35 @@ pub extern "C" fn audion_ios_avplayer_event(
     };
 
     match kind {
-        1 => emit_avplayer(AvPlayerEvent::Ended {
-            position: pos_secs,
-            duration: dur_secs,
-        }),
-        2 => emit_avplayer(AvPlayerEvent::Error {
-            message: if text.is_empty() {
-                "AVPlayer playback error".to_string()
-            } else {
-                text
-            },
-        }),
-        3 => emit_avplayer(AvPlayerEvent::PlayState {
-            playing: text == "playing",
-            position: pos_secs,
-            duration: dur_secs,
-        }),
+        1 => {
+            // Keep app/WKWebView awake while JS advances the queue after AVPlayer ends
+            begin_bg_task();
+            emit_avplayer(AvPlayerEvent::Ended {
+                position: pos_secs,
+                duration: dur_secs,
+            });
+        }
+        2 => {
+            emit_avplayer(AvPlayerEvent::Error {
+                message: if text.is_empty() {
+                    "AVPlayer playback error".to_string()
+                } else {
+                    text
+                },
+            });
+            end_bg_task();
+        }
+        3 => {
+            let is_playing = text == "playing";
+            emit_avplayer(AvPlayerEvent::PlayState {
+                playing: is_playing,
+                position: pos_secs,
+                duration: dur_secs,
+            });
+            if is_playing {
+                end_bg_task();
+            }
+        }
         4 => emit_avplayer(AvPlayerEvent::TimeUpdate {
             position: pos_secs,
             duration: dur_secs,
@@ -253,10 +270,60 @@ pub fn set_metadata(
     duration_secs: Option<f64>,
     cover_url: Option<&str>,
 ) {
+    let meta_seq = CURRENT_META_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let is_remote_cover = cover_url
+        .map(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .unwrap_or(false);
+
+    // If cover_url is remote, check local cache first; otherwise apply text immediately
+    // and fetch the artwork asynchronously so iOS Lock Screen displays streaming covers.
+    let cached_local_cover = if is_remote_cover {
+        cover_url.and_then(cached_remote_cover_path)
+    } else {
+        None
+    };
+
+    let effective_cover = if is_remote_cover {
+        cached_local_cover.as_deref()
+    } else {
+        cover_url
+    };
+
+    apply_native_metadata(title, artist, album, duration_secs, effective_cover);
+
+    if is_remote_cover && cached_local_cover.is_none() {
+        if let Some(url) = cover_url.map(|s| s.to_string()) {
+            let title_owned = title.to_string();
+            let artist_owned = artist.map(|s| s.to_string());
+            let album_owned = album.map(|s| s.to_string());
+            tauri::async_runtime::spawn(async move {
+                if let Some(local_path) = download_remote_cover(&url).await {
+                    if CURRENT_META_SEQ.load(Ordering::SeqCst) == meta_seq {
+                        apply_native_metadata(
+                            &title_owned,
+                            artist_owned.as_deref(),
+                            album_owned.as_deref(),
+                            duration_secs,
+                            Some(&local_path),
+                        );
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn apply_native_metadata(
+    title: &str,
+    artist: Option<&str>,
+    album: Option<&str>,
+    duration_secs: Option<f64>,
+    cover_path: Option<&str>,
+) {
     let c_title = CString::new(title).unwrap_or_default();
     let c_artist = artist.and_then(|s| CString::new(s).ok());
     let c_album = album.and_then(|s| CString::new(s).ok());
-    let c_cover = cover_url.and_then(|s| CString::new(s).ok());
+    let c_cover = cover_path.and_then(|s| CString::new(s).ok());
 
     unsafe {
         audion_ios_now_playing_set_metadata(
@@ -267,6 +334,48 @@ pub fn set_metadata(
             c_cover.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
         );
     }
+}
+
+fn remote_cover_cache_file(url: &str) -> std::path::PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    let hex = format!("{:x}", hasher.finalize());
+    std::env::temp_dir()
+        .join("audion_ios_covers")
+        .join(format!("{}.img", &hex[..24]))
+}
+
+fn cached_remote_cover_path(url: &str) -> Option<String> {
+    let path = remote_cover_cache_file(url);
+    if path.exists() {
+        Some(path.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
+async fn download_remote_cover(url: &str) -> Option<String> {
+    let dest = remote_cover_cache_file(url);
+    if dest.exists() {
+        return Some(dest.to_string_lossy().into_owned());
+    }
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .ok()?;
+    let resp = client.get(url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.is_empty() || bytes.len() > 5 * 1024 * 1024 {
+        return None;
+    }
+    std::fs::write(&dest, &bytes).ok()?;
+    Some(dest.to_string_lossy().into_owned())
 }
 
 pub fn set_playback(status: &str, position_secs: Option<f64>) {

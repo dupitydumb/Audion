@@ -64,9 +64,11 @@ vi.mock('$lib/services/html5-audio', () => ({
     html5Seek: vi.fn(),
     html5SetVolume: mocks.html5SetVolume,
     html5SetReplayGainEnabled: mocks.html5SetReplayGainEnabled,
+    html5SetTrackReplayGain: vi.fn(),
     html5SwapPreload: mocks.html5SwapPreload,
     html5Preload: mocks.html5Preload,
     html5StartCrossfade: vi.fn().mockResolvedValue(false),
+    isIosAvPlayerActive: vi.fn().mockReturnValue(false),
 }));
 
 vi.mock('$lib/stores/library', () => {

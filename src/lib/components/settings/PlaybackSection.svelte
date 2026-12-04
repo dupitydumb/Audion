@@ -2,7 +2,9 @@
   import { _ } from "svelte-i18n";
   import { appSettings } from "$lib/stores/settings";
   import { audioChain } from "$lib/stores/audioChain";
+  import { onMount } from "svelte";
   import { getPlayerNativeAudioUsed } from "$lib/stores/player/playback";
+  import { isNativeAudioAvailable } from "$lib/services/native-audio";
   import {
     audioGetCacheStats,
     audioClearCache,
@@ -18,6 +20,11 @@
 
   let cacheStats: AudioCacheStats | null = null;
   let clearingCache = false;
+  let nativeAvailable = getPlayerNativeAudioUsed();
+
+  onMount(async () => {
+    nativeAvailable = await isNativeAudioAvailable();
+  });
 
   $: if (open) {
     refreshCacheStats();
@@ -68,7 +75,7 @@
 
   $: isNativeSelected =
     $appSettings.audioBackend === "native" ||
-    ($appSettings.audioBackend === "auto" && getPlayerNativeAudioUsed());
+    ($appSettings.audioBackend === "auto" && nativeAvailable);
   $: dspBypassedByExclusive =
     isNativeSelected &&
     $appSettings.exclusiveMode &&

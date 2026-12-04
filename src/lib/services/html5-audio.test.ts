@@ -148,19 +148,28 @@ describe('html5-audio raw blob URL lifecycle', () => {
 
         const {
             html5Play,
+            html5Preload,
+            html5SwapPreload,
             html5Pause,
             html5Resume,
             html5Seek,
             html5SetVolume,
             html5GetState,
             html5Stop,
+            html5Cleanup,
+            isIosAvPlayerActive,
         } = await import('./html5-audio');
 
         await html5Play('https://rr1---sn-example.googlevideo.com/videoplayback', 0.8, 15);
+        expect(isIosAvPlayerActive()).toBe(true);
         expect(mockIosAudioPlayUrl).toHaveBeenCalledTimes(1);
         expect(mockIosAudioPlayUrl.mock.calls[0][0]).toBe('https://rr1---sn-example.googlevideo.com/videoplayback');
         expect(mockIosAudioPlayUrl.mock.calls[0][1]).toBe(0.8);
         expect(mockIosAudioPlayUrl.mock.calls[0][2]).toBe(15);
+
+        // Preloading/swapping remote streams into WebKit <audio> must be skipped on iOS Tauri
+        await html5Preload('https://example.com/next.m4a', 99, null);
+        expect(await html5SwapPreload(99, 0.8)).toBe(false);
 
         expect(html5GetState()).toEqual({ position: 12, duration: 120, isPlaying: true });
 
@@ -180,6 +189,14 @@ describe('html5-audio raw blob URL lifecycle', () => {
 
         html5Stop();
         expect(mockIosAudioStop).toHaveBeenCalledTimes(1);
+        expect(isIosAvPlayerActive()).toBe(false);
+
+        // Cleanup should also stop an active iOS AVPlayer session
+        await html5Play('https://rr1---sn-example.googlevideo.com/second', 0.8, 0);
+        expect(isIosAvPlayerActive()).toBe(true);
+        html5Cleanup();
+        expect(isIosAvPlayerActive()).toBe(false);
+        expect(mockIosAudioStop).toHaveBeenCalledTimes(2);
 
         mockIsTauri.mockReturnValue(false);
         mockDetectIsIOS.mockResolvedValue(false);

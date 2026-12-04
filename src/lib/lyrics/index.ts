@@ -5,7 +5,6 @@
  * and owns its own parsing logic inside fetch().
  */
 
-import { AppleMusic } from './applemusic';
 import { Genius } from './genius';
 import { LRCLib } from './lrclib';
 import { FILTER_WORDS } from './constants';
@@ -148,7 +147,6 @@ export interface LyricsSource {
 // Provider singletons
 // ---------------------------------------------------------------------------
 
-const _applemusic = new AppleMusic();
 const _genius     = new Genius();
 const _lrclib     = new LRCLib();
 
@@ -171,24 +169,6 @@ const _lrclib     = new LRCLib();
  * }
  */
 export const LYRICS_SOURCES: LyricsSource[] = [
-    {
-        id:     'applejson',
-        label:  'Syllable Sync',
-        format: 'json',
-    
-        async fetch(title, artist, album, duration, isrc) {
-            return await _applemusic.getLyrics(title, artist, album, duration, isrc);
-        },
-    
-        // parse() is only called by lyricsManager.parseFromSource() for the
-        // registered-source cache branch . but reparseFromCache() intercepts
-        // format === 'json' before reaching here, so this is never actually called.
-        // It's here to satisfy the LyricsSource interface.
-        parse(raw) {
-            return { lines: [], source: 'applejson', format: 'json', hasWordSync: true, hasSyllableSync: true, raw };
-        },
-    },
-    
     {
         id:     'lrclib',
         label:  'LRCLIB',

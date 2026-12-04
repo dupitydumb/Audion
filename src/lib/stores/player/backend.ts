@@ -357,6 +357,12 @@ export async function initAudioBackend(): Promise<void> {
         }
     }));
 
+    // Always sync initial ReplayGain toggle to HTML5 (covers both HTML5-only mode and per-track fallback)
+    try {
+        const { html5SetReplayGainEnabled } = await import('$lib/services/html5-audio');
+        html5SetReplayGainEnabled(get(appSettings).replayGainEnabled);
+    } catch (_) { /* ignore */ }
+
     // Force sync initial volume to native backend
     if (nativeUsed) {
         nativeAudioSetVolume(sliderToAudioVolume(get(volume))).catch(err => {

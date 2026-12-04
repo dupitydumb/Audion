@@ -7,7 +7,8 @@ import { equalizer } from '$lib/stores/equalizer';
 import { appSettings } from '$lib/stores/settings';
 import { addToast } from '$lib/stores/toast';
 import { nativeAudioSetEq, nativeAudioSetReplayGainEnabled, nativeAudioSetCrossfadeSeconds } from '$lib/services/native-audio';
-import { html5SetReplayGainEnabled } from '$lib/services/html5-audio';
+import { html5SetReplayGainEnabled, html5SetTrackReplayGain } from '$lib/services/html5-audio';
+import { resolveTrackReplayGainDb } from '$lib/stores/replayGain';
 import { toNativeBands } from '$lib/stores/equalizer';
 
 // Track which backend is currently active
@@ -178,10 +179,16 @@ appSettings.subscribe((settings) => {
         _lastSyncedCacheMaxMb = settings.audioCacheMaxMb;
         audioSetCacheLimit(settings.audioCacheMaxMb).catch(() => {});
     }
-    if (get(activeBackend) === 'native') {
+    // Always keep HTML5 ReplayGain synced too (covers html5 mode AND per-track fallback during native sessions)
+    html5SetReplayGainEnabled(settings.replayGainEnabled);
+    if (get(activeBackend) === 'html5') {
+        const track = get(currentTrack);
+        if (track) {
+            html5SetTrackReplayGain(resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+        }
+    }
+    if (get(activeBackend) === 'native' || nativeAudioUsed) {
         nativeAudioSetReplayGainEnabled(settings.replayGainEnabled).catch(console.error);
         nativeAudioSetCrossfadeSeconds(settings.crossfadeSeconds).catch(console.error);
-    } else {
-        html5SetReplayGainEnabled(settings.replayGainEnabled);
     }
 });

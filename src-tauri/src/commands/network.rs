@@ -393,6 +393,86 @@ pub async fn proxy_fetch_bytes(url: String) -> Result<String, String> {
         .map_err(|e| format!("Failed to encode response: {}", e))
 }
 
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn open_youtube_login(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri::Manager;
+
+    for (existing_label, existing_win) in app.webview_windows() {
+        if existing_label.starts_with("youtube-login") {
+            let _ = existing_win.close();
+        }
+    }
+    let label = format!("youtube-login-{}", chrono::Utc::now().timestamp_millis());
+
+    let login_url: tauri::Url =
+        "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com"
+            .parse()
+            .map_err(|e| format!("Invalid login URL: {}", e))?;
+    let music_url: tauri::Url = "https://music.youtube.com"
+        .parse()
+        .map_err(|e| format!("Invalid music URL: {}", e))?;
+
+    let window = tauri::WebviewWindowBuilder::new(&app, &label, tauri::WebviewUrl::External(login_url))
+        .title("Sign in to YouTube Music")
+        .inner_size(520.0, 720.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Failed to open login window: {}", e))?;
+
+    // Poll until the user finishes signing in and lands on music.youtube.com with auth cookies,
+    // or closes the login window.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(300);
+    loop {
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        if tokio::time::Instant::now() >= deadline {
+            let _ = window.close();
+            return Err("YouTube sign-in timed out".to_string());
+        }
+
+        let Some(win) = app.get_webview_window(&label) else {
+            return Ok(None);
+        };
+
+        let on_music = win
+            .url()
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("music.youtube.com")))
+            .unwrap_or(false);
+        if !on_music {
+            continue;
+        }
+
+        if let Ok(cookies) = win.cookies_for_url(music_url.clone()) {
+            let has_sapisid = cookies.iter().any(|c| {
+                matches!(
+                    c.name(),
+                    "SAPISID" | "__Secure-3PAPISID" | "__Secure-1PAPISID"
+                )
+            });
+            let has_sid = cookies.iter().any(|c| {
+                matches!(c.name(), "SID" | "__Secure-3PSID" | "__Secure-1PSID")
+            });
+
+            if has_sapisid && has_sid {
+                let cookie_header = cookies
+                    .iter()
+                    .map(|c| format!("{}={}", c.name(), c.value()))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let _ = win.close();
+                return Ok(Some(cookie_header));
+            }
+        }
+    }
+}
+
+#[cfg(not(desktop))]
+#[tauri::command]
+pub async fn open_youtube_login(_app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Err("In-app YouTube sign-in is only supported on desktop. Use the manual Cookie fallback on mobile.".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
