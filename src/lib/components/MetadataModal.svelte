@@ -1,7 +1,13 @@
 <script lang="ts">
     import { onMount, onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
-    import { registerBackHandler } from "$lib/stores/mobile";
+    import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
     import { getTrackCoverSrc, type Track } from "$lib/api/tauri";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
@@ -93,13 +99,27 @@
 <svelte:window on:keydown={handleKeydown} />
 
 <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-<div class="modal-backdrop" on:click={handleBackdropClick}>
+<div
+    class="modal-backdrop"
+    class:mobile-menu-backdrop={$isMobile}
+    transition:modalBackdropTransition
+    on:click={handleBackdropClick}
+>
     <div
         class="modal"
+        class:mobile-menu-sheet={$isMobile}
+        use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
+        in:responsiveModalInTransition
+        out:responsiveModalOutTransition
         role="dialog"
         aria-modal="true"
         aria-label="Track metadata"
     >
+        {#if $isMobile}
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
+        {/if}
         <header class="modal-header">
             <div class="cover-thumb">
                 {#if coverSrc}
@@ -228,24 +248,6 @@
         flex-direction: column;
         overflow: hidden;
         box-shadow: var(--shadow-lg);
-        animation: modal-in 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-
-    @keyframes modal-in {
-        from {
-            opacity: 0;
-            transform: scale(0.96) translateY(8px);
-        }
-        to {
-            opacity: 1;
-            transform: scale(1) translateY(0);
-        }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .modal {
-            animation: none;
-        }
     }
 
     .modal-header {
@@ -469,52 +471,9 @@
         border-radius: var(--radius-md);
     }
 
-    /* ── Mobile: bottom-sheet style ── */
-    :global(html.layout-mobile) .modal-backdrop {
-        padding: var(--safe-area-top, 16px) 0 0;
-        align-items: flex-end;
-    }
-
-    :global(html.layout-mobile) .modal {
-        border-radius: 24px 24px 0 0;
-        width: 100%;
-        max-height: 85dvh;
-        border-bottom: none;
-        padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
-    }
-
-    @keyframes modal-in-mobile {
-        from {
-            opacity: 0;
-            transform: translateY(40px) scale(0.96);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-        }
-    }
-
-    :global(html.layout-mobile) .modal {
-        animation-name: modal-in-mobile;
-        animation-duration: 0.32s;
-        animation-timing-function: var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
-    }
-
+    /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
     :global(html.layout-mobile) .modal-header {
-        padding: 1.15rem 1rem 0.75rem;
-    }
-
-    /* Drag handle hint */
-    :global(html.layout-mobile) .modal-header::before {
-        content: "";
-        position: absolute;
-        top: 0.45rem;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 36px;
-        height: 4px;
-        border-radius: 2px;
-        background: var(--bg-highlight);
+        padding: 0.25rem 1rem 0.75rem;
     }
 
     :global(html.layout-mobile) .modal-body {

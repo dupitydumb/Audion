@@ -5,6 +5,13 @@
     import DOMPurify from "dompurify";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
+    import { isMobile } from "$lib/stores/mobile";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
     marked.use({ async: false });
 
     export let release: any = null;
@@ -85,8 +92,25 @@
 </script>
 
 <!-- svelte-ignore a11y-click-events-have-key-events -->
-<div class="modal-overlay" on:click={canClose ? close : undefined}>
-    <div class="modal-content" on:click|stopPropagation>
+<div
+    class="modal-overlay"
+    class:mobile-menu-backdrop={$isMobile}
+    on:click={canClose ? close : undefined}
+    transition:modalBackdropTransition
+>
+    <div
+        class="modal-content"
+        class:mobile-menu-sheet={$isMobile}
+        use:sheetDragDismiss={{ enabled: $isMobile && canClose, onClose: close }}
+        on:click|stopPropagation
+        in:responsiveModalInTransition
+        out:responsiveModalOutTransition
+    >
+        {#if $isMobile && canClose}
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
+        {/if}
         <div class="modal-header">
             <div class="header-info">
                 <h2>
@@ -555,18 +579,6 @@
         height: 100%;
         background-color: var(--accent-primary);
         transition: width 0.2s ease;
-    }
-
-    :global(html.layout-mobile) .modal-overlay {
-        padding: var(--safe-area-top, 16px) 0 0;
-        align-items: flex-end;
-    }
-
-    :global(html.layout-mobile) .modal-content {
-        max-width: 560px;
-        max-height: 90dvh;
-        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-        border-bottom: none;
     }
 
     :global(html.layout-mobile) .modal-header {

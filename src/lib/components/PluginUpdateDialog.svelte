@@ -6,6 +6,13 @@
         type PluginUpdateInfo,
     } from "$lib/stores/plugin-store";
     import Icon from "$lib/components/Icon.svelte";
+    import { isMobile } from "$lib/stores/mobile";
+    import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
 
     const dispatch = createEventDispatcher();
 
@@ -117,8 +124,27 @@
     }
 </script>
 
-<div class="modal-overlay" on:click={close} role="presentation">
-    <div class="modal-content" on:click|stopPropagation role="presentation">
+<div
+    class="modal-overlay"
+    class:mobile-menu-backdrop={$isMobile}
+    on:click={close}
+    transition:modalBackdropTransition
+    role="presentation"
+>
+    <div
+        class="modal-content"
+        class:mobile-menu-sheet={$isMobile}
+        use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
+        on:click|stopPropagation
+        in:responsiveModalInTransition
+        out:responsiveModalOutTransition
+        role="presentation"
+    >
+        {#if $isMobile}
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
+        {/if}
         <div class="modal-header">
             <h2>{$_('pluginUpdate.title')}</h2>
             <button class="close-btn" on:click={close} aria-label="Close">
@@ -461,18 +487,6 @@
                 rotate(720deg) scale(0);
             opacity: 0;
         }
-    }
-
-    :global(html.layout-mobile) .modal-overlay {
-        padding: var(--safe-area-top, 16px) 0 0;
-        align-items: flex-end;
-    }
-
-    :global(html.layout-mobile) .modal-content {
-        max-width: 560px;
-        max-height: 90dvh;
-        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-        border-bottom: none;
     }
 
     :global(html.layout-mobile) .modal-header {

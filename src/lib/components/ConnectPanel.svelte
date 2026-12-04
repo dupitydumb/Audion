@@ -3,12 +3,12 @@
   import { fade, fly, slide } from "svelte/transition";
   import {
     modalBackdropTransition,
-    modalBoxTransition,
-    responsiveModalTransition,
-    sheetOutTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
     isReducedMotion,
   } from "$lib/motion";
   import { isMobile } from "$lib/stores/mobile";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import {
     wsStore,
     type RemoteDevice,
@@ -48,10 +48,6 @@
 
   function close() {
     dispatch("close");
-  }
-
-  function panelOutTransition(node: Element) {
-    return $isMobile ? sheetOutTransition(node) : modalBoxTransition(node);
   }
 
   function handleTransfer(device: RemoteDevice) {
@@ -107,6 +103,7 @@
 
 <div
   class="connect-overlay"
+  class:mobile-menu-backdrop={$isMobile}
   on:click|self={close}
   on:keydown|self={(e) => e.key === "Escape" && close()}
   transition:modalBackdropTransition
@@ -114,9 +111,16 @@
 >
   <div
     class="connect-panel glass"
-    in:responsiveModalTransition
-    out:panelOutTransition
+    class:mobile-menu-sheet={$isMobile}
+    use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
+    in:responsiveModalInTransition
+    out:responsiveModalOutTransition
   >
+    {#if $isMobile}
+      <div class="sheet-handle-zone" aria-hidden="true">
+        <div class="sheet-handle"></div>
+      </div>
+    {/if}
     <header>
       <div class="title-wrap">
         <h2>{$_('connect.title')}</h2>
@@ -740,18 +744,9 @@
     }
   }
 
-  :global(html.layout-mobile) .connect-overlay {
-    padding: var(--safe-area-top, 16px) 0 0;
-    align-items: flex-end;
-  }
-
-  :global(html.layout-mobile) .connect-panel {
-    width: 100%;
-    max-width: 560px;
-    max-height: 90dvh;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    border-bottom: none;
-    padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
+  /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
+  :global(html.layout-mobile) .connect-panel.mobile-menu-sheet {
+    padding: 0 var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
     gap: var(--spacing-md);
   }
 
