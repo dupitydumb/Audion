@@ -152,6 +152,7 @@ import {
 import { _advanceQueueIndex } from './queue';
 import { playTrack, fallbackCurrentTrackToHtml5, setPlayerNativeAudioUsed } from './playback';
 import * as playerBridge from './player';
+import { globalProviders } from '$lib/plugins/providers';
 import type { Track } from '$lib/api/tauri';
 
 function makeTrack(overrides: Partial<Track> & { id: number }): Track {
@@ -489,5 +490,50 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
 
         expect(mocks.nativeAudioPlay).not.toHaveBeenCalledWith(deezerPreviewUrl, expect.anything(), expect.anything());
         expect(mocks.html5Play).not.toHaveBeenCalledWith(deezerPreviewUrl, expect.anything(), expect.anything(), expect.anything());
+    });
+
+    it('updates placeholder STREAM format and populates stream bitrate from plugin resolveStream', async () => {
+        setPlayerNativeAudioUsed(true);
+        (globalProviders.resolveStream as any).mockResolvedValueOnce({
+            url: 'https://rr1---sn.googlevideo.com/videoplayback?mime=audio%2Fmp4',
+            format: 'aac',
+            bitrate: 129,
+        });
+
+        const ytTrack: Track = {
+            ...makeTrack({ id: 80 }),
+            path: 'youtube-music://dQw4w9WgXcQ',
+            source_type: 'youtube-music',
+            external_id: 'dQw4w9WgXcQ',
+            format: 'STREAM',
+        };
+
+        queue.set([ytTrack]);
+        queueIndex.set(0);
+
+        await playTrack(ytTrack);
+
+        const updated = get(currentTrack);
+        expect(updated?.format).toBe('AAC');
+        expect(updated?.bitrate).toBe(129);
+    });
+
+    it('normalizes legacy bps bitrate and format on pre-resolved plugin stream tracks', async () => {
+        setPlayerNativeAudioUsed(true);
+        const directTrack: Track = {
+            ...makeTrack({ id: -81 }),
+            path: 'jiosaavn://abc123',
+            source_type: 'jiosaavn',
+            external_id: 'abc123',
+            stream_url: 'https://aac.saavncdn.com/song_320.mp4',
+            format: 'm4a',
+            bitrate: 320000,
+        } as any;
+
+        await playTrack(directTrack);
+
+        const updated = get(currentTrack);
+        expect(updated?.format).toBe('AAC');
+        expect(updated?.bitrate).toBe(320);
     });
 });

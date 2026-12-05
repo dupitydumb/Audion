@@ -3,6 +3,7 @@
   import { currentTrack, activeBackend, isPlaying } from "$lib/stores/player";
   import { isStatsForNerdsOpen } from "$lib/stores/ui";
   import { audioChain, initAudioChainListener } from "$lib/stores/audioChain";
+  import { normalizeStreamBitrateKbps, normalizeStreamFormat } from "$lib/services/stream-format";
   import {
     isTauri,
     getAudioTelemetry,
@@ -115,8 +116,9 @@
   $: effectiveTelemetry = isHtml5 ? null : telemetry;
 
   $: tCodec = cleanCodec(effectiveTelemetry?.codec);
-  $: trackFormat = cleanCodec(activeTrack?.format);
+  $: trackFormat = cleanCodec(normalizeStreamFormat(activeTrack?.format) || activeTrack?.format);
   $: pathExt = getExtFromPath(activeTrack?.path || activeTrack?.local_src);
+  $: trackBitrateKbps = normalizeStreamBitrateKbps(activeTrack?.bitrate, tCodec || trackFormat || activeTrack?.format);
 
   // Normalize codec and distinguish ALAC from generic M4A / AAC
   $: codec = (() => {
@@ -157,7 +159,7 @@
       // If telemetry reports bit_depth (e.g. 16 or 24) or bit rate is lossless (> 450 kbps)
       if (
         (effectiveTelemetry?.bit_depth && effectiveTelemetry.bit_depth > 0) ||
-        (activeTrack?.bitrate && activeTrack.bitrate > 450)
+        (trackBitrateKbps && trackBitrateKbps > 450)
       ) {
         return "ALAC";
       }
@@ -177,7 +179,7 @@
     (sampleRate !== null && sampleRate > 48000) ||
     (bitDepth !== null && bitDepth >= 24);
   $: isLossless = isHiRes || LOSSLESS_CODECS.has(codec);
-  $: hasInfo = isLossless || hasCodec || !!activeTrack?.bitrate;
+  $: hasInfo = isLossless || hasCodec || !!trackBitrateKbps;
 
   $: badgeTier = isHiRes ? "hires" : isLossless ? "lossless" : "standard";
 
@@ -195,8 +197,8 @@
       ? bitDepth
         ? `${bitDepth}-bit`
         : codec
-      : activeTrack?.bitrate
-        ? `${activeTrack.bitrate}k`
+      : trackBitrateKbps
+        ? `${trackBitrateKbps}k`
         : hasCodec
           ? codec
           : "Audio";

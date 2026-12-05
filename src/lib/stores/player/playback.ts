@@ -15,7 +15,11 @@ import { appSettings } from '$lib/stores/settings';
 import { equalizer, toNativeBands } from '$lib/stores/equalizer';
 import { hasCustomArtworkForTrack } from '$lib/stores/customArtwork';
 import { tracks as libraryTracks, getFullTrack, updateTrackCover, updateTrackAudioInfoInMemory } from '$lib/stores/library';
-import { inferStreamAudioInfo } from '$lib/services/stream-format';
+import {
+    inferStreamAudioInfo,
+    normalizeStreamBitrateKbps,
+    normalizeStreamFormat,
+} from '$lib/services/stream-format';
 import type { StreamSourceResult } from '$lib/plugins/providers';
 import { fetchTrackCover } from '$lib/services/cover-fetcher';
 import { recordTrackPlay } from '$lib/stores/activity';
@@ -412,8 +416,27 @@ function _applyInferredStreamAudioInfo(
     streamRes?: Partial<StreamSourceResult> | null,
 ): void {
     const inferred = inferStreamAudioInfo(resolvedUrl, streamRes);
-    const nextFormat = !track.format ? inferred.format : undefined;
-    const nextBitrate = !track.bitrate ? inferred.bitrate : undefined;
+    const currentFmt = normalizeStreamFormat(track.format);
+    const currentBitrate = normalizeStreamBitrateKbps(track.bitrate, currentFmt ?? track.format);
+    const streaming = !track.local_src && isStreaming(track);
+
+    const hasExplicitStreamFormat = !!(streamRes?.format && normalizeStreamFormat(streamRes.format));
+    const hasExplicitStreamBitrate = !!(streamRes?.bitrate && normalizeStreamBitrateKbps(streamRes.bitrate, inferred.format ?? currentFmt));
+
+    const nextFormat =
+        inferred.format && (!currentFmt || (streaming && hasExplicitStreamFormat && inferred.format !== currentFmt))
+            ? inferred.format
+            : currentFmt && currentFmt !== track.format
+              ? currentFmt
+              : undefined;
+
+    const nextBitrate =
+        inferred.bitrate && (!currentBitrate || (streaming && hasExplicitStreamBitrate && inferred.bitrate !== currentBitrate))
+            ? inferred.bitrate
+            : currentBitrate && currentBitrate !== track.bitrate
+              ? currentBitrate
+              : undefined;
+
     if (!nextFormat && !nextBitrate) return;
 
     if (nextFormat) track.format = nextFormat;
@@ -424,8 +447,8 @@ function _applyInferredStreamAudioInfo(
             t
                 ? {
                       ...t,
-                      format: t.format || nextFormat || t.format,
-                      bitrate: t.bitrate || nextBitrate || t.bitrate,
+                      format: nextFormat ?? t.format,
+                      bitrate: nextBitrate ?? t.bitrate,
                   }
                 : t,
         );
@@ -435,8 +458,8 @@ function _applyInferredStreamAudioInfo(
             item.id === track.id
                 ? {
                       ...item,
-                      format: item.format || nextFormat || item.format,
-                      bitrate: item.bitrate || nextBitrate || item.bitrate,
+                      format: nextFormat ?? item.format,
+                      bitrate: nextBitrate ?? item.bitrate,
                   }
                 : item,
         ),
@@ -498,7 +521,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
             const resolved = (preferHttp && isHttpUrl) ? fullStream.url : (fullStream.rawBlobUrl || fullStream.url);
             (track as any).stream_url = resolved;
             _applyInferredStreamAudioInfo(track, fullStream.url, fullStream);
-            console.log(`[Player] Successfully resolved full-length audio stream (${fullStream.format || 'audio'}, ${fullStream.bitrate || 'adaptive'} bps)`);
+            console.log(`[Player] Successfully resolved full-length audio stream (${fullStream.format || 'audio'}, ${track.bitrate || fullStream.bitrate || 'adaptive'} kbps)`);
             return resolved;
         }
     } catch (handoffErr) {
@@ -712,6 +735,10 @@ export async function playTrack(
         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
         if (fullStreamUrl) {
             audioPath = fullStreamUrl;
+            if (trackForPlugins !== track) {
+                if (track.format) trackForPlugins.format = track.format;
+                if (track.bitrate) trackForPlugins.bitrate = track.bitrate;
+            }
             _syncCurrentTrackStream(track.id, fullStreamUrl, track);
         }
 
@@ -825,7 +852,20 @@ export async function playTrack(
                         throw new Error(`Failed to resolve stream URL for ${sourceType}`);
                     }
                 } else {
-                    _applyInferredStreamAudioInfo(trackForPlugins, audioPath);
+                    const directStreamHint: Partial<StreamSourceResult> | undefined =
+                        trackForPlugins !== track && (track.format || track.bitrate)
+                            ? {
+                                  format: track.format ?? undefined,
+                                  bitrate: track.bitrate ?? undefined,
+                              }
+                            : (trackForPlugins.format || trackForPlugins.bitrate)
+                              ? {
+                                    format: trackForPlugins.format ?? undefined,
+                                    bitrate: trackForPlugins.bitrate ?? undefined,
+                                }
+                              : undefined;
+                    _applyInferredStreamAudioInfo(trackForPlugins, audioPath, directStreamHint);
+                    _syncCurrentTrackStream(track.id, audioPath, trackForPlugins);
                 }
 
                 // Re-check after custom-scheme resolution in case a metadata plugin resolved to a 30s preview URL
@@ -1645,6 +1685,7 @@ export function _schedulePreload(): void {
                 if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                 const trackForPlugins = fullTrack || nextTrackObj;
                 let resolved: string | null = null;
+                let preloadMeta: Partial<StreamSourceResult> | null = null;
                 if (runtime && sourceType && externalId) {
                     if (typeof (runtime as any).resolveStreamInfo === 'function') {
                         const info = await _withTimeout(
@@ -1655,6 +1696,7 @@ export function _schedulePreload(): void {
                         if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                         if (info?.url) {
                             resolved = info.url;
+                            preloadMeta = info;
                             if (info.format) resolvedFormat = info.format;
                         }
                     } else {
@@ -1678,6 +1720,7 @@ export function _schedulePreload(): void {
                             resolved = streamRes;
                         } else {
                             resolved = streamRes.url;
+                            preloadMeta = streamRes;
                             if (streamRes.format) resolvedFormat = streamRes.format;
                         }
                     }
@@ -1691,10 +1734,12 @@ export function _schedulePreload(): void {
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                     if (queryStream?.isFullStream && queryStream.url) {
                         resolved = queryStream.url;
+                        preloadMeta = queryStream;
                         if (queryStream.format) resolvedFormat = queryStream.format;
                     }
                 }
                 if (resolved) {
+                    _applyInferredStreamAudioInfo(nextTrackObj, preloadMeta?.url || resolved, preloadMeta);
                     audioPath = resolved;
                 }
             }
@@ -1785,6 +1830,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
         const runtime = pluginStore.getRuntime();
         const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, nextTrackObj);
         let resolved: string | null = null;
+        let preloadMeta: Partial<StreamSourceResult> | null = null;
         if (sourceType && externalId) {
             try {
                 const fullTrack = await getFullTrack(nextTrackObj.id, true);
@@ -1800,6 +1846,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
                         if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
                         if (info?.url || info?.rawBlobUrl) {
                             resolved = info.rawBlobUrl || info.url || null;
+                            preloadMeta = info;
                             if (info.format) resolvedFormat = info.format;
                         }
                     } else {
@@ -1823,6 +1870,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
                             resolved = streamRes;
                         } else {
                             resolved = streamRes.rawBlobUrl || streamRes.url;
+                            preloadMeta = streamRes;
                             if (streamRes.format) resolvedFormat = streamRes.format;
                         }
                     }
@@ -1836,6 +1884,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
                     if (fullStream && fullStream.isFullStream && fullStream.url) {
                         resolved = fullStream.rawBlobUrl || fullStream.url;
+                        preloadMeta = fullStream;
                         if (fullStream.format) resolvedFormat = fullStream.format;
                     }
                 }
@@ -1847,6 +1896,7 @@ async function _scheduleHtml5Preload(): Promise<void> {
             console.log('[Player] Skipping HTML5 preload for unresolved custom-scheme track:', nextTrackObj.title);
             return;
         }
+        _applyInferredStreamAudioInfo(nextTrackObj, preloadMeta?.url || resolved, preloadMeta);
         audioPath = resolved;
     }
 
