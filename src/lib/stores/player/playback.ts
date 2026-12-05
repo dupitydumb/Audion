@@ -388,6 +388,17 @@ function _isManifestOrBlobStream(audioPath: string, format?: string | null): boo
     );
 }
 
+/**
+ * Symphonia only supports AAC-LC (`mp4a.40.2`); HE-AAC (`xtags=heaudio`, `mp4a.40.5/29/42`,
+ * YouTube itags `139`/`599`) or muxed `video/mp4` itag `18` triggers `aac too complex`
+ * in Rust, so route those streams straight to HTML5/AVPlayer.
+ */
+function _isNativeUnsupportedStream(audioPath: string): boolean {
+    return /(?:[?&]|%26)(?:xtags=[^&#]*heaudio|itag=(?:139|599)(?:&|#|$)|codecs=[^&#]*mp4a\.40\.(?:5|29|42)|mime=video(?:%2F|\/)mp4)/i.test(
+        audioPath,
+    );
+}
+
 function _extractCustomSchemeIdentity(
     audioPath: string,
     track?: { source_type?: string | null; external_id?: string | null } | null,
@@ -884,10 +895,11 @@ export async function playTrack(
 
                 const isRadio = track.source_type === 'radio';
                 const isManifestOrBlob = _isManifestOrBlobStream(audioPath, resolvedMeta?.format || trackForPlugins.format || track.format);
+                const isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
                 const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
 
                 let playedViaNative = false;
-                if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob) {
+                if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
                     try {
                         html5Stop();
                         await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
@@ -903,11 +915,11 @@ export async function playTrack(
 
                         const vol = sliderToAudioVolume(get(volume));
                         await nativeAudioSetVolume(vol);
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
 
                         if (startTime > 0 && track.duration) {
                             await nativeAudioSeek(startTime / track.duration);
-                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
                         }
 
                         _schedulePreload();
@@ -917,6 +929,7 @@ export async function playTrack(
                     } catch (nativeStreamErr) {
                         console.warn('[Player] Native stream playback failed, falling back to HTML5:', nativeStreamErr);
                     }
+                    if (playedViaNative && get(activeBackend) !== 'native') return;
                 }
 
                 if (!playedViaNative) {
@@ -959,11 +972,11 @@ export async function playTrack(
 
                     const vol = sliderToAudioVolume(get(volume));
                     await nativeAudioSetVolume(vol);
-                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
 
                     if (startTime > 0 && track.duration) {
                         await nativeAudioSeek(startTime / track.duration);
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
                     }
 
                     _schedulePreload();
@@ -1747,7 +1760,7 @@ export function _schedulePreload(): void {
             if (!audioPath || preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
             const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
             const isManifestOrBlob = _isManifestOrBlobStream(audioPath, resolvedFormat);
-            if (!isHttpStream || isManifestOrBlob) return;
+            if (!isHttpStream || isManifestOrBlob || _isNativeUnsupportedStream(audioPath)) return;
 
             (nextTrackObj as any).stream_url = audioPath;
             await nativeAudioPreload(
@@ -1959,7 +1972,7 @@ export function trySkipOnPlaybackError(reason: string): boolean {
         return false;
     }
     const q = get(queue);
-    if (q.length <= 1 || get(repeatMode) === 'one') {
+    if (q.length <= 1 || get(repeat) === 'one') {
         _errorSkipCount = 0;
         addToast(`Audio error: ${reason}`, 'error');
         return false;
@@ -2026,6 +2039,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
             html5Stop();
             return false;
         }
+        isTrackLoading.set(false);
         isPlaying.set(true);
         _playStartTime = Date.now();
         _startHtml5Ticker();
@@ -2037,8 +2051,50 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
         _scheduleHtml5Preload();
         return true;
     } catch (err) {
+        // If direct HTTP stream playback failed in HTML5 (e.g. CDN User-Agent / CORS / codec),
+        // attempt one fresh proxy/alternate resolution via the stream plugin before giving up.
+        if (!track.local_src && track.source_type && track.external_id) {
+            try {
+                const runtime = pluginStore.getRuntime();
+                if (runtime && typeof (runtime as any).resolveStreamInfo === 'function') {
+                    const altInfo = await _withTimeout(
+                        (runtime as any).resolveStreamInfo(track.source_type, track.external_id, {
+                            track,
+                            preferHttp: false,
+                        }) as Promise<Partial<StreamSourceResult> | null>,
+                        STREAM_RESOLVE_TIMEOUT_MS,
+                        `Fallback stream resolver (${track.source_type})`,
+                    );
+                    const altUrl = altInfo?.rawBlobUrl || altInfo?.url;
+                    if (altUrl && altUrl !== playUrl && get(currentTrack)?.id === track.id) {
+                        (track as any).stream_url = altUrl;
+                        _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
+                        _syncCurrentTrackStream(track.id, altUrl, track);
+                        await html5Play(altUrl, vol, 0, rgDb);
+                        if (get(currentTrack)?.id !== track.id) {
+                            html5Stop();
+                            return false;
+                        }
+                        isTrackLoading.set(false);
+                        isPlaying.set(true);
+                        _playStartTime = Date.now();
+                        _startHtml5Ticker();
+                        updateMediaSessionMetadata(track).catch(() => { });
+                        updateSmtcMetadata(track).catch(() => { });
+                        updateMediaSessionPlaybackState('playing');
+                        updateMediaSessionPosition();
+                        updateSmtcPlaybackState('playing');
+                        _scheduleHtml5Preload();
+                        return true;
+                    }
+                }
+            } catch (retryErr) {
+                console.warn('[Player] HTML5 stream fallback retry failed:', retryErr);
+            }
+        }
         console.warn('[Player] Per-track HTML5/AVPlayer fallback failed:', err);
         activeBackend.set('none');
+        isTrackLoading.set(false);
         return false;
     }
 }

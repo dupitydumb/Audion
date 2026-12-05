@@ -150,7 +150,13 @@ import {
     isPlaying,
 } from './stores';
 import { _advanceQueueIndex } from './queue';
-import { playTrack, fallbackCurrentTrackToHtml5, setPlayerNativeAudioUsed } from './playback';
+import {
+    playTrack,
+    fallbackCurrentTrackToHtml5,
+    setPlayerNativeAudioUsed,
+    trySkipOnPlaybackError,
+    resetPlaybackErrorSkipCount,
+} from './playback';
 import * as playerBridge from './player';
 import { globalProviders } from '$lib/plugins/providers';
 import type { Track } from '$lib/api/tauri';
@@ -535,5 +541,38 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         const updated = get(currentTrack);
         expect(updated?.format).toBe('AAC');
         expect(updated?.bitrate).toBe(320);
+    });
+
+    it('trySkipOnPlaybackError respects repeat=one without throwing ReferenceError and skips on multi-track queue', () => {
+        resetPlaybackErrorSkipCount();
+        const t1 = makeTrack({ id: 90, path: 'https://cdn.example.com/1.m4a' });
+        const t2 = makeTrack({ id: 91, path: 'https://cdn.example.com/2.m4a' });
+        queue.set([t1, t2]);
+        queueIndex.set(0);
+
+        repeat.set('one');
+        expect(trySkipOnPlaybackError('unsupported feature: aac: aac too complex')).toBe(false);
+
+        repeat.set('none');
+        expect(trySkipOnPlaybackError('unsupported feature: aac: aac too complex')).toBe(true);
+    });
+
+    it('routes HE-AAC and muxed video/mp4 YouTube streams directly to HTML5 without nativeAudioPlay', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const heAudioTrack: Track = {
+            ...makeTrack({ id: 92 }),
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&xtags=heaudio%3Dtrue&mime=video%2Fmp4&c=ANDROID',
+            format: 'AAC',
+            bitrate: 78,
+        };
+
+        await playTrack(heAudioTrack);
+
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
+        expect(mocks.html5Play).toHaveBeenCalledWith(heAudioTrack.path, expect.any(Number), 0, null);
+        expect(get(activeBackend)).toBe('html5');
     });
 });

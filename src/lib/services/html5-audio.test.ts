@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+const eqMockState = vi.hoisted(() => ({ enabled: false, preamp: 0, bands: [] }));
+
 vi.mock('$lib/stores/equalizer', () => ({
     equalizer: {
         subscribe: (fn: (v: unknown) => void) => {
-            fn({ enabled: false, preamp: 0, bands: [] });
+            fn(eqMockState);
             return () => {};
         },
         onStructureChange: vi.fn(),
@@ -73,6 +75,7 @@ class MockAudio {
     removeAttribute(name: string) {
         this.attrs.delete(name);
         if (name === 'src') this.src = '';
+        if (name === 'crossorigin') this.crossOrigin = null;
     }
 
     addEventListener(event: string, cb: () => void) {
@@ -100,7 +103,7 @@ describe('html5-audio raw blob URL lifecycle', () => {
         vi.stubGlobal('window', globalThis);
         vi.stubGlobal('Audio', MockAudio);
         const mod = await import('./html5-audio');
-        mod.html5Stop();
+        mod.html5Cleanup();
         revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     });
 
@@ -350,6 +353,95 @@ describe('html5-audio raw blob URL lifecycle', () => {
             html5Stop();
         } finally {
             fetchSpy.mockRestore();
+        }
+    });
+
+    it('bypasses WebAudio graph and plays directly when AudioContext stays suspended', async () => {
+        eqMockState.enabled = true;
+        const createMediaElementSource = vi.fn();
+        let lastAudio = null as MockAudio | null;
+
+        class DirectCheckMockAudio extends MockAudio {
+            constructor() {
+                super();
+                lastAudio = this;
+            }
+        }
+        class SuspendedAudioContext {
+            state = 'suspended';
+            destination = {};
+            createMediaElementSource = createMediaElementSource;
+            createGain() {
+                return { gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime() {} }, connect() {}, disconnect() {} };
+            }
+            createAnalyser() {
+                return { fftSize: 256, smoothingTimeConstant: 0.8, connect() {}, disconnect() {}, context: this };
+            }
+            async resume() {}
+            async close() {}
+        }
+
+        vi.stubGlobal('Audio', DirectCheckMockAudio);
+        vi.stubGlobal('AudioContext', SuspendedAudioContext);
+        try {
+            const { html5Play, html5Cleanup } = await import('./html5-audio');
+            await html5Play('https://stream.example.com/suspended-eq.mp4', 0.8);
+
+            expect(createMediaElementSource).not.toHaveBeenCalled();
+            expect(lastAudio?.crossOrigin).toBeNull();
+            expect(lastAudio?.paused).toBe(false);
+            html5Cleanup();
+        } finally {
+            eqMockState.enabled = false;
+        }
+    });
+
+    it('retries direct playback without crossOrigin when CORS play fails', async () => {
+        eqMockState.enabled = true;
+        const attempts: Array<{ crossOrigin: string | null; src: string }> = [];
+        let createdSource = false;
+
+        class CorsFailOnceMockAudio extends MockAudio {
+            override async play() {
+                attempts.push({ crossOrigin: this.crossOrigin, src: this.src });
+                if (this.crossOrigin === 'anonymous') {
+                    throw new DOMException('Format error', 'NotSupportedError');
+                }
+                return super.play();
+            }
+        }
+        class RunningAudioContext {
+            state = 'running';
+            currentTime = 0;
+            sampleRate = 48000;
+            destination = {};
+            createMediaElementSource() {
+                createdSource = true;
+                return { connect() {}, disconnect() {} };
+            }
+            createGain() {
+                return { gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime() {} }, connect() {}, disconnect() {} };
+            }
+            createAnalyser() {
+                return { fftSize: 256, smoothingTimeConstant: 0.8, connect() {}, disconnect() {}, context: this };
+            }
+            async resume() {}
+            async close() {}
+        }
+
+        vi.stubGlobal('Audio', CorsFailOnceMockAudio);
+        vi.stubGlobal('AudioContext', RunningAudioContext);
+        try {
+            const { html5Play, html5Cleanup } = await import('./html5-audio');
+            await html5Play('https://no-cors.googlevideo.com/videoplayback?itag=18', 0.8);
+
+            expect(createdSource).toBe(true);
+            expect(attempts).toHaveLength(2);
+            expect(attempts[0].crossOrigin).toBe('anonymous');
+            expect(attempts[1].crossOrigin).toBeNull();
+            html5Cleanup();
+        } finally {
+            eqMockState.enabled = false;
         }
     });
 });

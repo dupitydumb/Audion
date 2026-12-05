@@ -279,6 +279,7 @@ export async function initAudioBackend(): Promise<void> {
                     fallbackCurrentTrackToHtml5(track).then((ok) => {
                         if (!ok && get(currentTrack)?.id === track.id) {
                             isPlaying.set(false);
+                            isTrackLoading.set(false);
                             updateMediaSessionPlaybackState('paused');
                             updateSmtcPlaybackState('paused');
                             trySkipOnPlaybackError(msg);

@@ -171,6 +171,9 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
             revokeRawBlobUrlIfTracked(prevSrc);
         }
 
+        activeStreamSourceUrl = finalKind === 'stream' ? resolvedPath : null;
+        hasAudibleStreamPlayback = false;
+
         audio.src = resolvedPath;
         audio.volume = volume;
 
@@ -179,14 +182,36 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
             audio.currentTime = startTime;
         }
 
-        // Wrap play in a handler to catch AbortError (common with rapid skipping)
+        // Wrap play in a handler to catch AbortError (common with rapid skipping) and CORS rejections on crossOrigin="anonymous" streams
+        const attemptedCors = audio.crossOrigin === 'anonymous' && finalKind === 'stream';
+        if (attemptedCors) {
+            corsRetryInFlightSeq = seq;
+        }
         try {
             await audio.play();
         } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
                 console.warn('[Html5Audio] Playback aborted (likely replaced by new track)', err);
+            } else if (attemptedCors && seq === html5PlaySeq) {
+                corsRetryInFlightSeq = null;
+                console.warn('[Html5Audio] Stream play rejected with crossOrigin=anonymous; retrying direct playback without EQ:', err);
+                const directAudio = switchStreamToDirectNoCors(audio, resolvedPath, volume, startTime);
+                if (seq !== html5PlaySeq) return;
+                try {
+                    await directAudio.play();
+                } catch (directErr) {
+                    if (directErr instanceof DOMException && directErr.name === 'AbortError') {
+                        console.warn('[Html5Audio] Direct retry aborted (likely replaced by new track)', directErr);
+                    } else {
+                        throw directErr;
+                    }
+                }
             } else {
                 throw err;
+            }
+        } finally {
+            if (corsRetryInFlightSeq === seq) {
+                corsRetryInFlightSeq = null;
             }
         }
     }
@@ -680,6 +705,10 @@ let html5EqGainNode: GainNode | null = null;
 let html5ReplayGainNode: GainNode | null = null;
 let html5AnalyserNode: AnalyserNode | null = null;
 let lastEqBypassWarningHost: string | null = null;
+const corsBypassedHosts = new Set<string>();
+let activeStreamSourceUrl: string | null = null;
+let hasAudibleStreamPlayback = false;
+let corsRetryInFlightSeq: number | null = null;
 
 // replay gain state
 let html5ReplayGainEnabled = true;
@@ -898,6 +927,29 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
         clearStallWatchdog();
         // Ignore spurious error events fired when source was intentionally detached.
         if (!audio.getAttribute('src')) return;
+        if (corsRetryInFlightSeq === html5PlaySeq && audio.crossOrigin === 'anonymous') {
+            return;
+        }
+        const streamUrl = activeStreamSourceUrl;
+        if (
+            audio.crossOrigin === 'anonymous' &&
+            streamUrl &&
+            !hasAudibleStreamPlayback &&
+            classifyAudioPath(streamUrl) === 'stream'
+        ) {
+            const seqAtErr = html5PlaySeq;
+            const volAtErr = audio.volume;
+            const posAtErr = audio.currentTime || 0;
+            console.warn('[Html5Audio] Stream errored with crossOrigin=anonymous; retrying direct playback without EQ:', streamUrl);
+            const directAudio = switchStreamToDirectNoCors(audio, streamUrl, volAtErr, posAtErr);
+            directAudio.play().catch((retryErr) => {
+                if (seqAtErr !== html5PlaySeq) return;
+                if (retryErr instanceof DOMException && retryErr.name === 'AbortError') return;
+                registeredCallbacks?.onBufferingChange?.(false);
+                registeredCallbacks?.onError(retryErr?.message || audio.error?.message || 'Playback error');
+            });
+            return;
+        }
         console.error('[Html5Audio] Audio error:', audio.error);
         registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onError(audio.error?.message || 'Unknown error');
@@ -910,6 +962,7 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
 
     audio.addEventListener('playing', () => {
         if (audio !== html5Audio) return;
+        hasAudibleStreamPlayback = true;
         clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
     });
@@ -955,6 +1008,47 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
 // INTERNAL: EQ GRAPH
 // =============================================================================
 
+function getStreamHost(path: string): string | null {
+    try {
+        return new URL(path).host || null;
+    } catch {
+        return null;
+    }
+}
+
+function notifyCorsEqBypass(path: string): void {
+    const host = getStreamHost(path);
+    if (host) {
+        corsBypassedHosts.add(host);
+        if (lastEqBypassWarningHost === host) return;
+        lastEqBypassWarningHost = host;
+    }
+    addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
+}
+
+function switchStreamToDirectNoCors(
+    audio: HTMLAudioElement,
+    resolvedPath: string,
+    volume: number,
+    startTime: number,
+): HTMLAudioElement {
+    notifyCorsEqBypass(resolvedPath);
+    const directAudio = html5AudioSourceNode ? recreateHtml5AudioElement() : audio;
+    directAudio.removeAttribute('crossorigin');
+    if (directAudio !== audio) {
+        directAudio.src = resolvedPath;
+    } else {
+        // Re-assign src after removing crossOrigin so Chromium clears tainted/CORS state
+        directAudio.src = '';
+        directAudio.src = resolvedPath;
+    }
+    directAudio.volume = volume;
+    if (startTime > 0) {
+        directAudio.currentTime = startTime;
+    }
+    return directAudio;
+}
+
 function canUseHtml5EqForPath(path: string): boolean {
     if (typeof window === 'undefined') return false;
 
@@ -962,10 +1056,9 @@ function canUseHtml5EqForPath(path: string): boolean {
     if (kind === 'local' || kind === 'blob') return true;
     if (kind !== 'stream') return true;
 
-    // Cross-origin streams: try them. If the server sends CORS headers
-    // (Access-Control-Allow-Origin), WebAudio will work.
-    // If not, ensureHtml5EqGraph will throw when creating the
-    // MediaElementSourceNode and we fall back to direct playback.
+    const host = getStreamHost(path);
+    if (host && corsBypassedHosts.has(host)) return false;
+
     return true;
 }
 
@@ -976,22 +1069,42 @@ function replayGainNeedsGraph(path: string): boolean {
     return kind === 'local' || kind === 'blob';
 }
 
+async function ensureHtml5AudioContextRunning(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    if (!html5AudioContext) {
+        const AudioContextCtor = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!AudioContextCtor) {
+            console.warn('[Html5Audio] WebAudio AudioContext is not available');
+            return false;
+        }
+        html5AudioContext = new AudioContextCtor();
+    }
+    const ctx = html5AudioContext;
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+        await Promise.race([
+            resumeHtml5AudioContext(),
+            new Promise<void>((resolve) => setTimeout(resolve, 250)),
+        ]);
+    }
+    return ctx.state === 'running';
+}
+
 async function prepareHtml5AudioForPath(audio: HTMLAudioElement, path: string): Promise<HTMLAudioElement> {
     const eqEnabled = get(equalizer).enabled;
     const canUseEq = canUseHtml5EqForPath(path);
-    const useGraph = (eqEnabled && canUseEq) || replayGainNeedsGraph(path);
+    const wantsGraph = (eqEnabled && canUseEq) || replayGainNeedsGraph(path);
+    const useGraph = wantsGraph ? await ensureHtml5AudioContextRunning() : false;
 
-    // Only set crossOrigin when attaching to WebAudio graph; forcing it on all streams breaks non-CORS servers
+    // Only set crossOrigin and bind WebAudio when AudioContext is actually running;
+    // routing an element into a suspended AudioContext (e.g. async fallback without gesture) mutes audio completely.
     if (useGraph) {
         audio.crossOrigin = 'anonymous';
-    } else {
-        audio.removeAttribute('crossorigin');
-    }
-
-    if (useGraph) {
         ensureHtml5EqGraph(audio);
         await resumeHtml5AudioContext();
         return audio;
+    } else {
+        audio.removeAttribute('crossorigin');
     }
 
     // If this element is already attached to a WebAudio source node, it will stay routed
@@ -1003,15 +1116,7 @@ async function prepareHtml5AudioForPath(audio: HTMLAudioElement, path: string): 
     }
 
     if (eqEnabled && !canUseEq && classifyAudioPath(path) === 'stream') {
-        try {
-            const host = new URL(path).host;
-            if (lastEqBypassWarningHost !== host) {
-                lastEqBypassWarningHost = host;
-                addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
-            }
-        } catch {
-            addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
-        }
+        notifyCorsEqBypass(path);
     }
 
     return audio;
