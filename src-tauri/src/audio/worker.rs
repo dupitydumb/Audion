@@ -649,16 +649,25 @@ impl PlaybackStateSync {
                             continue;
                         }
 
+                        if is_preload {
+                            engine.gated_preload_generation = 0;
+                        }
+
                         match result.result {
                             Err(e) => {
-                                tracing::error!("[AUDIO] gated open error: {}", e);
-                                emit(AudioEvent::Error { message: e });
                                 if is_play {
+                                    tracing::error!("[AUDIO] gated open error (gen {}): {}", result.generation, e);
                                     engine.current_info = None;
+                                    engine.pending_track_advanced = false;
+                                    emit(AudioEvent::Error { message: e });
+                                } else {
+                                    // Preload failure must never abort or restart the currently playing track;
+                                    // clearing gated_preload_generation above lets natural-end transition via PlainFinish.
+                                    tracing::warn!(
+                                        "[AUDIO] gated preload open failed cleanly (gen {}): {}",
+                                        result.generation, e
+                                    );
                                 }
-                                // is_preload: nothing was registered on decision/gated_mixer for this generation
-                                // so there's nothing to unwind beyond the error event above
-                                // decision.next_slot simply stays whatever it was before this preload was attempted
                             }
                             Ok((gated_source, handle)) => {
                                 engine.gated_mixer.add(gated_source);
@@ -797,6 +806,7 @@ impl PlaybackStateSync {
                                                     engine.gated_preload_generation
                                                 );
                                                 engine.current_generation = engine.gated_preload_generation;
+                                                engine.gated_preload_generation = 0;
                                                 engine.current_info = None;
                                                 engine.pending_track_advanced = true;
                                             }
