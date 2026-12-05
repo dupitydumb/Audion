@@ -321,4 +321,35 @@ describe('html5-audio raw blob URL lifecycle', () => {
             createObjectUrlSpy.mockRestore();
         }
     });
+
+    it('skips html5Preload cleanly for unresolved custom schemes and unsupported HLS playlists', async () => {
+        const assignedSrcs: string[] = [];
+
+        class PreloadMockAudio extends MockAudio {
+            override load() {
+                if (this.src) assignedSrcs.push(this.src);
+            }
+            canPlayType() {
+                return '';
+            }
+        }
+
+        vi.stubGlobal('Audio', PreloadMockAudio);
+        const hlsUrl = 'https://playback.media-streaming.soundcloud.cloud/track-2/aac_96k/playlist.m3u8';
+        const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+            new Response('#EXTM3U\n#EXT-X-VERSION:7\n#EXTINF:10,\nhttps://cdn.example.com/seg0.m4s\n', { status: 200 }),
+        );
+
+        try {
+            const { html5Preload, html5Stop } = await import('./html5-audio');
+
+            await html5Preload('soundcloud://760294024', 61, null);
+            await html5Preload(hlsUrl, 62, null);
+
+            expect(assignedSrcs).toEqual([]);
+            html5Stop();
+        } finally {
+            fetchSpy.mockRestore();
+        }
+    });
 });

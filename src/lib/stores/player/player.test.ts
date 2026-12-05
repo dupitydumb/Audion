@@ -436,4 +436,58 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(get(activeBackend)).toBe('native');
         expect(playerBridge.playerNativeStarted).toHaveBeenCalledWith(7, trackB.id);
     });
+
+    it('never passes unresolved custom-scheme URLs (e.g. soundcloud://) into html5Preload', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.html5Preload.mockClear();
+
+        const currentHlsTrack: Track = {
+            ...makeTrack({ id: 60 }),
+            path: 'https://playback.media-streaming.soundcloud.cloud/t1/aac_96k/playlist.m3u8',
+            format: 'HLS',
+            source_type: 'soundcloud',
+        };
+        const nextUnplayableTrack: Track = {
+            ...makeTrack({ id: 61 }),
+            path: 'soundcloud://760294024',
+            source_type: 'soundcloud',
+            external_id: '760294024',
+        };
+
+        queue.set([currentHlsTrack, nextUnplayableTrack]);
+        queueIndex.set(0);
+
+        await playTrack(currentHlsTrack);
+        await new Promise(resolve => setTimeout(resolve, 25));
+
+        expect(get(activeBackend)).toBe('html5');
+        expect(mocks.html5Preload).not.toHaveBeenCalled();
+    });
+
+    it('never plays 30s cdnt-preview.dzcdn.net Deezer preview URLs via native or html5', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const deezerPreviewUrl = 'https://cdnt-preview.dzcdn.net/api/1/1/e/c/1/0/ec17b034b8b25f5b9d51d467874316db.mp3?hdnea=exp=1';
+        const trackA: Track = {
+            ...makeTrack({ id: -4874907 }),
+            path: deezerPreviewUrl,
+            source_type: 'deezer',
+            external_id: '67238734',
+            stream_url: deezerPreviewUrl,
+        } as any;
+        const fallbackTrack: Track = {
+            ...makeTrack({ id: 71 }),
+            path: '/music/fallback.flac',
+        };
+
+        queue.set([trackA, fallbackTrack]);
+        queueIndex.set(0);
+
+        await playTrack(trackA);
+
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalledWith(deezerPreviewUrl, expect.anything(), expect.anything());
+        expect(mocks.html5Play).not.toHaveBeenCalledWith(deezerPreviewUrl, expect.anything(), expect.anything(), expect.anything());
+    });
 });

@@ -367,7 +367,7 @@ registerReorderCallback(() => { _schedulePreload(); syncPlayerQueue(); });
 
 // ─── Catalog → full-stream handoff ────────────────────────────────────────────
 
-const PREVIEW_URL_RE = /apple\.com|itunes|\/preview\/|cdns-preview|mp3-preview|[?&]preview=/i;
+const PREVIEW_URL_RE = /apple\.com|itunes|\/preview\/|cdn[st]?-preview|\.dzcdn\.net\/api\/|mp3-preview|[?&]preview=/i;
 const MANIFEST_FORMATS = new Set(['hls', 'dash', 'm3u8', 'm3u', 'pls', 'mpd']);
 
 function _isManifestOrBlobStream(audioPath: string, format?: string | null): boolean {
@@ -382,6 +382,22 @@ function _isManifestOrBlobStream(audioPath: string, format?: string | null): boo
         cleanPath.endsWith('.mpd') ||
         cleanPath.includes('.sndcdn.com/playlist/')
     );
+}
+
+function _extractCustomSchemeIdentity(
+    audioPath: string,
+    track?: { source_type?: string | null; external_id?: string | null } | null,
+): { sourceType?: string; externalId?: string } {
+    let sourceType = track?.source_type ?? undefined;
+    let externalId = track?.external_id ?? undefined;
+    if (classifyAudioPath(audioPath) === 'custom-scheme') {
+        const sepIdx = audioPath.indexOf('://');
+        if (sepIdx > 0) {
+            if (!sourceType) sourceType = audioPath.slice(0, sepIdx);
+            if (!externalId) externalId = audioPath.slice(sepIdx + 3);
+        }
+    }
+    return { sourceType, externalId };
 }
 
 function _looksLikePreviewUrl(p: string | null | undefined, track?: Track | null): boolean {
@@ -445,7 +461,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
     if (audioPath && classifyAudioPath(audioPath) === 'local') return null;
 
     const cached = (track as any).stream_url as string | undefined;
-    if (cached) return cached;
+    if (cached && !_looksLikePreviewUrl(cached, track)) return cached;
 
     const runtime = pluginStore.getRuntime();
     const hasDirectResolver = !!(
@@ -740,8 +756,7 @@ export async function playTrack(
 
                 let resolvedMeta: Partial<StreamSourceResult> | null = null;
                 if (classifyAudioPath(audioPath) === 'custom-scheme') {
-                    const sourceType = track.source_type;
-                    const externalId = track.external_id;
+                    const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, track);
                     let resolved: string | null = null;
                     if (runtime && sourceType && externalId) {
                         console.log(`[Player] Resolving custom scheme via runtime: ${audioPath}`);
@@ -1625,8 +1640,7 @@ export function _schedulePreload(): void {
             let resolvedFormat: string | null | undefined = nextTrackObj.format;
             if (classifyAudioPath(audioPath) === 'custom-scheme') {
                 const runtime = pluginStore.getRuntime();
-                const sourceType = nextTrackObj.source_type;
-                const externalId = nextTrackObj.external_id;
+                const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, nextTrackObj);
                 const fullTrack = await getFullTrack(nextTrackObj.id, true);
                 if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                 const trackForPlugins = fullTrack || nextTrackObj;
@@ -1766,26 +1780,36 @@ async function _scheduleHtml5Preload(): Promise<void> {
         audioPath = convertFileSrc(audioPath);
     }
 
-    const scheme = audioPath.includes('://') ? audioPath.split('://')[0] + '://' : '';
-    const isCustomScheme = scheme && scheme !== 'http://' && scheme !== 'https://' && scheme !== 'file://' && scheme !== 'asset://' && scheme !== 'tauri://';
-
-    if (isCustomScheme) {
+    let resolvedFormat: string | null | undefined = nextTrackObj.format;
+    if (classifyAudioPath(audioPath) === 'custom-scheme') {
         const runtime = pluginStore.getRuntime();
-        const sourceType = nextTrackObj.source_type;
-        const externalId = nextTrackObj.external_id;
+        const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, nextTrackObj);
+        let resolved: string | null = null;
         if (sourceType && externalId) {
             try {
                 const fullTrack = await getFullTrack(nextTrackObj.id, true);
                 if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
                 const trackForPlugins = fullTrack || nextTrackObj;
-                let resolved: string | null = null;
                 if (runtime) {
-                    resolved = await _withTimeout(
-                        runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins }),
-                        STREAM_RESOLVE_TIMEOUT_MS,
-                        `Preload stream resolver (${sourceType})`,
-                    );
-                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+                    if (typeof (runtime as any).resolveStreamInfo === 'function') {
+                        const info = await _withTimeout(
+                            (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins }) as Promise<Partial<StreamSourceResult> | null>,
+                            STREAM_RESOLVE_TIMEOUT_MS,
+                            `Preload stream resolver (${sourceType})`,
+                        );
+                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+                        if (info?.url || info?.rawBlobUrl) {
+                            resolved = info.rawBlobUrl || info.url || null;
+                            if (info.format) resolvedFormat = info.format;
+                        }
+                    } else {
+                        resolved = await _withTimeout(
+                            runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins }),
+                            STREAM_RESOLVE_TIMEOUT_MS,
+                            `Preload stream resolver (${sourceType})`,
+                        );
+                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+                    }
                 }
                 if (!resolved) {
                     const streamRes = await _withTimeout(
@@ -1795,7 +1819,12 @@ async function _scheduleHtml5Preload(): Promise<void> {
                     );
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
                     if (streamRes) {
-                        resolved = typeof streamRes === 'string' ? streamRes : (streamRes.rawBlobUrl || streamRes.url);
+                        if (typeof streamRes === 'string') {
+                            resolved = streamRes;
+                        } else {
+                            resolved = streamRes.rawBlobUrl || streamRes.url;
+                            if (streamRes.format) resolvedFormat = streamRes.format;
+                        }
                     }
                 }
                 if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
@@ -1807,21 +1836,44 @@ async function _scheduleHtml5Preload(): Promise<void> {
                     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
                     if (fullStream && fullStream.isFullStream && fullStream.url) {
                         resolved = fullStream.rawBlobUrl || fullStream.url;
+                        if (fullStream.format) resolvedFormat = fullStream.format;
                     }
-                }
-                if (resolved) {
-                    audioPath = resolved;
                 }
             } catch (e) {
                 console.error('[Player] Failed to resolve custom scheme for preload:', e);
             }
         }
+        if (!resolved || classifyAudioPath(resolved) === 'custom-scheme') {
+            console.log('[Player] Skipping HTML5 preload for unresolved custom-scheme track:', nextTrackObj.title);
+            return;
+        }
+        audioPath = resolved;
     }
 
     if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+    if (classifyAudioPath(audioPath) === 'custom-scheme') return;
     if (!nextTrackObj.local_src && _looksLikePreviewUrl(audioPath, nextTrackObj)) {
         console.log('[Player] Skipping HTML5 preload for preview URL:', nextTrackObj.title);
         return;
+    }
+    if (!audioPath.startsWith('blob:') && _isManifestOrBlobStream(audioPath, resolvedFormat)) {
+        const cleanUrl = audioPath.toLowerCase().split('?')[0].split('#')[0];
+        const isHlsManifest =
+            resolvedFormat?.trim().toLowerCase() === 'hls' ||
+            resolvedFormat?.trim().toLowerCase() === 'm3u8' ||
+            cleanUrl.endsWith('.m3u8') ||
+            cleanUrl.includes('.sndcdn.com/playlist/');
+        const canPlayHlsNatively =
+            typeof document !== 'undefined' &&
+            typeof HTMLMediaElement !== 'undefined' &&
+            Boolean(
+                new Audio().canPlayType?.('application/vnd.apple.mpegurl') ||
+                new Audio().canPlayType?.('application/x-mpegURL'),
+            );
+        if (isHlsManifest && !canPlayHlsNatively) {
+            console.log('[Player] Skipping HTML5 <audio> preload for MSE HLS track:', nextTrackObj.title);
+            return;
+        }
     }
     console.log('[Player] Preloading next HTML5 track:', nextTrackObj.title, audioPath);
     html5Preload(audioPath, nextTrackObj.id, resolveTrackReplayGainDb(nextTrackObj.id, (nextTrackObj as any).replay_gain_db ?? null)).catch(e => {

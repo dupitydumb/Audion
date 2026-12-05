@@ -235,6 +235,12 @@ export async function html5Preload(path: string, trackId: string | number | null
 
     const finalKind = classifyAudioPath(path);
 
+    if (finalKind === 'custom-scheme') {
+        console.warn('[Html5Audio] Refusing to preload unresolved custom-scheme URL:', path);
+        html5ClearPreload();
+        return;
+    }
+
     if (finalKind === 'stream' && isTauri() && (await detectIsIOS())) {
         // iOS streams play via native AVPlayer (iosAudioPlayUrl); never preload them into WKWebView <audio>
         html5ClearPreload();
@@ -258,8 +264,12 @@ export async function html5Preload(path: string, trackId: string | number | null
         }
     } else {
         isPreloadDash = false;
-        const resolvedPath = await resolvePlaylistUrl(path);
+        const { resolvedUrl: resolvedPath, hlsManifestText } = await resolvePlaylistInternal(path);
         if (!resolvedPath || !preloadAudio) {
+            html5ClearPreload();
+            return;
+        }
+        if (hlsManifestText && !supportsNativeHls(preloadAudio)) {
             html5ClearPreload();
             return;
         }
