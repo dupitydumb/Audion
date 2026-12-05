@@ -126,17 +126,15 @@ export async function initAudioBackend(): Promise<void> {
         onTimeUpdate: (position, dur) => {
             if (dur > 0 && !isNaN(dur) && isFinite(dur)) {
                 duration.set(dur);
-                currentTrack.update(t => {
-                    if (t && (!t.duration || t.duration === 0)) {
-                        const roundDur = Math.round(dur);
-                        if (t.id) {
-                            updateTrackDuration(t.id, roundDur).catch(e => console.warn('Failed to update duration in DB:', e));
-                            updateTrackDurationInMemory(t.id, roundDur);
-                        }
-                        return { ...t, duration: roundDur };
+                const cur = get(currentTrack);
+                if (cur && (!cur.duration || cur.duration === 0)) {
+                    const roundDur = Math.round(dur);
+                    if (cur.id) {
+                        updateTrackDuration(cur.id, roundDur).catch(e => console.warn('Failed to update duration in DB:', e));
+                        updateTrackDurationInMemory(cur.id, roundDur);
                     }
-                    return t;
-                });
+                    currentTrack.update(t => (t && t.id === cur.id ? { ...t, duration: roundDur } : t));
+                }
             }
         },
         onPlayStateChange: (playing) => {

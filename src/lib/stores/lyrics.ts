@@ -1079,12 +1079,26 @@ export function toggleLyrics(): void {
 
 let _unsubscribe: (() => void) | null = null;
 let _lyricsSyncRefCount = 0;
+let _lastSyncedTrackKey: string | null = null;
+
+function _lyricsTrackIdentity(
+    track: { id?: number | null; path?: string | null; title?: string | null; artist?: string | null } | null
+): string | null {
+    if (!track) return null;
+    return `${track.id ?? ''}::${track.path ?? ''}::${track.title ?? ''}::${track.artist ?? ''}`;
+}
 
 export function initLyricsSync(): void {
     _lyricsSyncRefCount++;
     if (_unsubscribe) return;
 
     _unsubscribe = currentTrack.subscribe(track => {
+        const nextKey = _lyricsTrackIdentity(track);
+        // Ignore same-track metadata mutations (duration/cover/stream_url ticks)
+        // so Svelte object re-emissions never re-trigger infinite lyrics fetches.
+        if (nextKey === _lastSyncedTrackKey) return;
+        _lastSyncedTrackKey = nextKey;
+
         // a new track always starts fresh and
         // respects the configured priority order
         selectedSource.set(null);
@@ -1114,6 +1128,7 @@ export function destroyLyricsSync(): void {
     if (_lyricsSyncRefCount === 0 && _unsubscribe) {
         _unsubscribe();
         _unsubscribe = null;
+        _lastSyncedTrackKey = null;
     }
 }
 

@@ -642,8 +642,8 @@ export async function playTrack(
                 updateTrackCover(track.id, newCoverUrl);
 
                 const current = get(currentTrack);
-                if (current && current.id === track.id) {
-                    currentTrack.update(t => t ? { ...t, cover_url: newCoverUrl } : t);
+                if (current && current.id === track.id && current.cover_url !== newCoverUrl) {
+                    currentTrack.update(t => (t && t.id === track.id ? { ...t, cover_url: newCoverUrl } : t));
                     updateMediaSessionMetadata({ ...track, cover_url: newCoverUrl }).catch(() => { });
                     updateSmtcMetadata({ ...track, cover_url: newCoverUrl }).catch(() => { });
                 }
@@ -1931,6 +1931,13 @@ export function trySkipOnPlaybackError(reason: string): boolean {
  * downgrading native audio for subsequent tracks.
  */
 function _syncCurrentTrackStream(trackId: number, streamUrl: string, sourceTrack?: Track): void {
+    const cur = get(currentTrack);
+    if (!cur || cur.id !== trackId) return;
+    const nextFormat = sourceTrack?.format ?? cur.format;
+    const nextBitrate = sourceTrack?.bitrate ?? cur.bitrate;
+    if ((cur as any).stream_url === streamUrl && cur.format === nextFormat && cur.bitrate === nextBitrate) {
+        return;
+    }
     currentTrack.update(t => {
         if (!t || t.id !== trackId) return t;
         return {

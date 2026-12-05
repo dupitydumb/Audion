@@ -269,11 +269,14 @@
     listen<{ trackId: number; coverPath: string }>("track:cover_cached", (event) => {
       if (event.payload?.trackId && event.payload?.coverPath) {
         updateTrackCoverPath(event.payload.trackId, event.payload.coverPath);
-        currentTrack.update((t) =>
-          t && t.id === event.payload.trackId
-            ? { ...t, track_cover_path: event.payload.coverPath }
-            : t
-        );
+        const cur = get(currentTrack);
+        if (cur && cur.id === event.payload.trackId && cur.track_cover_path !== event.payload.coverPath) {
+          currentTrack.update((t) =>
+            t && t.id === event.payload.trackId
+              ? { ...t, track_cover_path: event.payload.coverPath }
+              : t
+          );
+        }
       }
     })
       .then((unlisten) => {
