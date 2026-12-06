@@ -1,6 +1,7 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
   import { providersStore, globalProviders, type ProviderItemEntry } from "$lib/plugins/providers";
   import { addToast } from "$lib/stores/toast";
   import { goToPlugins } from "$lib/stores/view";
@@ -128,16 +129,11 @@
                         <p class="setting-description">{prov.description}</p>
                       {/if}
                     </div>
-                    <button
-                      class="toggle-btn"
-                      class:active={prov.enabled}
-                      role="switch"
-                      aria-checked={prov.enabled}
-                      aria-label={`${prov.enabled ? "Disable" : "Enable"} ${prov.name}`}
-                      on:click={() => toggleProvider(section.type, prov.id, prov.enabled)}
-                    >
-                      <div class="toggle-handle"></div>
-                    </button>
+                    <SettingToggle
+                      checked={prov.enabled}
+                      label={`${prov.enabled ? "Disable" : "Enable"} ${prov.name}`}
+                      on:change={() => toggleProvider(section.type, prov.id, prov.enabled)}
+                    />
                   </div>
                 </div>
                 <div class="provider-actions">
@@ -239,8 +235,9 @@
   }
 
   .category-empty {
-    border: 1px dashed var(--border-color);
-    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    border-radius: var(--radius-lg, 12px);
     padding: var(--spacing-lg);
     text-align: center;
     display: flex;

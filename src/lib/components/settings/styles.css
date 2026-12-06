@@ -904,6 +904,12 @@ html.layout-mobile .settings-card {
   gap: var(--spacing-md);
 }
 
+html.layout-mobile .settings-card.settings-list-card,
+html.layout-mobile .settings-card:has(> .setting-row) {
+  padding: 0;
+  gap: 0;
+}
+
 /* About row stacks */
 html.layout-mobile .about-row {
   flex-direction: column;
@@ -1199,7 +1205,99 @@ html.layout-mobile .accordion-title {
   flex-direction: column;
   gap: var(--spacing-lg);
   position: relative;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.settings-card.settings-list-card,
+.settings-card:has(> .setting-row) {
+  padding: 0;
+  gap: 0;
+}
+
+.settings-card.settings-list-card > :first-child,
+.settings-card:has(> .setting-row) > :first-child {
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+}
+
+.settings-card.settings-list-card > :last-child,
+.settings-card:has(> .setting-row) > :last-child {
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
+}
+
+/* Shared inline slider row inside SettingRow */
+.setting-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.setting-slider {
+  width: 160px;
+  height: 6px;
+  border-radius: 3px;
+  appearance: none;
+  background: var(--bg-highlight);
+  outline: none;
+  cursor: pointer;
+}
+
+.setting-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.setting-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.slider-value-display {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  min-width: 44px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+/* Muted footer link row (replaces boxed dashed banners) */
+.settings-footer-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  flex-wrap: wrap;
+}
+
+.settings-footer-link-row a {
+  color: var(--accent-primary);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+}
+
+.settings-footer-link-row a:hover {
+  text-decoration: underline;
 }
 
 /* Support / Upgrade Premium Cards */
@@ -2072,6 +2170,12 @@ html.layout-mobile .setting-select {
   flex-shrink: 0;
 }
 
+.toggle-btn::before {
+  content: "";
+  position: absolute;
+  inset: -9px -4px;
+}
+
 .toggle-btn.active {
   background-color: var(--accent-primary);
   border-color: var(--accent-primary);
@@ -2554,6 +2658,8 @@ html.layout-mobile .setting-select {
   left: 0;
   right: 0;
   z-index: 200;
+  max-height: min(260px, 45dvh);
+  overflow-y: auto;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
@@ -2731,8 +2837,41 @@ html.layout-mobile .settings-container {
 
 html.layout-mobile .settings-section {
   margin-bottom: var(--spacing-md);
-  margin-left: -4px;
-  margin-right: -4px;
+}
+
+html.layout-mobile .setting-row.stack-mobile .device-dropdown-wrap {
+  width: 100%;
+  max-width: none;
+}
+
+html.layout-mobile .setting-row.stack-mobile .setting-slider-row {
+  width: 100%;
+}
+
+html.layout-mobile .setting-slider {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  touch-action: none;
+}
+
+html.layout-mobile .setting-slider::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+}
+
+html.layout-mobile .setting-slider::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+}
+
+html.layout-mobile .settings-view input[type="text"],
+html.layout-mobile .settings-view input[type="password"],
+html.layout-mobile .settings-view input[type="url"],
+html.layout-mobile .settings-view input[type="search"],
+html.layout-mobile .settings-view select,
+html.layout-mobile .settings-view textarea {
+  font-size: 1rem;
 }
 
 html.layout-mobile .section-title {

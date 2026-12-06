@@ -3,6 +3,7 @@
   import { slide } from "svelte/transition";
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
   import {
     subsonicConfig,
     subsonicConnected,
@@ -90,16 +91,11 @@
               {$_('settings.enableSubsonicDesc', { default: 'Connect to any Subsonic-compatible server and browse or stream your music library directly in Audion.' })}
             </span>
           </div>
-          <button
-            class="toggle-btn"
-            class:active={enabled}
-            on:click={handleToggleEnabled}
-            role="switch"
-            aria-checked={enabled}
-            aria-label={$_('settings.toggleSubsonic', { default: 'Toggle Subsonic integration' })}
-          >
-            <div class="toggle-handle"></div>
-          </button>
+          <SettingToggle
+            checked={enabled}
+            label={$_('settings.toggleSubsonic', { default: 'Toggle Subsonic integration' })}
+            on:change={() => handleToggleEnabled()}
+          />
         </div>
 
         {#if enabled}
@@ -237,5 +233,15 @@
   .subsonic-banner.error {
     background: color-mix(in srgb, #ff6b6b 15%, transparent);
     color: #ff6b6b;
+  }
+
+  :global(html.layout-mobile) .subsonic-input {
+    min-height: 44px;
+    font-size: 1rem;
+    padding: 10px 12px;
+  }
+
+  :global(html.layout-mobile) .subsonic-actions .btn-outline-compact {
+    flex: 1 1 130px;
   }
 </style>

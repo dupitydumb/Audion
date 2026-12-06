@@ -418,12 +418,12 @@
 
   .settings-card {
     background-color: var(--bg-surface);
-    border-radius: var(--radius-md, 8px);
+    border-radius: var(--radius-lg, 12px);
     border: 1px solid var(--border-color);
     padding: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .lyrics-advanced-wrap {

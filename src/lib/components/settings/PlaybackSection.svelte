@@ -116,8 +116,9 @@
       description={$_('settings.crossfadeDesc', { default: 'Fade out smoothly as the next track begins.' })}
       disabled={dspBypassedByExclusive}
       disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+      controlLayout="stack"
     >
-      <div class="crossfade-control">
+      <div class="setting-slider-row">
         <input
           type="range"
           min="0"
@@ -178,6 +179,7 @@
       description={cacheStats
         ? `Using ${formatCacheBytes(cacheStats.total_bytes)} (${cacheStats.entry_count} cached track${cacheStats.entry_count === 1 ? '' : 's'})`
         : 'Maximum disk space for cached streams before oldest unpinned tracks are evicted.'}
+      controlLayout="stack"
     >
       <div class="cache-controls">
         <select
@@ -212,18 +214,12 @@
 
   .settings-card {
     background-color: var(--bg-surface);
-    border-radius: var(--radius-md, 8px);
+    border-radius: var(--radius-lg, 12px);
     border: 1px solid var(--border-color);
     padding: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-  }
-
-  .crossfade-control {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+    overflow: visible;
   }
 
   .cache-controls {
@@ -232,47 +228,20 @@
     gap: 8px;
   }
 
-  .setting-slider {
-    width: 140px;
-    height: 6px;
-    border-radius: 3px;
-    appearance: none;
-    background: var(--bg-highlight);
-    outline: none;
-    cursor: pointer;
-  }
-
-  .setting-slider::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--accent-primary);
-    cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  }
-
-  .slider-value-display {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-primary);
-    min-width: 32px;
-    text-align: right;
-  }
-
   :global(html.layout-mobile) .cache-controls {
     width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    flex-wrap: nowrap;
   }
 
   :global(html.layout-mobile) .cache-controls .setting-select {
-    flex: 1 1 140px;
+    flex: 1 1 0;
+    min-width: 0;
     min-height: 44px;
   }
 
   :global(html.layout-mobile) .cache-controls .btn-secondary {
     min-height: 44px;
-    padding: 0 16px;
+    padding: 0 18px;
+    flex-shrink: 0;
   }
 </style>

@@ -7,6 +7,7 @@
   import { slide } from "svelte/transition";
   import { createEventDispatcher, onDestroy } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
   import { exportLogFile } from "$lib/api/tauri";
   import { formatAppVersionLabel } from "$lib/version";
 
@@ -107,16 +108,11 @@
               <span class="setting-title">{$_('settings.otaEnabled', { default: 'Automatic background updates' })}</span>
               <span class="setting-description">{$_('settings.otaEnabledDesc', { default: 'Download and install updates seamlessly over the air' })}</span>
             </div>
-            <button
-              class="toggle-btn"
-              class:active={$otaEnabled}
-              on:click={() => setOtaEnabled(!$otaEnabled)}
-              role="switch"
-              aria-checked={$otaEnabled}
-              aria-label={$_('settings.otaEnabled', { default: 'Automatic updates' })}
-            >
-              <div class="toggle-handle"></div>
-            </button>
+            <SettingToggle
+              checked={$otaEnabled}
+              label={$_('settings.otaEnabled', { default: 'Automatic updates' })}
+              on:change={(e) => setOtaEnabled(e.detail)}
+            />
           </div>
         {/if}
 
@@ -224,69 +220,49 @@
         <span class="setting-title" style="font-size: 0.875rem;">{$_('settings.playerBarButtons', { default: 'Player Bar Buttons' })}</span>
         <span class="setting-description">{$_('settings.playerBarButtonsDesc', { default: 'Toggle quick access community and support buttons shown in the player bar' })}</span>
 
-        <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
+        <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 12px;">
           <div class="toggle-container compact-toggle">
             <div class="toggle-info">
-              <span class="setting-title" style="font-size: 0.8125rem;">{$_('settings.kofiButton', { default: 'Ko-fi button' })}</span>
+              <span class="setting-title" style="font-size: 0.875rem;">{$_('settings.kofiButton', { default: 'Ko-fi button' })}</span>
             </div>
-            <button
-              class="toggle-btn"
-              class:active={$appSettings.showKofi}
-              on:click={() => appSettings.setShowKofi(!$appSettings.showKofi)}
-              role="switch"
-              aria-checked={$appSettings.showKofi}
-              aria-label={$_('settings.toggleKofiButton', { default: 'Toggle Ko-fi Button' })}
-            >
-              <div class="toggle-handle"></div>
-            </button>
+            <SettingToggle
+              checked={$appSettings.showKofi}
+              label={$_('settings.toggleKofiButton', { default: 'Toggle Ko-fi Button' })}
+              on:change={(e) => appSettings.setShowKofi(e.detail)}
+            />
           </div>
 
           <div class="toggle-container compact-toggle">
             <div class="toggle-info">
-              <span class="setting-title" style="font-size: 0.8125rem;">{$_('settings.patreonButton', { default: 'Patreon button' })}</span>
+              <span class="setting-title" style="font-size: 0.875rem;">{$_('settings.patreonButton', { default: 'Patreon button' })}</span>
             </div>
-            <button
-              class="toggle-btn"
-              class:active={$appSettings.showPatreon}
-              on:click={() => appSettings.setShowPatreon(!$appSettings.showPatreon)}
-              role="switch"
-              aria-checked={$appSettings.showPatreon}
-              aria-label={$_('settings.togglePatreonButton', { default: 'Toggle Patreon Button' })}
-            >
-              <div class="toggle-handle"></div>
-            </button>
+            <SettingToggle
+              checked={$appSettings.showPatreon}
+              label={$_('settings.togglePatreonButton', { default: 'Toggle Patreon Button' })}
+              on:change={(e) => appSettings.setShowPatreon(e.detail)}
+            />
           </div>
 
           <div class="toggle-container compact-toggle">
             <div class="toggle-info">
-              <span class="setting-title" style="font-size: 0.8125rem;">{$_('settings.discordButton', { default: 'Discord button' })}</span>
+              <span class="setting-title" style="font-size: 0.875rem;">{$_('settings.discordButton', { default: 'Discord button' })}</span>
             </div>
-            <button
-              class="toggle-btn"
-              class:active={$appSettings.showDiscord}
-              on:click={() => appSettings.setShowDiscord(!$appSettings.showDiscord)}
-              role="switch"
-              aria-checked={$appSettings.showDiscord}
-              aria-label={$_('settings.toggleDiscordButton', { default: 'Toggle Discord Button' })}
-            >
-              <div class="toggle-handle"></div>
-            </button>
+            <SettingToggle
+              checked={$appSettings.showDiscord}
+              label={$_('settings.toggleDiscordButton', { default: 'Toggle Discord Button' })}
+              on:change={(e) => appSettings.setShowDiscord(e.detail)}
+            />
           </div>
 
           <div class="toggle-container compact-toggle">
             <div class="toggle-info">
-              <span class="setting-title" style="font-size: 0.8125rem;">{$_('settings.resonateButton', { default: 'Resonate button' })}</span>
+              <span class="setting-title" style="font-size: 0.875rem;">{$_('settings.resonateButton', { default: 'Resonate button' })}</span>
             </div>
-            <button
-              class="toggle-btn"
-              class:active={$appSettings.showResonate}
-              on:click={() => appSettings.setShowResonate(!$appSettings.showResonate)}
-              role="switch"
-              aria-checked={$appSettings.showResonate}
-              aria-label={$_('settings.toggleResonateButton', { default: 'Toggle Resonate Button' })}
-            >
-              <div class="toggle-handle"></div>
-            </button>
+            <SettingToggle
+              checked={$appSettings.showResonate}
+              label={$_('settings.toggleResonateButton', { default: 'Toggle Resonate Button' })}
+              on:change={(e) => appSettings.setShowResonate(e.detail)}
+            />
           </div>
         </div>
 

@@ -7,6 +7,7 @@
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
@@ -101,8 +102,8 @@
 
 <section class="settings-section" aria-labelledby="account-heading">
   <div class="section-body">
-    <div class="settings-card">
-        {#if $customServerStatus.connected}
+    {#if $customServerStatus.connected}
+      <div class="settings-card">
           <div class="account-profile-row" id="setting-custom-server">
             <div class="avatar avatar-placeholder">S</div>
             <div class="account-details">
@@ -115,7 +116,7 @@
                 </span>
               {/if}
             </div>
-            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <div class="server-profile-actions">
               <button
                 class="btn-outline-compact"
                 disabled={scanningServer}
@@ -145,21 +146,16 @@
                 {$_('settings.streamHtml5Warning')}
               </span>
             </div>
-            <button
-              class="toggle-btn"
-              class:active={$appSettings.streamServerTracks}
-              on:click={() => appSettings.setStreamServerTracks(!$appSettings.streamServerTracks)}
-              role="switch"
-              aria-checked={$appSettings.streamServerTracks}
-              aria-label={$_('settings.toggleStreamServerTracks', { default: 'Toggle Stream Server Tracks' })}
-            >
-              <div class="toggle-handle"></div>
-            </button>
+            <SettingToggle
+              checked={$appSettings.streamServerTracks}
+              label={$_('settings.toggleStreamServerTracks', { default: 'Toggle Stream Server Tracks' })}
+              on:change={(e) => appSettings.setStreamServerTracks(e.detail)}
+            />
           </div>
 
           <div class="divider"></div>
 
-          <div class="toggle-container">
+          <div class="server-cache-row">
             <div class="toggle-info">
               <span class="setting-title">{$_('settings.audioCacheLimit', { default: 'Audio cache limit' })}</span>
               <span class="setting-description">
@@ -178,7 +174,7 @@
                 {/if}
               </span>
             </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
+            <div class="server-cache-controls">
               <select
                 class="setting-select"
                 value={$appSettings.audioCacheMaxMb}
@@ -201,7 +197,9 @@
               </button>
             </div>
           </div>
-        {:else if $isLoggedIn}
+      </div>
+    {:else if $isLoggedIn}
+      <div class="settings-card">
           <div class="account-profile-row" id="setting-account-profile">
             {#if $authState.avatar_url}
               <img
@@ -274,74 +272,65 @@
               </div>
             </div>
           </div>
-        {:else}
-          <div class="account-options-grid">
-            <div class="account-option-card" id="setting-account-profile">
-              <div class="option-header">
-                <div class="option-icon accent">
-                  <Icon name="cloud" size="lg" />
-                </div>
-                <div class="option-title-group" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--spacing-sm);">
-                  <h3 class="option-title">{$_('settings.cloudSync')}</h3>
-                  <span class="pill-badge accent" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.cloudSyncBadge', { default: '7-Day Trial' })}</span>
-                </div>
-              </div>
-              <p class="option-description">
-                {$_('settings.cloudSyncDesc')}
-              </p>
-              <button
-                class="btn-outline-compact btn-full-width"
-                style="margin-top: auto;"
-                on:click={() => { loginModalMode.set("oauth"); showLoginModal.set(true); }}
-                aria-label={$_('settings.signInWithOauth', { default: 'Sign in with Google / GitHub' })}
-              >{$_('settings.signInWithOauth', { default: 'Sign in with Google / GitHub' })}</button>
-            </div>
-
-            <div class="account-option-card" id="setting-custom-server">
-              <div class="option-header">
-                <div class="option-icon">
-                  <Icon name="server" size="lg" />
-                </div>
-                <div class="option-title-group" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--spacing-sm);">
-                  <h3 class="option-title">{$_('settings.customServer')}</h3>
-                  <span class="pill-badge" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.selfHostedBadge', { default: 'Self-Hosted' })}</span>
-                </div>
-              </div>
-              <p class="option-description">
-                {$_('settings.customServerDesc')}
-              </p>
-              <button
-                class="btn-outline-compact btn-full-width"
-                style="margin-top: auto;"
-                on:click={() => { loginModalMode.set("custom_server"); showLoginModal.set(true); }}
-                aria-label={$_('settings.connectServer')}
-              >{$_('settings.connectServer')}</button>
-            </div>
-          </div>
-
-          <div class="docker-guide-banner">
-            <div class="docker-guide-icon">
-              <Icon name="globe" size={24} />
-            </div>
-            <div class="docker-guide-info">
-              <span class="setting-title" style="margin: 0; font-size: 0.9375rem;">{$_('settings.runOwnServer')}</span>
-              <span class="setting-description" style="margin: 2px 0 6px 0; font-size: 0.8125rem;">
-                {$_('settings.runOwnServerDesc')}
-              </span>
-              <a
-                href="https://github.com/dupitydumb/audion-server-docker"
-                target="_blank"
-                rel="noreferrer"
-                class="docker-guide-link"
-              >
-                {$_('settings.dockerSetupGuide')}
-                <Icon name="external-link" size={12} className="" />
-              </a>
-            </div>
-          </div>
-        {/if}
       </div>
-    </div>
+    {:else}
+      <div class="account-options-grid">
+        <div class="account-option-card" id="setting-account-profile">
+          <div class="option-header">
+            <div class="option-icon accent">
+              <Icon name="cloud" size="lg" />
+            </div>
+            <div class="option-title-group" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--spacing-sm);">
+              <h3 class="option-title">{$_('settings.cloudSync')}</h3>
+              <span class="pill-badge accent" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.cloudSyncBadge', { default: '7-Day Trial' })}</span>
+            </div>
+          </div>
+          <p class="option-description">
+            {$_('settings.cloudSyncDesc')}
+          </p>
+          <button
+            class="btn-outline-compact btn-full-width"
+            style="margin-top: auto;"
+            on:click={() => { loginModalMode.set("oauth"); showLoginModal.set(true); }}
+            aria-label={$_('settings.signInWithOauth', { default: 'Sign in with Google / GitHub' })}
+          >{$_('settings.signInWithOauth', { default: 'Sign in with Google / GitHub' })}</button>
+        </div>
+
+        <div class="account-option-card" id="setting-custom-server">
+          <div class="option-header">
+            <div class="option-icon">
+              <Icon name="server" size="lg" />
+            </div>
+            <div class="option-title-group" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--spacing-sm);">
+              <h3 class="option-title">{$_('settings.customServer')}</h3>
+              <span class="pill-badge" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.selfHostedBadge', { default: 'Self-Hosted' })}</span>
+            </div>
+          </div>
+          <p class="option-description">
+            {$_('settings.customServerDesc')}
+          </p>
+          <button
+            class="btn-outline-compact btn-full-width"
+            style="margin-top: auto;"
+            on:click={() => { loginModalMode.set("custom_server"); showLoginModal.set(true); }}
+            aria-label={$_('settings.connectServer')}
+          >{$_('settings.connectServer')}</button>
+        </div>
+      </div>
+
+      <div class="settings-footer-link-row">
+        <span>{$_('settings.runOwnServer', { default: 'Run your own Audion Server' })}</span>
+        <a
+          href="https://github.com/dupitydumb/audion-server-docker"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <span>{$_('settings.dockerSetupGuide')}</span>
+          <Icon name="external-link" size={13} />
+        </a>
+      </div>
+    {/if}
+  </div>
 </section>
 
 <style>
@@ -435,13 +424,59 @@
     color: var(--text-secondary);
   }
 
+  .server-profile-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .server-cache-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--spacing-md);
+    width: 100%;
+  }
+
+  .server-cache-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
   :global(html.layout-mobile) .account-profile-row {
     flex-wrap: wrap;
     gap: 12px;
   }
 
-  :global(html.layout-mobile) .account-profile-row > .btn-outline-compact {
-    min-height: 44px;
+  :global(html.layout-mobile) .account-profile-row > .btn-outline-compact,
+  :global(html.layout-mobile) .server-profile-actions {
     width: 100%;
+  }
+
+  :global(html.layout-mobile) .server-profile-actions > .btn-outline-compact {
+    flex: 1 1 130px;
+  }
+
+  :global(html.layout-mobile) .server-cache-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  :global(html.layout-mobile) .server-cache-controls {
+    width: 100%;
+  }
+
+  :global(html.layout-mobile) .server-cache-controls .setting-select {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+  }
+
+  :global(html.layout-mobile) .server-cache-controls .btn-secondary {
+    min-height: 44px;
+    padding: 0 18px;
   }
 </style>

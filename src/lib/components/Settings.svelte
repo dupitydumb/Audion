@@ -6,7 +6,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { isLoggedIn } from "$lib/stores/sync";
   import { appSettings } from "$lib/stores/settings";
-  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import { isMobile, isMobilePlatform, registerBackHandler } from "$lib/stores/mobile";
   import { popoverInTransition, popoverOutTransition } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
   import "./settings/styles.css";
@@ -40,9 +40,32 @@
   let searchInputEl: HTMLInputElement | null = null;
   let searchWrapperRef: HTMLDivElement | null = null;
 
-  $: visibleTabs = $appSettings.developerMode
+  $: baseTabs = $appSettings.developerMode
     ? TABS
     : TABS.filter((t) => t.id !== "logs");
+  $: visibleTabs = baseTabs.map((t) => {
+    if ($isMobilePlatform && t.id === "general") {
+      return { ...t, subtitle: "Startup page & language" };
+    }
+    if ($isMobilePlatform && t.id === "sound") {
+      return { ...t, subtitle: "Audio output, equalizer & replay gain" };
+    }
+    return t;
+  });
+
+  const TAB_GROUPS: { id: string; label: string; tabIds: string[] }[] = [
+    { id: "app-audio", label: "App & Audio", tabIds: ["general", "sound", "playback"] },
+    { id: "content", label: "Content & Services", tabIds: ["extensions", "library"] },
+    { id: "personalization", label: "Personalization", tabIds: ["appearance", "skins"] },
+    { id: "system", label: "Account & System", tabIds: ["account", "privacy", "about", "logs"] },
+  ];
+
+  $: groupedTabs = TAB_GROUPS.map((group) => ({
+    ...group,
+    tabs: group.tabIds
+      .map((id) => visibleTabs.find((t) => t.id === id))
+      .filter((t): t is (typeof visibleTabs)[number] => Boolean(t)),
+  })).filter((g) => g.tabs.length > 0);
   $: if (!$appSettings.developerMode && activeTab === "logs") {
     activeTab = "general";
   }
@@ -975,6 +998,7 @@
     (i) =>
       !(i.sectionId === "sync" && !$isLoggedIn) &&
       !(i.sectionId === "shortcuts" && $isMobile) &&
+      !(i.targetElementId === "setting-autostart" && $isMobilePlatform) &&
       !(i.sectionId === "logs" && !$appSettings.developerMode),
   );
 
@@ -1394,25 +1418,27 @@
       <!-- Mobile Top Navigation Header -->
       <header class="mobile-nav-header">
         {#if mobileDetailTab !== null || showEqEditor}
-          <button
-            class="mobile-back-btn"
-            on:click={() => {
-              if (showEqEditor) {
-                showEqEditor = false;
-              } else {
-                mobileDetailTab = null;
-              }
-            }}
-            aria-label={$_("common.back", { default: "Back" })}
-          >
-            <Icon name="arrow-left" size={22} />
-            <span>{$_("settings.title", { default: "Settings" })}</span>
-          </button>
-          <span class="mobile-header-title">
-            {showEqEditor
-              ? $_("settings.equalizer", { default: "Equalizer" })
-              : (TABS.find((t) => t.id === mobileDetailTab)?.label ?? "")}
-          </span>
+          <div class="mobile-main-title">
+            <button
+              type="button"
+              class="mobile-root-back-btn"
+              on:click={() => {
+                if (showEqEditor) {
+                  showEqEditor = false;
+                } else {
+                  mobileDetailTab = null;
+                }
+              }}
+              aria-label={$_("common.back", { default: "Back" })}
+            >
+              <Icon name="arrow-left" size={22} />
+            </button>
+            <h1 class="mobile-subpage-title">
+              {showEqEditor
+                ? $_("settings.equalizer", { default: "Equalizer" })
+                : (visibleTabs.find((t) => t.id === mobileDetailTab)?.label ?? "")}
+            </h1>
+          </div>
         {:else}
           <div class="mobile-main-title">
             <button
@@ -1512,33 +1538,45 @@
             <EqualizerEditor on:back={() => (showEqEditor = false)} />
           </div>
         {:else if mobileDetailTab === null}
-          <!-- Drill-down Category List (Instagram / iOS Settings style) -->
+          <!-- Drill-down Grouped Category List -->
           <div
             class="mobile-categories-list"
-            role="list"
             in:fly={{ x: -36, duration: 280, easing: cubicOut }}
             out:fly={{ x: -36, duration: 220, easing: cubicOut }}
           >
-            {#each visibleTabs as tab}
-              <button
-                class="mobile-category-row"
-                on:click={() => {
-                  mobileDetailTab = tab.id;
-                  activeTab = tab.id;
-                }}
-                role="listitem"
-              >
-                <div class="mobile-category-icon-badge">
-                  <Icon name={tab.icon} size={18} />
+            {#each groupedTabs as group (group.id)}
+              <div class="mobile-category-group">
+                <div class="mobile-category-group-label" id={`group-${group.id}`}>
+                  {group.label}
                 </div>
-                <div class="mobile-category-info">
-                  <span class="mobile-category-name">{tab.label}</span>
-                  <span class="mobile-category-sub">{tab.subtitle}</span>
+                <div
+                  class="mobile-category-group-card"
+                  role="list"
+                  aria-labelledby={`group-${group.id}`}
+                >
+                  {#each group.tabs as tab (tab.id)}
+                    <button
+                      class="mobile-category-row"
+                      on:click={() => {
+                        mobileDetailTab = tab.id;
+                        activeTab = tab.id;
+                      }}
+                      role="listitem"
+                    >
+                      <div class="mobile-category-icon-badge">
+                        <Icon name={tab.icon} size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{tab.label}</span>
+                        <span class="mobile-category-sub">{tab.subtitle}</span>
+                      </div>
+                      <div class="mobile-category-chevron">
+                        <Icon name="chevron-right" size={18} />
+                      </div>
+                    </button>
+                  {/each}
                 </div>
-                <div class="mobile-category-chevron">
-                  <Icon name="chevron-right" size={18} />
-                </div>
-              </button>
+              </div>
             {/each}
           </div>
         {:else}
@@ -1969,25 +2007,10 @@
     color: var(--text-primary);
   }
 
-  .mobile-back-btn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 44px;
-    background: none;
-    border: none;
-    color: var(--accent-primary);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    padding: 4px 8px 4px 0;
-  }
-
-  .mobile-header-title {
-    font-size: 0.9375rem;
+  .mobile-main-title .mobile-subpage-title {
+    font-size: 1.125rem;
     font-weight: 600;
-    color: var(--text-primary);
-    margin-left: auto;
+    letter-spacing: -0.01em;
   }
 
   .mobile-search-bar {
@@ -2052,12 +2075,12 @@
     z-index: 3;
   }
 
-  /* Drill-Down Categories List */
+  /* Drill-Down Grouped Categories List */
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 8px calc(12px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(12px + var(--safe-area-left, 0px));
-    gap: 6px;
+    padding: 12px calc(14px + var(--safe-area-right, 0px)) calc(var(--player-height, 64px) + var(--safe-area-bottom, 0px) + 28px) calc(14px + var(--safe-area-left, 0px));
+    gap: 18px;
     scrollbar-width: none;
   }
 
@@ -2065,33 +2088,62 @@
     display: none;
   }
 
+  .mobile-category-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .mobile-category-group-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-subdued);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 0 4px;
+  }
+
+  .mobile-category-group-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg, 12px);
+    overflow: hidden;
+  }
+
   .mobile-category-row {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px 14px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-md, 8px);
+    padding: 13px 14px;
+    min-height: 58px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid var(--border-color);
     cursor: pointer;
     text-align: left;
-    transition: background var(--transition-fast), transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
+    transition: background var(--transition-fast);
+    width: 100%;
+  }
+
+  .mobile-category-row:last-child {
+    border-bottom: none;
   }
 
   .mobile-category-row:active {
     background: var(--bg-highlight);
-    transform: scale(0.985);
   }
 
   .mobile-category-icon-badge {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border-radius: 8px;
     background: var(--bg-highlight);
-    color: var(--accent-primary);
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
@@ -2105,7 +2157,7 @@
 
   .mobile-category-name {
     font-size: 0.9375rem;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
@@ -2121,10 +2173,11 @@
     color: var(--text-subdued);
     display: flex;
     align-items: center;
+    opacity: 0.7;
   }
 
   .mobile-detail-pane {
-    padding: 12px calc(14px + var(--safe-area-right, 0px)) var(--spacing-lg, 24px) calc(14px + var(--safe-area-left, 0px));
+    padding: 14px calc(14px + var(--safe-area-right, 0px)) calc(var(--player-height, 64px) + var(--safe-area-bottom, 0px) + 28px) calc(14px + var(--safe-area-left, 0px));
     scrollbar-width: none;
   }
 

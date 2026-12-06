@@ -16,6 +16,7 @@
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = true;
   const dispatch = createEventDispatcher();
@@ -136,16 +137,11 @@
           <span class="setting-title">{$_('settings.lastFm', { default: 'Last.fm' })}</span>
           <span class="setting-description">{$_('settings.lastFmDesc', { default: 'Automatically scrobble your plays and live now-playing status to Last.fm' })}</span>
         </div>
-        <button
-          class="toggle-btn"
-          class:active={$appSettings.lastFmEnabled}
-          on:click={() => appSettings.toggleLastFm()}
-          role="switch"
-          aria-checked={$appSettings.lastFmEnabled}
-          aria-label={$_('settings.toggleLastFm', { default: 'Toggle Last.fm' })}
-        >
-          <div class="toggle-handle"></div>
-        </button>
+        <SettingToggle
+          checked={$appSettings.lastFmEnabled}
+          label={$_('settings.toggleLastFm', { default: 'Toggle Last.fm' })}
+          on:change={() => appSettings.toggleLastFm()}
+        />
       </div>
 
       {#if $appSettings.lastFmEnabled}
@@ -213,16 +209,11 @@
           <span class="setting-title">{$_('settings.listenBrainz', { default: 'ListenBrainz' })}</span>
           <span class="setting-description">{$_('settings.listenBrainzDesc', { default: 'Submit listening history to ListenBrainz and unlock music recommendations' })}</span>
         </div>
-        <button
-          class="toggle-btn"
-          class:active={$appSettings.listenBrainzEnabled}
-          on:click={() => appSettings.toggleListenBrainz()}
-          role="switch"
-          aria-checked={$appSettings.listenBrainzEnabled}
-          aria-label={$_('settings.toggleListenBrainz', { default: 'Toggle ListenBrainz' })}
-        >
-          <div class="toggle-handle"></div>
-        </button>
+        <SettingToggle
+          checked={$appSettings.listenBrainzEnabled}
+          label={$_('settings.toggleListenBrainz', { default: 'Toggle ListenBrainz' })}
+          on:change={() => appSettings.toggleListenBrainz()}
+        />
       </div>
 
       {#if $appSettings.listenBrainzEnabled}
@@ -289,5 +280,25 @@
   .btn-primary-compact:disabled {
     opacity: 0.5;
     cursor: not-allowed;
+  }
+
+  :global(html.layout-mobile) .lb-token-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  :global(html.layout-mobile) .lb-token-row .input-compact {
+    min-height: 44px;
+    font-size: 1rem;
+  }
+
+  :global(html.layout-mobile) .lb-status-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  :global(html.layout-mobile) .btn-primary-compact,
+  :global(html.layout-mobile) .btn-text-small {
+    min-height: 44px;
   }
 </style>

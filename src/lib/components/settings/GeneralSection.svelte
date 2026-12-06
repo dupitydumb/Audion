@@ -1,8 +1,8 @@
 <script lang="ts">
   import { _, locale } from "svelte-i18n";
   import { appSettings, type StartupPage } from "$lib/stores/settings";
-  import { isAndroid, getAutostartEnabled, setAutostartEnabled } from "$lib/api/tauri";
-  import { isMobile } from "$lib/stores/mobile";
+  import { getAutostartEnabled, setAutostartEnabled } from "$lib/api/tauri";
+  import { isMobile, isMobilePlatform } from "$lib/stores/mobile";
   import { showShortcutsHelp } from "$lib/stores/shortcuts";
   import Icon from "$lib/components/Icon.svelte";
   import { onMount } from "svelte";
@@ -114,7 +114,7 @@
   }
 
   onMount(() => {
-    if (!isAndroid()) {
+    if (!$isMobilePlatform) {
       getAutostartEnabled()
         .then((enabled) => (autostartEnabled = enabled))
         .catch((e) => console.error("Failed to read launch on startup state:", e));
@@ -131,6 +131,7 @@
       id="setting-startup-page"
       label={$_('settings.startupPage', { default: 'Startup page' })}
       description={$_('settings.startupPageDesc', { default: 'Choose which view appears when Audion opens.' })}
+      controlLayout="stack"
     >
       <div class="device-dropdown-wrap" bind:this={startupPageDropdownRef}>
         <button
@@ -175,7 +176,7 @@
     </SettingRow>
 
     <!-- 2. Launch on Startup (Desktop only) -->
-    {#if !isAndroid()}
+    {#if !$isMobilePlatform}
       <SettingRow
         id="setting-autostart"
         label={$_('settings.launchOnStartup', { default: 'Launch on startup' })}
@@ -196,6 +197,7 @@
       id="setting-language"
       label={$_('settings.selectLanguage', { default: 'Language' })}
       description={$_('settings.languageDesc', { default: 'Choose your preferred language for the interface.' })}
+      controlLayout="stack"
     >
       <div class="device-dropdown-wrap" bind:this={languageDropdownRef}>
         <button
@@ -279,17 +281,17 @@
 
   .settings-card {
     background-color: var(--bg-surface);
-    border-radius: var(--radius-md, 8px);
+    border-radius: var(--radius-lg, 12px);
     border: 1px solid var(--border-color);
     padding: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .device-dropdown-wrap {
     position: relative;
-    width: 200px;
+    width: 220px;
   }
 
   .device-dropdown-trigger {
@@ -297,15 +299,20 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    height: 36px;
+    height: 38px;
     padding: 0 12px;
     background: var(--bg-base);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm, 6px);
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: 0.8125rem;
     cursor: pointer;
     transition: border-color var(--transition-fast);
+  }
+
+  :global(html.layout-mobile) .device-dropdown-trigger {
+    height: 44px;
+    font-size: 0.9375rem;
   }
 
   .device-dropdown-trigger:hover,

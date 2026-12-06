@@ -583,4 +583,20 @@
   .logs-empty.error-text {
     color: #fca5a5;
   }
+
+  :global(html.layout-mobile) .source-tab,
+  :global(html.layout-mobile) .action-btn {
+    min-height: 44px;
+    padding: 0 12px;
+  }
+
+  :global(html.layout-mobile) .level-chip {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+
+  :global(html.layout-mobile) .logs-search-input {
+    min-height: 44px;
+    font-size: 1rem;
+  }
 </style>
