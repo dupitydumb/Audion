@@ -1106,6 +1106,40 @@ html.layout-mobile .accordion-title {
   gap: 2px;
 }
 
+.about-version-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.about-version-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  background-color: var(--bg-base);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--font-size-xs, 0.75rem);
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.about-version-pill:hover {
+  border-color: var(--text-subdued);
+  color: var(--text-primary);
+  background-color: var(--bg-highlight);
+}
+
+.about-version-pill.copied {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
 .notice-text-sm {
   font-size: 13px;
   color: var(--text-secondary);

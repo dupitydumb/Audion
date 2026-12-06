@@ -5,9 +5,10 @@
   import UpdatePopup from "../UpdatePopup.svelte";
   import { appSettings } from "$lib/stores/settings";
   import { slide } from "svelte/transition";
-  import { createEventDispatcher } from "svelte";
+  import { createEventDispatcher, onDestroy } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { exportLogFile } from "$lib/api/tauri";
+  import { formatAppVersionLabel } from "$lib/version";
 
   export let open: boolean = true;
   const dispatch = createEventDispatcher();
@@ -19,6 +20,29 @@
   let exportingLogs = false;
   let logExportMessage = "";
   let logExportSuccess = false;
+  let copiedVersion = false;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  onDestroy(() => {
+    if (copyTimer) {
+      clearTimeout(copyTimer);
+      copyTimer = null;
+    }
+  });
+  const versionLabel = formatAppVersionLabel();
+
+  async function handleCopyVersion() {
+    try {
+      await navigator.clipboard.writeText(versionLabel);
+      copiedVersion = true;
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copiedVersion = false;
+        copyTimer = null;
+      }, 2000);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  }
 
   async function handleExportLogs() {
     if (exportingLogs) return;
@@ -60,7 +84,18 @@
         <div class="about-row">
           <div class="app-logo-sm">Audion</div>
           <div class="about-details">
-            <span class="setting-title" style="font-size: 1.1rem; font-weight: 700;">Audion {__APP_VERSION__}</span>
+            <div class="about-version-line">
+              <span class="setting-title" style="font-size: 1.1rem; font-weight: 700;">Audion</span>
+              <button
+                type="button"
+                class="about-version-pill"
+                class:copied={copiedVersion}
+                on:click={handleCopyVersion}
+                title={copiedVersion ? $_('common.copied', { default: 'Copied!' }) : $_('settings.copyVersion', { default: 'Copy version & build ID' })}
+              >
+                {copiedVersion ? $_('common.copied', { default: 'Copied!' }) : versionLabel}
+              </button>
+            </div>
             <span class="setting-description">{$_('settings.modernPlayerDesc', { default: 'Modern, high-performance music player with native audio engine, synced karaoke lyrics, and cloud synchronization.' })}</span>
           </div>
         </div>
