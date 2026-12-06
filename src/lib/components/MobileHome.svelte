@@ -3,92 +3,118 @@
     import {
         tracks,
         albums,
-        artists,
+        playlists as libraryPlaylists,
         getAlbumCoverFromTracks,
         getTrackAlbumCover,
-        loadAlbumsAndArtists,
-        loadPlaylists,
     } from "$lib/stores/library";
     import {
-        pickFolder,
-        addFolder,
-        rescanMusic,
-        isAndroid,
+        getTracksByAlbum,
+        getPlaylistTracks,
         type Album,
-        type Artist,
+        type Playlist,
         type Track,
     } from "$lib/api/tauri";
-    import { playTracks } from "$lib/stores/player";
+    import {
+        addAndScanMusicFolder,
+        rescanLibraryFromHome,
+    } from "$lib/stores/homeLibraryActions";
+    import {
+        playTracks,
+        currentAlbumId,
+        currentTrackId,
+        currentPlaylistId,
+        isPlaying,
+        togglePlay,
+    } from "$lib/stores/player";
     import {
         goToAlbumDetail,
         goToArtistDetail,
+        goToPlaylistDetail,
         activeHeroKey,
         goToSettings,
         goToLikedSongs,
         goToSubsonic,
         goToListenBrainz,
     } from "$lib/stores/view";
-    import { isStatsWrappedOpen } from "$lib/stores/ui";
-    import { progressiveScan, isScanning } from "$lib/stores/progressiveScan";
-    import { addToast } from "$lib/stores/toast";
-    import { useDesktopTitleBar, isTV } from "$lib/stores/mobile";
+    import { contextMenu, isStatsWrappedOpen } from "$lib/stores/ui";
+    import { isScanning } from "$lib/stores/progressiveScan";
+    import { isTV } from "$lib/stores/mobile";
     import { subsonicConnected } from "$lib/stores/subsonic";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { appSettings } from "$lib/stores/settings";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
-    import { getLikedTracks } from "$lib/api/tauri";
-    import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { likedTrackIds } from "$lib/stores/liked";
+    import { pinnedItems } from "$lib/stores/pinned";
+    import { playlistCovers } from "$lib/stores/playlistCovers";
+    import { homeLayout } from "$lib/stores/homeLayout";
     import {
         topTracks,
         topAlbums,
         recentlyPlayed,
+        continueListening,
+        recentlyAddedAlbums,
+        statsSummary,
         loadActivityData,
-        isLoadingActivity,
     } from "$lib/stores/activity";
-    import { fetchAllLatestCharts, type ChartData, type AudionApiTrack } from "$lib/api/audion-api";
-    import { _, locale } from "svelte-i18n";
+    import {
+        getCachedCharts,
+        getHomeGreetingKey,
+        selectQuickPlayAlbums,
+        dedupeRecentlyAddedAlbums,
+    } from "$lib/stores/home";
+    import type { ChartData, AudionApiTrack } from "$lib/api/audion-api";
+    import { buildAlbumContextMenu, buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
+    import { longpress } from "$lib/actions/longpress";
+    import ArtistLinks from "$lib/components/ArtistLinks.svelte";
+    import StatsWidget from "$lib/components/desktophome/StatsWidget.svelte";
+    import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
     import EmptyState from "./EmptyState.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { _, locale } from "svelte-i18n";
 
-    $: currentMonthName = new Intl.DateTimeFormat($locale || 'en', { month: 'long' }).format(new Date());
+    $: currentMonthName = new Intl.DateTimeFormat($locale || "en", { month: "long" }).format(new Date());
+    $: greetingKey = getHomeGreetingKey();
 
+    let showCustomizeMenu = false;
     let charts: ChartData[] = [];
     let loadingCharts = true;
+    let expandedCharts: Record<string, boolean> = {};
 
     onMount(async () => {
         loadActivityData();
-        
         try {
-            charts = await fetchAllLatestCharts();
+            charts = await getCachedCharts();
         } finally {
             loadingCharts = false;
         }
     });
 
-    function getGreetingKey(): string {
-        const hour = new Date().getHours();
-        if (hour < 12) return "goodMorning";
-        if (hour < 18) return "goodAfternoon";
-        return "goodEvening";
-    }
+    $: playingAlbumId = $currentAlbumId;
+    $: playingTrackId = $currentTrackId;
+    $: playing = $isPlaying;
+    $: pausedAlbumId = !playing ? playingAlbumId : null;
+    $: pausedTrackId = !playing ? playingTrackId : null;
 
-    // Recently added tracks (first 20)
-    $: recentTracks = $tracks.slice(0, 20);
+    $: quickPlayAlbums = selectQuickPlayAlbums($topAlbums, $albums, 6);
+    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, quickPlayAlbums);
+    $: topTrackList = $topTracks.map((t) => t.track);
 
-    // Albums for display (first 20)
-    $: displayAlbums = $albums.slice(0, 20);
+    $: pinnedAlbums = $pinnedItems.albums
+        .map((id) => $albums.find((a) => a.id === id))
+        .filter((a): a is Album => !!a);
 
-    // Artists for display (first 20)
-    $: displayArtists = $artists.slice(0, 20);
+    $: pinnedPlaylists = $pinnedItems.playlists
+        .map((id) => $libraryPlaylists.find((p) => p.id === id))
+        .filter((p): p is Playlist => !!p);
 
-    // Quick play grid - top albums or first 6 library albums
-    $: quickPlayAlbums =
-        $topAlbums.length > 0
-            ? $topAlbums.slice(0, 6).map((ta) => ta.album)
-            : $albums.slice(0, 6);
+    $: pinnedItemsList = [
+        ...pinnedAlbums.map((album) => ({ type: "album" as const, id: album.id, data: album })),
+        ...pinnedPlaylists.map((playlist) => ({ type: "playlist" as const, id: playlist.id, data: playlist })),
+    ];
 
-    // reassigned so the template re-renders when custom artwork changes
+    $: isLibraryEmpty = $tracks.length === 0 && $albums.length === 0 && pinnedItemsList.length === 0;
+
+    // Reassign reactive getters so custom artwork updates re-render images immediately
     $: getAlbumArt = (album: Album): string | null => {
         void $customArtworks;
         return getAlbumCoverFromTracks(album.id);
@@ -99,56 +125,135 @@
         return getTrackAlbumCover(track.id);
     };
 
-    function handlePlayTrack(index: number) {
-        playTracks(recentTracks, index);
+    function initialsFromName(name: string): string {
+        if (!name) return "PL";
+        const parts = name.trim().split(/\s+/);
+        return parts.slice(0, 2).map((p) => p[0]?.toUpperCase() ?? "").join("") || name.slice(0, 2).toUpperCase();
     }
 
-    // Liked tracks
-    let likedTracks: Track[] = [];
-
-    $: if ($likedTrackIds) {
-        loadLiked();
+    function hashToColor(str: string): string {
+        let h = 0;
+        for (let i = 0; i < str.length; i++) h = (h << 5) - h + str.charCodeAt(i);
+        return `hsl(${Math.abs(h) % 360} 30% 30%)`;
     }
 
-    async function loadLiked() {
+    function generateSvgCover(name: string, size = 256): string {
+        const initials = initialsFromName(name);
+        const bg = hashToColor(name || "playlist");
+        const svg =
+            `<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}' viewBox='0 0 ${size} ${size}'>` +
+            `<rect width='100%' height='100%' fill='${bg}'/>` +
+            `<text x='50%' y='50%' dominant-baseline='middle' text-anchor='middle' font-family='Inter, system-ui, sans-serif' font-size='${Math.floor(size / 3)}' fill='white' font-weight='700'>${initials}</text>` +
+            `</svg>`;
+        return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+    }
+
+    function getPlaylistCover(playlist: Playlist): string {
+        return $playlistCovers?.[playlist.id] ?? playlist.cover_url ?? generateSvgCover(playlist.name || "Playlist");
+    }
+
+    async function playAlbum(album: Album) {
+        if (playingAlbumId === album.id) {
+            togglePlay();
+            return;
+        }
         try {
-            const all = await getLikedTracks();
-            // Show recent likes first (reverse) and limit to 20
-            likedTracks = [...all].reverse().slice(0, 20);
-        } catch (e) {
-            console.error("Failed to load liked tracks", e);
+            const albumTracks = await getTracksByAlbum(album.id);
+            if (albumTracks.length > 0) {
+                playTracks(albumTracks, 0, {
+                    type: "album",
+                    albumId: album.id,
+                    displayName: album.name,
+                });
+            }
+        } catch (err) {
+            console.error("Failed to play album:", err);
         }
     }
 
-    function handlePlayLiked(index: number) {
-        playTracks(likedTracks, index);
+    async function playPlaylist(playlist: Playlist) {
+        if ($currentPlaylistId === playlist.id && $isPlaying) {
+            togglePlay();
+            return;
+        }
+        try {
+            const playlistTracks = await getPlaylistTracks(playlist.id);
+            if (playlistTracks.length > 0) {
+                playTracks(playlistTracks, 0, {
+                    type: "playlist",
+                    playlistId: playlist.id,
+                    displayName: playlist.name,
+                });
+            }
+        } catch (err) {
+            console.error("Failed to play playlist:", err);
+        }
     }
 
     function handlePlayRecentlyPlayed(index: number) {
         playTracks($recentlyPlayed, index);
     }
 
+    function handlePlayContinueListening(index: number) {
+        playTracks($continueListening, index);
+    }
+
     function handlePlayTopTrack(index: number) {
-        const trackList = $topTracks.map((t) => t.track);
-        playTracks(trackList, index);
+        playTracks(topTrackList, index);
     }
 
     function playApiTrack(apiTrack: AudionApiTrack, chartItems: AudionApiTrack[]) {
-        const tracks = chartItems.map(t => ({
+        const mappedTracks = chartItems.map((t) => ({
             id: t.id,
             title: t.title,
             artist: t.artist,
-            album: t.album || '',
+            album: t.album || "",
             album_id: null,
             duration: (t.durationMs || 0) / 1000,
-            path: t.tidalId ? `tidal://${t.tidalId}` : '',
+            path: t.tidalId ? `tidal://${t.tidalId}` : "",
             cover_url: t.coverUrl,
-            source_type: 'tidal',
-            external_id: t.tidalId
+            source_type: "tidal",
+            external_id: t.tidalId,
         } as unknown as Track));
 
-        const index = chartItems.findIndex(t => t.id === apiTrack.id);
-        playTracks(tracks, index);
+        const index = chartItems.findIndex((t) => t.id === apiTrack.id);
+        playTracks(mappedTracks, index);
+    }
+
+    function toggleChartExpanded(key: string) {
+        expandedCharts = { ...expandedCharts, [key]: !expandedCharts[key] };
+    }
+
+    function openAlbumMenu(album: Album, x: number, y: number) {
+        contextMenu.set({
+            visible: true,
+            x,
+            y,
+            items: buildAlbumContextMenu({
+                album,
+                showPlay: true,
+                showGoToArtist: true,
+                showPin: true,
+                onPlay: playAlbum,
+                t: $_,
+            }),
+        });
+    }
+
+    function openTrackMenu(track: Track, index: number, list: Track[], x: number, y: number) {
+        contextMenu.set({
+            visible: true,
+            x,
+            y,
+            items: buildTrackContextMenu({
+                track,
+                trackIndex: index,
+                sortedTracks: list,
+                isUnavailable: isTrackUnavailable(track),
+                variant: "home",
+                t: $_,
+            }),
+        });
     }
 
     function handleKeydown(e: KeyboardEvent, callback: () => void) {
@@ -157,6 +262,14 @@
             e.preventDefault();
             callback();
         }
+    }
+
+    function handleContainerClick(e: MouseEvent, callback: () => void) {
+        const target = e.target as HTMLElement;
+        if (target.closest(".link") || target.closest("button")) {
+            return;
+        }
+        callback();
     }
 
     function syncTvArtistTabindex(node: HTMLElement, tv: boolean) {
@@ -200,599 +313,614 @@
     }
 
     async function handleAddFolder() {
-        try {
-            const path = await pickFolder();
-
-            if (!path) {
-                return;
-            }
-
-            if (path.startsWith("content://")) {
-                addToast(
-                    $_('home.folderUriUnsupported'),
-                    "error",
-                );
-                return;
-            }
-
-            await addFolder(path);
-            await progressiveScan.startScan(true);
-
-            const result = await rescanMusic();
-
-            if (result.errors.length > 0) {
-                console.warn("Scan errors:", result.errors);
-            }
-
-            await loadAlbumsAndArtists();
-            await loadPlaylists();
-
-            const parts = [];
-            if (result.tracks_added > 0)
-                parts.push(
-                    $_("scanStatus.tracksAdded", {
-                        values: { count: result.tracks_added },
-                    }),
-                );
-            if (result.tracks_updated > 0)
-                parts.push(
-                    $_("scanStatus.tracksUpdated", {
-                        values: { count: result.tracks_updated },
-                    }),
-                );
-            if (result.tracks_duplicates > 0)
-                parts.push(
-                    $_("scanStatus.tracksDuplicates", {
-                        values: { count: result.tracks_duplicates },
-                    }),
-                );
-            if (result.tracks_failed > 0)
-                parts.push(
-                    $_("scanStatus.tracksFailed", {
-                        values: { count: result.tracks_failed },
-                    }),
-                );
-            if (result.tracks_deleted > 0)
-                parts.push(
-                    $_("scanStatus.tracksDeleted", {
-                        values: { count: result.tracks_deleted },
-                    }),
-                );
-
-            const message =
-                parts.length > 0
-                    ? $_('menu.scanComplete', { values: { parts: parts.join(", ") } })
-                    : $_('home.scanCompleteNoTracks');
-
-            addToast(
-                message,
-                result.tracks_failed > 0 ? "warning" : "success",
-                result.tracks_failed > 0 ? 7000 : 4000,
-            );
-        } catch (error) {
-            console.error("Scan failed:", error);
-            addToast(
-                $_('sidebar.scanFailed'),
-                "error",
-            );
-        } finally {
-            progressiveScan.reset();
-        }
+        await addAndScanMusicFolder($_);
     }
-    function handleContainerClick(e: MouseEvent, callback: () => void) {
-        const target = e.target as HTMLElement;
-        if (target.closest(".link") || target.closest("button")) {
-            return;
-        }
-        callback();
+
+    async function handleRescan() {
+        await rescanLibraryFromHome($_);
     }
 </script>
 
 <div class="mobile-home" use:syncTvArtistTabindex={$isTV}>
-    <!-- Header with greeting + settings gear -->
+    <!-- Top Greeting + Actions, Customize, Settings -->
     <header class="home-header">
-        <h1>{$_(`home.${getGreetingKey()}`)}</h1>
+        <h1>{$_(`home.${greetingKey}`)}</h1>
         <div class="header-actions">
             {#if $isScanning}
                 <div class="scanning-indicator">
                     <div class="scanning-spinner"></div>
-                    <span>{$_('common.scanning')}</span>
+                    <span>{$_("common.scanning")}</span>
                 </div>
-            {:else}
+            {/if}
+            <button
+                type="button"
+                class="header-icon-btn"
+                on:click={() => pluginDrawerOpen.set(true)}
+                title={$_("nav.actions")}
+                aria-label={$_("nav.actions")}
+            >
+                <Icon name="zap" size={20} />
+            </button>
+            {#if !isLibraryEmpty}
                 <button
-                    class="add-music-btn"
-                    on:click={handleAddFolder}
-                    title={$_('sidebar.addMusicFolder')}
-                    aria-label={$_('sidebar.addMusicFolder')}
+                    type="button"
+                    class="header-icon-btn"
+                    on:click={() => (showCustomizeMenu = true)}
+                    title={$_("home.customize")}
+                    aria-label={$_("home.customize")}
                 >
-                    <Icon name="folder" size={22} />
+                    <Icon name="sliders" size={20} />
                 </button>
             {/if}
             <button
-                class="settings-btn"
-                on:click={() => pluginDrawerOpen.set(true)}
-                title={$_('nav.actions')}
-                aria-label={$_('nav.actions')}
+                type="button"
+                class="header-icon-btn"
+                on:click={goToSettings}
+                title={$_("sidebar.settings")}
+                aria-label={$_("sidebar.settings")}
             >
-                <Icon name="zap" size={22} />
+                <Icon name="settings" size={20} />
             </button>
-            {#if $useDesktopTitleBar}
-                <button
-                    class="settings-btn"
-                    on:click={goToSettings}
-                    title={$_('sidebar.settings')}
-                    aria-label={$_('sidebar.settings')}
-                >
-                    <Icon name="settings" size={22} />
-                </button>
-            {/if}
         </div>
     </header>
 
-    <!-- Quick access chips for Subsonic & ListenBrainz when configured -->
-    {#if $subsonicConnected || ($appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet)}
-        <div class="quick-access-chips">
-            {#if $subsonicConnected}
-                <button class="quick-chip" on:click={goToSubsonic}>
-                    <Icon name="radio" size={18} />
-                    <span>{$_('sidebar.subsonic', { default: 'Subsonic' })}</span>
-                </button>
-            {/if}
-            {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
-                <button class="quick-chip" on:click={goToListenBrainz}>
-                    <Icon name="sparkles" size={18} />
-                    <span>{$_('sidebar.recommendations')}</span>
-                </button>
-            {/if}
-        </div>
+    {#if showCustomizeMenu}
+        <CustomizeMenu on:close={() => (showCustomizeMenu = false)} />
     {/if}
 
-    <div class="home-highlights">
-    <!-- Liked Songs Banner -->
-    <div class="liked-songs-banner-container">
-        <button class="liked-songs-banner" on:click={goToLikedSongs}>
-            <div class="liked-banner-content">
-                <div class="liked-banner-icon">
-                    <Icon name="heart-filled" size={24} />
-                </div>
-                <div class="liked-banner-text">
-                    <span class="liked-banner-title">{$_('sidebar.likedSongs')}</span>
-                    <span class="liked-banner-subtitle"
-                        >{$_('liked.songsCount', { values: { count: $likedTrackIds.size } })}</span
-                    >
-                </div>
-            </div>
-        </button>
-    </div>
-
-    <!-- Top Track Hero Section -->
-    {#if $topTracks.length > 0}
-        <section class="hero-section">
-            <div
-                class="hero-card"
-                role="button"
-                tabindex="0"
-                aria-label={$topTracks[0].track.title}
-                on:click={(e) =>
-                    handleContainerClick(e, () => handlePlayTopTrack(0))}
-                on:keydown={(e) =>
-                    handleKeydown(e, () => handlePlayTopTrack(0))}
-            >
-                <div class="hero-background">
-                    {#if getTrackArt($topTracks[0].track)}
-                        <img
-                            src={getTrackArt($topTracks[0].track)}
-                            alt=""
-                            class="bg-blur"
-                        />
-                    {/if}
-                    <div class="hero-overlay"></div>
-                </div>
-
-                <div class="hero-content">
-                    <div class="hero-tag">{$_('home.topTrackBadge')}</div>
-                    <div class="hero-main-info">
-                        <div class="hero-art-container">
-                            {#if getTrackArt($topTracks[0].track)}
-                                <img
-                                    src={getTrackArt($topTracks[0].track)}
-                                    alt={$topTracks[0].track.title}
-                                />
-                            {:else}
-                                <div class="art-placeholder">
-                                    <Icon name="music" size={32} />
-                                </div>
-                            {/if}
-                        </div>
-                        <div class="hero-text">
-                            <h2 class="hero-title truncate-text">
-                                {$topTracks[0].track.title}
-                            </h2>
-                            <p class="hero-artist truncate-text">
-                                <ArtistLinks
-                                    artist={$topTracks[0].track.artist}
-                                    artists={$topTracks[0].track.artists}
-                                    compact
-                                    tapMenu
-                                    on:select={(e) => goToArtistDetail(e.detail)}
-                                />
-                            </p>
-                        </div>
-                    </div>
-                    <div class="hero-stats">
-                        <span class="play-stat"
-                            >{$topTracks[0].play_count} PLAYS</span
-                        >
-                        <div class="hero-play-btn">
-                            <Icon name="play" size={24} />
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-    {/if}
-    </div>
-
-    <!-- Quick Play Grid (Spotify-style 2-column compact cards) -->
-    {#if quickPlayAlbums.length > 0}
-        <div class="quick-play-grid">
-            {#each quickPlayAlbums as album}
-                <button
-                    class="quick-play-card"
-                    on:click={() => goToAlbumDetail(album.id)}
-                >
-                    <div
-                        class="quick-play-art"
-                        style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
-                    >
-                        {#if getAlbumArt(album)}
-                            <img src={getAlbumArt(album)} alt={album.name} />
-                        {:else}
-                            <div class="art-placeholder-sm">
-                                <Icon name="disc" size={16} />
-                            </div>
-                        {/if}
-                    </div>
-                    <span class="quick-play-name truncate-text"
-                        >{album.name}</span
-                    >
-                </button>
-            {/each}
-        </div>
-    {/if}
-
-    <!-- Wrapped Recap Card (Portrait/Premium style) -->
-    <div class="recap-card-container">
-        <button
-            class="recap-card"
-            on:click={() => isStatsWrappedOpen.set(true)}
-        >
-            <div class="recap-card-content">
-                <span class="recap-label">{$_('home.monthly')}</span>
-                <h2 class="recap-title">{$_('home.recap', { values: { month: currentMonthName } })}</h2>
-                <p class="recap-text">{$_('home.recapTeaser')}</p>
-                <div class="recap-pill">{$_('home.viewRecap')}</div>
-            </div>
-            <div class="recap-card-decor" aria-hidden="true">
-                <svg
-                    viewBox="0 0 100 100"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                >
-                    <circle
-                        cx="80"
-                        cy="20"
-                        r="40"
-                        fill="currentColor"
-                        fill-opacity="0.35"
-                    />
-                    <circle
-                        cx="20"
-                        cy="80"
-                        r="30"
-                        fill="currentColor"
-                        fill-opacity="0.15"
-                    />
-                </svg>
-            </div>
-        </button>
-    </div>
-
-    <!-- Jump Back In (Recently Played - Wide Cards) -->
-    {#if $recentlyPlayed.length > 0}
-        <section class="carousel-section wide-cards">
-            <h2 class="section-title">{$_('home.jumpBackIn')}</h2>
-            <div class="carousel-container">
-                {#each $recentlyPlayed as track, i}
-                    <div
-                        class="wide-card"
-                        role="button"
-                        tabindex="0"
-                        aria-label={track.title || "Unknown"}
-                        on:click={(e) =>
-                            handleContainerClick(e, () =>
-                                handlePlayRecentlyPlayed(i),
-                            )}
-                        on:keydown={(e) =>
-                            handleKeydown(e, () => handlePlayRecentlyPlayed(i))}
-                    >
-                        <div class="wide-card-art">
-                            {#if getTrackArt(track)}
-                                <img
-                                    src={getTrackArt(track)}
-                                    alt={track.title}
-                                />
-                            {:else}
-                                <div class="art-placeholder-sm">
-                                    <Icon name="music" size={20} />
-                                </div>
-                            {/if}
-                        </div>
-                        <div class="wide-card-info">
-                            <span class="card-title truncate-text"
-                                >{track.title || "Unknown"}</span
-                            >
-                            <span class="card-subtitle truncate-text">
-                                <ArtistLinks
-                                    artist={track.artist}
-                                    artists={track.artists}
-                                    compact
-                                    tapMenu
-                                    on:select={(e) => goToArtistDetail(e.detail)}
-                                />
-                            </span>
-                        </div>
-                    </div>
-                {/each}
-            </div>
-        </section>
-    {/if}
-
-    <!-- Your Top Songs (List View) -->
-    {#if $topTracks.length > 0}
-        <section class="list-section">
-            <h2 class="section-title">{$_('home.yourTopSongs')}</h2>
-            <div class="top-songs-list">
-                {#each $topTracks.slice(0, 4) as { track, play_count }, i}
-                    <div
-                        class="top-song-item"
-                        role="button"
-                        tabindex="0"
-                        aria-label={track.title || "Unknown"}
-                        on:click={(e) =>
-                            handleContainerClick(e, () =>
-                                handlePlayTopTrack(i),
-                            )}
-                        on:keydown={(e) =>
-                            handleKeydown(e, () => handlePlayTopTrack(i))}
-                    >
-                        <div class="song-rank">{i + 1}</div>
-                        <div class="song-art">
-                            {#if getTrackArt(track)}
-                                <img
-                                    src={getTrackArt(track)}
-                                    alt={track.title}
-                                />
-                            {:else}
-                                <div class="art-placeholder-xs">
-                                    <Icon name="music" size={16} />
-                                </div>
-                            {/if}
-                        </div>
-                        <div class="song-info">
-                            <span class="song-title truncate-text"
-                                >{track.title || "Unknown"}</span
-                            >
-                            <span class="song-subtitle truncate-text">
-                                <ArtistLinks
-                                    artist={track.artist}
-                                    artists={track.artists}
-                                    compact
-                                    tapMenu
-                                    on:select={(e) => goToArtistDetail(e.detail)}
-                                />
-                            </span>
-                        </div>
-                        <div class="song-count">{play_count}</div>
-                    </div>
-                {/each}
-            </div>
-        </section>
-    {/if}
-
-    <!-- Most Played Albums (List View) -->
-    {#if $topAlbums.length > 0}
-        <section class="list-section">
-            <h2 class="section-title">{$_('home.mostPlayedAlbums')}</h2>
-            <div class="top-songs-list">
-                {#each $topAlbums.slice(0, 4) as { album, play_count }, i}
-                    <div
-                        class="top-song-item"
-                        role="button"
-                        tabindex="0"
-                        aria-label={album.name}
-                        on:click={(e) =>
-                            handleContainerClick(e, () =>
-                                goToAlbumDetail(album.id),
-                            )}
-                        on:keydown={(e) =>
-                            handleKeydown(e, () => goToAlbumDetail(album.id))}
-                    >
-                        <div class="song-rank">{i + 1}</div>
-                        <div
-                            class="song-art"
-                            style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
-                        >
-                            {#if getAlbumArt(album)}
-                                <img
-                                    src={getAlbumArt(album)}
-                                    alt={album.name}
-                                />
-                            {:else}
-                                <div class="art-placeholder-xs">
-                                    <Icon name="disc" size={16} />
-                                </div>
-                            {/if}
-                        </div>
-                        <div class="song-info">
-                            <span class="song-title truncate-text"
-                                >{album.name}</span
-                            >
-                            <span class="song-subtitle truncate-text">
-                                <ArtistLinks
-                                    artist={album.artist}
-                                    artists={album.artists}
-                                    compact
-                                    tapMenu
-                                    on:select={(e) => goToArtistDetail(e.detail)}
-                                />
-                            </span>
-                        </div>
-                        <div class="song-count">{play_count}</div>
-                    </div>
-                {/each}
-            </div>
-        </section>
-    {/if}
-
-    <!-- Recently Added -->
-    {#if recentTracks.length > 0}
-        <section class="carousel-section">
-            <h2 class="section-title">{$_('home.recentlyAdded')}</h2>
-            <div class="carousel-container">
-                {#each recentTracks as track, i}
-                    <div
-                        class="spotify-card"
-                        role="button"
-                        tabindex="0"
-                        aria-label={track.title || "Unknown"}
-                        on:click={(e) =>
-                            handleContainerClick(e, () => handlePlayTrack(i))}
-                        on:keydown={(e) =>
-                            handleKeydown(e, () => handlePlayTrack(i))}
-                    >
-                        <div class="card-art">
-                            {#if getTrackArt(track)}
-                                <img
-                                    src={getTrackArt(track)}
-                                    alt={track.title}
-                                />
-                            {:else}
-                                <div class="art-placeholder">
-                                    <Icon name="music" size={24} />
-                                </div>
-                            {/if}
-                            <div class="card-play-btn">
-                                <Icon name="play" size={20} />
-                            </div>
-                        </div>
-                        <span class="card-title truncate-text"
-                            >{track.title || "Unknown"}</span
-                        >
-                        <span class="card-subtitle truncate-text link">
-                            <ArtistLinks
-                                artist={track.artist}
-                                artists={track.artists}
-                                compact
-                                tapMenu
-                                on:select={(e) => goToArtistDetail(e.detail)}
-                            />
-                        </span>
-                    </div>
-                {/each}
-            </div>
-        </section>
-    {/if}
-
-    <!-- Music Charts Carousel -->
-    {#if loadingCharts}
-        <section class="carousel-section charts-section" aria-busy="true" aria-label={$_('home.musicCharts')}>
-            <h2 class="section-title">{$_('home.musicCharts')}</h2>
-            <div class="carousel-container">
-                {#each Array(2) as _}
-                    <div class="chart-card chart-card-skeleton">
-                        <div class="chart-card-header">
-                            <div class="chart-skeleton-title shimmer-box"></div>
-                        </div>
-                        <div class="chart-card-items">
-                            {#each Array(3) as _}
-                                <div class="chart-mini-row">
-                                    <div class="mini-art shimmer-box"></div>
-                                    <div class="mini-info">
-                                        <div class="chart-skeleton-line shimmer-box"></div>
-                                        <div class="chart-skeleton-line short shimmer-box"></div>
-                                    </div>
-                                </div>
-                            {/each}
-                        </div>
-                    </div>
-                {/each}
-            </div>
-        </section>
-    {:else if charts.length > 0}
-        <section class="carousel-section charts-section">
-            <h2 class="section-title">{$_('home.musicCharts')}</h2>
-            <div class="carousel-container">
-                {#each charts as chart}
-                    <div class="chart-card">
-                        <div class="chart-card-header">
-                            <h3>{chart.displayName}</h3>
-                        </div>
-                        <div class="chart-card-items">
-                            {#if chart.items}
-                                {#each chart.items.slice(0, 3) as item}
-                                    <div 
-                                        class="chart-mini-row" 
-                                        role="button"
-                                        tabindex="0"
-                                        aria-label={`${item.title} - ${item.artist}`}
-                                        on:click={(e) => handleContainerClick(e, () => playApiTrack(item, chart.items))}
-                                        on:keydown={(e) => handleKeydown(e, () => playApiTrack(item, chart.items))}
-                                    >
-                                        <div class="mini-art">
-                                            {#if item.coverUrl}
-                                                <img src={item.coverUrl} alt={item.title} />
-                                            {:else}
-                                                <div class="mini-art-placeholder">
-                                                    <Icon name="music" size={20} />
-                                                </div>
-                                            {/if}
-                                        </div>
-                                        <div class="mini-info">
-                                            <span class="mini-title truncate-text">{item.title}</span>
-                                            <span class="mini-artist truncate-text">{item.artist}</span>
-                                        </div>
-                                        <div class="mini-play">
-                                            <Icon name="play" size={16} />
-                                        </div>
-                                    </div>
-                                {/each}
-                            {/if}
-                        </div>
-                    </div>
-                {/each}
-            </div>
-        </section>
-    {/if}
-
-    <!-- Empty state if no content -->
-    {#if $tracks.length === 0 && $albums.length === 0}
+    {#if isLibraryEmpty}
         {#if $isScanning}
             <div class="empty-home">
                 <div class="empty-scanning">
                     <div class="scanning-spinner large"></div>
-                    <span>{$_('common.scanningMusic')}</span>
+                    <span>{$_("common.scanningMusic")}</span>
                 </div>
             </div>
         {:else}
             <EmptyState
                 icon="folder"
-                title={$_('home.welcomeTitle')}
-                description={$_('home.welcomeDescription')}
-                actionLabel={$_('sidebar.addMusicFolder')}
+                title={$_("home.welcomeTitle")}
+                description={$_("home.welcomeDescription")}
+                actionLabel={$_("sidebar.addMusicFolder")}
                 onAction={handleAddFolder}
             />
         {/if}
+    {:else}
+        <!-- Compact Single-Row Shortcut Strip (Liked Songs, Recap, Subsonic, ListenBrainz) -->
+        <div class="quick-access-chips" aria-label="Quick shortcuts">
+            <button type="button" class="quick-chip" on:click={goToLikedSongs}>
+                <span class="chip-icon accent">
+                    <Icon name="heart-filled" size={16} />
+                </span>
+                <span>{$_("sidebar.likedSongs")}</span>
+                {#if $likedTrackIds.size > 0}
+                    <span class="chip-count">{$likedTrackIds.size}</span>
+                {/if}
+            </button>
+
+            <button type="button" class="quick-chip" on:click={() => isStatsWrappedOpen.set(true)}>
+                <span class="chip-icon">
+                    <Icon name="star" size={16} />
+                </span>
+                <span>{$_("home.recap", { values: { month: currentMonthName } })}</span>
+            </button>
+
+            <button
+                type="button"
+                class="quick-chip"
+                disabled={$isScanning}
+                on:click={handleAddFolder}
+                aria-label={$_("sidebar.addMusicFolder")}
+            >
+                <span class="chip-icon">
+                    <Icon name="folder" size={16} />
+                </span>
+                <span>{$_("settings.addFolder", { default: "Add Folder" })}</span>
+            </button>
+
+            <button
+                type="button"
+                class="quick-chip"
+                disabled={$isScanning}
+                on:click={handleRescan}
+            >
+                <span class="chip-icon" class:spinning={$isScanning}>
+                    <Icon name="refresh" size={15} />
+                </span>
+                <span>{$isScanning ? $_("common.scanning") : $_("settings.rescan", { default: "Rescan" })}</span>
+            </button>
+
+            {#if $subsonicConnected}
+                <button type="button" class="quick-chip" on:click={goToSubsonic}>
+                    <span class="chip-icon">
+                        <Icon name="radio" size={16} />
+                    </span>
+                    <span>{$_("sidebar.subsonic", { default: "Subsonic" })}</span>
+                </button>
+            {/if}
+
+            {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
+                <button type="button" class="quick-chip" on:click={goToListenBrainz}>
+                    <span class="chip-icon">
+                        <Icon name="sparkles" size={16} />
+                    </span>
+                    <span>{$_("sidebar.recommendations")}</span>
+                </button>
+            {/if}
+        </div>
+
+        <!-- Customizable Home Sections (shared order/visibility with Desktop) -->
+        {#each $homeLayout as section (section.id)}
+            {#if section.visible}
+                {#if section.id === "stats"}
+                    {#if $statsSummary && $statsSummary.total_plays > 0}
+                        <div class="home-section-pad">
+                            <StatsWidget statsSummary={$statsSummary} />
+                        </div>
+                    {/if}
+                {:else if section.id === "pinned"}
+                    {#if pinnedItemsList.length > 0}
+                        <section class="carousel-section">
+                            <h2 class="section-title">{$_("home.pinned")}</h2>
+                            <div class="carousel-container">
+                                {#each pinnedItemsList as item (item.type + ":" + item.id)}
+                                    {@const isAlbum = item.type === "album"}
+                                    {@const isNowPlaying = isAlbum
+                                        ? playingAlbumId === item.id && playing
+                                        : $currentPlaylistId === item.id && playing}
+                                    {@const isPaused = isAlbum
+                                        ? pausedAlbumId === item.id
+                                        : $currentPlaylistId === item.id && !playing}
+                                    <div
+                                        class="spotify-card"
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={item.data.name}
+                                        use:longpress={{
+                                            onLongPress: ({ clientX, clientY }) =>
+                                                isAlbum && openAlbumMenu(item.data, clientX, clientY),
+                                        }}
+                                        on:click={(e) =>
+                                            handleContainerClick(e, () =>
+                                                isAlbum
+                                                    ? goToAlbumDetail(item.id)
+                                                    : goToPlaylistDetail(item.id, item.data.name),
+                                            )}
+                                        on:keydown={(e) =>
+                                            handleKeydown(e, () =>
+                                                isAlbum
+                                                    ? goToAlbumDetail(item.id)
+                                                    : goToPlaylistDetail(item.id, item.data.name),
+                                            )}
+                                    >
+                                        <div
+                                            class="card-art"
+                                            style:view-transition-name={$activeHeroKey === (isAlbum ? `album:${item.id}` : `playlist:${item.id}`) ? "active-hero-art" : "none"}
+                                        >
+                                            {#if isAlbum}
+                                                {#if getAlbumArt(item.data)}
+                                                    <img src={getAlbumArt(item.data)} alt={item.data.name} loading="lazy" decoding="async" />
+                                                {:else}
+                                                    <div class="art-placeholder">
+                                                        <Icon name="disc" size={24} />
+                                                    </div>
+                                                {/if}
+                                            {:else}
+                                                <img src={getPlaylistCover(item.data)} alt={item.data.name} loading="lazy" decoding="async" />
+                                            {/if}
+                                            <button
+                                                type="button"
+                                                class="card-play-btn"
+                                                class:active={isNowPlaying || isPaused}
+                                                aria-label={isNowPlaying ? $_("common.pause") : $_("common.play")}
+                                                on:click|stopPropagation={() =>
+                                                    isAlbum ? playAlbum(item.data) : playPlaylist(item.data)}
+                                            >
+                                                <Icon name={isNowPlaying ? "pause" : "play"} size={18} />
+                                            </button>
+                                        </div>
+                                        <span class="card-title truncate-text" class:accent={isNowPlaying || isPaused}>{item.data.name}</span>
+                                        <span class="card-subtitle truncate-text">
+                                            {#if isAlbum}
+                                                <ArtistLinks
+                                                    artist={item.data.artist || $_("common.unknownArtist")}
+                                                    artists={item.data.artists}
+                                                    compact
+                                                    tapMenu
+                                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                                />
+                                            {:else}
+                                                {$_("common.playlist")}
+                                            {/if}
+                                        </span>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {:else if section.id === "quickplay"}
+                    {#if quickPlayAlbums.length > 0}
+                        <div class="quick-play-grid">
+                            {#each quickPlayAlbums as album (album.id)}
+                                {@const isNowPlaying = playingAlbumId === album.id && playing}
+                                {@const isPaused = pausedAlbumId === album.id}
+                                <div
+                                    class="quick-play-card"
+                                    class:now-playing={isNowPlaying}
+                                    class:paused={isPaused}
+                                    role="button"
+                                    tabindex="0"
+                                    aria-label={album.name}
+                                    use:longpress={{
+                                        onLongPress: ({ clientX, clientY }) => openAlbumMenu(album, clientX, clientY),
+                                    }}
+                                    on:click={(e) => handleContainerClick(e, () => goToAlbumDetail(album.id))}
+                                    on:keydown={(e) => handleKeydown(e, () => goToAlbumDetail(album.id))}
+                                >
+                                    <button
+                                        type="button"
+                                        class="quick-play-art"
+                                        style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
+                                        aria-label={isNowPlaying ? $_("common.pause") : $_("common.play")}
+                                        on:click|stopPropagation={() => playAlbum(album)}
+                                    >
+                                        {#if getAlbumArt(album)}
+                                            <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
+                                        {:else}
+                                            <div class="art-placeholder-sm">
+                                                <Icon name="disc" size={16} />
+                                            </div>
+                                        {/if}
+                                        <span class="quick-play-overlay" class:visible={isNowPlaying || isPaused} aria-hidden="true">
+                                            <Icon name={isNowPlaying ? "pause" : "play"} size={14} />
+                                        </span>
+                                    </button>
+                                    <span class="quick-play-name truncate-text" class:accent={isNowPlaying || isPaused}>
+                                        {album.name}
+                                    </span>
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                {:else if section.id === "recent"}
+                    {#if $recentlyPlayed.length > 0}
+                        <section class="carousel-section wide-cards">
+                            <h2 class="section-title">{$_("home.jumpBackIn")}</h2>
+                            <div class="carousel-container">
+                                {#each $recentlyPlayed.slice(0, 12) as track, i (`${track.id}-${i}`)}
+                                    {@const isNowPlaying = playingTrackId === track.id && playing}
+                                    {@const isPaused = pausedTrackId === track.id}
+                                    <div
+                                        class="wide-card"
+                                        class:active={isNowPlaying || isPaused}
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={track.title || "Unknown"}
+                                        use:longpress={{
+                                            onLongPress: ({ clientX, clientY }) =>
+                                                openTrackMenu(track, i, $recentlyPlayed.slice(0, 12), clientX, clientY),
+                                        }}
+                                        on:click={(e) => handleContainerClick(e, () => handlePlayRecentlyPlayed(i))}
+                                        on:keydown={(e) => handleKeydown(e, () => handlePlayRecentlyPlayed(i))}
+                                    >
+                                        <div class="wide-card-art">
+                                            {#if getTrackArt(track)}
+                                                <img src={getTrackArt(track)} alt={track.title} loading="lazy" decoding="async" />
+                                            {:else}
+                                                <div class="art-placeholder-sm">
+                                                    <Icon name="music" size={20} />
+                                                </div>
+                                            {/if}
+                                        </div>
+                                        <div class="wide-card-info">
+                                            <span class="card-title truncate-text" class:accent={isNowPlaying || isPaused}>
+                                                {track.title || "Unknown"}
+                                            </span>
+                                            <span class="card-subtitle truncate-text">
+                                                <ArtistLinks
+                                                    artist={track.artist}
+                                                    artists={track.artists}
+                                                    compact
+                                                    tapMenu
+                                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                                />
+                                            </span>
+                                        </div>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {:else if section.id === "continue"}
+                    {#if $continueListening.length > 0}
+                        <section class="carousel-section wide-cards">
+                            <h2 class="section-title">{$_("home.continueListening")}</h2>
+                            <div class="carousel-container">
+                                {#each $continueListening.slice(0, 10) as track, i (`${track.id}-${i}`)}
+                                    {@const isNowPlaying = playingTrackId === track.id && playing}
+                                    {@const isPaused = pausedTrackId === track.id}
+                                    <div
+                                        class="wide-card"
+                                        class:active={isNowPlaying || isPaused}
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={track.album || track.title || "Unknown"}
+                                        use:longpress={{
+                                            onLongPress: ({ clientX, clientY }) =>
+                                                openTrackMenu(track, i, $continueListening.slice(0, 10), clientX, clientY),
+                                        }}
+                                        on:click={(e) =>
+                                            handleContainerClick(e, () => handlePlayContinueListening(i))}
+                                        on:keydown={(e) =>
+                                            handleKeydown(e, () => handlePlayContinueListening(i))}
+                                    >
+                                        <div class="wide-card-art">
+                                            {#if getTrackArt(track)}
+                                                <img src={getTrackArt(track)} alt={track.album || track.title} loading="lazy" decoding="async" />
+                                            {:else}
+                                                <div class="art-placeholder-sm">
+                                                    <Icon name="music" size={20} />
+                                                </div>
+                                            {/if}
+                                        </div>
+                                        <div class="wide-card-info">
+                                            <span class="card-title truncate-text" class:accent={isNowPlaying || isPaused}>
+                                                {track.album || track.title || "Unknown"}
+                                            </span>
+                                            <span class="card-subtitle truncate-text">
+                                                {track.title || track.artist || ""}
+                                            </span>
+                                        </div>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {:else if section.id === "added"}
+                    {#if displayAddedAlbums.length > 0}
+                        <section class="carousel-section">
+                            <h2 class="section-title">{$_("home.recentlyAdded")}</h2>
+                            <div class="carousel-container">
+                                {#each displayAddedAlbums.slice(0, 16) as album (album.id)}
+                                    {@const isNowPlaying = playingAlbumId === album.id && playing}
+                                    {@const isPaused = pausedAlbumId === album.id}
+                                    <div
+                                        class="spotify-card"
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={album.name}
+                                        use:longpress={{
+                                            onLongPress: ({ clientX, clientY }) => openAlbumMenu(album, clientX, clientY),
+                                        }}
+                                        on:click={(e) => handleContainerClick(e, () => goToAlbumDetail(album.id))}
+                                        on:keydown={(e) => handleKeydown(e, () => goToAlbumDetail(album.id))}
+                                    >
+                                        <div
+                                            class="card-art"
+                                            style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
+                                        >
+                                            {#if getAlbumArt(album)}
+                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
+                                            {:else}
+                                                <div class="art-placeholder">
+                                                    <Icon name="disc" size={24} />
+                                                </div>
+                                            {/if}
+                                            <button
+                                                type="button"
+                                                class="card-play-btn"
+                                                class:active={isNowPlaying || isPaused}
+                                                aria-label={isNowPlaying ? $_("common.pause") : $_("common.play")}
+                                                on:click|stopPropagation={() => playAlbum(album)}
+                                            >
+                                                <Icon name={isNowPlaying ? "pause" : "play"} size={18} />
+                                            </button>
+                                        </div>
+                                        <span class="card-title truncate-text" class:accent={isNowPlaying || isPaused}>{album.name}</span>
+                                        <span class="card-subtitle truncate-text link">
+                                            <ArtistLinks
+                                                artist={album.artist || $_("common.unknownArtist")}
+                                                artists={album.artists}
+                                                compact
+                                                tapMenu
+                                                on:select={(e) => goToArtistDetail(e.detail)}
+                                            />
+                                        </span>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {:else if section.id === "topTracks"}
+                    {#if $topTracks.length > 0}
+                        <section class="list-section">
+                            <h2 class="section-title">{$_("home.yourTopSongs")}</h2>
+                            <div class="top-songs-list">
+                                {#each $topTracks.slice(0, 5) as { track, play_count }, i (track.id)}
+                                    {@const isNowPlaying = playingTrackId === track.id && playing}
+                                    {@const isPaused = pausedTrackId === track.id}
+                                    <div
+                                        class="top-song-item"
+                                        class:active={isNowPlaying || isPaused}
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={track.title || "Unknown"}
+                                        use:longpress={{
+                                            onLongPress: ({ clientX, clientY }) =>
+                                                openTrackMenu(track, i, topTrackList.slice(0, 5), clientX, clientY),
+                                        }}
+                                        on:click={(e) => handleContainerClick(e, () => handlePlayTopTrack(i))}
+                                        on:keydown={(e) => handleKeydown(e, () => handlePlayTopTrack(i))}
+                                    >
+                                        <div class="song-rank" class:accent={isNowPlaying || isPaused}>{i + 1}</div>
+                                        <div class="song-art">
+                                            {#if getTrackArt(track)}
+                                                <img src={getTrackArt(track)} alt={track.title} loading="lazy" decoding="async" />
+                                            {:else}
+                                                <div class="art-placeholder-xs">
+                                                    <Icon name="music" size={16} />
+                                                </div>
+                                            {/if}
+                                        </div>
+                                        <div class="song-info">
+                                            <span class="song-title truncate-text" class:accent={isNowPlaying || isPaused}>
+                                                {track.title || "Unknown"}
+                                            </span>
+                                            <span class="song-subtitle truncate-text">
+                                                <ArtistLinks
+                                                    artist={track.artist}
+                                                    artists={track.artists}
+                                                    compact
+                                                    tapMenu
+                                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                                />
+                                            </span>
+                                        </div>
+                                        <div class="song-count">{play_count}</div>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {:else if section.id === "topAlbums"}
+                    {#if $topAlbums.length > 0}
+                        <section class="list-section">
+                            <h2 class="section-title">{$_("home.mostPlayedAlbums")}</h2>
+                            <div class="top-songs-list">
+                                {#each $topAlbums.slice(0, 5) as { album, play_count }, i (album.id)}
+                                    {@const isNowPlaying = playingAlbumId === album.id && playing}
+                                    {@const isPaused = pausedAlbumId === album.id}
+                                    <div
+                                        class="top-song-item"
+                                        class:active={isNowPlaying || isPaused}
+                                        role="button"
+                                        tabindex="0"
+                                        aria-label={album.name}
+                                        use:longpress={{
+                                            onLongPress: ({ clientX, clientY }) => openAlbumMenu(album, clientX, clientY),
+                                        }}
+                                        on:click={(e) => handleContainerClick(e, () => goToAlbumDetail(album.id))}
+                                        on:keydown={(e) => handleKeydown(e, () => goToAlbumDetail(album.id))}
+                                    >
+                                        <div class="song-rank" class:accent={isNowPlaying || isPaused}>{i + 1}</div>
+                                        <div
+                                            class="song-art"
+                                            style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
+                                        >
+                                            {#if getAlbumArt(album)}
+                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
+                                            {:else}
+                                                <div class="art-placeholder-xs">
+                                                    <Icon name="disc" size={16} />
+                                                </div>
+                                            {/if}
+                                        </div>
+                                        <div class="song-info">
+                                            <span class="song-title truncate-text" class:accent={isNowPlaying || isPaused}>
+                                                {album.name}
+                                            </span>
+                                            <span class="song-subtitle truncate-text">
+                                                <ArtistLinks
+                                                    artist={album.artist}
+                                                    artists={album.artists}
+                                                    compact
+                                                    tapMenu
+                                                    on:select={(e) => goToArtistDetail(e.detail)}
+                                                />
+                                            </span>
+                                        </div>
+                                        <div class="song-count">{play_count}</div>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {:else if section.id === "charts"}
+                    {#if loadingCharts}
+                        <section class="carousel-section charts-section" aria-busy="true" aria-label={$_("home.musicCharts")}>
+                            <h2 class="section-title">{$_("home.musicCharts")}</h2>
+                            <div class="carousel-container">
+                                {#each Array(2) as _}
+                                    <div class="chart-card chart-card-skeleton">
+                                        <div class="chart-card-header">
+                                            <div class="chart-skeleton-title shimmer-box"></div>
+                                        </div>
+                                        <div class="chart-card-items">
+                                            {#each Array(3) as _}
+                                                <div class="chart-mini-row">
+                                                    <div class="mini-art shimmer-box"></div>
+                                                    <div class="mini-info">
+                                                        <div class="chart-skeleton-line shimmer-box"></div>
+                                                        <div class="chart-skeleton-line short shimmer-box"></div>
+                                                    </div>
+                                                </div>
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {:else if charts.length > 0}
+                        <section class="carousel-section charts-section">
+                            <h2 class="section-title">{$_("home.musicCharts")}</h2>
+                            <div class="carousel-container">
+                                {#each charts as chart (chart.type || chart.displayName)}
+                                    {@const chartKey = chart.type || chart.displayName}
+                                    {@const isExpanded = !!expandedCharts[chartKey]}
+                                    <div class="chart-card">
+                                        <div class="chart-card-header">
+                                            <h3>{chart.displayName}</h3>
+                                            {#if chart.items && chart.items.length > 3}
+                                                <button
+                                                    type="button"
+                                                    class="chart-expand-btn"
+                                                    on:click={() => toggleChartExpanded(chartKey)}
+                                                >
+                                                    {isExpanded ? $_("common.showLess", { default: "Less" }) : $_("home.viewAll")}
+                                                </button>
+                                            {/if}
+                                        </div>
+                                        <div class="chart-card-items">
+                                            {#if chart.items}
+                                                {#each isExpanded ? chart.items.slice(0, 10) : chart.items.slice(0, 3) as item (item.id)}
+                                                    {@const isNowPlaying = String(playingTrackId) === String(item.id) && playing}
+                                                    <div
+                                                        class="chart-mini-row"
+                                                        class:active={isNowPlaying}
+                                                        role="button"
+                                                        tabindex="0"
+                                                        aria-label={`${item.title} - ${item.artist}`}
+                                                        on:click={(e) => handleContainerClick(e, () => playApiTrack(item, chart.items))}
+                                                        on:keydown={(e) => handleKeydown(e, () => playApiTrack(item, chart.items))}
+                                                    >
+                                                        <div class="mini-art">
+                                                            {#if item.coverUrl}
+                                                                <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" />
+                                                            {:else}
+                                                                <div class="mini-art-placeholder">
+                                                                    <Icon name="music" size={18} />
+                                                                </div>
+                                                            {/if}
+                                                        </div>
+                                                        <div class="mini-info">
+                                                            <span class="mini-title truncate-text" class:accent={isNowPlaying}>{item.title}</span>
+                                                            <span class="mini-artist truncate-text">{item.artist}</span>
+                                                        </div>
+                                                        <div class="mini-play" class:accent={isNowPlaying}>
+                                                            <Icon name={isNowPlaying ? "pause" : "play"} size={15} />
+                                                        </div>
+                                                    </div>
+                                                {/each}
+                                            {/if}
+                                        </div>
+                                    </div>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+                {/if}
+            {/if}
+        {/each}
     {/if}
 </div>
 
@@ -810,31 +938,33 @@
         padding-bottom: calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
     }
 
-    .home-highlights {
-        display: contents;
-    }
-
     .home-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: var(--spacing-lg)
-            var(--home-pad-x) var(--spacing-md);
+        padding: var(--spacing-md) var(--home-pad-x) var(--spacing-sm);
+        gap: 12px;
     }
 
     .home-header h1 {
         font-size: 1.5rem;
         font-weight: var(--font-weight-bold);
         color: var(--text-primary);
+        margin: 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .header-actions {
         display: flex;
         align-items: center;
-        gap: var(--spacing-xs);
+        gap: 2px;
+        flex-shrink: 0;
     }
 
-    .add-music-btn {
+    .header-icon-btn {
         width: 44px;
         height: 44px;
         min-width: 44px;
@@ -847,17 +977,14 @@
         background: none;
         border: none;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), color var(--transition-fast);
         -webkit-tap-highlight-color: transparent;
     }
 
-    .add-music-btn:hover {
+    .header-icon-btn:hover,
+    .header-icon-btn:active {
         color: var(--text-primary);
         background-color: var(--surface-subtle-hover);
-    }
-
-    .add-music-btn:active {
-        color: var(--accent-primary);
     }
 
     .scanning-indicator {
@@ -867,7 +994,7 @@
         color: var(--accent-primary);
         font-size: var(--font-size-xs);
         font-weight: var(--font-weight-medium);
-        padding: 0 var(--spacing-sm);
+        padding: 0 var(--spacing-xs);
     }
 
     .scanning-spinner {
@@ -886,132 +1013,78 @@
     }
 
     @keyframes spin {
-        to {
-            transform: rotate(360deg);
-        }
+        to { transform: rotate(360deg); }
     }
 
-    .settings-btn {
-        width: 44px;
-        height: 44px;
-        min-width: 44px;
-        min-height: 44px;
-        border-radius: var(--radius-full);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-secondary);
-        background: none;
-        border: none;
-        cursor: pointer;
-        transition: all var(--transition-fast);
-        -webkit-tap-highlight-color: transparent;
-    }
-
-    .settings-btn:hover {
-        color: var(--text-primary);
-        background-color: var(--surface-subtle-hover);
-    }
-
-    /* ===== Quick Access Chips (Subsonic / ListenBrainz) ===== */
+    /* ===== Compact Wrapping Shortcut Strip ===== */
     .quick-access-chips {
         display: flex;
         flex-wrap: wrap;
-        gap: var(--spacing-sm);
-        padding: 0 var(--home-pad-x) var(--spacing-md);
+        align-items: center;
+        gap: 8px;
+        padding: 2px var(--home-pad-x) var(--spacing-md);
     }
 
     .quick-chip {
+        flex: 0 0 auto;
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        min-height: 44px;
-        padding: 8px 16px;
+        gap: 6px;
+        min-height: 38px;
+        padding: 6px 12px;
         border-radius: var(--radius-full);
-        background-color: var(--surface-subtle);
-        border: 1px solid var(--border-subtle);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-color);
         color: var(--text-primary);
-        font-size: var(--font-size-sm);
+        font-size: 0.8125rem;
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: background-color var(--transition-fast);
+        white-space: nowrap;
+        transition: background-color var(--transition-fast), border-color var(--transition-fast);
         -webkit-tap-highlight-color: transparent;
     }
 
-    .quick-chip:hover,
-    .quick-chip:focus-visible,
     .quick-chip:active {
-        background-color: var(--surface-subtle-hover);
+        background-color: var(--bg-highlight);
     }
 
-    /* ===== Liked Songs Banner ===== */
-    .liked-songs-banner-container {
-        padding: 0 var(--home-pad-x) var(--spacing-lg);
-    }
-
-    .liked-songs-banner {
-        width: 100%;
-        display: flex;
+    .chip-icon {
+        display: inline-flex;
         align-items: center;
-        background: linear-gradient(135deg, #450af5, #8e44ad);
-        border-radius: var(--radius-md);
-        padding: var(--spacing-md);
-        border: none;
-        cursor: pointer;
-        text-align: left;
-        color: white;
-        transition: transform 0.2s ease, filter 0.2s ease;
-        -webkit-tap-highlight-color: transparent;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        color: var(--text-secondary);
     }
 
-    .liked-songs-banner:hover,
-    .liked-songs-banner:focus-visible {
-        filter: brightness(1.08);
+    .chip-icon.spinning :global(svg) {
+        animation: spin 0.85s linear infinite;
     }
 
-    .liked-songs-banner:active {
-        transform: scale(0.98);
+    .quick-chip:disabled {
+        opacity: 0.55;
+        cursor: wait;
     }
 
-    .liked-banner-content {
-        display: flex;
-        align-items: center;
-        gap: var(--spacing-md);
+    .chip-icon.accent {
+        color: var(--accent-primary);
     }
 
-    .liked-banner-icon {
-        width: 48px;
-        height: 48px;
-        background-color: rgba(255, 255, 255, 0.2);
-        border-radius: var(--radius-sm);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-    }
-
-    .liked-banner-text {
-        display: flex;
-        flex-direction: column;
-    }
-
-    .liked-banner-title {
-        font-size: 1.1rem;
+    .chip-count {
+        font-size: 0.72rem;
         font-weight: var(--font-weight-bold);
-        line-height: var(--line-height-tight);
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+        background: var(--bg-highlight);
+        padding: 1px 7px;
+        border-radius: var(--radius-full);
     }
 
-    .liked-banner-subtitle {
-        font-size: 0.8rem;
-        opacity: 0.8;
-        font-weight: var(--font-weight-medium);
+    .home-section-pad {
+        padding: 0 var(--home-pad-x) var(--spacing-md);
     }
 
-    /* ===== Quick Play Grid (Spotify 2-col compact cards) ===== */
+    /* ===== Quick Play Grid (2-col compact cards) ===== */
     .quick-play-grid {
         display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
         padding: 0 var(--home-pad-x) var(--spacing-lg);
     }
@@ -1019,31 +1092,43 @@
     .quick-play-card {
         display: flex;
         align-items: center;
-        gap: 8px;
-        background-color: var(--surface-subtle);
-        border: 1px solid var(--border-subtle);
-        border-radius: var(--radius-sm);
+        gap: 10px;
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
         overflow: hidden;
         height: 56px;
         cursor: pointer;
-        transition: background-color 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease;
         padding: 0;
         text-align: left;
         color: var(--text-primary);
         -webkit-tap-highlight-color: transparent;
     }
 
-    .quick-play-card:hover,
-    .quick-play-card:focus-visible,
     .quick-play-card:active {
-        background-color: var(--surface-subtle-hover);
+        background-color: var(--bg-highlight);
+    }
+
+    .quick-play-card.now-playing,
+    .quick-play-card.paused {
+        border-color: color-mix(in srgb, var(--accent-primary) 50%, var(--border-color));
     }
 
     .quick-play-art {
+        position: relative;
         width: 56px;
         height: 56px;
         flex-shrink: 0;
         overflow: hidden;
+        border: none;
+        padding: 0;
+        background: var(--bg-highlight);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: inherit;
     }
 
     .quick-play-art img {
@@ -1052,12 +1137,33 @@
         object-fit: cover;
     }
 
+    .quick-play-overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.45);
+        color: #ffffff;
+        opacity: 0;
+        transition: opacity 0.15s ease;
+    }
+
+    .quick-play-overlay.visible,
+    .quick-play-art:hover .quick-play-overlay {
+        opacity: 1;
+    }
+
     .quick-play-name {
         font-size: var(--font-size-sm);
         font-weight: var(--font-weight-semibold);
-        padding-right: 8px;
+        padding-right: 10px;
         flex: 1;
         min-width: 0;
+    }
+
+    .accent {
+        color: var(--accent-primary);
     }
 
     /* ===== Carousel Section ===== */
@@ -1066,18 +1172,18 @@
     }
 
     .section-title {
-        font-size: 1.25rem;
+        font-size: 1.1875rem;
         font-weight: var(--font-weight-bold);
         color: var(--text-primary);
         padding: 0 var(--home-pad-x);
-        margin-bottom: var(--spacing-sm);
+        margin: 0 0 var(--spacing-sm);
     }
 
     .carousel-container {
         display: flex;
         overflow-x: auto;
         gap: 12px;
-        padding: 4px var(--home-pad-x) var(--spacing-md);
+        padding: 2px var(--home-pad-x) var(--spacing-sm);
         scroll-padding-inline: var(--home-pad-x);
         scroll-snap-type: x mandatory;
         -webkit-overflow-scrolling: touch;
@@ -1088,26 +1194,24 @@
         display: none;
     }
 
-    /* ===== Spotify Card ===== */
+    /* ===== Album / Pinned Card ===== */
     .spotify-card {
         flex: 0 0 auto;
-        width: 150px;
+        width: 148px;
         scroll-snap-align: start;
-        background-color: var(--bg-elevated);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
-        padding: 12px;
-        transition: background-color 0.3s ease;
+        padding: 10px;
+        transition: background-color 0.2s ease;
         cursor: pointer;
-        border: none;
         text-align: left;
         color: var(--text-primary);
         -webkit-tap-highlight-color: transparent;
     }
 
-    .spotify-card:hover,
-    .spotify-card:focus-visible,
     .spotify-card:active {
-        background-color: var(--bg-surface);
+        background-color: var(--bg-highlight);
     }
 
     .card-art {
@@ -1115,7 +1219,7 @@
         aspect-ratio: 1;
         border-radius: var(--radius-sm);
         overflow: hidden;
-        background-color: var(--bg-surface);
+        background-color: var(--bg-highlight);
         margin-bottom: 8px;
         position: relative;
     }
@@ -1128,54 +1232,37 @@
 
     .card-play-btn {
         position: absolute;
-        bottom: 8px;
-        right: 8px;
-        width: 44px;
-        height: 44px;
+        bottom: 6px;
+        right: 6px;
+        width: 38px;
+        height: 38px;
         border-radius: 50%;
+        border: none;
         background-color: var(--accent-primary);
         color: var(--text-on-accent, #000000);
         display: flex;
         align-items: center;
         justify-content: center;
-        opacity: 0;
-        transform: translateY(8px);
-        transition: all 0.3s ease;
+        opacity: 0.92;
+        cursor: pointer;
         box-shadow: var(--shadow-md);
+        transition: transform 0.15s ease;
     }
 
-    .spotify-card:hover .card-play-btn,
-    .spotify-card:focus-visible .card-play-btn,
-    .spotify-card:active .card-play-btn {
-        opacity: 1;
-        transform: translateY(0);
+    .card-play-btn:active {
+        transform: scale(0.94);
     }
 
-    @media (hover: none), (pointer: coarse) {
-        .card-play-btn {
-            opacity: 0.92;
-            transform: translateY(0);
-        }
-    }
-
-    .art-placeholder {
+    .art-placeholder,
+    .art-placeholder-sm,
+    .art-placeholder-xs {
         width: 100%;
         height: 100%;
         display: flex;
         align-items: center;
         justify-content: center;
         color: var(--text-subdued);
-        background-color: var(--bg-surface);
-    }
-
-    .art-placeholder-sm {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-subdued);
-        background-color: var(--bg-surface);
+        background-color: var(--bg-highlight);
     }
 
     .card-title {
@@ -1198,82 +1285,37 @@
         text-overflow: ellipsis;
     }
 
-    /* ===== Empty State ===== */
-    .empty-home {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: var(--spacing-xl);
-        gap: var(--spacing-md);
-        color: var(--text-subdued);
-        text-align: center;
-        min-height: 300px;
-    }
-
-    .empty-home h2 {
-        font-size: 1.25rem;
-        font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-    }
-
-    .empty-home p {
-        font-size: var(--font-size-base);
-        color: var(--text-secondary);
-    }
-
-    .empty-scanning {
-        display: flex;
-        align-items: center;
-        gap: var(--spacing-sm);
-        margin-top: var(--spacing-lg);
-        color: var(--accent-primary);
-        font-size: var(--font-size-base);
-        font-weight: var(--font-weight-medium);
-    }
-
-    .link {
-        background: none;
-        border: none;
-        padding: 0;
-        text-align: left;
-        cursor: pointer;
-        color: var(--text-secondary);
-        max-width: fit-content;
-    }
-
-    /* ===== New Wide Card Style ===== */
+    /* ===== Wide Card Style (Recently Played / Continue Listening) ===== */
     .wide-card {
         flex: 0 0 auto;
         width: 240px;
         scroll-snap-align: start;
-        background-color: var(--bg-elevated);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
         display: flex;
         align-items: center;
         gap: 12px;
         padding: 8px;
-        transition: background-color 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease;
         -webkit-tap-highlight-color: transparent;
     }
 
-    .wide-card:hover,
-    .wide-card:focus-visible {
-        background-color: var(--bg-surface);
+    .wide-card.active {
+        border-color: color-mix(in srgb, var(--accent-primary) 50%, var(--border-color));
     }
 
     .wide-card:active {
-        background-color: var(--bg-surface);
-        transform: scale(0.98);
+        background-color: var(--bg-highlight);
     }
 
     .wide-card-art {
-        width: 64px;
-        height: 64px;
+        width: 58px;
+        height: 58px;
         border-radius: var(--radius-sm);
         overflow: hidden;
         flex-shrink: 0;
-        background-color: var(--bg-surface);
+        background-color: var(--bg-highlight);
     }
 
     .wide-card-art img {
@@ -1287,7 +1329,7 @@
         min-width: 0;
     }
 
-    /* ===== New Top Songs List Style ===== */
+    /* ===== Ranked List Section ===== */
     .list-section {
         margin-bottom: var(--spacing-lg);
     }
@@ -1304,16 +1346,18 @@
         align-items: center;
         gap: 12px;
         padding: 8px;
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-md);
         cursor: pointer;
-        transition: background-color 0.2s ease;
+        transition: background-color 0.18s ease;
         -webkit-tap-highlight-color: transparent;
     }
 
-    .top-song-item:hover,
-    .top-song-item:focus-visible,
+    .top-song-item.active {
+        background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+    }
+
     .top-song-item:active {
-        background-color: var(--surface-subtle-hover);
+        background-color: var(--bg-highlight);
     }
 
     .song-rank {
@@ -1322,15 +1366,16 @@
         font-weight: var(--font-weight-bold);
         color: var(--text-subdued);
         text-align: center;
+        font-variant-numeric: tabular-nums;
     }
 
     .song-art {
         width: 48px;
         height: 48px;
-        border-radius: 4px;
+        border-radius: 6px;
         overflow: hidden;
         flex-shrink: 0;
-        background-color: var(--bg-surface);
+        background-color: var(--bg-highlight);
     }
 
     .song-art img {
@@ -1353,7 +1398,7 @@
 
     .song-subtitle {
         display: block;
-        font-size: var(--font-size-sm);
+        font-size: var(--font-size-xs);
         color: var(--text-secondary);
     }
 
@@ -1361,314 +1406,27 @@
         font-size: var(--font-size-sm);
         font-weight: var(--font-weight-semibold);
         color: var(--accent-primary);
-        opacity: 0.8;
+        font-variant-numeric: tabular-nums;
     }
 
-    .art-placeholder-xs {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-subdued);
-        background-color: var(--bg-surface);
-    }
-
-    /* ===== New Hero Card Style ===== */
-    .hero-section {
-        padding: 0 var(--home-pad-x) var(--spacing-lg);
-    }
-
-    .hero-card {
-        position: relative;
-        width: 100%;
-        height: 180px;
+    /* ===== Charts Carousel ===== */
+    .chart-card {
+        width: 280px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
         border-radius: var(--radius-lg);
-        overflow: hidden;
-        background-color: var(--bg-elevated);
-        display: flex;
-        flex-direction: column;
-        justify-content: flex-end;
-        padding: var(--spacing-md);
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-        border: none;
-        cursor: pointer;
-        transition: transform 0.2s ease, filter 0.2s ease;
-        -webkit-tap-highlight-color: transparent;
-    }
-
-    .hero-card:hover,
-    .hero-card:focus-visible {
-        filter: brightness(1.06);
-    }
-
-    .hero-card:active {
-        transform: scale(0.98);
-    }
-
-    /* ===== Recap Card Style ===== */
-    .recap-card-container {
-        padding: 0 var(--home-pad-x) var(--spacing-lg);
-    }
-
-    .recap-card {
-        position: relative;
-        width: 100%;
-        min-height: 152px;
-        background: linear-gradient(
-            135deg,
-            color-mix(in srgb, var(--accent-primary) 22%, var(--bg-elevated)) 0%,
-            var(--bg-surface) 100%
-        );
-        border-radius: var(--radius-lg);
-        padding: 20px 22px;
-        border: 1px solid color-mix(in srgb, var(--accent-primary) 32%, var(--border-color));
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        text-align: left;
-        cursor: pointer;
-        box-shadow: var(--shadow-md);
-        transition: transform 0.2s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)), filter 0.2s ease;
-        -webkit-tap-highlight-color: transparent;
-    }
-
-    .recap-card:hover,
-    .recap-card:focus-visible {
-        filter: brightness(1.06);
-    }
-
-    .recap-card:active {
-        transform: scale(0.98);
-    }
-
-    .recap-card-content {
-        position: relative;
-        z-index: 2;
-    }
-
-    .recap-label {
-        font-size: var(--font-size-xs);
-        font-weight: var(--font-weight-semibold);
-        color: var(--accent-primary);
-        margin-bottom: 4px;
-        display: block;
-    }
-
-    .recap-title {
-        font-size: 1.375rem;
-        font-weight: var(--font-weight-bold);
-        color: var(--text-primary);
-        margin: 0 0 6px 0;
-        line-height: 1.15;
-    }
-
-    .recap-text {
-        font-size: var(--font-size-base);
-        color: var(--text-secondary);
-        margin: 0 0 14px 0;
-        max-width: 82%;
-    }
-
-    .recap-pill {
-        background: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
-        padding: 7px 16px;
-        border-radius: var(--radius-full);
-        font-size: var(--font-size-xs);
-        font-weight: var(--font-weight-bold);
-        width: fit-content;
-    }
-
-    .recap-card-decor {
-        position: absolute;
-        top: -20px;
-        right: -20px;
-        width: 140px;
-        height: 140px;
-        opacity: 0.12;
-        z-index: 1;
-        color: var(--accent-primary);
-    }
-
-    .hero-background {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        z-index: 0;
-    }
-
-    .bg-blur {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        filter: blur(20px) brightness(0.6);
-        transform: scale(1.2);
-    }
-
-    .hero-overlay {
-        position: absolute;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        background: linear-gradient(
-            to bottom,
-            transparent 0%,
-            rgba(0, 0, 0, 0.8) 100%
-        );
-        z-index: 1;
-    }
-
-    .hero-content {
-        position: relative;
-        z-index: 2;
-        width: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-    }
-
-    .hero-tag {
-        font-size: 0.65rem;
-        font-weight: 800;
-        letter-spacing: 0.1em;
-        color: var(--accent-primary);
-        background-color: color-mix(in srgb, var(--accent-primary), transparent 90%);
-        padding: 2px 8px;
-        border-radius: var(--radius-full);
-        width: fit-content;
-    }
-
-    .hero-main-info {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-    }
-
-    .hero-art-container {
-        width: 64px;
-        height: 64px;
-        border-radius: var(--radius-sm);
-        overflow: hidden;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        padding: 14px;
         flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
     }
 
-    .hero-art-container img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .hero-text {
-        flex: 1;
-        min-width: 0;
-    }
-
-    .hero-title {
-        font-size: 1.25rem;
-        font-weight: 800;
-        color: white;
-        margin: 0;
-        line-height: var(--line-height-tight);
-    }
-
-    .hero-artist {
-        font-size: var(--font-size-base);
-        font-weight: var(--font-weight-semibold);
-        color: rgba(255, 255, 255, 0.8);
-        margin: 4px 0 0;
-    }
-
-    .hero-stats {
+    .chart-card-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-    }
-
-    .play-stat {
-        font-size: var(--font-size-xs);
-        font-weight: var(--font-weight-bold);
-        color: rgba(255, 255, 255, 0.6);
-    }
-
-    .hero-play-btn {
-        width: 44px;
-        height: 44px;
-        border-radius: 50%;
-        background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: var(--shadow-sm);
-    }
-
-    .link:hover {
-        text-decoration: underline;
-        color: var(--text-primary);
-    }
-
-    /* ── Mobile Charts Styles ── */
-    .charts-section {
-        margin-top: 8px;
-    }
-
-    .chart-card {
-        width: 280px;
-        background: var(--surface-subtle);
-        border-radius: var(--radius-lg);
-        padding: 16px;
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        border: 1px solid var(--border-subtle);
-    }
-
-    .chart-skeleton-title {
-        width: 140px;
-        height: 18px;
-        border-radius: var(--radius-sm);
-    }
-
-    .chart-skeleton-line {
-        height: 12px;
-        width: 80%;
-        border-radius: var(--radius-sm);
-    }
-
-    .chart-skeleton-line.short {
-        width: 55%;
-        margin-top: 6px;
-    }
-
-    .shimmer-box {
-        position: relative;
-        overflow: hidden;
-        background: var(--surface-subtle-hover);
-    }
-
-    .shimmer-box::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(
-            90deg,
-            transparent 0%,
-            rgba(255, 255, 255, 0.07) 50%,
-            transparent 100%
-        );
-        animation: chart-shimmer 1.4s infinite;
-    }
-
-    @keyframes chart-shimmer {
-        from { transform: translateX(-100%); }
-        to { transform: translateX(100%); }
+        gap: 8px;
     }
 
     .chart-card-header h3 {
@@ -1678,52 +1436,47 @@
         color: var(--text-primary);
     }
 
+    .chart-expand-btn {
+        background: none;
+        border: none;
+        padding: 4px 8px;
+        min-height: 32px;
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-semibold);
+        color: var(--accent-primary);
+        cursor: pointer;
+    }
+
     .chart-card-items {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 8px;
     }
 
     .chart-mini-row {
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 4px;
+        padding: 6px;
         border-radius: var(--radius-sm);
         cursor: pointer;
         transition: background-color 0.2s ease;
     }
 
-    .chart-mini-row:hover,
-    .chart-mini-row:focus-visible {
-        background-color: var(--surface-subtle-hover);
+    .chart-mini-row.active {
+        background-color: color-mix(in srgb, var(--accent-primary) 12%, transparent);
     }
 
     .chart-mini-row:active {
-        opacity: 0.7;
-    }
-
-    .add-music-btn:focus-visible,
-    .settings-btn:focus-visible,
-    .quick-chip:focus-visible,
-    .liked-songs-banner:focus-visible,
-    .quick-play-card:focus-visible,
-    .spotify-card:focus-visible,
-    .wide-card:focus-visible,
-    .top-song-item:focus-visible,
-    .hero-card:focus-visible,
-    .recap-card:focus-visible,
-    .chart-mini-row:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 2px;
+        background-color: var(--bg-highlight);
     }
 
     .mini-art {
-        width: 48px;
-        height: 48px;
-        border-radius: 4px;
+        width: 44px;
+        height: 44px;
+        border-radius: 6px;
         overflow: hidden;
-        background: var(--bg-elevated);
+        background: var(--bg-highlight);
         flex-shrink: 0;
     }
 
@@ -1764,6 +1517,76 @@
         color: var(--text-subdued);
     }
 
+    .mini-play.accent {
+        color: var(--accent-primary);
+    }
+
+    /* Skeleton Loader */
+    .chart-skeleton-title {
+        width: 140px;
+        height: 18px;
+        border-radius: var(--radius-sm);
+    }
+
+    .chart-skeleton-line {
+        height: 12px;
+        width: 80%;
+        border-radius: var(--radius-sm);
+    }
+
+    .chart-skeleton-line.short {
+        width: 55%;
+        margin-top: 6px;
+    }
+
+    .shimmer-box {
+        position: relative;
+        overflow: hidden;
+        background: var(--surface-subtle-hover);
+    }
+
+    .shimmer-box::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.07) 50%, transparent 100%);
+        animation: chart-shimmer 1.4s infinite;
+    }
+
+    @keyframes chart-shimmer {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(100%); }
+    }
+
+    .empty-home {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: var(--spacing-xl);
+        min-height: 300px;
+    }
+
+    .empty-scanning {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-sm);
+        color: var(--accent-primary);
+        font-size: var(--font-size-base);
+        font-weight: var(--font-weight-medium);
+    }
+
+    .header-icon-btn:focus-visible,
+    .quick-chip:focus-visible,
+    .quick-play-card:focus-visible,
+    .spotify-card:focus-visible,
+    .wide-card:focus-visible,
+    .top-song-item:focus-visible,
+    .chart-mini-row:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+    }
+
     /* ===== Landscape Tablet & Smart TV Overrides ===== */
     :global(html.layout-wide-mobile) .mobile-home {
         --home-pad-x: 24px;
@@ -1773,35 +1596,10 @@
         --home-pad-x: var(--tv-overscan-x, 24px);
     }
 
-    :global(html.layout-wide-mobile) .home-highlights,
-    :global(html.layout-tv) .home-highlights {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: var(--spacing-md);
-        padding: 0 var(--home-pad-x) var(--spacing-lg);
-        align-items: stretch;
-    }
-
-    :global(html.layout-wide-mobile) .home-highlights .liked-songs-banner-container,
-    :global(html.layout-wide-mobile) .home-highlights .hero-section,
-    :global(html.layout-tv) .home-highlights .liked-songs-banner-container,
-    :global(html.layout-tv) .home-highlights .hero-section {
-        padding: 0;
-    }
-
-    :global(html.layout-wide-mobile) .home-highlights .liked-songs-banner,
-    :global(html.layout-tv) .home-highlights .liked-songs-banner {
-        height: 100%;
-    }
-
-    :global(html.layout-wide-mobile) .quick-play-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 10px;
-    }
-
+    :global(html.layout-wide-mobile) .quick-play-grid,
     :global(html.layout-tv) .quick-play-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 12px;
+        gap: 10px;
     }
 
     :global(html.layout-tv) .quick-play-card {
@@ -1826,15 +1624,6 @@
 
     :global(html.layout-tv) .section-title {
         font-size: 1.4rem;
-    }
-
-    :global(html.layout-tv) .hero-card {
-        height: 210px;
-    }
-
-    :global(html.layout-tv) .carousel-container {
-        scroll-snap-type: x proximity;
-        gap: 16px;
     }
 
     :global(html.layout-tv) .spotify-card {

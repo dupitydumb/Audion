@@ -3,8 +3,30 @@
     import { createEventDispatcher } from "svelte";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
+    import { isMobile } from "$lib/stores/mobile";
+    import {
+        modalBackdropTransition,
+        responsiveModalInTransition,
+        responsiveModalOutTransition,
+    } from "$lib/motion";
 
     const dispatch = createEventDispatcher<{ close: void }>();
+
+    function moveSection(index: number, delta: -1 | 1) {
+        const target = index + delta;
+        if (target < 0 || target >= $homeLayout.length) return;
+        const next = [...$homeLayout];
+        const [moved] = next.splice(index, 1);
+        next.splice(target, 0, moved);
+        homeLayout.set(next);
+    }
+
+    function handleKeydown(e: KeyboardEvent) {
+        if (e.key === "Escape") {
+            e.preventDefault();
+            dispatch("close");
+        }
+    }
 
     let dragItemIndex: number | null = null;
     let dragTargetIndex: number | null = null;
@@ -89,39 +111,86 @@
     }
 </script>
 
-<div class="customize-overlay" on:click={() => dispatch('close')}></div>
-<div class="customize-menu" role="dialog" aria-modal="true" aria-label="Customize Home Layout">
-    <div class="customize-header">
-        <h3>{$_('home.customizeTitle')}</h3>
-        <button class="close-btn" on:click={() => dispatch('close')}>&times;</button>
-    </div>
-    <div class="customize-body">
-        <p class="customize-instructions">{$_('home.customizeHint')}</p>
-        <div class="sections-list" bind:this={sectionsListEl}>
-            {#each $homeLayout as section, i (section.id)}
-                <div
-                    class="section-item"
-                    class:dragging={dragItemIndex === i}
-                >
-                    <span
-                        class="drag-handle"
-                        role="button"
-                        tabindex="0"
-                        on:pointerdown={(e) => startDrag(i, e)}
+<svelte:window on:keydown={handleKeydown} />
+
+<div
+    class="customize-overlay"
+    class:mobile-menu-backdrop={$isMobile}
+    transition:modalBackdropTransition
+    role="presentation"
+    on:click|self={() => dispatch('close')}
+>
+    <div
+        class="customize-menu"
+        class:mobile-menu-sheet={$isMobile}
+        in:responsiveModalInTransition
+        out:responsiveModalOutTransition
+        role="dialog"
+        aria-modal="true"
+        aria-label="Customize Home Layout"
+    >
+        {#if $isMobile}
+            <div class="sheet-handle-zone" aria-hidden="true">
+                <div class="sheet-handle"></div>
+            </div>
+        {/if}
+        <div class="customize-header">
+            <h3>{$_('home.customizeTitle')}</h3>
+            <button type="button" class="close-btn" on:click={() => dispatch('close')} aria-label="Close">
+                <Icon name="x" size={18} />
+            </button>
+        </div>
+        <div class="customize-body">
+            <p class="customize-instructions">{$_('home.customizeHint')}</p>
+            <div class="sections-list" bind:this={sectionsListEl}>
+                {#each $homeLayout as section, i (section.id)}
+                    <div
+                        class="section-item"
+                        class:dragging={dragItemIndex === i}
                     >
-                        <Icon name="drag-handle" size={16} />
-                    </span>
-                    <span class="section-name">{getSectionDisplayName(section.id)}</span>
-                    <label class="switch-container">
-                        <input
-                            type="checkbox"
-                            checked={section.visible}
-                            on:change={() => toggleSection(section.id)}
-                        />
-                        <span class="slider"></span>
-                    </label>
-                </div>
-            {/each}
+                        <span
+                            class="drag-handle"
+                            role="button"
+                            tabindex="0"
+                            aria-label="Drag to reorder"
+                            on:pointerdown={(e) => startDrag(i, e)}
+                        >
+                            <Icon name="drag-handle" size={16} />
+                        </span>
+                        <span class="section-name">{getSectionDisplayName(section.id)}</span>
+                        {#if $isMobile}
+                            <div class="reorder-step-btns">
+                                <button
+                                    type="button"
+                                    class="step-btn"
+                                    disabled={i === 0}
+                                    aria-label="Move up"
+                                    on:click={() => moveSection(i, -1)}
+                                >
+                                    <Icon name="chevron-up" size={14} />
+                                </button>
+                                <button
+                                    type="button"
+                                    class="step-btn"
+                                    disabled={i === $homeLayout.length - 1}
+                                    aria-label="Move down"
+                                    on:click={() => moveSection(i, 1)}
+                                >
+                                    <Icon name="chevron-down" size={14} />
+                                </button>
+                            </div>
+                        {/if}
+                        <label class="switch-container">
+                            <input
+                                type="checkbox"
+                                checked={section.visible}
+                                on:change={() => toggleSection(section.id)}
+                            />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                {/each}
+            </div>
         </div>
     </div>
 </div>
@@ -129,31 +198,28 @@
 <style>
     .customize-overlay {
         position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: 100vh;
-        background: rgba(0, 0, 0, 0.5);
-        backdrop-filter: blur(4px);
-        z-index: 999;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
+        background: rgba(0, 0, 0, 0.55);
+        backdrop-filter: blur(6px);
+        z-index: var(--z-modal, 4000);
     }
 
     .customize-menu {
-        position: fixed;
-        top: 50%;
-        left: 50%;
-        transform: translate(-50%, -50%);
         width: 420px;
-        max-width: 90vw;
+        max-width: 100%;
+        max-height: min(85dvh, 560px);
         background: var(--bg-elevated);
         border: 1px solid var(--border-color);
         border-radius: 16px;
-        padding: 24px;
+        padding: 20px;
         box-shadow: var(--shadow-lg);
-        z-index: 1000;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
     }
 
     .customize-header {
@@ -165,24 +231,84 @@
     }
 
     .customize-header h3 {
-        font-size: 1.2rem;
+        font-size: 1.125rem;
         font-weight: 700;
         color: var(--text-primary);
         margin: 0;
     }
 
     .customize-header .close-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
         background: none;
         border: none;
-        font-size: 1.5rem;
         color: var(--text-secondary);
         cursor: pointer;
         padding: 0;
-        line-height: 1;
     }
 
     .customize-header .close-btn:hover {
         color: var(--text-primary);
+        background: var(--bg-highlight);
+    }
+
+    .customize-body {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        flex: 1 1 auto;
+    }
+
+    .reorder-step-btns {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .step-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border-radius: 8px;
+        border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        color: var(--text-secondary);
+        cursor: pointer;
+    }
+
+    .step-btn:disabled {
+        opacity: 0.3;
+        cursor: default;
+    }
+
+    :global(html.layout-mobile) .customize-menu.mobile-menu-sheet {
+        width: 100%;
+        padding: 4px 16px calc(16px + var(--safe-area-bottom, 0px));
+        max-height: 82dvh;
+    }
+
+    :global(html.layout-mobile) .customize-header .close-btn {
+        width: 44px;
+        height: 44px;
+    }
+
+    :global(html.layout-mobile) .sections-list {
+        max-height: none;
+    }
+
+    :global(html.layout-mobile) .drag-handle {
+        display: none;
+    }
+
+    :global(html.layout-mobile) .section-item {
+        cursor: default;
+        padding: 10px 12px;
     }
 
     .customize-instructions {
