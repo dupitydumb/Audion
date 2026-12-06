@@ -152,6 +152,7 @@ import {
 import { _advanceQueueIndex } from './queue';
 import {
     playTrack,
+    dismissPlayer,
     fallbackCurrentTrackToHtml5,
     setPlayerNativeAudioUsed,
     trySkipOnPlaybackError,
@@ -647,5 +648,29 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         );
 
         vi.restoreAllMocks();
+    });
+
+    it('dismissPlayer stops active backend and clears currentTrack without tearing down listeners', async () => {
+        const track = makeTrack({ id: 401, path: '/music/paused.flac' });
+        queue.set([track]);
+        queueIndex.set(0);
+        await playTrack(track);
+
+        expect(get(currentTrack)?.id).toBe(401);
+        expect(get(isPlaying)).toBe(true);
+        mocks.nativeAudioStop.mockClear();
+
+        dismissPlayer();
+
+        expect(get(currentTrack)).toBeNull();
+        expect(get(isPlaying)).toBe(false);
+        expect(get(activeBackend)).toBe('none');
+        expect(mocks.nativeAudioStop).toHaveBeenCalledTimes(1);
+
+        // Subsequent playback still works cleanly
+        const next = makeTrack({ id: 402, path: '/music/resumed.flac' });
+        await playTrack(next);
+        expect(get(currentTrack)?.id).toBe(402);
+        expect(get(isPlaying)).toBe(true);
     });
 });

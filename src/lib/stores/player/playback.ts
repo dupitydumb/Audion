@@ -52,7 +52,7 @@ import {
     type PlaybackContext,
 } from './stores';
 import {
-    _startReckoning, _stopReckoning, _correctReckoning, _startHtml5Ticker,
+    _startReckoning, _stopReckoning, _correctReckoning, _startHtml5Ticker, _stopHtml5Ticker,
     resetCrossfadeFlags,
 } from './reckoning';
 import {
@@ -1192,6 +1192,42 @@ export async function pause(): Promise<void> {
     } catch (err) {
         console.error('[Player] Pause failed:', err);
     }
+}
+
+export function dismissPlayer(): void {
+    ++_currentSessionId;
+    _activeLoadAbort?.abort();
+    _activeLoadAbort = null;
+    if (_crossfadeRetryTimer) {
+        clearTimeout(_crossfadeRetryTimer);
+        _crossfadeRetryTimer = null;
+    }
+
+    _stopReckoning();
+    _stopHtml5Ticker();
+    resetCrossfadeFlags();
+
+    const backend = get(activeBackend);
+    activeBackend.set('none');
+    isTrackLoading.set(false);
+    isPlaying.set(false);
+    currentTrack.set(null);
+    currentTime.set(0);
+    duration.set(0);
+    bufferedProgress.set(0);
+
+    if (backend === 'html5') {
+        html5Stop();
+    } else if (backend === 'native') {
+        nativeAudioStop().catch(() => { });
+    }
+
+    updateMediaSessionPlaybackState('none');
+    updateSmtcPlaybackState('paused');
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+        try { navigator.mediaSession.metadata = null; } catch (_) { }
+    }
+    broadcastState(true);
 }
 
 export async function resume(): Promise<void> {

@@ -13,7 +13,7 @@ export {
 // Playback controls
 export {
     playTrack, playTrackById, playTracks, playFromQueue,
-    togglePlay, pause, resume,
+    togglePlay, pause, resume, dismissPlayer,
     nextTrack, previousTrack,
     seek, setVolume,
     toggleShuffle, cycleRepeat,
