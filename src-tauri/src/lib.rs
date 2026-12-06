@@ -699,6 +699,44 @@ fn ios_audio_play_url(url: String, volume: f64, start_secs: f64) -> Result<(), S
 
 #[cfg(mobile)]
 #[tauri::command]
+fn ios_audio_preload_next(
+    track_id: i64,
+    url: String,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_secs: Option<f64>,
+    cover_url: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return integrations::ios_audio::avplayer_set_next(
+            track_id,
+            &url,
+            title.as_deref(),
+            artist.as_deref(),
+            album.as_deref(),
+            duration_secs,
+            cover_url.as_deref(),
+        );
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (track_id, url, title, artist, album, duration_secs, cover_url);
+        Ok(())
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_clear_next() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_clear_next();
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
 fn ios_audio_pause() -> Result<(), String> {
     #[cfg(target_os = "ios")]
     integrations::ios_audio::avplayer_pause();
@@ -2064,6 +2102,8 @@ pub fn run() {
                     smtc_set_playback,
                     smtc_set_volume,
                     ios_audio_play_url,
+                    ios_audio_preload_next,
+                    ios_audio_clear_next,
                     ios_audio_pause,
                     ios_audio_resume,
                     ios_audio_stop,

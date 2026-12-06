@@ -10,12 +10,15 @@ import {
     detectIsIOS,
     isIOSSync,
     iosAudioPlayUrl,
+    iosAudioPreloadNext,
+    iosAudioClearNext,
     iosAudioPause,
     iosAudioResume,
     iosAudioStop,
     iosAudioSeek,
     iosAudioSetVolume,
     iosAudioGetState,
+    type IosPreloadTrackMeta,
 } from '$lib/services/ios-audio';
 
 // =============================================================================
@@ -105,8 +108,8 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         iosAvPlayerActive = true;
         iosAvPlayerPlaying = true;
         await iosAudioPlayUrl(resolvedPath, volume, startTime, {
-            onEnded: () => {
-                iosAvPlayerPlaying = false;
+            onEnded: (autoAdvancedTrackId) => {
+                iosAvPlayerPlaying = autoAdvancedTrackId != null;
                 registeredCallbacks?.onEnded();
             },
             onError: (msg) => {
@@ -217,15 +220,40 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
     }
 }
 
-export async function html5Preload(path: string, trackId: string | number | null = null, replayGainDb: number | null = null): Promise<void> {
+export async function html5Preload(
+    path: string,
+    trackId: string | number | null = null,
+    replayGainDb: number | null = null,
+    iosMeta?: IosPreloadTrackMeta,
+): Promise<void> {
     html5ClearPreload();
+
+    if (typeof window === 'undefined') return;
+
+    const finalKind = classifyAudioPath(path);
+
+    if (finalKind === 'custom-scheme') {
+        console.warn('[Html5Audio] Refusing to preload unresolved custom-scheme URL:', path);
+        return;
+    }
+
+    if (isTauri() && (await detectIsIOS())) {
+        // iOS streams play via native AVQueuePlayer (never WKWebView <audio> or blob: URLs)
+        if (finalKind === 'stream' && typeof trackId === 'number' && !isNaN(trackId)) {
+            const resolvedPath = await resolvePlaylistUrl(path);
+            if (resolvedPath) {
+                iosAudioPreloadNext(trackId, resolvedPath, iosMeta);
+                return;
+            }
+        }
+        iosAudioClearNext();
+        return;
+    }
 
     preloadPath = path;
     preloadTrackId = trackId;
     preloadReady = false;
     preloadReplayGainDb = replayGainDb;
-
-    if (typeof window === 'undefined') return;
 
     preloadAudio = new Audio();
     
@@ -257,20 +285,6 @@ export async function html5Preload(path: string, trackId: string | number | null
         console.error('[Html5Audio] Preload error for:', path, 'code:', err?.code, 'message:', err?.message);
         html5ClearPreload();
     });
-
-    const finalKind = classifyAudioPath(path);
-
-    if (finalKind === 'custom-scheme') {
-        console.warn('[Html5Audio] Refusing to preload unresolved custom-scheme URL:', path);
-        html5ClearPreload();
-        return;
-    }
-
-    if (finalKind === 'stream' && isTauri() && (await detectIsIOS())) {
-        // iOS streams play via native AVPlayer (iosAudioPlayUrl); never preload them into WKWebView <audio>
-        html5ClearPreload();
-        return;
-    }
 
     if (finalKind === 'blob' && (await isDashManifest(path))) {
         isPreloadDash = true;
@@ -324,9 +338,14 @@ export async function html5Preload(path: string, trackId: string | number | null
 }
 
 export async function html5SwapPreload(trackId: string | number | null, volume: number): Promise<boolean> {
-    if (preloadPath && classifyAudioPath(preloadPath) === 'stream' && isTauri() && (await detectIsIOS())) {
+    if (isTauri() && (await detectIsIOS())) {
         html5ClearPreload();
         return false;
+    }
+    if (iosAvPlayerActive) {
+        iosAvPlayerActive = false;
+        iosAvPlayerPlaying = false;
+        iosAudioStop();
     }
     if (!preloadReady || !preloadAudio || preloadTrackId === null || String(preloadTrackId) !== String(trackId)) {
         console.log('[Html5Audio] Swap called but preload is not ready/matching trackId. preloadTrackId:', preloadTrackId, 'requested:', trackId);

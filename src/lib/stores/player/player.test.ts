@@ -158,6 +158,8 @@ import {
     resetPlaybackErrorSkipCount,
 } from './playback';
 import * as playerBridge from './player';
+import * as iosAudio from '$lib/services/ios-audio';
+import { pluginStore } from '$lib/stores/plugin-store';
 import { globalProviders } from '$lib/plugins/providers';
 import type { Track } from '$lib/api/tauri';
 
@@ -574,5 +576,76 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
         expect(mocks.html5Play).toHaveBeenCalledWith(heAudioTrack.path, expect.any(Number), 0, null);
         expect(get(activeBackend)).toBe('html5');
+    });
+
+    it('advances UI without restarting playback when iOS AVQueuePlayer already auto-advanced, and keeps preferHttp on iOS', async () => {
+        vi.spyOn(iosAudio, 'detectIsIOS').mockResolvedValue(true);
+        const resolveStreamInfo = vi.fn().mockResolvedValue({
+            url: 'https://rr1---sn.googlevideo.com/next?itag=18&mime=video%2Fmp4',
+            format: 'aac',
+            bitrate: 96,
+        });
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue({
+            streamResolvers: new Map([['youtube', vi.fn()]]),
+            resolveStreamInfo,
+        } as any);
+
+        const track1 = makeTrack({
+            id: 301,
+            path: 'youtube://abc1',
+            source_type: 'youtube',
+            external_id: 'abc1',
+            stream_url: 'https://rr1---sn.googlevideo.com/one?itag=18&mime=video%2Fmp4',
+        } as any);
+        const track2 = makeTrack({
+            id: 302,
+            path: 'youtube://abc2',
+            source_type: 'youtube',
+            external_id: 'abc2',
+        });
+
+        queue.set([track1, track2]);
+        queueIndex.set(0);
+        currentTrack.set(track1);
+        activeBackend.set('html5');
+
+        vi.spyOn(iosAudio, 'iosAudioConsumeAutoAdvanced').mockReturnValueOnce(true);
+        mocks.html5Play.mockClear();
+        mocks.html5Preload.mockClear();
+
+        (playerBridge as any).emitTestDirective({
+            type: 'Advance',
+            data: {
+                generation: 2,
+                reason: 'html5_natural_end',
+                track: { id: 302, path: track2.path, duration_secs: 180, is_streaming: true },
+                queue_index: 1,
+            },
+        });
+
+        await new Promise(r => setTimeout(r, 10));
+
+        expect(get(currentTrack)?.id).toBe(302);
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+        expect(resolveStreamInfo).not.toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            expect.objectContaining({ preferHttp: false }),
+        );
+
+        mocks.html5Play.mockRejectedValueOnce(new Error('expired url'));
+        const track2WithStaleUrl: Track = {
+            ...track2,
+            stream_url: 'https://rr1---sn.googlevideo.com/stale',
+        } as any;
+        currentTrack.set(track2WithStaleUrl);
+        await fallbackCurrentTrackToHtml5(track2WithStaleUrl);
+        expect(resolveStreamInfo).toHaveBeenCalledWith(
+            'youtube',
+            'abc2',
+            expect.objectContaining({ preferHttp: true, forceRefresh: true }),
+        );
+
+        vi.restoreAllMocks();
     });
 });

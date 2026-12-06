@@ -28,6 +28,8 @@ vi.mock('$lib/stores/settings', () => ({
 const mockIsTauri = vi.fn(() => false);
 const mockDetectIsIOS = vi.fn(async () => false);
 const mockIosAudioPlayUrl = vi.fn(async (..._args: unknown[]) => {});
+const mockIosAudioPreloadNext = vi.fn();
+const mockIosAudioClearNext = vi.fn();
 const mockIosAudioPause = vi.fn();
 const mockIosAudioResume = vi.fn();
 const mockIosAudioStop = vi.fn();
@@ -43,6 +45,8 @@ vi.mock('$lib/services/ios-audio', () => ({
     detectIsIOS: () => mockDetectIsIOS(),
     isIOSSync: () => false,
     iosAudioPlayUrl: (...args: unknown[]) => mockIosAudioPlayUrl(...args),
+    iosAudioPreloadNext: (...args: unknown[]) => mockIosAudioPreloadNext(...args),
+    iosAudioClearNext: () => mockIosAudioClearNext(),
     iosAudioPause: () => mockIosAudioPause(),
     iosAudioResume: () => mockIosAudioResume(),
     iosAudioStop: () => mockIosAudioStop(),
@@ -170,9 +174,21 @@ describe('html5-audio raw blob URL lifecycle', () => {
         expect(mockIosAudioPlayUrl.mock.calls[0][1]).toBe(0.8);
         expect(mockIosAudioPlayUrl.mock.calls[0][2]).toBe(15);
 
-        // Preloading/swapping remote streams into WebKit <audio> must be skipped on iOS Tauri
-        await html5Preload('https://example.com/next.m4a', 99, null);
+        // Preloading remote streams queues onto native iOS AVQueuePlayer (never WebKit <audio>)
+        await html5Preload('https://example.com/next.m4a', 99, null, {
+            title: 'Next Song',
+            artist: 'Artist',
+        });
+        expect(mockIosAudioPreloadNext).toHaveBeenCalledWith(
+            99,
+            'https://example.com/next.m4a',
+            { title: 'Next Song', artist: 'Artist' },
+        );
+        // Blob URLs must never preload or swap into WebKit <audio> on iOS Tauri
+        await html5Preload('blob:https://tauri.localhost/stale-blob', 100, null);
+        expect(mockIosAudioClearNext).toHaveBeenCalled();
         expect(await html5SwapPreload(99, 0.8)).toBe(false);
+        expect(await html5SwapPreload(100, 0.8)).toBe(false);
 
         expect(html5GetState()).toEqual({ position: 12, duration: 120, isPlaying: true });
 

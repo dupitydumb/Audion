@@ -39,6 +39,7 @@ enum AvPlayerEvent {
     Error { message: String },
     PlayState { playing: bool, position: f64, duration: f64 },
     TimeUpdate { position: f64, duration: f64 },
+    AutoAdvanced { track_id: i64, position: f64, duration: f64 },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +63,17 @@ unsafe extern "C" {
     );
     fn audion_ios_now_playing_set_playback(is_playing: i32, position_secs: f64);
     fn audion_ios_avplayer_play(url: *const c_char, volume: f64, start_secs: f64);
+    fn audion_ios_avplayer_set_next(
+        track_id: i64,
+        url: *const c_char,
+        title: *const c_char,
+        artist: *const c_char,
+        album: *const c_char,
+        duration_secs: f64,
+        cover_path: *const c_char,
+    );
+    fn audion_ios_avplayer_set_next_cover(track_id: i64, cover_path: *const c_char);
+    fn audion_ios_avplayer_clear_next();
     fn audion_ios_avplayer_pause();
     fn audion_ios_avplayer_resume();
     fn audion_ios_avplayer_stop();
@@ -207,6 +219,16 @@ pub extern "C" fn audion_ios_avplayer_event(
             position: pos_secs,
             duration: dur_secs,
         }),
+        5 => {
+            if let Ok(track_id) = text.trim().parse::<i64>() {
+                emit_avplayer(AvPlayerEvent::AutoAdvanced {
+                    track_id,
+                    position: pos_secs,
+                    duration: dur_secs,
+                });
+            }
+            end_bg_task();
+        }
         _ => {}
     }
 }
@@ -217,6 +239,70 @@ pub fn avplayer_play(url: &str, volume: f64, start_secs: f64) -> Result<(), Stri
         audion_ios_avplayer_play(c_url.as_ptr(), volume, start_secs);
     }
     Ok(())
+}
+
+pub fn avplayer_set_next(
+    track_id: i64,
+    url: &str,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+    duration_secs: Option<f64>,
+    cover_url: Option<&str>,
+) -> Result<(), String> {
+    let c_url = CString::new(url).map_err(|_| "Next stream URL contains invalid NUL byte".to_string())?;
+    let c_title = title.and_then(|s| CString::new(s).ok());
+    let c_artist = artist.and_then(|s| CString::new(s).ok());
+    let c_album = album.and_then(|s| CString::new(s).ok());
+
+    let is_remote_cover = cover_url
+        .map(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .unwrap_or(false);
+    let cached_local_cover = if is_remote_cover {
+        cover_url.and_then(cached_remote_cover_path)
+    } else {
+        None
+    };
+    let effective_cover = if is_remote_cover {
+        cached_local_cover.as_deref()
+    } else {
+        cover_url
+    };
+    let c_cover = effective_cover.and_then(|s| CString::new(s).ok());
+
+    unsafe {
+        audion_ios_avplayer_set_next(
+            track_id,
+            c_url.as_ptr(),
+            c_title.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            c_artist.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            c_album.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            duration_secs.unwrap_or(0.0),
+            c_cover.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+        );
+    }
+
+    if is_remote_cover && cached_local_cover.is_none() {
+        if let Some(cover_str) = cover_url.map(|s| s.to_string()) {
+            tauri::async_runtime::spawn(async move {
+                if let Some(local_path) = download_remote_cover(&cover_str).await {
+                    if let Ok(c_path) = CString::new(local_path) {
+                        unsafe {
+                            audion_ios_avplayer_set_next_cover(track_id, c_path.as_ptr());
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    Ok(())
+}
+
+pub fn avplayer_clear_next() {
+    unsafe {
+        audion_ios_avplayer_clear_next();
+    }
 }
 
 pub fn avplayer_pause() {

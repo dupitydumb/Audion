@@ -320,6 +320,11 @@ impl PlayerStateSync {
                         } else if matches!(reason, AdvanceReason::NativeAutoAdvance) {
                             #[cfg(target_os = "ios")]
                             crate::integrations::ios_audio::notify_track_changed_by_id(track.id, true);
+                        } else if matches!(reason, AdvanceReason::NativeNaturalEnd) && track.is_streaming {
+                            // Native engine stopped at end of track and is handing off to JS to resolve/start
+                            // the next streaming track (possibly via AVPlayer): keep app awake during handoff.
+                            #[cfg(target_os = "ios")]
+                            crate::integrations::ios_audio::begin_bg_task();
                         }
                         emit_directive(&PlayerDirective::Advance {
                             generation: state.generation,

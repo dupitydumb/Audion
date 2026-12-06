@@ -10,12 +10,31 @@ extern void audion_ios_avplayer_event(int32_t kind, double pos_secs, double dur_
 
 // Forward declarations for functions defined later in this translation unit
 void audion_ios_now_playing_set_playback(int32_t is_playing, double position_secs);
+void audion_ios_now_playing_set_metadata(
+    const char *title_c,
+    const char *artist_c,
+    const char *album_c,
+    double duration_secs,
+    const char *cover_path_c
+);
 
-static AVPlayer *gAvPlayer = nil;
+static AVQueuePlayer *gAvPlayer = nil;
+static AVPlayerItem *gAvCurrentItem = nil;
 static id gAvTimeObserver = nil;
 static id gAvEndObserver = nil;
 static id gAvFailObserver = nil;
+static BOOL gAvStatusObserved = NO;
+static void *kAudionItemStatusContext = &kAudionItemStatusContext;
 static uint64_t gAvSessionSeq = 0;
+
+// Pre-queued next track state for seamless native AVQueuePlayer transitions (keeps background audio alive)
+static AVPlayerItem *gAvNextItem = nil;
+static int64_t gAvNextTrackId = 0;
+static NSString *gAvNextTitle = nil;
+static NSString *gAvNextArtist = nil;
+static NSString *gAvNextAlbum = nil;
+static double gAvNextDuration = 0.0;
+static NSString *gAvNextCoverPath = nil;
 
 // Thread-safe cached playback snapshot updated on main queue
 static double gAvCachedPos = 0.0;
@@ -27,6 +46,71 @@ static BOOL gAvShouldBePlaying = NO;
 static NSLock *gAvStateLock = nil;
 static UIBackgroundTaskIdentifier gAudionBgTask = 0;
 static BOOL gAudionBgTaskActive = NO;
+
+@interface AudionAvStatusObserver : NSObject
+@end
+
+static AudionAvStatusObserver *gAvStatusObserverObj = nil;
+
+@implementation AudionAvStatusObserver
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey,id> *)change
+                       context:(void *)context {
+    (void)change;
+    if (context != kAudionItemStatusContext || ![keyPath isEqualToString:@"status"]) {
+        return;
+    }
+    AVPlayerItem *item = (AVPlayerItem *)object;
+    if (item != gAvCurrentItem) return;
+    if (item.status == AVPlayerItemStatusFailed) {
+        NSError *err = item.error;
+        const char *msg = err ? err.localizedDescription.UTF8String : "AVPlayer item failed to load";
+        gAvShouldBePlaying = NO;
+        audion_ios_avplayer_event(2, 0.0, 0.0, msg);
+    }
+}
+@end
+
+static void audion_ensure_status_observer(void) {
+    static dispatch_once_t obsOnce;
+    dispatch_once(&obsOnce, ^{
+        gAvStatusObserverObj = [[AudionAvStatusObserver alloc] init];
+    });
+}
+
+static void audion_detach_item_observers_locked_main(void) {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    if (gAvEndObserver) {
+        [center removeObserver:gAvEndObserver];
+        gAvEndObserver = nil;
+    }
+    if (gAvFailObserver) {
+        [center removeObserver:gAvFailObserver];
+        gAvFailObserver = nil;
+    }
+    if (gAvStatusObserved && gAvCurrentItem && gAvStatusObserverObj) {
+        @try {
+            [gAvCurrentItem removeObserver:gAvStatusObserverObj forKeyPath:@"status" context:kAudionItemStatusContext];
+        } @catch (NSException *ex) {
+            (void)ex;
+        }
+        gAvStatusObserved = NO;
+    }
+}
+
+static void audion_clear_next_state_locked_main(void) {
+    if (gAvPlayer && gAvNextItem) {
+        [gAvPlayer removeItem:gAvNextItem];
+    }
+    gAvNextItem = nil;
+    gAvNextTrackId = 0;
+    gAvNextTitle = nil;
+    gAvNextArtist = nil;
+    gAvNextAlbum = nil;
+    gAvNextDuration = 0.0;
+    gAvNextCoverPath = nil;
+}
 
 void audion_ios_begin_bg_task(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -71,6 +155,15 @@ static void audion_update_cached_state(double pos, double dur, int32_t playing) 
     [gAvStateLock unlock];
 }
 
+static void audion_reset_cached_state(void) {
+    audion_ensure_state_lock();
+    [gAvStateLock lock];
+    gAvCachedPos = 0.0;
+    gAvCachedDur = 0.0;
+    gAvCachedPlaying = 0;
+    [gAvStateLock unlock];
+}
+
 static void audion_configure_and_activate_session(void) {
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *error = nil;
@@ -94,6 +187,7 @@ void audion_ios_audio_activate(void) {
 
 void audion_ios_audio_init(void) {
     audion_ensure_state_lock();
+    audion_ensure_status_observer();
     audion_configure_and_activate_session();
 
     static dispatch_once_t onceToken;
@@ -221,28 +315,109 @@ void audion_ios_audio_init(void) {
 }
 
 // =============================================================================
-// NATIVE AVPLAYER STREAM ENGINE (keeps HTTP/HTTPS/HLS streams playing in background)
+// NATIVE AVQUEUEPLAYER STREAM ENGINE (keeps HTTP/HTTPS/HLS streams playing & auto-advancing in background)
 // =============================================================================
 
-static void audion_cleanup_avplayer_locked_main(void) {
+static void audion_attach_item_observers_locked_main(AVPlayerItem *item, uint64_t seq) {
+    audion_detach_item_observers_locked_main();
+    audion_ensure_status_observer();
+    gAvCurrentItem = item;
+    if (!item) return;
+
+    [item addObserver:gAvStatusObserverObj
+           forKeyPath:@"status"
+              options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial
+              context:kAudionItemStatusContext];
+    gAvStatusObserved = YES;
+
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-    if (gAvEndObserver) {
-        [center removeObserver:gAvEndObserver];
-        gAvEndObserver = nil;
-    }
-    if (gAvFailObserver) {
-        [center removeObserver:gAvFailObserver];
-        gAvFailObserver = nil;
-    }
+    gAvEndObserver = [center addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
+                                         object:item
+                                          queue:[NSOperationQueue mainQueue]
+                                     usingBlock:^(NSNotification * _Nonnull note) {
+        (void)note;
+        if (seq != gAvSessionSeq) return;
+
+        if (gAvNextItem && gAvPlayer && ([gAvPlayer.items containsObject:gAvNextItem] || gAvPlayer.currentItem == gAvNextItem)) {
+            AVPlayerItem *promoted = gAvNextItem;
+            int64_t nextTrackId = gAvNextTrackId;
+            NSString *nextTitle = gAvNextTitle;
+            NSString *nextArtist = gAvNextArtist;
+            NSString *nextAlbum = gAvNextAlbum;
+            double nextDur = gAvNextDuration;
+            NSString *nextCover = gAvNextCoverPath;
+
+            gAvNextItem = nil;
+            gAvNextTrackId = 0;
+            gAvNextTitle = nil;
+            gAvNextArtist = nil;
+            gAvNextAlbum = nil;
+            gAvNextDuration = 0.0;
+            gAvNextCoverPath = nil;
+
+            gAvSessionSeq += 1;
+            uint64_t nextSeq = gAvSessionSeq;
+            gAvShouldBePlaying = YES;
+            gAvLastCenterDur = 0.0;
+            gAvLastCenterPlaying = -1;
+
+            audion_reset_cached_state();
+            audion_update_cached_state(0.0, nextDur, 1);
+
+            audion_attach_item_observers_locked_main(promoted, nextSeq);
+
+            if (nextTitle && nextTitle.length > 0) {
+                audion_ios_now_playing_set_metadata(
+                    nextTitle.UTF8String,
+                    nextArtist ? nextArtist.UTF8String : NULL,
+                    nextAlbum ? nextAlbum.UTF8String : NULL,
+                    nextDur,
+                    nextCover ? nextCover.UTF8String : NULL
+                );
+            }
+            audion_ios_now_playing_set_playback(1, 0.0);
+
+            if (gAvPlayer.rate <= 0.01f) {
+                [gAvPlayer play];
+            }
+
+            char idBuf[32];
+            snprintf(idBuf, sizeof(idBuf), "%lld", (long long)nextTrackId);
+            audion_ios_avplayer_event(5, 0.0, nextDur, idBuf);
+            return;
+        }
+
+        gAvShouldBePlaying = NO;
+        audion_update_cached_state(gAvCachedDur, gAvCachedDur, 0);
+        audion_ios_avplayer_event(1, gAvCachedDur, gAvCachedDur, "ended");
+    }];
+
+    gAvFailObserver = [center addObserverForName:AVPlayerItemFailedToPlayToEndTimeNotification
+                                          object:item
+                                           queue:[NSOperationQueue mainQueue]
+                                      usingBlock:^(NSNotification * _Nonnull note) {
+        if (seq != gAvSessionSeq) return;
+        NSError *err = note.userInfo[AVPlayerItemFailedToPlayToEndTimeErrorKey];
+        const char *msg = err ? err.localizedDescription.UTF8String : "AVPlayer failed to play";
+        gAvShouldBePlaying = NO;
+        audion_reset_cached_state();
+        audion_ios_avplayer_event(2, 0.0, 0.0, msg);
+    }];
+}
+
+static void audion_cleanup_avplayer_locked_main(void) {
+    audion_detach_item_observers_locked_main();
+    audion_clear_next_state_locked_main();
     if (gAvTimeObserver && gAvPlayer) {
         [gAvPlayer removeTimeObserver:gAvTimeObserver];
         gAvTimeObserver = nil;
     }
     if (gAvPlayer) {
         [gAvPlayer pause];
-        [gAvPlayer replaceCurrentItemWithPlayerItem:nil];
+        [gAvPlayer removeAllItems];
     }
-    audion_update_cached_state(0.0, 0.0, 0);
+    gAvCurrentItem = nil;
+    audion_reset_cached_state();
     gAvLastCenterDur = 0.0;
     gAvLastCenterPlaying = -1;
 }
@@ -269,13 +444,16 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
         AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
 
         if (!gAvPlayer) {
-            gAvPlayer = [[AVPlayer alloc] initWithPlayerItem:item];
+            gAvPlayer = [[AVQueuePlayer alloc] initWithItems:@[item]];
+            gAvPlayer.actionAtItemEnd = AVPlayerActionAtItemEndAdvance;
             gAvPlayer.automaticallyWaitsToMinimizeStalling = YES;
             if (@available(iOS 15.0, *)) {
                 gAvPlayer.audiovisualBackgroundPlaybackPolicy = AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;
             }
         } else {
-            [gAvPlayer replaceCurrentItemWithPlayerItem:item];
+            [gAvPlayer removeAllItems];
+            [gAvPlayer insertItem:item afterItem:nil];
+            gAvPlayer.actionAtItemEnd = AVPlayerActionAtItemEndAdvance;
             if (@available(iOS 15.0, *)) {
                 gAvPlayer.audiovisualBackgroundPlaybackPolicy = AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible;
             }
@@ -285,36 +463,16 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
         float clampedVol = (float)fmax(0.0, fmin(1.0, volume));
         gAvPlayer.volume = clampedVol;
 
-        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-        gAvEndObserver = [center addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
-                                             object:item
-                                              queue:[NSOperationQueue mainQueue]
-                                         usingBlock:^(NSNotification * _Nonnull note) {
-            (void)note;
-            if (seq != gAvSessionSeq) return;
-            gAvShouldBePlaying = NO;
-            audion_update_cached_state(gAvCachedDur, gAvCachedDur, 0);
-            audion_ios_avplayer_event(1, gAvCachedDur, gAvCachedDur, "ended");
-        }];
-
-        gAvFailObserver = [center addObserverForName:AVPlayerItemFailedToPlayToEndTimeNotification
-                                              object:item
-                                               queue:[NSOperationQueue mainQueue]
-                                          usingBlock:^(NSNotification * _Nonnull note) {
-            if (seq != gAvSessionSeq) return;
-            NSError *err = note.userInfo[AVPlayerItemFailedToPlayToEndTimeErrorKey];
-            const char *msg = err ? err.localizedDescription.UTF8String : "AVPlayer failed to play";
-            audion_update_cached_state(0.0, 0.0, 0);
-            audion_ios_avplayer_event(2, 0.0, 0.0, msg);
-        }];
+        audion_attach_item_observers_locked_main(item, seq);
 
         CMTime interval = CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC);
-        __weak AVPlayer *weakPlayer = gAvPlayer;
+        __weak AVQueuePlayer *weakPlayer = gAvPlayer;
         gAvTimeObserver = [gAvPlayer addPeriodicTimeObserverForInterval:interval
                                                                  queue:dispatch_get_main_queue()
                                                             usingBlock:^(CMTime time) {
-            if (seq != gAvSessionSeq || !weakPlayer) return;
+            if (!weakPlayer) return;
             AVPlayerItem *curItem = weakPlayer.currentItem;
+            if (curItem != gAvCurrentItem) return;
             double pos = CMTimeGetSeconds(time);
             double dur = curItem ? CMTimeGetSeconds(curItem.duration) : 0.0;
             if (!isfinite(pos) || pos < 0.0) pos = 0.0;
@@ -354,6 +512,66 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
             audion_ios_now_playing_set_playback(1, 0.0);
             audion_ios_avplayer_event(3, 0.0, 0.0, "playing");
         }
+    });
+}
+
+void audion_ios_avplayer_set_next(
+    int64_t track_id,
+    const char *url_c,
+    const char *title_c,
+    const char *artist_c,
+    const char *album_c,
+    double duration_secs,
+    const char *cover_path_c
+) {
+    if (!url_c || track_id == 0) return;
+    NSString *urlStr = [NSString stringWithUTF8String:url_c];
+    if (!urlStr || urlStr.length == 0) return;
+
+    NSString *title = title_c ? [NSString stringWithUTF8String:title_c] : nil;
+    NSString *artist = artist_c ? [NSString stringWithUTF8String:artist_c] : nil;
+    NSString *album = album_c ? [NSString stringWithUTF8String:album_c] : nil;
+    NSString *coverPath = cover_path_c ? [NSString stringWithUTF8String:cover_path_c] : nil;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gAvPlayer || !gAvCurrentItem) return;
+
+        audion_clear_next_state_locked_main();
+
+        NSURL *nsUrl = [NSURL URLWithString:urlStr];
+        if (!nsUrl) return;
+
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:nsUrl options:nil];
+        AVPlayerItem *nextItem = [AVPlayerItem playerItemWithAsset:asset];
+        if (!nextItem) return;
+
+        gAvNextItem = nextItem;
+        gAvNextTrackId = track_id;
+        gAvNextTitle = title;
+        gAvNextArtist = artist;
+        gAvNextAlbum = album;
+        gAvNextDuration = duration_secs > 0.0 ? duration_secs : 0.0;
+        gAvNextCoverPath = coverPath;
+
+        [gAvPlayer insertItem:nextItem afterItem:gAvCurrentItem];
+    });
+}
+
+void audion_ios_avplayer_set_next_cover(int64_t track_id, const char *cover_path_c) {
+    if (!cover_path_c || track_id == 0) return;
+    NSString *coverPath = [NSString stringWithUTF8String:cover_path_c];
+    if (!coverPath || coverPath.length == 0) return;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gAvNextTrackId == track_id) {
+            gAvNextCoverPath = coverPath;
+        }
+    });
+}
+
+void audion_ios_avplayer_clear_next(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        audion_clear_next_state_locked_main();
     });
 }
 
