@@ -53,6 +53,27 @@
     import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
     import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import {
+        subsonicConnected,
+        librarySourceFilter,
+        filterTracksBySource,
+        filterAlbumsBySource,
+        filterArtistsBySource,
+        type LibrarySourceFilter,
+    } from "$lib/stores/subsonic";
+
+    const sourceFilterOptions: { id: LibrarySourceFilter; label: string }[] = [
+        { id: "all", label: "All" },
+        { id: "local", label: "Local" },
+        { id: "subsonic", label: "Subsonic" },
+    ];
+
+    $: effectiveSourceFilter = ($subsonicConnected
+        ? $librarySourceFilter
+        : "all") as LibrarySourceFilter;
+    $: filteredTracks = filterTracksBySource($tracks, effectiveSourceFilter);
+    $: filteredAlbums = filterAlbumsBySource($albums, $tracks, effectiveSourceFilter);
+    $: filteredArtists = filterArtistsBySource($artists, $tracks, effectiveSourceFilter);
 
     import { tick, onMount } from "svelte";
     import { fade, fly } from "svelte/transition";
@@ -1007,19 +1028,35 @@
                     </div>
                 {:else if $currentView.type === "tracks"}
                     <div class="view-container">
-                        <header class="view-header">
-                            <h1>
-                                {$_("sidebar.allTracks")}
-                            </h1>
-                            {#if $isScanning}
-                                <div class="scan-status">
-                                    {$_("main.scanningTracksFound", { values: { count: $tracks.length } })}
+                        <header class="view-header" class:has-source-filter={$subsonicConnected}>
+                            <div class="view-header-title-wrap">
+                                <h1>
+                                    {$_("sidebar.allTracks")}
+                                </h1>
+                                {#if $isScanning}
+                                    <div class="scan-status">
+                                        {$_("main.scanningTracksFound", { values: { count: $tracks.length } })}
+                                    </div>
+                                {/if}
+                            </div>
+                            {#if $subsonicConnected}
+                                <div class="source-filter-pills" role="group" aria-label="Library source filter">
+                                    {#each sourceFilterOptions as opt (opt.id)}
+                                        <button
+                                            type="button"
+                                            class="source-pill"
+                                            class:active={$librarySourceFilter === opt.id}
+                                            on:click={() => ($librarySourceFilter = opt.id)}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    {/each}
                                 </div>
                             {/if}
                         </header>
                         <div class="view-content">
                             <TrackList
-                                tracks={$tracks}
+                                tracks={filteredTracks}
                                 showAlbum={true}
                                 scrollKey="tracks"
                             />
@@ -1031,13 +1068,27 @@
                     </div>
                 {:else if $currentView.type === "albums"}
                     <div class="view-container">
-                        <header class="view-header">
+                        <header class="view-header" class:has-source-filter={$subsonicConnected}>
                             <h1>
                                 {$_("sidebar.albums")}
                             </h1>
+                            {#if $subsonicConnected}
+                                <div class="source-filter-pills" role="group" aria-label="Library source filter">
+                                    {#each sourceFilterOptions as opt (opt.id)}
+                                        <button
+                                            type="button"
+                                            class="source-pill"
+                                            class:active={$librarySourceFilter === opt.id}
+                                            on:click={() => ($librarySourceFilter = opt.id)}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    {/each}
+                                </div>
+                            {/if}
                         </header>
                         <div class="view-content">
-                            <AlbumGrid albums={$albums} />
+                            <AlbumGrid albums={filteredAlbums} />
                         </div>
                     </div>
                 {:else if $currentView.type === "album-detail" && $currentView.id}
@@ -1046,13 +1097,27 @@
                     </div>
                 {:else if $currentView.type === "artists"}
                     <div class="view-container">
-                        <header class="view-header">
+                        <header class="view-header" class:has-source-filter={$subsonicConnected}>
                             <h1>
                                 {$_("sidebar.artists")}
                             </h1>
+                            {#if $subsonicConnected}
+                                <div class="source-filter-pills" role="group" aria-label="Library source filter">
+                                    {#each sourceFilterOptions as opt (opt.id)}
+                                        <button
+                                            type="button"
+                                            class="source-pill"
+                                            class:active={$librarySourceFilter === opt.id}
+                                            on:click={() => ($librarySourceFilter = opt.id)}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    {/each}
+                                </div>
+                            {/if}
                         </header>
                         <div class="view-content">
-                            <ArtistGrid artists={$artists} />
+                            <ArtistGrid artists={filteredArtists} />
                         </div>
                     </div>
                 {:else if $currentView.type === "artist-detail" && $currentView.name}
@@ -1299,6 +1364,46 @@
     .view-header {
         padding: var(--spacing-lg) var(--spacing-md);
         flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--spacing-md);
+        flex-wrap: wrap;
+    }
+
+    .view-header-title-wrap {
+        min-width: 0;
+    }
+
+    .source-filter-pills {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px;
+        border-radius: var(--radius-full);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+    }
+
+    .source-pill {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 5px 12px;
+        border-radius: var(--radius-full);
+        cursor: pointer;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .source-pill:hover {
+        color: var(--text-primary);
+    }
+
+    .source-pill.active {
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
     }
 
     .view-header h1 {
@@ -1594,6 +1699,15 @@
     :global(html.layout-mobile) .view-header:not(.search-view-header) {
         padding: 0;
         min-height: 0;
+    }
+
+    :global(html.layout-mobile) .view-header.has-source-filter:not(.search-view-header) {
+        padding: var(--spacing-xs) var(--spacing-md) var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .source-pill {
+        min-height: 36px;
+        padding: 6px 14px;
     }
 
     /* tracks view: the scan-status line can still appear in the now-empty

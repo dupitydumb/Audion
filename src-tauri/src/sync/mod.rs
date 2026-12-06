@@ -763,9 +763,12 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let playlist_local_id = playlist.id.to_string();
 
-        // Skip if this playlist was already mapped (meaning it was just downloaded from the server)
+        // Skip if this playlist was already mapped (cloud server sync or self-hosted Subsonic)
         let existing = queries::get_server_id(&conn, &playlist_local_id, "playlist").unwrap_or(None);
-        if existing.is_some() {
+        let is_subsonic = queries::get_server_id(&conn, &playlist_local_id, "subsonic_playlist")
+            .unwrap_or(None)
+            .is_some();
+        if existing.is_some() || is_subsonic {
             continue;
         }
 
@@ -822,7 +825,7 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let liked_tracks = queries::get_liked_tracks(&conn).map_err(|e| e.to_string())?;
         for track in &liked_tracks {
-            if track.path.starts_with("sync://") {
+            if track.path.starts_with("sync://") || track.source_type.as_deref() == Some("subsonic") {
                 continue;
             }
 
@@ -860,7 +863,7 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let all_tracks = queries::get_all_tracks_lightweight(&conn).map_err(|e| e.to_string())?;
         for track in &all_tracks {
-            if track.path.starts_with("sync://") {
+            if track.path.starts_with("sync://") || track.source_type.as_deref() == Some("subsonic") {
                 continue;
             }
 

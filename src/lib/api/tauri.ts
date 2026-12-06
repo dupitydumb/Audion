@@ -608,19 +608,53 @@ export async function getPlaylistTrackCounts(playlistIds: number[]): Promise<Rec
 }
 
 export async function addTrackToPlaylist(playlistId: number, trackId: number): Promise<void> {
-    return await invoke('add_track_to_playlist', { playlistId, trackId });
+    await invoke('add_track_to_playlist', { playlistId, trackId });
+    try {
+        const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+        const track = await getTrackById(trackId);
+        if (track?.source_type === 'subsonic' && track.external_id) {
+            void syncPlaylistChangeToSubsonic({
+                type: 'add',
+                playlistId,
+                externalSongId: track.external_id,
+            });
+        }
+    } catch {}
 }
 
 export async function removeTrackFromPlaylist(playlistId: number, trackId: number): Promise<void> {
-    return await invoke('remove_track_from_playlist', { playlistId, trackId });
+    let trackIndex = -1;
+    try {
+        const currentTracks = await getPlaylistTracks(playlistId);
+        trackIndex = currentTracks.findIndex((t) => t.id === trackId);
+    } catch {}
+    await invoke('remove_track_from_playlist', { playlistId, trackId });
+    if (trackIndex >= 0) {
+        try {
+            const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+            void syncPlaylistChangeToSubsonic({
+                type: 'remove',
+                playlistId,
+                trackIndex,
+            });
+        } catch {}
+    }
 }
 
 export async function deletePlaylist(playlistId: number): Promise<void> {
-    return await invoke('delete_playlist', { playlistId });
+    await invoke('delete_playlist', { playlistId });
+    try {
+        const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+        void syncPlaylistChangeToSubsonic({ type: 'delete', playlistId });
+    } catch {}
 }
 
 export async function renamePlaylist(playlistId: number, newName: string): Promise<void> {
-    return await invoke('rename_playlist', { playlistId, newName });
+    await invoke('rename_playlist', { playlistId, newName });
+    try {
+        const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+        void syncPlaylistChangeToSubsonic({ type: 'rename', playlistId, name: newName });
+    } catch {}
 }
 
 export async function reorderPlaylistTracks(playlistId: number, fromIndex: number, toIndex: number): Promise<void> {

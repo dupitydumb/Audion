@@ -1732,6 +1732,11 @@ pub fn run() {
                     commands::subsonic_create_playlist,
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
+                    commands::subsonic_sync_library,
+                    commands::subsonic_purge_library,
+                    commands::subsonic_fetch_cover_data,
+                    commands::subsonic_get_playlist_mappings,
+                    commands::subsonic_register_playlist_mapping,
                     // MusicBrainz commands
                     commands::get_artist_musicbrainz_info,
                     commands::get_top_genres_from_mb,
@@ -2023,6 +2028,11 @@ pub fn run() {
                     commands::subsonic_create_playlist,
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
+                    commands::subsonic_sync_library,
+                    commands::subsonic_purge_library,
+                    commands::subsonic_fetch_cover_data,
+                    commands::subsonic_get_playlist_mappings,
+                    commands::subsonic_register_playlist_mapping,
                     // MusicBrainz commands
                     commands::get_artist_musicbrainz_info,
                     commands::get_top_genres_from_mb,

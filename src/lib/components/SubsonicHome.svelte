@@ -1,572 +1,877 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { _ } from 'svelte-i18n';
-  import Icon from '$lib/components/Icon.svelte';
-  import TrackList from '$lib/components/track-list/TrackList.svelte';
-  import {
-    subsonicGetRandomSongs,
-    subsonicGetAlbumList,
-    subsonicGetIndexes,
-    subsonicGetStreamUrls,
-    subsonicGetCoverUrl,
-    type SubsonicSong,
-    type SubsonicAlbumSummary,
-    type SubsonicArtist,
-  } from '$lib/stores/subsonic';
-  import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
-  import { goToSubsonicAlbum, goToSubsonicArtist, activeHeroKey } from '$lib/stores/view';
-  import type { Track } from '$lib/api/tauri';
+    import { onMount, onDestroy } from "svelte";
+    import { _ } from "svelte-i18n";
+    import Icon from "$lib/components/Icon.svelte";
+    import MediaCard from "$lib/components/MediaCard.svelte";
+    import TrackList from "$lib/components/track-list/TrackList.svelte";
+    import {
+        subsonicConfig,
+        subsonicConnected,
+        subsonicSyncing,
+        subsonicSyncProgress,
+        subsonicCoverCache,
+        subsonicPlaylistMappings,
+        librarySourceFilter,
+        syncSubsonicLibrary,
+        subsonicGetAlbumList,
+        subsonicGetAlbum,
+        subsonicGetRandomSongs,
+        subsonicSearch,
+        resolveSubsonicCoverUri,
+        type SubsonicAlbumSummary,
+        type SubsonicArtist,
+        type SubsonicSong,
+    } from "$lib/stores/subsonic";
+    import { subsonicSongToTrack } from "$lib/services/subsonic-track-mapper";
+    import {
+        tracks as libraryTracks,
+        albums as libraryAlbums,
+        playlists as libraryPlaylists,
+        playlistTrackCounts,
+        getAlbumCoverFromTracks,
+    } from "$lib/stores/library";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
+    import {
+        goToTracks,
+        goToAlbums,
+        goToArtists,
+        goToPlaylists,
+        goToAlbumDetail,
+        goToArtistDetail,
+        goToPlaylistDetail,
+        goToSettings,
+        goToSubsonicAlbum,
+        goToSubsonicArtist,
+        activeHeroKey,
+    } from "$lib/stores/view";
+    import type { Track, Album } from "$lib/api/tauri";
 
-  type Tab = 'songs' | 'albums' | 'artists';
-  let activeTab: Tab = 'songs';
+    type HubTab = "discover" | "mix" | "search";
+    let activeTab: HubTab = "discover";
 
-  // ── Songs ────────────────────────────────────────────────────────────────────
-  let songs: SubsonicSong[] = [];
-  let songTracks: Track[] = [];
-  let songCoverCache = new Map<string, string | null>();
-  let songsLoading = false;
-  let songsError = '';
+    let recentAlbums: SubsonicAlbumSummary[] = [];
+    let frequentAlbums: SubsonicAlbumSummary[] = [];
+    let newestAlbums: SubsonicAlbumSummary[] = [];
+    let loadingDiscover = true;
+    let discoverError = "";
 
-  // ── Albums ───────────────────────────────────────────────────────────────────
-  let albums: SubsonicAlbumSummary[] = [];
-  let albumCovers = new Map<string, string | null>();
-  let albumsLoading = false;
-  let albumsError = '';
+    let mixTracks: Track[] = [];
+    let mixLoading = false;
 
-  // ── Artists ──────────────────────────────────────────────────────────────────
-  let artists: SubsonicArtist[] = [];
-  let artistsLoading = false;
-  let artistsError = '';
+    let searchInput = "";
+    let searchArtists: SubsonicArtist[] = [];
+    let searchTracks: Track[] = [];
+    let searchLoading = false;
+    let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // ── Playback state for TrackList ──────────────────────────────────────────────
-  // TrackList reads currentTrack/isPlaying internally — no props needed
+    $: subsonicTracksCount = $libraryTracks.filter((t) => t.source_type === "subsonic").length;
+    $: serverHostLabel = (() => {
+        try {
+            return new URL($subsonicConfig.url).host;
+        } catch {
+            return $subsonicConfig.url || "Subsonic";
+        }
+    })();
 
-  // ── Load on mount ─────────────────────────────────────────────────────────────
-  onMount(() => {
-    loadSongs();
-    loadAlbums();
-    loadArtists();
-  });
+    $: syncedByExternalId = (() => {
+        const map = new Map<string, Track>();
+        for (const t of $libraryTracks) {
+            if (t.source_type === "subsonic" && t.external_id) {
+                map.set(t.external_id, t);
+            }
+        }
+        return map;
+    })();
 
-  async function loadSongs() {
-    songsLoading = true;
-    songsError = '';
-    // Retry once on transient network error
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        songs = await subsonicGetRandomSongs(200);
-        const urls = await subsonicGetStreamUrls(songs.map(s => s.id));
-        songTracks = songs.map((s, i) => subsonicSongToTrack(s, urls[i] ?? '', null));
-        loadSongCovers();
-        songsError = '';
-        break;
-      } catch (e) {
-        if (attempt === 1) songsError = String(e);
-        else await new Promise(r => setTimeout(r, 1500));
-      }
+    $: syncedAlbumsByKey = (() => {
+        const map = new Map<string, Album>();
+        for (const a of $libraryAlbums) {
+            const nameKey = a.name.trim().toLowerCase();
+            if (!map.has(nameKey)) map.set(nameKey, a);
+        }
+        return map;
+    })();
+
+    $: serverPlaylists = $libraryPlaylists.filter((p) => $subsonicPlaylistMappings.has(p.id));
+
+    $: lastSyncedLabel = (() => {
+        const raw = $subsonicConfig.last_sync_at;
+        if (!raw) return "Not synced yet";
+        const d = new Date(raw);
+        if (Number.isNaN(d.getTime())) return "Synced";
+        return `Synced ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    })();
+
+    onMount(() => {
+        if ($subsonicConnected) {
+            void loadDiscover();
+        } else {
+            loadingDiscover = false;
+        }
+    });
+
+    onDestroy(() => {
+        if (searchTimer) clearTimeout(searchTimer);
+    });
+
+    function mapSong(song: SubsonicSong): Track {
+        const synced = syncedByExternalId.get(song.id);
+        if (synced) return synced;
+        const cov = song.cover_art ? `subsonic-cover://${song.cover_art}` : null;
+        return subsonicSongToTrack(song, `subsonic://${song.id}`, cov);
     }
-    songsLoading = false;
-  }
 
-  async function loadSongCovers() {
-    // Batch: 20 at a time so we don't hammer the server
-    const batch = 20;
-    for (let i = 0; i < songs.length; i += batch) {
-      const slice = songs.slice(i, i + batch);
-      await Promise.allSettled(
-        slice.map(async s => {
-          if (!s.cover_art) return;
-          try {
-            const url = await subsonicGetCoverUrl(s.cover_art, 100);
-            songCoverCache.set(s.id, url);
-          } catch {}
-        })
-      );
-      // Refresh covers — rebuild track array with updated cover_url
-      songTracks = songTracks.map(t => {
-        const cover = songCoverCache.get(String(t.external_id));
-        return cover != null ? { ...t, cover_url: cover } : t;
-      });
+    function getSummaryCover(alb: SubsonicAlbumSummary, cacheMap: Map<string, string>): string | null {
+        const synced = syncedAlbumsByKey.get(alb.name.trim().toLowerCase());
+        if (synced) {
+            const diskCover = getAlbumCoverFromTracks(synced.id);
+            if (diskCover) return diskCover;
+        }
+        if (!alb.cover_art) return null;
+        const uri = `subsonic-cover://${alb.cover_art}`;
+        return cacheMap.get(uri) ?? resolveSubsonicCoverUri(uri, synced?.id ?? null);
     }
-  }
 
-  async function loadAlbums() {
-    albumsLoading = true;
-    albumsError = '';
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        albums = await subsonicGetAlbumList('alphabeticalByName', 500);
-        loadAlbumCovers();
-        albumsError = '';
-        break;
-      } catch (e) {
-        if (attempt === 1) albumsError = String(e);
-        else await new Promise(r => setTimeout(r, 1500));
-      }
+    function getPlaylistThumb(coverUrl: string | null | undefined, cacheMap: Map<string, string>): string | null {
+        if (!coverUrl) return null;
+        if (coverUrl.startsWith("subsonic-cover://")) {
+            return cacheMap.get(coverUrl) ?? resolveSubsonicCoverUri(coverUrl);
+        }
+        return coverUrl;
     }
-    albumsLoading = false;
-  }
 
-  async function loadAlbumCovers() {
-    const batch = 20;
-    for (let i = 0; i < albums.length; i += batch) {
-      const slice = albums.slice(i, i + batch);
-      await Promise.allSettled(
-        slice.map(async a => {
-          if (!a.cover_art) return;
-          try {
-            const url = await subsonicGetCoverUrl(a.cover_art, 200);
-            albumCovers.set(a.id, url);
-            albumCovers = new Map(albumCovers); // trigger reactivity
-          } catch {}
-        })
-      );
+    async function loadDiscover() {
+        loadingDiscover = true;
+        discoverError = "";
+        try {
+            const [rec, freq, newst] = await Promise.all([
+                subsonicGetAlbumList("recent", 12),
+                subsonicGetAlbumList("frequent", 12),
+                subsonicGetAlbumList("newest", 12),
+            ]);
+            recentAlbums = rec;
+            frequentAlbums = freq;
+            newestAlbums = newst;
+        } catch (err) {
+            discoverError = err instanceof Error ? err.message : String(err);
+        } finally {
+            loadingDiscover = false;
+        }
     }
-  }
 
-  async function loadArtists() {
-    artistsLoading = true;
-    artistsError = '';
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        artists = await subsonicGetIndexes();
-        artistsError = '';
-        break;
-      } catch (e) {
-        if (attempt === 1) artistsError = String(e);
-        else await new Promise(r => setTimeout(r, 1500));
-      }
+    async function loadRadioMix() {
+        activeTab = "mix";
+        if (mixLoading) return;
+        mixLoading = true;
+        try {
+            const raw = await subsonicGetRandomSongs(40);
+            mixTracks = raw.map(mapSong);
+        } catch (err) {
+            discoverError = err instanceof Error ? err.message : String(err);
+        } finally {
+            mixLoading = false;
+        }
     }
-    artistsLoading = false;
-  }
 
-  function refresh() {
-    if (activeTab === 'songs') loadSongs();
-    else if (activeTab === 'albums') loadAlbums();
-    else loadArtists();
-  }
+    function handleSearchInput() {
+        if (searchTimer) clearTimeout(searchTimer);
+        const q = searchInput.trim();
+        if (!q) {
+            searchArtists = [];
+            searchTracks = [];
+            return;
+        }
+        activeTab = "search";
+        searchTimer = setTimeout(() => void runServerSearch(q), 260);
+    }
+
+    async function runServerSearch(q: string) {
+        searchLoading = true;
+        try {
+            const res = await subsonicSearch(q, 35);
+            searchArtists = res.artists ?? [];
+            searchTracks = (res.songs ?? []).map(mapSong);
+        } catch (err) {
+            console.warn("[SubsonicHome] Search failed:", err);
+        } finally {
+            searchLoading = false;
+        }
+    }
+
+    function openAlbum(alb: SubsonicAlbumSummary) {
+        const synced = syncedAlbumsByKey.get(alb.name.trim().toLowerCase());
+        if (synced) {
+            activeHeroKey.set(`album:${synced.id}`);
+            goToAlbumDetail(synced.id);
+        } else {
+            activeHeroKey.set(`subsonic-album:${alb.id}`);
+            goToSubsonicAlbum(alb.id, alb.name);
+        }
+    }
+
+    async function playServerAlbum(alb: SubsonicAlbumSummary) {
+        try {
+            const full = await subsonicGetAlbum(alb.id);
+            const list = (full.songs ?? []).map(mapSong);
+            if (list.length > 0) {
+                playTracks(list, 0);
+            }
+        } catch (err) {
+            console.warn("[SubsonicHome] Failed to play album:", err);
+        }
+    }
+
+    function openArtist(artist: SubsonicArtist) {
+        goToArtistDetail(artist.name);
+        void goToSubsonicArtist;
+    }
+
+    function jumpToNativeView(target: "tracks" | "albums" | "artists" | "playlists") {
+        librarySourceFilter.set("subsonic");
+        if (target === "tracks") goToTracks();
+        else if (target === "albums") goToAlbums();
+        else if (target === "artists") goToArtists();
+        else goToPlaylists();
+    }
+
+    async function handleManualSync() {
+        await syncSubsonicLibrary();
+        if (activeTab === "discover") {
+            void loadDiscover();
+        }
+    }
 </script>
 
-<div class="subsonic-home">
-  <!-- Tab bar -->
-  <div class="tab-bar">
-    <button
-      class="tab-btn"
-      class:active={activeTab === 'songs'}
-      on:click={() => (activeTab = 'songs')}
-    >
-      <Icon name="music" size={15} />
-      {$_('subsonic.songs', { default: 'Songs' })}
-    </button>
-    <button
-      class="tab-btn"
-      class:active={activeTab === 'albums'}
-      on:click={() => (activeTab = 'albums')}
-    >
-      <Icon name="disc" size={15} />
-      {$_('subsonic.albums', { default: 'Albums' })}
-    </button>
-    <button
-      class="tab-btn"
-      class:active={activeTab === 'artists'}
-      on:click={() => (activeTab = 'artists')}
-    >
-      <Icon name="user" size={15} />
-      {$_('subsonic.artists', { default: 'Artists' })}
-    </button>
-    <div class="tab-spacer" />
-    <button class="icon-btn" on:click={refresh} title={$_('subsonic.refresh', { default: 'Refresh' })}>
-      <Icon name="refresh-cw" size={15} />
-    </button>
-  </div>
-
-  <!-- Content -->
-  <div class="tab-content">
-
-    <!-- Songs tab -->
-    {#if activeTab === 'songs'}
-      {#if songsLoading}
-        <div class="loading-msg">{$_('subsonic.loadingSongs', { default: 'Loading songs…' })}</div>
-      {:else if songsError}
-        <div class="error-msg">
-          <Icon name="alert-circle" size={15} />
-          {songsError}
+<div class="subsonic-hub">
+    <!-- Hub Header -->
+    <header class="hub-header">
+        <div class="hub-title-block">
+            <div class="server-pill">
+                <span class="status-dot" class:online={$subsonicConnected}></span>
+                <span>{serverHostLabel}</span>
+            </div>
+            <h1>{$_("sidebar.subsonic", { default: "Subsonic" })}</h1>
+            <p class="hub-subtitle">
+                {subsonicTracksCount.toLocaleString()} tracks synced · {lastSyncedLabel}
+            </p>
         </div>
-      {:else if songTracks.length === 0}
-        <div class="empty-msg">{$_('subsonic.noSongsFound', { default: 'No songs found.' })}</div>
-      {:else}
-        <TrackList
-          tracks={songTracks}
-          showAlbum={true}
-          scrollKey="subsonic-songs"
-        />
-      {/if}
 
-    <!-- Albums tab -->
-    {:else if activeTab === 'albums'}
-      {#if albumsLoading}
-        <div class="loading-msg">{$_('subsonic.loadingAlbums', { default: 'Loading albums…' })}</div>
-      {:else if albumsError}
-        <div class="error-msg">
-          <Icon name="alert-circle" size={15} />
-          {albumsError}
-        </div>
-      {:else if albums.length === 0}
-        <div class="empty-msg">{$_('subsonic.noAlbumsFound', { default: 'No albums found.' })}</div>
-      {:else}
-        <div class="album-grid">
-          {#each albums as album (album.id)}
+        <div class="hub-actions">
             <button
-              class="album-card"
-              on:click={() => goToSubsonicAlbum(album.id, album.name)}
+                type="button"
+                class="hub-btn primary"
+                disabled={$subsonicSyncing || !$subsonicConnected}
+                on:click={handleManualSync}
             >
-              <div
-                class="card-cover"
-                style:view-transition-name={$activeHeroKey === `subsonic-album:${album.id}` ? "active-hero-art" : "none"}
-              >
-                {#if albumCovers.get(album.id)}
-                  <img
-                    src={albumCovers.get(album.id)}
-                    alt={album.name}
-                    class="cover-img"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                {:else}
-                  <div class="cover-placeholder">
-                    <Icon name="disc" size={32} />
-                  </div>
-                {/if}
-                <div class="card-play-overlay">
-                  <Icon name="play" size={20} />
-                </div>
-              </div>
-              <div class="card-info">
-                <span class="card-title">{album.name}</span>
-                {#if album.artist}
-                  <span class="card-sub">{album.artist}</span>
-                {/if}
-                {#if album.year}
-                  <span class="card-year">{album.year}</span>
-                {/if}
-              </div>
+                <span class:spin={$subsonicSyncing}>
+                    <Icon name="refresh-cw" size={15} />
+                </span>
+                <span>
+                    {#if $subsonicSyncing && $subsonicSyncProgress}
+                        Syncing {$subsonicSyncProgress.done}{$subsonicSyncProgress.total ? `/${$subsonicSyncProgress.total}` : ""}
+                    {:else if $subsonicSyncing}
+                        Syncing…
+                    {:else}
+                        Sync Library
+                    {/if}
+                </span>
             </button>
-          {/each}
+            <button type="button" class="hub-btn" on:click={goToSettings} aria-label="Subsonic settings">
+                <Icon name="settings" size={16} />
+            </button>
         </div>
-      {/if}
+    </header>
 
-    <!-- Artists tab -->
-    {:else if activeTab === 'artists'}
-      {#if artistsLoading}
-        <div class="loading-msg">{$_('subsonic.loadingArtists', { default: 'Loading artists…' })}</div>
-      {:else if artistsError}
-        <div class="error-msg">
-          <Icon name="alert-circle" size={15} />
-          {artistsError}
+    <!-- Native Library Quick-Jump Bar + Server Tabs -->
+    <div class="hub-toolbar">
+        <div class="hub-tabs" role="tablist">
+            <button
+                type="button"
+                role="tab"
+                class="hub-tab"
+                class:active={activeTab === "discover"}
+                aria-selected={activeTab === "discover"}
+                on:click={() => (activeTab = "discover")}
+            >
+                <Icon name="compass" size={15} />
+                <span>Highlights</span>
+            </button>
+            <button
+                type="button"
+                role="tab"
+                class="hub-tab"
+                class:active={activeTab === "mix"}
+                aria-selected={activeTab === "mix"}
+                on:click={loadRadioMix}
+            >
+                <Icon name="shuffle" size={15} />
+                <span>Server Mix</span>
+            </button>
+            <button
+                type="button"
+                role="tab"
+                class="hub-tab"
+                class:active={activeTab === "search"}
+                aria-selected={activeTab === "search"}
+                on:click={() => (activeTab = "search")}
+            >
+                <Icon name="search" size={15} />
+                <span>Server Search</span>
+            </button>
         </div>
-      {:else if artists.length === 0}
-        <div class="empty-msg">{$_('subsonic.noArtistsFound', { default: 'No artists found.' })}</div>
-      {:else}
-        <ul class="artist-list">
-          {#each artists as artist (artist.id)}
-            <li>
-              <button
-                class="artist-row"
-                on:click={() => goToSubsonicArtist(artist.id, artist.name)}
-              >
-                <div class="artist-avatar">
-                  <Icon name="user" size={18} />
+
+        <div class="native-jump-row">
+            <button type="button" class="jump-chip" on:click={() => jumpToNativeView("tracks")}>
+                <Icon name="music" size={13} />
+                <span>All Songs</span>
+            </button>
+            <button type="button" class="jump-chip" on:click={() => jumpToNativeView("albums")}>
+                <Icon name="disc" size={13} />
+                <span>Albums</span>
+            </button>
+            <button type="button" class="jump-chip" on:click={() => jumpToNativeView("artists")}>
+                <Icon name="user" size={13} />
+                <span>Artists</span>
+            </button>
+            <button type="button" class="jump-chip" on:click={() => jumpToNativeView("playlists")}>
+                <Icon name="list-music" size={13} />
+                <span>Playlists</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Scroll Content -->
+    <div class="hub-content">
+        {#if !$subsonicConnected}
+            <div class="hub-empty">
+                <Icon name="server" size={36} />
+                <p>Subsonic is not connected. Configure your server in Settings.</p>
+                <button type="button" class="hub-btn primary" on:click={goToSettings}>
+                    Open Settings
+                </button>
+            </div>
+        {:else if activeTab === "discover"}
+            {#if discoverError}
+                <div class="hub-error">
+                    <Icon name="alert-circle" size={16} />
+                    <span>{discoverError}</span>
                 </div>
-                <span class="artist-name">{artist.name}</span>
-                {#if artist.album_count}
-                  <span class="artist-meta">{$_('subsonic.albumsCount', { values: { count: artist.album_count }, default: '{count} albums' })}</span>
-                {/if}
-                <Icon name="chevron-right" size={14} />
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    {/if}
+            {/if}
 
-  </div>
+            {#if serverPlaylists.length > 0}
+                <section class="hub-section">
+                    <div class="section-head">
+                        <h2>Server Playlists</h2>
+                        <button type="button" class="text-link" on:click={() => jumpToNativeView("playlists")}>
+                            See all
+                        </button>
+                    </div>
+                    <div class="shelf-row">
+                        {#each serverPlaylists as pl (pl.id)}
+                            {@const thumb = getPlaylistThumb(pl.cover_url, $subsonicCoverCache)}
+                            {@const count = $playlistTrackCounts[pl.id] ?? 0}
+                            <div class="shelf-card">
+                                <MediaCard
+                                    primaryText={pl.name}
+                                    secondaryText={`${count} ${count === 1 ? "track" : "tracks"}`}
+                                    on:click={() => goToPlaylistDetail(pl.id, pl.name)}
+                                    on:play={() => goToPlaylistDetail(pl.id, pl.name)}
+                                >
+                                    <svelte:fragment slot="cover">
+                                        {#if thumb}
+                                            <img src={thumb} alt={pl.name} loading="lazy" decoding="async" />
+                                        {:else}
+                                            <div class="card-placeholder">
+                                                <Icon name="list-music" size={38} />
+                                            </div>
+                                        {/if}
+                                    </svelte:fragment>
+                                </MediaCard>
+                            </div>
+                        {/each}
+                    </div>
+                </section>
+            {/if}
+
+            {#each [
+                { title: "Recently Played", items: recentAlbums },
+                { title: "Most Played", items: frequentAlbums },
+                { title: "Newly Added", items: newestAlbums },
+            ] as shelf (shelf.title)}
+                {#if loadingDiscover && shelf.items.length === 0}
+                    <section class="hub-section">
+                        <div class="section-head">
+                            <h2>{shelf.title}</h2>
+                        </div>
+                        <div class="loading-row">Loading…</div>
+                    </section>
+                {:else if shelf.items.length > 0}
+                    <section class="hub-section">
+                        <div class="section-head">
+                            <h2>{shelf.title}</h2>
+                        </div>
+                        <div class="shelf-row">
+                            {#each shelf.items as alb (alb.id)}
+                                {@const cover = getSummaryCover(alb, $subsonicCoverCache)}
+                                {@const matchesCurrent = !!$currentTrack?.album && $currentTrack.album.trim().toLowerCase() === alb.name.trim().toLowerCase()}
+                                <div class="shelf-card">
+                                    <MediaCard
+                                        isNowPlaying={matchesCurrent && $isPlaying}
+                                        isPaused={matchesCurrent && !$isPlaying}
+                                        primaryText={alb.name}
+                                        secondaryText={alb.artist || $_("common.unknownArtist")}
+                                        on:click={() => openAlbum(alb)}
+                                        on:play={() => playServerAlbum(alb)}
+                                        on:pause={togglePlay}
+                                    >
+                                        <svelte:fragment slot="cover">
+                                            {#if cover}
+                                                <img src={cover} alt={alb.name} loading="lazy" decoding="async" />
+                                            {:else}
+                                                <div class="card-placeholder">
+                                                    <Icon name="disc" size={38} />
+                                                </div>
+                                            {/if}
+                                        </svelte:fragment>
+                                    </MediaCard>
+                                </div>
+                            {/each}
+                        </div>
+                    </section>
+                {/if}
+            {/each}
+        {:else if activeTab === "mix"}
+            <div class="mix-header">
+                <div class="mix-meta">
+                    <h2>Instant Server Mix</h2>
+                    <p>40 shuffled songs straight from your Subsonic library</p>
+                </div>
+                <div class="mix-actions">
+                    <button
+                        type="button"
+                        class="hub-btn primary"
+                        disabled={mixTracks.length === 0}
+                        on:click={() => playTracks(mixTracks, 0)}
+                    >
+                        <Icon name="play" size={14} />
+                        <span>Play Mix</span>
+                    </button>
+                    <button type="button" class="hub-btn" on:click={loadRadioMix} aria-label="New mix">
+                        <Icon name="refresh-cw" size={14} />
+                    </button>
+                </div>
+            </div>
+            {#if mixLoading}
+                <div class="loading-row">Building mix…</div>
+            {:else if mixTracks.length === 0}
+                <div class="hub-empty">No random tracks returned by server.</div>
+            {:else}
+                <div class="tracklist-wrap">
+                    <TrackList tracks={mixTracks} showAlbum={true} scrollKey="subsonic-mix" />
+                </div>
+            {/if}
+        {:else if activeTab === "search"}
+            <div class="server-search-bar">
+                <Icon name="search" size={16} />
+                <input
+                    type="search"
+                    placeholder="Search Subsonic artists & songs…"
+                    bind:value={searchInput}
+                    on:input={handleSearchInput}
+                />
+            </div>
+
+            {#if searchLoading}
+                <div class="loading-row">Searching server…</div>
+            {:else if !searchInput.trim()}
+                <div class="hub-empty">
+                    <Icon name="search" size={32} />
+                    <p>Search directly on your Subsonic server, or use Audion's global search bar for synced tracks.</p>
+                </div>
+            {:else}
+                {#if searchArtists.length > 0}
+                    <section class="hub-section">
+                        <div class="section-head">
+                            <h2>Artists</h2>
+                        </div>
+                        <div class="artist-chip-row">
+                            {#each searchArtists as art (art.id)}
+                                <button
+                                    type="button"
+                                    class="artist-chip"
+                                    on:click={() => openArtist(art)}
+                                >
+                                    <Icon name="user" size={14} />
+                                    <span>{art.name}</span>
+                                </button>
+                            {/each}
+                        </div>
+                    </section>
+                {/if}
+                {#if searchTracks.length > 0}
+                    <div class="tracklist-wrap">
+                        <TrackList tracks={searchTracks} showAlbum={true} scrollKey="subsonic-search" />
+                    </div>
+                {:else if searchArtists.length === 0}
+                    <div class="hub-empty">No matching items on Subsonic server.</div>
+                {/if}
+            {/if}
+        {/if}
+    </div>
 </div>
 
 <style>
-  .subsonic-home {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    max-width: 100%;
-    overflow: hidden;
-    background: var(--bg-base, var(--bg-primary));
-    color: var(--text-primary);
-  }
-
-  /* ── Tab bar ── */
-  .tab-bar {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    padding: 10px 16px 0;
-    border-bottom: 1px solid var(--border-color);
-    flex-shrink: 0;
-  }
-
-  .tab-btn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 14px;
-    background: none;
-    border: none;
-    border-bottom: 2px solid transparent;
-    cursor: pointer;
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-    font-weight: 500;
-    transition: color 0.15s, border-color 0.15s;
-    margin-bottom: -1px;
-  }
-  .tab-btn:hover { color: var(--text-primary); }
-  .tab-btn.active {
-    color: var(--accent-primary, #1db954);
-    border-bottom-color: var(--accent-primary, #1db954);
-  }
-
-  .tab-spacer { flex: 1; }
-
-  .icon-btn {
-    background: none;
-    border: none;
-    cursor: pointer;
-    color: var(--text-secondary);
-    padding: 6px;
-    display: flex;
-    align-items: center;
-    border-radius: 4px;
-    transition: color 0.15s, background 0.15s;
-  }
-  .icon-btn:hover { color: var(--text-primary); background: var(--bg-elevated); }
-
-  /* ── Content area ── */
-  .tab-content {
-    flex: 1;
-    overflow: hidden;
-    display: flex;
-    flex-direction: column;
-  }
-
-  .loading-msg, .empty-msg {
-    padding: 32px 16px;
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-    text-align: center;
-  }
-
-  .error-msg {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 16px;
-    color: var(--error-color, #ff6b6b);
-    font-size: 0.875rem;
-  }
-
-  /* ── Album grid ── */
-  .album-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: 16px;
-    padding: 16px;
-    overflow-y: auto;
-    flex: 1;
-  }
-
-  .album-card {
-    background: none;
-    border: none;
-    cursor: pointer;
-    text-align: left;
-    padding: 0;
-    width: 100%;
-    min-width: 0;
-    border-radius: 8px;
-    transition: transform 0.15s;
-  }
-  .album-card:hover { transform: translateY(-2px); }
-  .album-card:hover .card-play-overlay { opacity: 1; }
-
-  .card-cover {
-    position: relative;
-    width: 100%;
-    aspect-ratio: 1;
-    border-radius: 6px;
-    overflow: hidden;
-    background: var(--bg-elevated);
-    margin-bottom: 8px;
-  }
-
-  .cover-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
-
-  .cover-placeholder {
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-  }
-
-  .card-play-overlay {
-    position: absolute;
-    inset: 0;
-    background: rgba(0,0,0,0.4);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    transition: opacity 0.15s;
-    color: #fff;
-    border-radius: 6px;
-  }
-
-  .card-info {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 0 2px;
-    min-width: 0;
-  }
-
-  .card-title {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .card-sub {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .card-year {
-    font-size: 0.7rem;
-    color: var(--text-secondary);
-    opacity: 0.7;
-  }
-
-  /* ── Artist list ── */
-  .artist-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    overflow-y: auto;
-    flex: 1;
-  }
-
-  .artist-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    padding: 12px 16px;
-    background: none;
-    border: none;
-    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 50%, transparent);
-    cursor: pointer;
-    color: var(--text-primary);
-    text-align: left;
-    transition: background 0.1s;
-  }
-  .artist-row:hover { background: var(--bg-elevated); }
-
-  .artist-avatar {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-    background: var(--bg-elevated);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-secondary);
-    flex-shrink: 0;
-  }
-
-  .artist-name {
-    flex: 1;
-    min-width: 0;
-    font-size: 0.875rem;
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .artist-meta {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    flex-shrink: 0;
-  }
-
-  :global(html.layout-mobile) .tab-bar {
-    padding: 8px 12px 0;
-    gap: 4px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  :global(html.layout-mobile) .tab-bar::-webkit-scrollbar {
-    display: none;
-  }
-
-  :global(html.layout-mobile) .tab-btn {
-    min-height: 44px;
-    padding: 8px 12px;
-    white-space: nowrap;
-  }
-
-  :global(html.layout-mobile) .icon-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    justify-content: center;
-  }
-
-  :global(html.layout-mobile) .album-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    padding: 12px 12px calc(16px + var(--safe-area-bottom, 0px));
-  }
-
-  :global(html.layout-mobile) .artist-list {
-    padding-bottom: calc(16px + var(--safe-area-bottom, 0px));
-  }
-
-  :global(html.layout-mobile) .artist-row {
-    min-height: 56px;
-    padding: 10px 12px;
-  }
-
-  @media (hover: none), (pointer: coarse) {
-    .album-card:hover {
-      transform: none;
+    .subsonic-hub {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        min-height: 0;
+        background: var(--bg-base, var(--bg-primary));
+        color: var(--text-primary);
     }
 
-    .album-card:hover .card-play-overlay {
-      opacity: 0;
+    .hub-header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 20px 20px 14px;
+        flex-wrap: wrap;
+        background: linear-gradient(
+            to bottom,
+            color-mix(in srgb, var(--accent-primary) 10%, var(--bg-elevated)),
+            var(--bg-base, var(--bg-primary))
+        );
     }
-  }
+
+    .hub-title-block h1 {
+        margin: 4px 0 2px;
+        font-size: 1.75rem;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+    }
+
+    .server-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-secondary);
+    }
+
+    .status-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--text-subdued);
+    }
+
+    .status-dot.online {
+        background: var(--accent-primary);
+        box-shadow: 0 0 8px color-mix(in srgb, var(--accent-primary) 60%, transparent);
+    }
+
+    .hub-subtitle {
+        margin: 0;
+        font-size: 0.82rem;
+        color: var(--text-secondary);
+    }
+
+    .hub-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .hub-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        min-height: 36px;
+        padding: 0 14px;
+        border-radius: var(--radius-full);
+        border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition: filter 0.15s ease, background-color 0.15s ease;
+    }
+
+    .hub-btn:hover:not(:disabled) {
+        background: var(--surface-subtle-hover, var(--bg-highlight));
+    }
+
+    .hub-btn.primary {
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
+        border-color: transparent;
+    }
+
+    .hub-btn:disabled {
+        opacity: 0.55;
+        cursor: default;
+    }
+
+    .spin {
+        display: inline-flex;
+        animation: spinIcon 1s linear infinite;
+    }
+
+    @keyframes spinIcon {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    .hub-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 0 20px 12px;
+        border-bottom: 1px solid var(--border-color);
+        flex-wrap: wrap;
+        flex-shrink: 0;
+    }
+
+    .hub-tabs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .hub-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 36px;
+        padding: 6px 14px;
+        border-radius: var(--radius-full);
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.84rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .hub-tab:hover {
+        color: var(--text-primary);
+    }
+
+    .hub-tab.active {
+        background: var(--bg-highlight, var(--bg-elevated));
+        color: var(--text-primary);
+    }
+
+    .native-jump-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .jump-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 30px;
+        padding: 4px 10px;
+        border-radius: var(--radius-full);
+        border: 1px solid var(--border-color);
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.76rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .jump-chip:hover {
+        color: var(--text-primary);
+        border-color: var(--accent-primary);
+    }
+
+    .hub-content {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 16px 20px calc(24px + var(--safe-area-bottom, 0px));
+        display: flex;
+        flex-direction: column;
+        gap: 22px;
+    }
+
+    .hub-section {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .section-head h2 {
+        margin: 0;
+        font-size: 1.08rem;
+        font-weight: 700;
+    }
+
+    .text-link {
+        background: none;
+        border: none;
+        color: var(--accent-primary);
+        font-size: 0.8rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .shelf-row {
+        display: flex;
+        gap: 14px;
+        overflow-x: auto;
+        padding-bottom: 6px;
+        scrollbar-width: thin;
+    }
+
+    .shelf-card {
+        flex: 0 0 162px;
+        width: 162px;
+    }
+
+    .card-placeholder {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-subdued);
+        background: linear-gradient(135deg, var(--bg-surface) 0%, var(--bg-highlight) 100%);
+    }
+
+    .mix-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+    }
+
+    .mix-meta h2 {
+        margin: 0 0 2px;
+        font-size: 1.08rem;
+    }
+
+    .mix-meta p {
+        margin: 0;
+        font-size: 0.8rem;
+        color: var(--text-secondary);
+    }
+
+    .mix-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .tracklist-wrap {
+        flex: 1;
+        min-height: 320px;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .server-search-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 14px;
+        min-height: 44px;
+        border-radius: 12px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        flex-shrink: 0;
+    }
+
+    .server-search-bar input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        background: transparent;
+        color: var(--text-primary);
+        font-size: 0.92rem;
+        outline: none;
+    }
+
+    .artist-chip-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .artist-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 36px;
+        padding: 6px 12px;
+        border-radius: var(--radius-full);
+        border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .hub-error {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: color-mix(in srgb, #ff6b6b 14%, transparent);
+        color: #ff6b6b;
+        font-size: 0.84rem;
+    }
+
+    .loading-row,
+    .hub-empty {
+        padding: 28px 16px;
+        text-align: center;
+        color: var(--text-secondary);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        font-size: 0.88rem;
+    }
+
+    :global(html.layout-mobile) .hub-header,
+    :global(html.layout-mobile) .hub-toolbar,
+    :global(html.layout-mobile) .hub-content {
+        padding-left: 14px;
+        padding-right: 14px;
+    }
+
+    :global(html.layout-mobile) .hub-btn,
+    :global(html.layout-mobile) .hub-tab,
+    :global(html.layout-mobile) .jump-chip,
+    :global(html.layout-mobile) .artist-chip {
+        min-height: 44px;
+    }
+
+    :global(html.layout-mobile) .shelf-card {
+        flex: 0 0 144px;
+        width: 144px;
+    }
 </style>

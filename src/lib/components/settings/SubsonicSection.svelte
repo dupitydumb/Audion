@@ -1,37 +1,47 @@
 <script lang="ts">
   import { createEventDispatcher } from "svelte";
-  import { slide } from "svelte/transition";
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
   import SettingToggle from "./SettingToggle.svelte";
   import {
     subsonicConfig,
     subsonicConnected,
+    subsonicSyncing,
+    subsonicSyncProgress,
     saveSubsonicConfig,
     testSubsonicConnection,
+    syncSubsonicLibrary,
+    purgeSubsonicLibrary,
   } from "$lib/stores/subsonic";
 
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
+  void open;
+  void dispatch;
 
-  // Local form state — synced from store on mount / store update
+  // Local form state
   let url = $subsonicConfig.url;
   let username = $subsonicConfig.username;
-  let password = ''; // never returned from backend; user must re-enter to change
+  let password = ''; // never returned from backend; leave blank to keep saved password
   let enabled = $subsonicConfig.enabled;
-
-  // Re-sync if store changes externally (e.g. initSubsonic on startup)
-  // Removed: reactive block was overwriting unsaved user input mid-type
+  let autoSync = $subsonicConfig.auto_sync ?? true;
+  let maxBitrate: number = $subsonicConfig.max_bitrate ?? 0;
 
   let testing = false;
   let saving = false;
+  let purging = false;
   let result: { ok: boolean; message: string } | null = null;
+
+  $: canTestOrSave =
+    url.trim().length > 0 &&
+    username.trim().length > 0 &&
+    (password.length > 0 || $subsonicConfig.password_set);
 
   async function handleTest() {
     testing = true;
     result = null;
     try {
-      const user = await testSubsonicConnection(url, username, password);
+      const user = await testSubsonicConnection(url.trim(), username.trim(), password);
       result = {
         ok: true,
         message: $_('settings.connectedAsUser', {
@@ -50,8 +60,18 @@
     saving = true;
     result = null;
     try {
-      await saveSubsonicConfig(url, username, password, enabled);
+      await saveSubsonicConfig(
+        url.trim(),
+        username.trim(),
+        password,
+        enabled,
+        autoSync,
+        maxBitrate > 0 ? maxBitrate : null,
+      );
       result = { ok: true, message: $_('settings.configSaved', { default: "Configuration saved" }) };
+      if (enabled && url.trim()) {
+        void syncSubsonicLibrary();
+      }
     } catch (err: unknown) {
       result = { ok: false, message: String(err) };
     } finally {
@@ -65,12 +85,25 @@
     result = null;
     try {
       if (!enabled) {
-        // Persist the disabled state immediately
-        await saveSubsonicConfig(url, username, password, false);
+        await saveSubsonicConfig(url.trim(), username.trim(), password, false, autoSync, maxBitrate > 0 ? maxBitrate : null);
+        await purgeSubsonicLibrary(true);
       }
     } catch (err: unknown) {
-      enabled = prev; // revert on error
+      enabled = prev;
       result = { ok: false, message: String(err) };
+    }
+  }
+
+  async function handlePurge() {
+    purging = true;
+    result = null;
+    try {
+      const removed = await purgeSubsonicLibrary(true);
+      result = { ok: true, message: `Cleared ${removed} cached server tracks (offline downloads kept)` };
+    } catch (err: unknown) {
+      result = { ok: false, message: String(err) };
+    } finally {
+      purging = false;
     }
   }
 </script>
@@ -163,7 +196,7 @@
             <button
               class="btn-outline-compact"
               on:click={handleTest}
-              disabled={testing || !url || !username || !password}
+              disabled={testing || !canTestOrSave}
               aria-label={$_('settings.testConnectionAria', { default: 'Test server connection' })}
             >
               {testing ? $_('settings.testing', { default: 'Testing…' }) : $_('settings.testConnection', { default: 'Test Connection' })}
@@ -171,10 +204,67 @@
             <button
               class="btn-outline-compact"
               on:click={handleSave}
-              disabled={saving || !url || !username || !password}
+              disabled={saving || !canTestOrSave}
               aria-label={$_('settings.saveSubsonicAria', { default: 'Save Subsonic configuration' })}
             >
               {saving ? $_('settings.saving', { default: 'Saving…' }) : $_('settings.save', { default: 'Save' })}
+            </button>
+            {#if $subsonicConnected}
+              <button
+                class="btn-outline-compact"
+                on:click={() => void syncSubsonicLibrary()}
+                disabled={$subsonicSyncing}
+              >
+                {#if $subsonicSyncing && $subsonicSyncProgress}
+                  Syncing {$subsonicSyncProgress.done}{$subsonicSyncProgress.total ? `/${$subsonicSyncProgress.total}` : ""}
+                {:else if $subsonicSyncing}
+                  Syncing…
+                {:else}
+                  Sync Now
+                {/if}
+              </button>
+            {/if}
+          </div>
+
+          <div class="divider"></div>
+
+          <!-- Streaming Quality & Library Merge Options -->
+          <div class="subsonic-field">
+            <label class="setting-title" for="subsonic-bitrate">Streaming Quality</label>
+            <span class="setting-description">Choose original files or server transcoding to save mobile bandwidth</span>
+            <select
+              id="subsonic-bitrate"
+              class="subsonic-input"
+              bind:value={maxBitrate}
+            >
+              <option value={0}>Original (Raw)</option>
+              <option value={320}>320 kbps</option>
+              <option value={192}>192 kbps</option>
+              <option value={128}>128 kbps</option>
+            </select>
+          </div>
+
+          <div class="toggle-container" style="margin-top: 14px;">
+            <div class="toggle-info">
+              <span class="setting-title">Auto-Sync Library on Startup</span>
+              <span class="setting-description">
+                Keep your Subsonic tracks, albums, playlists, and starred favorites merged into your native library automatically.
+              </span>
+            </div>
+            <SettingToggle
+              checked={autoSync}
+              label="Toggle Subsonic auto-sync"
+              on:change={() => (autoSync = !autoSync)}
+            />
+          </div>
+
+          <div class="subsonic-actions" style="margin-top: 12px;">
+            <button
+              class="btn-outline-compact"
+              on:click={handlePurge}
+              disabled={purging || $subsonicSyncing}
+            >
+              {purging ? 'Clearing…' : 'Clear Cached Server Data'}
             </button>
           </div>
         {/if}

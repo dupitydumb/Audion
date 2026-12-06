@@ -709,7 +709,21 @@ export async function playTrack(
     try {
         let audioPath = (!skipLocalSrc ? track.local_src : null) || (track as any).stream_url || track.path;
 
-        // Subsonic streams: direct URL — html5-audio sets crossOrigin='anonymous' for all stream URLs
+        // Subsonic tracks: resolve fresh authenticated stream URL from `subsonic://<id>` URI or `external_id`
+        if (
+            track.source_type === 'subsonic' &&
+            (skipLocalSrc || !track.local_src) &&
+            (!audioPath || audioPath.startsWith('subsonic://'))
+        ) {
+            try {
+                const { resolveSubsonicStreamUrl } = await import('$lib/stores/subsonic');
+                audioPath = await resolveSubsonicStreamUrl(track);
+            } catch (err) {
+                console.error('[Player] Failed to resolve Subsonic stream URL:', err);
+                throw new Error(`Failed to get Subsonic stream URL: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }
+        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
 
         // Resolve server tracks before checking/preparing backends
         if (track.source_type === 'server' && (skipLocalSrc || !track.local_src)) {
@@ -1864,7 +1878,21 @@ async function _scheduleHtml5Preload(): Promise<void> {
         if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
     }
 
-    // Subsonic tracks have an http stream URL in path — fall through to normal streaming preload
+    // Resolve Subsonic tracks on demand so `subsonic://` URIs yield fresh stream URLs
+    if (
+        nextTrackObj.source_type === 'subsonic' &&
+        !nextTrackObj.local_src &&
+        (!audioPath || audioPath.startsWith('subsonic://'))
+    ) {
+        try {
+            const { resolveSubsonicStreamUrl } = await import('$lib/stores/subsonic');
+            audioPath = await resolveSubsonicStreamUrl(nextTrackObj);
+        } catch (err) {
+            console.warn('[Player] Subsonic preload resolution failed:', err);
+            return;
+        }
+        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+    }
 
     if (!audioPath && (nextTrackObj as any).stream_url) {
         audioPath = (nextTrackObj as any).stream_url;

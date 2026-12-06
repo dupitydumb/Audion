@@ -319,7 +319,7 @@ pub fn build_track_hash_str(
 
 /// Enqueue a library track sync change.
 pub fn enqueue_track_sync_change(conn: &Connection, track: &Track, operation: &str) -> Result<()> {
-    if !is_logged_in(conn) {
+    if !is_logged_in(conn) || track.source_type.as_deref() == Some("subsonic") {
         return Ok(());
     }
 
