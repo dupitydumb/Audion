@@ -844,9 +844,22 @@ html.layout-mobile .view-header h1 {
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
   border-radius: var(--radius-md);
   text-decoration: none;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+  width: 100%;
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   min-height: 0 !important;
   /* Reset touch target min-height for cards */
+}
+
+.support-platform-card.polar {
+  grid-column: 1 / -1;
+  border-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.35);
+}
+
+.support-platform-card.polar:hover .platform-name {
+  color: var(--accent-primary);
 }
 
 .support-platform-card:hover {

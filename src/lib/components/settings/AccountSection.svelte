@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
+  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, openSubscribePortal, refreshSupporterStatus, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
   import { audioGetCacheStats, audioClearCache, audioSetCacheLimit, type AudioCacheStats } from "$lib/api/tauri";
   import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
@@ -23,6 +23,33 @@
   let scanningServer = false;
   let cacheStats: AudioCacheStats | null = null;
   let clearingCache = false;
+  let refreshingStatus = false;
+  let openingPortal = false;
+
+  async function handleOpenSubscribePortal() {
+    if (openingPortal) return;
+    openingPortal = true;
+    try {
+      await openSubscribePortal();
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      openingPortal = false;
+    }
+  }
+
+  async function handleRefreshSupporterStatus() {
+    if (refreshingStatus) return;
+    refreshingStatus = true;
+    try {
+      await refreshSupporterStatus();
+      addToast($_("settings.statusRefreshed", { default: "Supporter status updated" }), "info");
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      refreshingStatus = false;
+    }
+  }
   $: if (open && $customServerStatus.connected && !$serverStats) {
     refreshServerStats();
   }
@@ -271,6 +298,34 @@
                 </span>
               </div>
             </div>
+            <div class="plan-banner-actions">
+              <button
+                type="button"
+                class="btn-outline-compact"
+                disabled={openingPortal}
+                on:click={handleOpenSubscribePortal}
+              >
+                <Icon name="external-link" size={13} />
+                <span>
+                  {$isSupporter && !$isOnTrial
+                    ? $_('settings.manageSupportWeb', { default: 'Manage Support' })
+                    : $_('settings.upgradeOnWeb', { default: 'Upgrade on Web' })}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="btn-outline-compact"
+                disabled={refreshingStatus}
+                on:click={handleRefreshSupporterStatus}
+              >
+                <Icon name="refresh-cw" size={13} />
+                <span>
+                  {refreshingStatus
+                    ? $_('settings.refreshingStatus', { default: 'Refreshing...' })
+                    : $_('settings.refreshStatus', { default: 'Refresh Status' })}
+                </span>
+              </button>
+            </div>
           </div>
       </div>
     {:else}
@@ -374,11 +429,30 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 12px;
     padding: 10px 12px;
     border-radius: var(--radius-md, 8px);
     background: var(--bg-elevated);
     border: 1px solid var(--border-color);
+  }
+
+  .plan-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+
+  :global(html.layout-mobile) .plan-banner-actions {
+    width: 100%;
+  }
+
+  :global(html.layout-mobile) .plan-banner-actions > .btn-outline-compact {
+    flex: 1 1 130px;
+    min-height: 44px;
+    justify-content: center;
   }
 
   .account-plan-banner.is-pro {

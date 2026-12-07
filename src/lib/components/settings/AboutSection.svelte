@@ -10,6 +10,8 @@
   import SettingToggle from "./SettingToggle.svelte";
   import { exportLogFile } from "$lib/api/tauri";
   import { formatAppVersionLabel } from "$lib/version";
+  import { openSubscribePortal } from "$lib/stores/sync";
+  import { addToast } from "$lib/stores/toast";
 
   export let open: boolean = true;
   const dispatch = createEventDispatcher();
@@ -21,7 +23,20 @@
   let exportingLogs = false;
   let logExportMessage = "";
   let logExportSuccess = false;
+  let openingSupportPortal = false;
   let copiedVersion = false;
+
+  async function handleOpenSupportPortal() {
+    if (openingSupportPortal) return;
+    openingSupportPortal = true;
+    try {
+      await openSubscribePortal();
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      openingSupportPortal = false;
+    }
+  }
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   onDestroy(() => {
     if (copyTimer) {
@@ -195,6 +210,15 @@
         </div>
 
         <div class="support-grid">
+          <button
+            type="button"
+            class="support-platform-card polar"
+            disabled={openingSupportPortal}
+            on:click={handleOpenSupportPortal}
+          >
+            <span class="platform-name">{$_('settings.polarTitle', { default: 'Web Checkout (Polar)' })}</span>
+            <span class="platform-tag">{$_('settings.polarTag', { default: 'Monthly, Yearly, or One-Time Donation' })}</span>
+          </button>
           <a
             href="https://ko-fi.com/N4N5UMNR1"
             target="_blank"

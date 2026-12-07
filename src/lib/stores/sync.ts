@@ -675,6 +675,12 @@ export function destroySync(): void {
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
+export interface EmailRegisterResult {
+    ok: boolean;
+    requires_verification: boolean;
+    message: string;
+}
+
 /**
  * Start the OAuth login flow — opens the system browser.
  */
@@ -701,6 +707,69 @@ export async function startLogin(provider: 'google' | 'github' = 'google'): Prom
     } catch (error) {
         console.error('[Sync] Failed to start login:', error);
     }
+}
+
+/**
+ * Register a new Audion Cloud account using email + password (triggers verification email).
+ */
+export async function registerWithEmail(
+    email: string,
+    password: string,
+    name?: string,
+): Promise<EmailRegisterResult> {
+    if (!isTauri()) {
+        throw new Error('Account registration is only available in the Audion app.');
+    }
+    return invoke<EmailRegisterResult>('sync_register_with_email', {
+        email: email.trim(),
+        password,
+        name: name?.trim() ? name.trim() : null,
+    });
+}
+
+/**
+ * Sign in to Audion Cloud with a verified email + password.
+ */
+export async function loginWithEmail(email: string, password: string): Promise<AuthState> {
+    if (!isTauri()) {
+        throw new Error('Account sign-in is only available in the Audion app.');
+    }
+
+    try {
+        sessionStorage.removeItem(AUTH_LOGGED_OUT_KEY);
+        await invoke('sync_reset_logout_state');
+    } catch {
+        // ignore
+    }
+
+    const auth = await invoke<AuthState>('sync_login_with_password', {
+        email: email.trim(),
+        password,
+    });
+    authState.set(auth);
+    showLoginModal.set(false);
+    pollSyncStatus();
+    return auth;
+}
+
+/**
+ * Resend the email verification link for an unverified email account.
+ */
+export async function resendVerificationEmail(email: string): Promise<string> {
+    if (!isTauri()) {
+        throw new Error('Verification resend is only available in the Audion app.');
+    }
+    return invoke<string>('sync_resend_verification', { email: email.trim() });
+}
+
+/**
+ * Request a password reset email for an Audion Cloud account.
+ */
+export async function requestPasswordReset(email: string): Promise<string> {
+    if (!isTauri()) {
+        throw new Error('Password reset is only available in the Audion app.');
+    }
+    return invoke<string>('sync_forgot_password', { email: email.trim() });
 }
 
 /**
@@ -847,6 +916,32 @@ export async function deleteAccount(): Promise<void> {
     authState.set(defaultAuthState);
     syncStatus.set(defaultSyncStatus);
     syncProgress.set(defaultSyncProgress);
+}
+
+/**
+ * Open the hosted Audion web support/subscription portal in the system browser.
+ * When signed in, mints a short-lived single-use handoff link so the user arrives signed in.
+ */
+export async function openSubscribePortal(): Promise<void> {
+    let url = 'https://api.audionplayer.com/subscribe';
+    if (isTauri()) {
+        url = await invoke<string>('sync_get_subscribe_url');
+    }
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(url);
+}
+
+/**
+ * Reconcile supporter status from the server and refresh local auth state + sync status.
+ */
+export async function refreshSupporterStatus(): Promise<AuthState> {
+    if (!isTauri()) {
+        throw new Error('Account refresh is only available in the Audion app.');
+    }
+    const auth = await invoke<AuthState>('sync_refresh_auth_state');
+    authState.set(auth);
+    pollSyncStatus();
+    return auth;
 }
 
 /**

@@ -40,6 +40,262 @@ pub async fn sync_get_auth_state(db: State<'_, Database>) -> Result<auth::AuthSt
     auth::get_auth_state(&db)
 }
 
+async fn complete_cloud_login(
+    app_handle: &tauri::AppHandle,
+    db: &Database,
+    sync_state: &SyncState,
+    access_token: &str,
+    refresh_token: &str,
+) -> Result<auth::AuthState, String> {
+    // 1. Store tokens
+    auth::store_auth_tokens(db, access_token, refresh_token)?;
+
+    // 2. Fetch user profile from server
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let auth_state = auth::fetch_and_store_profile(db, &server_url, access_token).await?;
+
+    // 3. Ensure device ID exists
+    auth::get_or_create_device_id(db)?;
+
+    // Restart shared SSE listener after authentication and device ID setup
+    sync::start_sse_listener(sync_state, db.clone());
+
+    // 4. Trigger initial full sync in background using the managed SyncState
+    let db_clone = db.clone();
+    let sync_state_clone = sync_state.clone();
+    let handle = app_handle.clone();
+    tokio::spawn(async move {
+        match sync::perform_full_sync(&db_clone, &sync_state_clone).await {
+            Ok(status) => {
+                tracing::info!("Initial full sync completed");
+                let _ = handle.emit("sync://status-changed", &status);
+            }
+            Err(e) => {
+                tracing::error!("Initial full sync failed: {}", e);
+                if let Ok(status) = sync::get_sync_status(&db_clone, &sync_state_clone) {
+                    let _ = handle.emit("sync://status-changed", &status);
+                }
+            }
+        }
+    });
+
+    Ok(auth_state)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct ServerErrorBody {
+    error: Option<String>,
+    message: Option<String>,
+    code: Option<String>,
+}
+
+fn parse_server_error(status: reqwest::StatusCode, body: &str) -> String {
+    if let Ok(parsed) = serde_json::from_str::<ServerErrorBody>(body) {
+        let msg = parsed
+            .error
+            .or(parsed.message)
+            .unwrap_or_else(|| format!("Request failed ({})", status));
+        if let Some(code) = parsed.code {
+            if code == "EMAIL_NOT_VERIFIED" {
+                return format!("EMAIL_NOT_VERIFIED::{}", msg);
+            }
+        }
+        return msg;
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        format!("Request failed ({})", status)
+    } else {
+        trimmed.chars().take(240).collect()
+    }
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct EmailRegisterResult {
+    pub ok: bool,
+    pub requires_verification: bool,
+    pub message: String,
+}
+
+#[tauri::command]
+pub async fn sync_register_with_email(
+    email: String,
+    password: String,
+    name: Option<String>,
+    sync_state: State<'_, SyncState>,
+) -> Result<EmailRegisterResult, String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let url = format!("{}/auth/register", server_url.trim_end_matches('/'));
+    let client = auth::http_client()?;
+
+    let payload = serde_json::json!({
+        "email": email,
+        "password": password,
+        "name": name,
+    });
+
+    let resp = client
+        .post(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Audion Cloud: {}", e))?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(parse_server_error(status, &body));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct RegisterResponse {
+        #[serde(default)]
+        ok: bool,
+        #[serde(rename = "requiresVerification", default)]
+        requires_verification: bool,
+        message: Option<String>,
+    }
+
+    let parsed: RegisterResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse registration response: {}", e))?;
+
+    Ok(EmailRegisterResult {
+        ok: parsed.ok,
+        requires_verification: parsed.requires_verification,
+        message: parsed.message.unwrap_or_else(|| {
+            "Account created. Please check your email to verify your address before signing in."
+                .to_string()
+        }),
+    })
+}
+
+#[tauri::command]
+pub async fn sync_login_with_password(
+    email: String,
+    password: String,
+    app_handle: tauri::AppHandle,
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<auth::AuthState, String> {
+    AUTH_LOGGED_OUT.store(false, Ordering::SeqCst);
+
+    let device_id = auth::get_or_create_device_id(&db)?;
+    let device_name = format!("Audion ({})", std::env::consts::OS);
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let url = format!("{}/auth/login", server_url.trim_end_matches('/'));
+    let client = auth::http_client()?;
+
+    let payload = serde_json::json!({
+        "email": email,
+        "password": password,
+        "deviceId": device_id,
+        "deviceName": device_name,
+    });
+
+    let resp = client
+        .post(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Audion Cloud: {}", e))?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(parse_server_error(status, &body));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct CloudLoginResponse {
+        #[serde(alias = "token")]
+        access_token: String,
+        refresh_token: String,
+    }
+
+    let parsed: CloudLoginResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse login response: {}", e))?;
+
+    complete_cloud_login(
+        &app_handle,
+        db.inner(),
+        sync_state.inner(),
+        &parsed.access_token,
+        &parsed.refresh_token,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_resend_verification(
+    email: String,
+    sync_state: State<'_, SyncState>,
+) -> Result<String, String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let url = format!("{}/auth/resend-verification", server_url.trim_end_matches('/'));
+    let client = auth::http_client()?;
+
+    let resp = client
+        .post(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .json(&serde_json::json!({ "email": email }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Audion Cloud: {}", e))?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(parse_server_error(status, &body));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct MsgResp {
+        message: Option<String>,
+    }
+    let parsed = serde_json::from_str::<MsgResp>(&body).ok();
+    Ok(parsed.and_then(|p| p.message).unwrap_or_else(|| {
+        "If an unverified account exists for that email, a verification link has been sent."
+            .to_string()
+    }))
+}
+
+#[tauri::command]
+pub async fn sync_forgot_password(
+    email: String,
+    sync_state: State<'_, SyncState>,
+) -> Result<String, String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let url = format!("{}/auth/forgot-password", server_url.trim_end_matches('/'));
+    let client = auth::http_client()?;
+
+    let resp = client
+        .post(&url)
+        .timeout(std::time::Duration::from_secs(20))
+        .json(&serde_json::json!({ "email": email }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Audion Cloud: {}", e))?;
+
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(parse_server_error(status, &body));
+    }
+
+    #[derive(serde::Deserialize)]
+    struct MsgResp {
+        message: Option<String>,
+    }
+    let parsed = serde_json::from_str::<MsgResp>(&body).ok();
+    Ok(parsed.and_then(|p| p.message).unwrap_or_else(|| {
+        "If an account with that email exists, a password reset link has been sent.".to_string()
+    }))
+}
+
 /// Handle the OAuth callback — store tokens, fetch profile, trigger initial sync.
 /// Called from the deep-link handler after `audion://auth/callback?access_token=...&refresh_token=...`
 #[tauri::command]
@@ -62,40 +318,14 @@ pub async fn sync_handle_auth_callback(
     }
     mark_token_consumed(&refresh_token);
 
-    // 1. Store tokens
-    auth::store_auth_tokens(&db, &access_token, &refresh_token)?;
-
-    // 2. Fetch user profile from server
-    let server_url = sync_state.server_url.lock().unwrap().clone();
-    let auth_state =
-        auth::fetch_and_store_profile(&db, &server_url, &access_token).await?;
-
-    // 3. Ensure device ID exists
-    auth::get_or_create_device_id(&db)?;
-
-    // Restart shared SSE listener after authentication and device ID setup
-    sync::start_sse_listener(&sync_state, db.inner().clone());
-
-    // 4. Trigger initial full sync in background using the managed SyncState
-    let db_clone = db.inner().clone();
-    let sync_state_clone = sync_state.inner().clone();
-    let handle = app_handle.clone();
-    tokio::spawn(async move {
-        match sync::perform_full_sync(&db_clone, &sync_state_clone).await {
-            Ok(status) => {
-                tracing::info!("Initial full sync completed");
-                let _ = handle.emit("sync://status-changed", &status);
-            }
-            Err(e) => {
-                tracing::error!("Initial full sync failed: {}", e);
-                if let Ok(status) = sync::get_sync_status(&db_clone, &sync_state_clone) {
-                    let _ = handle.emit("sync://status-changed", &status);
-                }
-            }
-        }
-    });
-
-    Ok(auth_state)
+    complete_cloud_login(
+        &app_handle,
+        db.inner(),
+        sync_state.inner(),
+        &access_token,
+        &refresh_token,
+    )
+    .await
 }
 
 /// Log out — revoke the refresh token on the server, clear local auth data.
@@ -250,6 +480,47 @@ pub async fn sync_delete_account(
     auth::clear_auth(&db)?;
 
     Ok(())
+}
+
+/// Mint a short-lived single-use web portal handoff URL when signed in, or return base /subscribe URL.
+#[tauri::command]
+pub async fn sync_get_subscribe_url(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<String, String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    let fallback_url = format!("{}/subscribe", server_url.trim_end_matches('/'));
+
+    let auth_state = auth::get_auth_state(&db)?;
+    if !auth_state.is_logged_in {
+        return Ok(fallback_url);
+    }
+
+    #[derive(serde::Deserialize)]
+    struct HandoffResponse {
+        url: String,
+    }
+
+    match auth::authenticated_request(&db, &server_url, "POST", "/auth/web-handoff", Some("{}")).await {
+        Ok(resp_str) => match serde_json::from_str::<HandoffResponse>(&resp_str) {
+            Ok(parsed) if !parsed.url.trim().is_empty() => Ok(parsed.url),
+            _ => Ok(fallback_url),
+        },
+        Err(err) => {
+            tracing::warn!("Web handoff request failed, falling back to /subscribe: {}", err);
+            Ok(fallback_url)
+        }
+    }
+}
+
+/// Reconcile supporter status from the server and return the refreshed local AuthState.
+#[tauri::command]
+pub async fn sync_refresh_auth_state(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<auth::AuthState, String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    auth::refresh_profile_with_server_reconcile(&db, &server_url).await
 }
 
 /// Link a Ko-fi donation email to the current account (Flow B — email mismatch).
