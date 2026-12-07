@@ -211,20 +211,31 @@ pub async fn sync_login_with_password(
 
     #[derive(serde::Deserialize)]
     struct CloudLoginResponse {
-        #[serde(alias = "token")]
-        access_token: String,
-        refresh_token: String,
+        access_token: Option<String>,
+        token: Option<String>,
+        refresh_token: Option<String>,
+        #[serde(rename = "refreshToken")]
+        refresh_token_camel: Option<String>,
     }
 
     let parsed: CloudLoginResponse = serde_json::from_str(&body)
         .map_err(|e| format!("Failed to parse login response: {}", e))?;
 
+    let access_token = parsed
+        .access_token
+        .or(parsed.token)
+        .ok_or_else(|| "Missing access token in login response".to_string())?;
+    let refresh_token = parsed
+        .refresh_token
+        .or(parsed.refresh_token_camel)
+        .ok_or_else(|| "Missing refresh token in login response".to_string())?;
+
     complete_cloud_login(
         &app_handle,
         db.inner(),
         sync_state.inner(),
-        &parsed.access_token,
-        &parsed.refresh_token,
+        &access_token,
+        &refresh_token,
     )
     .await
 }
@@ -705,10 +716,11 @@ pub async fn server_connect(
 
     #[derive(serde::Deserialize)]
     struct LoginResponse {
-        #[serde(alias = "access_token")]
-        token: String,
-        #[serde(default, alias = "refreshToken")]
+        token: Option<String>,
+        access_token: Option<String>,
         refresh_token: Option<String>,
+        #[serde(rename = "refreshToken")]
+        refresh_token_camel: Option<String>,
         user: UserResponse,
     }
     #[derive(serde::Deserialize)]
@@ -719,8 +731,13 @@ pub async fn server_connect(
 
     let login_res: LoginResponse = resp.json().await
         .map_err(|e| format!("Failed to parse login response: {}", e))?;
+    let login_token = login_res
+        .token
+        .or(login_res.access_token)
+        .ok_or_else(|| "Missing access token in login response".to_string())?;
+    let login_refresh = login_res.refresh_token.or(login_res.refresh_token_camel);
 
-    auth::store_auth_tokens_optional(&db, &login_res.token, login_res.refresh_token.as_deref())?;
+    auth::store_auth_tokens_optional(&db, &login_token, login_refresh.as_deref())?;
     auth::store_user_profile(
         &db,
         &login_res.user.id,

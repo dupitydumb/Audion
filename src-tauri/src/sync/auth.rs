@@ -129,11 +129,12 @@ pub struct UserProfileInner {
 
 #[derive(Debug, Deserialize)]
 struct RefreshResponse {
-    // Server (audion-server-docker) returns "token", cloud sync server returns "access_token"
-    #[serde(alias = "access_token")]
-    token: String,
-    #[serde(default, alias = "refreshToken")]
+    // Cloud server sends both "token" and "access_token"; avoid serde alias duplicate-field error
+    token: Option<String>,
+    access_token: Option<String>,
     refresh_token: Option<String>,
+    #[serde(rename = "refreshToken")]
+    refresh_token_camel: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -489,21 +490,27 @@ async fn refresh_access_token_with_hint(
         )
     })?;
 
+    let new_access_token = data
+        .access_token
+        .or(data.token)
+        .ok_or_else(|| "Missing token in refresh response".to_string())?;
+    let rotated_refresh = data.refresh_token.or(data.refresh_token_camel);
+
     // Store the new access token (and rotated refresh token if returned, or for custom server single-token JWT)
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, &data.token)
+        crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, &new_access_token)
             .map_err(|e| e.to_string())?;
-        if let Some(ref rotated_refresh) = data.refresh_token {
+        if let Some(ref rotated_refresh) = rotated_refresh {
             crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, rotated_refresh)
                 .map_err(|e| e.to_string())?;
         } else if is_custom_server {
-            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, &data.token)
+            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, &new_access_token)
                 .map_err(|e| e.to_string())?;
         }
     }
 
-    Ok(data.token)
+    Ok(new_access_token)
 }
 
 /// Fetch the user profile from the server and store it locally.
