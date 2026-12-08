@@ -1,67 +1,41 @@
-## [v1.6.2] - 2026-12-04
+## [v1.6.3] - 2026-12-08
 
-### Highlights: Unified Native `rodio` Playback Across All Platforms (No More HTML5 Audio Unless Native Is Unavailable), Streaming via `stream-download`, iOS Folder Scanning, Unified Mobile Bottom Sheets, and UI/UX Consistency
+### Highlights: Account-Wide Play History & Listening Stats, Subsonic Catalog in the Native Library, Email/Password Sync, Native Discover, CORS-Safe Plugin Playback with EQ, Persistent Tracklist Sorting, and a Smarter Sync Indicator
 
-### 🔄 New Audio Workflow — 100% Native `rodio` First
-Audion now runs **entirely on the native Rust `rodio` audio engine** across Desktop, Android, and iOS for both local files and streaming tracks. **HTML5 / WebView audio is no longer used** unless native playback is unavailable (live manifest streams, unsupported codec fallback, or manual Compatibility Mode).
+### 🎵 Play History & Listening Stats Sync Across Devices
+* Plays recorded while signed in now carry a stable event ID and sync to Audion Server. Every delta and full sync pulls the new `GET /sync/history` endpoint with its own cursor, so **Top Tracks/Albums/Artists, Recently Played, Continue Listening and listening time now include plays from every device on the account.**
+* Imported plays keep their original `playedAt`, so month-based stats land in the right month even when a device syncs later. Tracks that are not present locally are added as metadata-only placeholders, and album IDs are resolved so album stats stay complete.
+* History is deduplicated by event ID plus a ±2-second content match for plays recorded before this update — re-pulls, full syncs and cursor resets never double-count.
+* History pulls run after metadata sync and are non-fatal: a stats hiccup never fails a library sync. **Self-hosted servers need the matching Audion Server update (new `/sync/history` route and `play_history.seq` migration).**
 
-```
-Track Source (Local File / Audion Server / Subsonic / YouTube / Plugin Stream)
-   │
-   ├─► Native `rodio` Pipeline (Primary Engine on All Platforms)
-   │      ├─► Local File ──────────┐
-   │      └─► HTTP(S) Stream ──► `stream-download` (`TempStorageProvider` + disk cache)
-   │                               │
-   │                               ▼
-   │                 `SymphoniaSource` / `OpusSource`
-   │                               │
-   │                               ▼
-   │         `GatedSource` Slots + `SharedClock` + `DecisionThread`
-   │             (sample-accurate gapless & equal-power crossfade)
-   │                               │
-   │                               ▼
-   │             `EqSource` + `LimiterSource` + ReplayGain
-   │             (bypassed in WASAPI Exclusive Mode)
-   │                               │
-   │                               ▼
-   │                       Audio Output Device
-   │
-   └─► HTML5 / AVPlayer Fallback (Only When Native Is Unavailable)
-          • Unsupported native codec profile (per-track automatic fallback)
-          • Live radio / manifest streams (.m3u8, .m3u, .pls, .mpd)
-          • Repeated native failures or manual Compatibility Mode
-```
+### 🔐 Sync Accounts & Real-Time Updates
+* Added email/password sign-in alongside OAuth, with a two-step login modal and web portal handoff for account management.
+* Enabled real-time sync notifications between devices and fixed pull-only pushes sending an unnecessary idempotency key.
+* Normalized refresh-token response aliases through shared helpers so `token`, `access_token` and `refreshToken` responses all rotate correctly, with the missing auth strings added.
 
-### 🎧 New Audio Playback Architecture
-* **Gated Dual-Track Mixer & Frame-Accurate `SharedClock`**:
-  * Rebuilt native playback around a single `rodio::mixer::Mixer` and `ClockAdvancingSource` (`SharedClock`) where every rendered sample drives timing, position, seek, and transition scheduling.
-  * Replaced separate overlapping output streams with `GatedSource` slots and a unified `DecisionThread` that schedules sample-accurate gapless transitions (`crossfade_seconds = 0`) and equal-power crossfade ramps (`fade_in_gain` / `fade_out_gain`) for both automatic and manual skips.
-  * Stream-wide `EqSource` and `LimiterSource` wrap the summed mixer output so EQ and limiting stay seamless across crossfades; WASAPI exclusive mode bypasses EQ, limiter, resampling, and crossfade for bit-pure output.
-  * Seamless live output device switching preserves exact playback frame position—including active mid-crossfade envelopes—when moving between audio devices.
-* **Unified Native Progressive Streaming (`stream-download`)**:
-  * Routed progressive HTTP/HTTPS streams—including Audion Server, Subsonic, YouTube, and plugin/catalog streams—through `stream-download` (`reqwest-rustls` + `TempStorageProvider`) into the same Rust `SymphoniaSource` / `OpusSource` + DSP pipeline as local files on Windows, macOS, Linux, Android, and iOS.
-  * Skipped unnecessary JS `blob:` proxying when native audio is active (and unwrapped `api.fetchBlob` URLs back to direct HTTP(S)), while keeping live radio and manifest streams (`.m3u`, `.m3u8`, `.pls`, `.mpd`) on HTML5 / `AVPlayer`.
-  * Added streaming buffer progress events (`BufferProgress`) and one-shot disk cache persistence for completed streams.
-  * Added per-track HTML5/AVPlayer fallback (`fallbackCurrentTrackToHtml5`) when native decoding rejects unsupported codec profiles (e.g., complex AAC), keeping metadata, duration ticker, play-history/scrobble timing, and native stop state in sync across track transitions.
-  * Attached matching YouTube client `User-Agent` headers in `stream_source` for `googlevideo.com` streams, forwarded download options (`forDownload`) to stream providers, and guarded all playback and preload paths against falling back to short preview URLs.
-  * Bounded consecutive playback error skips (`trySkipOnPlaybackError`) to prevent queue cascade-skipping on network/offline failures, and gated Windows Jump List updates behind `isWindows()`.
+### 🎧 Subsonic in the Native Library
+* Integrated the Subsonic catalog into the native library: browse albums/artists/tracks natively, stream and download through the existing player, and keep the server and local library in two-way sync.
+* Added a Server Hub with a connected-server status card and auto-saved connection preferences.
 
-### 📱 iOS & Mobile Experience
-* **iOS Background Playback, Downloads & Lyrics Polish**:
-  * Added iOS `UIBackgroundTask` lifecycle handling (`ios_audio.m`) and eager plugin stream preloading for uninterrupted background playback, set iOS default downloads to `appDataDir/Downloads`, and hid the iOS WebKit text caret on tapped fullscreen lyric lines.
-* **iOS Native Folder Picker & Security-Scoped Scanning**:
-  * Added native `UIDocumentPickerViewController` (`UTTypeFolder`) integration with persistent security-scoped bookmarks so users can pick, scan, rescan, and play local music folders on iOS across app restarts.
-* **Unified Bottom Sheets & Directional Animations**:
-  * Standardized mobile `QueuePanel`, `ConnectPanel`, `MetadataModal`, `PluginUpdateDialog`, `UpdatePopup`, `LoginModal`, `LyricCardModal`, `PlaylistImportModal`, `StatsForNerdsModal`, `PluginManager`, `ContextMenu`, and `FullScreenMobileBottomSheet` onto the shared `.mobile-menu-backdrop` / `.mobile-menu-sheet` shell with drag-to-dismiss (`sheetDragDismiss`) and symmetric vertical enter/exit transitions.
-  * Aligned mobile `FullScreenPlayer` exit animations, drag-dismiss behavior, and `ContextMenu` inline submenus with their icon directions; added horizontal drag feedback on `MobileMiniPlayer` swipe-to-skip and kept `LyricsPanel` full-screen on mobile.
-* **Mobile Fullscreen Lyrics & Layout**:
-  * Fixed fullscreen mobile lyrics scrolling and auto-scroll on iOS by constraining `.mobile-lyrics-wrapper` as a flex column, configuring `gestureGuard` to target `.lyrics-content`, and resetting active-line tracking on track changes.
-  * Eliminated double top bars on mobile Home and detail views, added `--bottom-chrome-inset` + safe-area clearance on `MobileHome` and `Settings`, and enforced 44px touch targets across mobile navigation and sidebar controls.
+### 🧭 Discover, Natively
+* Discover is now a native view instead of an embedded experience, keeping navigation and playback consistent with the rest of the app.
 
-### 🎨 UI Consistency, Player Controls & Accessibility
-* **Design Tokens & Theme Contrast**:
-  * Synced dark/light text contrast tokens in `theme.ts` with `app.css`, fixed undefined CSS variables across settings/sidebar/inspector, unified modal backdrops (`--backdrop-modal`) and popover surfaces, and fixed light-mode contrast in `ConnectPanel`, `QueuePanel`, `LyricsPanel`, and accent buttons (`--text-on-accent`).
-* **Player Controls & Safety**:
-  * Fixed duplicate repeat-"1" badges, added local seek drag-preview with commit-on-release and floating time tooltips in fullscreen, restored `lastNonZeroVolume` on unmute, added mobile fullscreen lyrics source switching/retry, and added Sleep Timer Fade Out parity in the fullscreen bottom sheet.
-  * Added confirmation prompts before clearing the upcoming queue, blocked backdrop/drag-dismiss during plugin installation, prevented accidental `Enter` confirmation on destructive dialogs, and added `aria-label`, `title`, and `:focus-visible` rings across controls and views.
-  * Clamped error toast messages (160-char truncation + mobile 3-line clamp) so long errors never fill the screen, silenced noisy Apple Music lyric warning/error logs, and added a Developer Mode **Logs** settings category to inspect live console errors and backend log files on-device.
+### 🎞️ Stats Wrapped Redesign
+* Redesigned Wrapped with story-style slides, a kinetic-numbers bento layout and a share-card studio for exporting recap cards.
+
+### 🎚️ Plugin Streams + EQ: No More CORS Failures
+* Streams that never send CORS headers (such as YouTube `googlevideo` redirects) no longer fail preload or playback when EQ is enabled. Known CORS-hostile hosts bypass the WebAudio graph from the start instead of attempting a doomed request.
+* Unknown hosts get one managed preload retry without CORS, are remembered for the session, and show a single "EQ bypassed for this stream" notice. Stale preload errors are ignored and superseded preloads can no longer install duplicate timeouts.
+
+### ↕️ Tracklist Sorting Persists
+* Sort field and direction are remembered per list — Library, Liked Songs, playlists, albums and artists — and restored after switching tabs, reopening a view or restarting the app, on desktop and mobile.
+* Album and artist tracklists keep their own sort, so sorting Songs no longer changes how an album's track order is displayed.
+
+### ☁️ Sync Status Indicator Improvements
+* The indicator now shows an explicit **Offline** state with the queued-change count, keeps the pending badge visible on errors, caps the badge at `99+`, and refreshes relative "last synced" labels live.
+* Clicking an errored indicator surfaces the failure as a toast before retrying, and the control is keyboard-accessible with proper labels.
+* Mobile users now see the indicator in the top bar and on the Home header, not only in the desktop sidebar.
+
+### 🛠️ Under the Hood
+* Added the Audion Server play-history sync endpoint with a server-generated `seq` cursor, `(user_id, seq)` index, payload validation and real-time notifications for history-only pushes.
+* Improved track-hash handling, sync queue coalescing and error partitioning coverage in the server test suite.
