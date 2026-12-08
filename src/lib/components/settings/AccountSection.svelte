@@ -271,15 +271,17 @@
             >{$_('settings.logout')}</button>
           </div>
 
-          <div class="account-plan-banner" class:is-pro={$isSupporter && !$isOnTrial} class:is-trial={$isOnTrial}>
-            <div class="plan-banner-main">
-              <Icon name={$isSupporter ? "sparkles" : "cloud"} size={16} />
-              <div class="plan-banner-text">
-                <span class="plan-banner-title">
+          <div class="account-plan-strip" class:is-pro={$isSupporter && !$isOnTrial} class:is-trial={$isOnTrial}>
+            <div class="plan-strip-main">
+              <span class="plan-strip-icon" aria-hidden="true">
+                <Icon name={$isOnTrial ? "clock" : $isSupporter ? "check-circle" : "cloud"} size={16} />
+              </span>
+              <div class="plan-strip-text">
+                <span class="plan-strip-title">
                   {#if $isOnTrial}
-                    {$_('settings.trialPlan', { default: '7-Day Free Trial' })} &bull; {$trialDaysLeft} {$_('settings.daysLeft', { default: 'days left' })}
+                    {$_('settings.trialPlan', { default: '7-Day Free Trial' })} &middot; {$trialDaysLeft} {$_('settings.daysLeft', { default: 'days left' })}
                   {:else if $isSupporter}
-                    {$_('settings.proPlanTitle', { default: 'Audion Pro' })} &bull;
+                    {$_('settings.proPlanTitle', { default: 'Audion Pro' })} &middot;
                     {#if $authState.supporter_until}
                       {$_('settings.supporterUntil')} {formatSupporterUntil($authState.supporter_until)}
                     {:else}
@@ -289,7 +291,7 @@
                     {$_('settings.freePlan')}
                   {/if}
                 </span>
-                <span class="plan-banner-sub">
+                <span class="plan-strip-sub">
                   {#if $isSupporter}
                     {$_('settings.proPlanDesc', { default: 'Unlimited tracks, playlists, and cloud sync across devices.' })}
                   {:else}
@@ -298,7 +300,7 @@
                 </span>
               </div>
             </div>
-            <div class="plan-banner-actions">
+            <div class="plan-strip-actions">
               <button
                 type="button"
                 class="btn-outline-compact"
@@ -314,15 +316,16 @@
               </button>
               <button
                 type="button"
-                class="btn-outline-compact"
+                class="btn-outline-compact btn-icon-label"
                 disabled={refreshingStatus}
                 on:click={handleRefreshSupporterStatus}
+                aria-label={$_('settings.refreshStatus', { default: 'Refresh Status' })}
               >
-                <Icon name="refresh-cw" size={13} />
+                <Icon name="refresh-cw" size={13} className={refreshingStatus ? 'spin' : ''} />
                 <span>
                   {refreshingStatus
                     ? $_('settings.refreshingStatus', { default: 'Refreshing...' })
-                    : $_('settings.refreshStatus', { default: 'Refresh Status' })}
+                    : $_('settings.refreshStatus', { default: 'Refresh' })}
                 </span>
               </button>
             </div>
@@ -399,45 +402,45 @@
   .account-tier-badge {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
-    border-radius: 999px;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm, 4px);
     font-size: 0.6875rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    line-height: 1.3;
+    letter-spacing: 0.06em;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
   }
 
   .account-tier-badge.pro {
-    background: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.16);
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
     color: var(--accent-primary);
-    border: 1px solid rgba(var(--accent-primary-rgb, 29, 185, 84), 0.4);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 32%, transparent);
   }
 
   .account-tier-badge.trial {
-    background: rgba(255, 174, 66, 0.14);
+    background: color-mix(in srgb, var(--accent-warning, #ffae42) 12%, transparent);
     color: var(--accent-warning, #ffae42);
-    border: 1px solid rgba(255, 174, 66, 0.35);
+    border: 1px solid color-mix(in srgb, var(--accent-warning, #ffae42) 32%, transparent);
   }
 
   .account-tier-badge.free {
-    background: var(--bg-highlight);
-    color: var(--text-secondary);
-    border: 1px solid var(--border-color);
+    background: var(--surface-subtle);
+    color: var(--text-subdued);
+    border: 1px solid var(--border-subtle);
   }
 
-  .account-plan-banner {
+  .account-plan-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px;
-    padding: 10px 12px;
-    border-radius: var(--radius-md, 8px);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-subtle);
   }
 
-  .plan-banner-actions {
+  .plan-strip-actions {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -445,57 +448,80 @@
     flex-shrink: 0;
   }
 
-  :global(html.layout-mobile) .plan-banner-actions {
-    width: 100%;
-  }
-
-  :global(html.layout-mobile) .plan-banner-actions > .btn-outline-compact {
-    flex: 1 1 130px;
-    min-height: 44px;
-    justify-content: center;
-  }
-
-  .account-plan-banner.is-pro {
-    border-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.35);
-    background: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.07);
-  }
-
-  .account-plan-banner.is-trial {
-    border-color: rgba(255, 174, 66, 0.35);
-    background: rgba(255, 174, 66, 0.07);
-  }
-
-  .plan-banner-main {
-    display: flex;
+  .plan-strip-actions > .btn-outline-compact {
+    display: inline-flex;
     align-items: center;
+    gap: 6px;
+  }
+
+  .plan-strip-main {
+    display: flex;
+    align-items: flex-start;
     gap: 10px;
     min-width: 0;
+    flex: 1 1 240px;
   }
 
-  .account-plan-banner.is-pro .plan-banner-main {
+  .plan-strip-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .account-plan-strip.is-pro .plan-strip-icon {
+    background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
     color: var(--accent-primary);
   }
 
-  .account-plan-banner.is-trial .plan-banner-main {
+  .account-plan-strip.is-trial .plan-strip-icon {
+    background: color-mix(in srgb, var(--accent-warning, #ffae42) 12%, transparent);
     color: var(--accent-warning, #ffae42);
   }
 
-  .plan-banner-text {
+  .plan-strip-text {
     display: flex;
     flex-direction: column;
     gap: 2px;
     min-width: 0;
   }
 
-  .plan-banner-title {
+  .plan-strip-title {
     font-size: 0.8125rem;
     font-weight: 600;
     color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
   }
 
-  .plan-banner-sub {
+  .plan-strip-sub {
     font-size: 0.75rem;
-    color: var(--text-secondary);
+    color: var(--text-subdued);
+    line-height: 1.4;
+  }
+
+  :global(.spin) {
+    animation: account-spin 0.9s linear infinite;
+  }
+
+  @keyframes account-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  :global(html.layout-mobile) .plan-strip-actions {
+    width: 100%;
+  }
+
+  :global(html.layout-mobile) .plan-strip-actions > .btn-outline-compact {
+    flex: 1 1 130px;
+    min-height: 44px;
+    justify-content: center;
   }
 
   .server-profile-actions {
