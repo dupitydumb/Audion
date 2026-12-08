@@ -426,9 +426,9 @@ export async function initSync(): Promise<void> {
 
 
     // ─── Automatic Sync Trigger ──────────────────────────────────────────
-    // Watch for pending changes and online status. Trigger sync after a short delay.
-    // Enforces a 12-hour cooldown between auto-syncs to reduce server load.
-    // Also pauses sync when the app is in the background for > 5 minutes.
+    // Watch for pending changes, online status, and app visibility.
+    // Push local edits after a short 2s debounce without a multi-hour cooldown,
+    // and pause background pushes when the app is hidden for > 5 minutes.
     let lastVisibleAt = Date.now();
     let isAppVisible = true;
 
@@ -437,9 +437,13 @@ export async function initSync(): Promise<void> {
             document.removeEventListener('visibilitychange', visibilityHandler);
         }
         visibilityHandler = () => {
+            const wasVisible = isAppVisible;
             isAppVisible = document.visibilityState === 'visible';
             if (isAppVisible) {
                 lastVisibleAt = Date.now();
+                if (!wasVisible && get(isLoggedIn) && get(isOnline)) {
+                    triggerRealtimeSync();
+                }
             }
         };
         document.addEventListener('visibilitychange', visibilityHandler);
@@ -451,10 +455,6 @@ export async function initSync(): Promise<void> {
         return backgroundDuration > 5 * 60 * 1000; // 5 minutes
     };
 
-    // Automatic Sync Trigger constants
-    const LAST_SYNC_KEY = 'audion_last_auto_sync_at';
-    const AUTO_SYNC_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
-
     // Prevent initial sync on app open
     let isInitialCheck = true;
 
@@ -463,14 +463,9 @@ export async function initSync(): Promise<void> {
         // Skip the very first check to prevent sync on app open
         if (isInitialCheck) {
             isInitialCheck = false;
-            console.log('[Sync] Initial check skipped (cooldown active)');
+            console.log('[Sync] Initial check skipped');
             return;
         }
-
-        const now = Date.now();
-        // Read current cooldown timestamp from storage (don't use stale closure variable)
-        const currentLastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10);
-        const cooldownRemaining = currentLastSync + AUTO_SYNC_COOLDOWN_MS - now;
 
         const canSync =
             $status.pending_changes > 0 &&
@@ -478,33 +473,26 @@ export async function initSync(): Promise<void> {
             !$status.last_error &&
             get(isOnline) &&
             get(isLoggedIn) &&
-            cooldownRemaining <= 0 &&
             !isBackgroundPaused();
 
         if (canSync) {
             if (activeSyncTimeout) clearTimeout(activeSyncTimeout);
             activeSyncTimeout = setTimeout(() => {
                 activeSyncTimeout = null;
-                triggerSync(false);
-            }, 5000); // 5 second debounce for auto-sync
+                triggerRealtimeSync();
+            }, 2000); // 2 second debounce for real-time auto-sync
         } else if (activeSyncTimeout && ($status.is_syncing || $status.pending_changes === 0)) {
             clearTimeout(activeSyncTimeout);
             activeSyncTimeout = null;
         }
     });
 
-    // Also trigger when coming back online, but still respect cooldown
+    // Also trigger when coming back online to push pending edits or pull missed updates
     if (unsubIsOnline) unsubIsOnline();
     unsubIsOnline = isOnline.subscribe(($online) => {
         if ($online && !isInitialCheck) {
-            const $status = get(syncStatus);
-            const now = Date.now();
-            const currentLastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10);
-            if ($status.pending_changes > 0 &&
-                get(isLoggedIn) &&
-                (now - currentLastSync >= AUTO_SYNC_COOLDOWN_MS) &&
-                !isBackgroundPaused()) {
-                triggerSync(false);
+            if (get(isLoggedIn) && !isBackgroundPaused()) {
+                triggerRealtimeSync();
             }
         }
     });
@@ -813,9 +801,28 @@ export async function logout(): Promise<void> {
     await Promise.all([refreshAll(), loadLikedTracks(), loadActivityData()]);
 }
 
+let pendingFollowUpSync = false;
+
+/**
+ * Trigger an immediate real-time sync (for local mutations, WebSocket sync_notify,
+ * foreground resume, or reconnect). Bypasses the 12-hour cooldown and queues one
+ * follow-up sync if a sync is already in progress.
+ */
+export async function triggerRealtimeSync(): Promise<void> {
+    if (!isTauri()) return;
+    if (!get(authState).is_logged_in) return;
+
+    if (get(syncStatus).is_syncing) {
+        pendingFollowUpSync = true;
+        return;
+    }
+
+    await triggerSync(true);
+}
+
 /**
  * Trigger a sync.
- * @param forced If true, ignores the 12-hour cooldown (manual trigger).
+ * @param forced If true, ignores the 12-hour cooldown (manual or real-time trigger).
  */
 export async function triggerSync(forced = true): Promise<void> {
     if (!isTauri()) return;
@@ -823,12 +830,19 @@ export async function triggerSync(forced = true): Promise<void> {
     const auth = get(authState);
     if (!auth.is_logged_in) return;
 
+    if (get(syncStatus).is_syncing) {
+        if (forced) {
+            pendingFollowUpSync = true;
+        }
+        return;
+    }
+
     const LAST_SYNC_KEY = 'audion_last_auto_sync_at';
     const lastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10);
     const now = Date.now();
     const AUTO_SYNC_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
 
-    // Only proceed if forced (manual) or 12 hours passed
+    // Only proceed if forced (manual/real-time) or 12 hours passed
     if (!forced && (now - lastSync < AUTO_SYNC_COOLDOWN_MS)) {
         console.log('[Sync] Automatic sync skipped — cooldown active');
         return;
@@ -860,6 +874,11 @@ export async function triggerSync(forced = true): Promise<void> {
             last_error: errorMessage,
         }));
         syncProgress.set(defaultSyncProgress);
+    } finally {
+        if (pendingFollowUpSync) {
+            pendingFollowUpSync = false;
+            void triggerSync(true);
+        }
     }
 }
 

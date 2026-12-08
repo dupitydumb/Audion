@@ -541,13 +541,21 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
             .iter()
             .flat_map(|(item, _)| item.queue_ids.iter().copied())
             .collect();
-        let idempotency_key =
-            compute_batch_idempotency_key(&device_id, cursor, &batch_queue_ids, &changes);
+        let idempotency_key = if changes.is_empty() {
+            None
+        } else {
+            Some(compute_batch_idempotency_key(
+                &device_id,
+                cursor,
+                &batch_queue_ids,
+                &changes,
+            ))
+        };
 
         let push_body = SyncPushRequest {
             cursor,
             device_id: device_id.clone(),
-            idempotency_key: Some(idempotency_key),
+            idempotency_key,
             changes,
         };
 
