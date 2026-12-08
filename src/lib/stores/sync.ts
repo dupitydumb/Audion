@@ -10,10 +10,11 @@ import { writable, derived, readable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
-import { refreshAll, loadPlaylists, clearLibrary } from '$lib/stores/library';
+import { refreshAll, loadPlaylists, clearLibrary, tracks } from '$lib/stores/library';
 import { loadLikedTracks, likedTrackIds } from '$lib/stores/liked';
 import { isOnline } from '$lib/stores/network';
 import { loadActivityData, clearActivityData } from '$lib/stores/activity';
+import { pluginStore } from '$lib/stores/plugin-store';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -613,6 +614,72 @@ function pollSyncStatus(intervalMs = 2000, maxAttempts = 60): void {
     }, intervalMs);
 }
 
+const attemptedSyncedCoverIds = new Set<number>();
+let resolvingSyncedCovers = false;
+
+/**
+ * Resolve missing cover art for synced placeholder tracks (`sync://...`)
+ * using registered cover-source plugins, then persist via `update_track_cover_url`.
+ */
+async function resolveMissingSyncedCovers(): Promise<void> {
+    if (!isTauri() || resolvingSyncedCovers || !get(isOnline)) return;
+
+    const runtime = pluginStore.getRuntime();
+    if (!runtime) return;
+
+    const candidates = get(tracks).filter(
+        (t) =>
+            t.path?.startsWith('sync://') &&
+            !t.cover_url &&
+            !t.track_cover_path &&
+            !t.track_cover &&
+            Boolean(t.title?.trim()) &&
+            !attemptedSyncedCoverIds.has(t.id),
+    );
+    if (candidates.length === 0) return;
+
+    resolvingSyncedCovers = true;
+    let updatedCount = 0;
+
+    try {
+        const CONCURRENCY = 3;
+        for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+            const batch = candidates.slice(i, i + CONCURRENCY);
+            await Promise.all(
+                batch.map(async (track) => {
+                    attemptedSyncedCoverIds.add(track.id);
+                    try {
+                        const results = await runtime.resolveCover({
+                            title: track.title || '',
+                            artist: track.artist || undefined,
+                            album: track.album || undefined,
+                            type: 'cover',
+                        });
+                        const best = results
+                            .filter((r) => r.status === 'success' && Boolean(r.url))
+                            .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))[0];
+                        if (best?.url) {
+                            await invoke('update_track_cover_url', {
+                                trackId: track.id,
+                                coverUrl: best.url,
+                            });
+                            updatedCount++;
+                        }
+                    } catch {
+                        // Ignore individual cover lookup failures
+                    }
+                }),
+            );
+        }
+
+        if (updatedCount > 0) {
+            await refreshAll();
+        }
+    } finally {
+        resolvingSyncedCovers = false;
+    }
+}
+
 /**
  * Reload library, playlists, and liked tracks from the local DB after sync.
  * Called when a background sync finishes so the UI reflects imported data.
@@ -622,6 +689,7 @@ async function reloadAfterSync(): Promise<void> {
         console.log('[Sync] Reloading data after sync...');
         await Promise.all([refreshAll(), loadLikedTracks(), loadActivityData()]);
         console.log('[Sync] Data reload complete');
+        void resolveMissingSyncedCovers();
     } catch (error) {
         console.error('[Sync] Failed to reload data after sync:', error);
     }

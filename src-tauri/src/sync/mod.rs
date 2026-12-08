@@ -1221,6 +1221,20 @@ fn apply_full_sync_liked_tracks(
     Ok(())
 }
 
+/// Backfill `cover_url` on an existing track only when it currently has none.
+fn backfill_track_cover_url(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    cover_url: Option<&str>,
+) {
+    if let Some(url) = cover_url.filter(|u| !u.is_empty()) {
+        let _ = conn.execute(
+            "UPDATE tracks SET cover_url = ?1 WHERE id = ?2 AND (cover_url IS NULL OR cover_url = '')",
+            rusqlite::params![url, track_id],
+        );
+    }
+}
+
 /// Find an existing local track by metadata, or create a placeholder track.
 /// Returns the local track ID, or None if the track can't be created.
 fn find_or_create_synced_track(
@@ -1237,6 +1251,7 @@ fn find_or_create_synced_track(
     // 1. Try to find by title + artist in existing local tracks
     if let (Some(t), Some(a)) = (title, artist) {
         if let Ok(track_id) = find_local_track_by_metadata(conn, t, a) {
+            backfill_track_cover_url(conn, track_id, cover_url);
             return Ok(Some(track_id));
         }
     }
@@ -1252,6 +1267,7 @@ fn find_or_create_synced_track(
         .ok();
 
     if let Some(id) = existing {
+        backfill_track_cover_url(conn, id, cover_url);
         return Ok(Some(id));
     }
 
@@ -1356,6 +1372,7 @@ fn apply_full_sync_library_tracks(
         // Skip if a local track with this title+artist already exists
         if let (Some(t), Some(a)) = (title, artist) {
             if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
+                backfill_track_cover_url(&conn, track_id, cover_url);
                 if !server_id.is_empty() {
                     let lib_local_id = format!("lib_{}", track_id);
                     let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
@@ -1374,9 +1391,10 @@ fn apply_full_sync_library_tracks(
             )
             .ok();
 
-        if existing.is_some() {
+        if let Some(existing_id) = existing {
+            backfill_track_cover_url(&conn, existing_id, cover_url);
             if !server_id.is_empty() {
-                let lib_local_id = format!("lib_{}", existing.unwrap());
+                let lib_local_id = format!("lib_{}", existing_id);
                 let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
             }
             continue;
