@@ -69,6 +69,7 @@
     import StatsWidget from "$lib/components/desktophome/StatsWidget.svelte";
     import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
     import EmptyState from "./EmptyState.svelte";
+    import SyncStatus from "./SyncStatus.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
 
@@ -332,6 +333,7 @@
                     <span>{$_("common.scanning")}</span>
                 </div>
             {/if}
+            <SyncStatus variant="mobile" size={20} />
             <button
                 type="button"
                 class="header-icon-btn"
