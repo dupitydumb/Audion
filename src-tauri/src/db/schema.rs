@@ -328,6 +328,15 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         [],
     );
 
+    // Play history sync identity: the server's play event id, so a re-pulled
+    // event is never counted twice. NULL for plays recorded while logged out.
+    let _ = conn.execute("ALTER TABLE play_history ADD COLUMN remote_id TEXT", []);
+    let _ = conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_play_history_remote_id
+         ON play_history(remote_id) WHERE remote_id IS NOT NULL",
+        [],
+    );
+
     // Initialize playlist positions for existing playlists
     initialize_playlist_positions(conn)?;
 

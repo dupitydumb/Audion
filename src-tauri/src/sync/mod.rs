@@ -29,6 +29,13 @@ const MAX_RETRY_COUNT: i32 = 10;
 /// Max changes per push request to avoid Cloudflare Worker timeouts.
 const PUSH_CHUNK_SIZE: usize = 500;
 
+/// Play history pull page size (matches the server's max of 1000).
+const HISTORY_PAGE_LIMIT: usize = 500;
+
+/// How far back the first history pull reaches. Older plays stay on the server
+/// until the client is reset; the stats UI only needs the current month.
+const HISTORY_BACKFILL_DAYS: i64 = 365;
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,6 +96,39 @@ struct ServerChange {
     entity_id: String,
     operation: String,
     payload: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncHistoryResponse {
+    #[serde(default)]
+    items: Vec<SyncHistoryItem>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: i64,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncHistoryItem {
+    id: String,
+    #[serde(rename = "trackHash", default)]
+    track_hash: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
+    duration: Option<i64>,
+    #[serde(rename = "durationPlayed", default)]
+    duration_played: Option<i64>,
+    #[serde(rename = "sourceType", default)]
+    source_type: Option<String>,
+    #[serde(rename = "externalId", default)]
+    external_id: Option<String>,
+    #[serde(rename = "playedAt", default)]
+    played_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -625,6 +665,11 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
         sent_changes += batch.len();
     }
 
+    // Play history uses a separate cursor; a failure must not fail the sync.
+    if let Err(e) = pull_play_history(db, sync_state).await {
+        tracing::warn!("Play history pull failed (will retry next sync): {}", e);
+    }
+
     get_sync_status(db, sync_state)
 }
 
@@ -716,6 +761,11 @@ async fn perform_full_sync_inner(
         0,
     );
     push_local_data_to_server(db, sync_state).await?;
+
+    // Pull account-wide listening history so stats include other devices.
+    if let Err(e) = pull_play_history(db, sync_state).await {
+        tracing::warn!("Play history pull failed (will retry next sync): {}", e);
+    }
 
     emit_progress(sync_state, "done", "Sync complete!", 1, 1);
 
@@ -1416,6 +1466,148 @@ fn apply_full_sync_library_tracks(
     Ok(())
 }
 
+// ─── Play history pull ──────────────────────────────────────────────────────
+
+/// Pull play events from other devices. History has its own cursor because it
+/// is excluded from the change log (it would evict other entities at the
+/// server's 2000-row retention). Failures are non-fatal: stats catch up later.
+async fn pull_play_history(db: &Database, sync_state: &SyncState) -> Result<(), String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+
+    let mut cursor: i64 = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        queries::get_sync_meta(&conn, "history_cursor")
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+
+    // Z suffix (not +00:00) so the timestamp survives the query string untouched.
+    let from = (chrono::Utc::now() - chrono::Duration::days(HISTORY_BACKFILL_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+    loop {
+        let path = format!(
+            "/sync/history?cursor={}&limit={}&from={}",
+            cursor, HISTORY_PAGE_LIMIT, from
+        );
+        let resp_body = auth::authenticated_request(db, &server_url, "GET", &path, None).await?;
+        let response: SyncHistoryResponse = serde_json::from_str(&resp_body).map_err(|e| {
+            format!(
+                "Failed to parse history response: {} — Raw body: {}",
+                e, resp_body
+            )
+        })?;
+
+        let mut imported = 0usize;
+        if !response.items.is_empty() {
+            let conn = db.conn.lock().map_err(|e| e.to_string())?;
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            for item in &response.items {
+                match import_history_item(&tx, item) {
+                    Ok(true) => imported += 1,
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!("Failed to import play history event {}: {}", item.id, e)
+                    }
+                }
+            }
+            queries::set_sync_meta(&tx, "history_cursor", &response.next_cursor.to_string())
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        if imported > 0 {
+            tracing::info!("Imported {} play history events from server", imported);
+            emit_progress(
+                sync_state,
+                "history",
+                &format!("Synced {} plays...", imported),
+                imported,
+                imported,
+            );
+        }
+
+        cursor = response.next_cursor;
+        if !response.has_more {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+/// Apply one server play event. Returns true when local stats gained a play.
+fn import_history_item(
+    conn: &rusqlite::Connection,
+    item: &SyncHistoryItem,
+) -> Result<bool, String> {
+    if item.id.is_empty() {
+        return Ok(false);
+    }
+
+    let track_hash = item.track_hash.as_deref().unwrap_or("");
+    let (hash_title, hash_artist, hash_album) = split_track_hash(track_hash);
+
+    let track_id = find_or_create_synced_track(
+        conn,
+        track_hash,
+        item.title.as_deref().or(hash_title),
+        item.artist.as_deref().or(hash_artist),
+        item.album.as_deref().or(hash_album),
+        item.duration.map(|d| d as i32),
+        item.source_type.as_deref(),
+        item.external_id.as_deref(),
+        None,
+    )?;
+    let Some(track_id) = track_id else {
+        return Ok(false);
+    };
+
+    // Album stats join play_history.album_id; take it from the resolved track
+    // (placeholder tracks get one from their album metadata).
+    let album_id: Option<i64> = conn
+        .query_row(
+            "SELECT album_id FROM tracks WHERE id = ?1",
+            rusqlite::params![track_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(None);
+
+    // Clients store UTC as "YYYY-MM-DD HH:MM:SS" so strftime month bucketing
+    // keeps working; playedAt itself is RFC3339 from the server.
+    let played_at = item
+        .played_at
+        .as_deref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| {
+            dt.with_timezone(&chrono::Utc)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string());
+
+    let duration_played = item.duration_played.unwrap_or(0).max(0);
+    queries::import_play(
+        conn,
+        track_id,
+        album_id,
+        duration_played,
+        &item.id,
+        &played_at,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Split the "title|artist|album" track hash used across sync payloads.
+fn split_track_hash(track_hash: &str) -> (Option<&str>, Option<&str>, Option<&str>) {
+    let mut parts = track_hash.splitn(3, '|');
+    let title = parts.next().filter(|s| !s.is_empty());
+    let artist = parts.next().filter(|s| !s.is_empty());
+    let album = parts.next().filter(|s| !s.is_empty());
+    (title, artist, album)
+}
+
 // ─── Apply server changes ───────────────────────────────────────────────────
 
 fn apply_server_changes_with_conn(
@@ -1681,40 +1873,28 @@ fn apply_single_server_change_with_conn(
             // This is informational — the client already has its own scan-based library.
         }
         "play_history" => {
+            // The server keeps history out of the change log, so this path is
+            // only a forward-compatibility net; pulls use pull_play_history.
             if change.operation == "create" {
-                let track_hash = change
-                    .payload
-                    .get("trackHash")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let duration_played = change
-                    .payload
-                    .get("durationPlayed")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                let _played_at = change.payload.get("playedAt").and_then(|v| v.as_str());
-
-                if !track_hash.is_empty() {
-                    let parts: Vec<&str> = track_hash.splitn(3, '|').collect();
-                    if parts.len() == 3 {
-                        let title = if parts[0].is_empty() {
-                            None
-                        } else {
-                            Some(parts[0])
-                        };
-                        let artist = if parts[1].is_empty() {
-                            None
-                        } else {
-                            Some(parts[1])
-                        };
-
-                        if let (Some(t), Some(a)) = (title, artist) {
-                            if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
-                                let _ =
-                                    queries::record_play(&conn, track_id, None, duration_played);
-                            }
+                let mut value = change.payload.clone();
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("id".to_string(), serde_json::json!(change.entity_id));
+                }
+                match serde_json::from_value::<SyncHistoryItem>(value) {
+                    Ok(item) => {
+                        if let Err(e) = import_history_item(conn, &item) {
+                            tracing::warn!(
+                                "Failed to apply play history change {}: {}",
+                                change.entity_id,
+                                e
+                            );
                         }
                     }
+                    Err(e) => tracing::warn!(
+                        "Invalid play_history payload for {}: {}",
+                        change.entity_id,
+                        e
+                    ),
                 }
             }
         }
@@ -2120,5 +2300,84 @@ mod tests {
 
         let id = find_local_track_by_metadata(&conn, "bohemian rhapsody", "QUEEN").unwrap();
         assert!(id > 0);
+    }
+
+    fn make_history_item(id: &str, played_at: &str) -> SyncHistoryItem {
+        SyncHistoryItem {
+            id: id.to_string(),
+            track_hash: Some("History Song|History Artist|History Album".to_string()),
+            title: Some("History Song".to_string()),
+            artist: Some("History Artist".to_string()),
+            album: Some("History Album".to_string()),
+            duration: Some(200),
+            duration_played: Some(180),
+            source_type: Some("local".to_string()),
+            external_id: None,
+            played_at: Some(played_at.to_string()),
+        }
+    }
+
+    #[test]
+    fn history_import_is_idempotent_and_preserves_played_at() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        let item = make_history_item("play_remote_1", "2025-11-30T23:00:00Z");
+
+        assert!(import_history_item(&conn, &item).unwrap());
+        // Re-pulling the same event (cursor reset, full sync) must not double-count.
+        assert!(!import_history_item(&conn, &item).unwrap());
+
+        let (count, played_at): (i64, String) = conn
+            .query_row("SELECT COUNT(*), MAX(played_at) FROM play_history", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(played_at, "2025-11-30 23:00:00");
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM play_history WHERE strftime('%Y-%m', played_at) = '2025-11'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn history_import_backfills_legacy_rows_without_remote_id() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist, album, duration)
+             VALUES ('/music/h.mp3', 'History Song', 'History Artist', 'History Album', 200)",
+            [],
+        )
+        .unwrap();
+        let track_id: i64 = conn
+            .query_row("SELECT id FROM tracks LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO play_history (track_id, duration_played, played_at)
+             VALUES (?1, 180, '2025-11-30 23:00:00')",
+            rusqlite::params![track_id],
+        )
+        .unwrap();
+
+        // Same play recorded before remote ids existed arrives 1s later from the server.
+        let item = make_history_item("play_remote_legacy", "2025-11-30T23:00:01Z");
+        assert!(!import_history_item(&conn, &item).unwrap());
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM play_history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let remote: Option<String> = conn
+            .query_row("SELECT remote_id FROM play_history LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(remote.as_deref(), Some("play_remote_legacy"));
     }
 }
