@@ -46,7 +46,7 @@ import {
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
 import { registerRemoteCallbacks } from './remote';
-import { seek, setVolume, toggleShuffle, cycleRepeat } from './playback';
+import { seek, setVolume, toggleShuffle, cycleRepeat, broadcastState } from './playback';
 import { playTrack, playFromQueue } from './playback';
 import { updateMediaSessionPosition } from './media-session';
 import { getTrackByIdSync } from '$lib/stores/library';
@@ -434,6 +434,14 @@ export async function initAudioBackend(): Promise<void> {
         }
     });
     audioBackendUnsubscribers.push(unsubWs);
+
+    // Periodically broadcast playback state (every 2s) while playing locally so remote controllers stay in sync
+    const broadcastInterval = setInterval(() => {
+        if (get(isPlaying) && get(activeBackend) !== 'remote') {
+            broadcastState(false);
+        }
+    }, 2000);
+    audioBackendUnsubscribers.push(() => clearInterval(broadcastInterval));
 
     await initWindowsThumbarIntegration();
     await initSmtcIntegration();
