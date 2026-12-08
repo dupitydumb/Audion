@@ -273,7 +273,7 @@ export async function initAudioBackend(): Promise<void> {
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');
                 const track = get(currentTrack);
-                if (track && /decoder|unsupported|aac|complex/i.test(msg)) {
+                if (track && /decoder|unsupported|aac|complex|no audio track/i.test(msg)) {
                     _stopReckoning(get(currentTime));
                     console.warn('[Player] Unsupported native codec, falling back to HTML5/AVPlayer for track:', track.title);
                     fallbackCurrentTrackToHtml5(track).then((ok) => {
@@ -287,7 +287,7 @@ export async function initAudioBackend(): Promise<void> {
                     });
                     return;
                 }
-                const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|timeout|network/i.test(msg);
+                const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|no audio track|timeout|network/i.test(msg);
                 const errCount = isStreamOrDecodeError ? 0 : incrementPlayerNativeErrorCount();
                 _stopReckoning(get(currentTime));
                 isPlaying.set(false);

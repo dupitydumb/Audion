@@ -404,11 +404,12 @@ function _isManifestOrBlobStream(audioPath: string, format?: string | null): boo
 
 /**
  * Symphonia only supports AAC-LC (`mp4a.40.2`); HE-AAC (`xtags=heaudio`, `mp4a.40.5/29/42`,
- * YouTube itags `139`/`599`) or muxed `video/mp4` itag `18` triggers `aac too complex`
- * in Rust, so route those streams straight to HTML5/AVPlayer.
+ * YouTube itags `139`/`599`) triggers `aac too complex` in Rust, so route those streams
+ * straight to HTML5/AVPlayer. Muxed `video/mp4` (itag 18) carries AAC-LC audio and is
+ * handled by the isomp4 demuxer (which ignores the video track), so it may use native.
  */
 function _isNativeUnsupportedStream(audioPath: string): boolean {
-    return /(?:[?&]|%26)(?:xtags=[^&#]*heaudio|itag=(?:139|599)(?:&|#|$)|codecs=[^&#]*mp4a\.40\.(?:5|29|42)|mime=video(?:%2F|\/)mp4)/i.test(
+    return /(?:[?&]|%26)(?:xtags=[^&#]*heaudio|itag=(?:139|599)(?:&|#|$)|codecs=[^&#]*mp4a\.40\.(?:5|29|42))/i.test(
         audioPath,
     );
 }
