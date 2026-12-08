@@ -24,9 +24,11 @@ import {
     renamePlaylist,
     getTracksByAlbum,
     getTracksByArtist,
+    addExternalTrack,
+    getTrackById,
 } from '$lib/api/tauri';
 import { playTracks, addToQueue } from '$lib/stores/player';
-import { playlists, loadLibrary, loadPlaylists, adjustPlaylistTrackCount } from '$lib/stores/library';
+import { playlists, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
 import { goToAlbumDetail, goToArtistDetail } from '$lib/stores/view';
 import { pinItem, unpinItem, isPinned, pinnedItems } from '$lib/stores/pinned';
@@ -95,8 +97,13 @@ function buildGoToArtistItem(
     t: (key: string) => string,
     artist: string | null | undefined,
     artists: string[] | undefined,
+    onGoToArtist?: (artistName: string) => void,
 ): ContextMenuItem {
     const names = artists && artists.length > 0 ? artists : (artist ? [artist] : []);
+    const navigate = (name: string) => {
+        if (onGoToArtist) onGoToArtist(name);
+        else goToArtistDetail(name);
+    };
 
     if (names.length > 1) {
         return {
@@ -104,7 +111,7 @@ function buildGoToArtistItem(
             icon: 'user',
             submenu: names.map((name) => ({
                 label: name,
-                action: () => goToArtistDetail(name),
+                action: () => navigate(name),
             })),
         };
     }
@@ -112,9 +119,43 @@ function buildGoToArtistItem(
     return {
         label: t('contextMenu.goToArtist'),
         icon: 'user',
-        action: () => goToArtistDetail(names[0] || ''),
+        action: () => navigate(names[0] || ''),
         disabled: names.length === 0,
     };
+}
+
+/**
+ * Ensures an unsaved external catalog track (id < 0) is persisted in SQLite
+ * before performing DB-backed actions like Like or Add to Playlist.
+ */
+async function ensureTrackPersisted(track: Track): Promise<number> {
+    if (track.id > 0) return track.id;
+    if (!track.source_type || !track.external_id) return track.id;
+
+    const dbId = await addExternalTrack({
+        title: track.title || 'Unknown Title',
+        artist: track.artist || 'Unknown Artist',
+        album: track.album || undefined,
+        duration: track.duration ?? undefined,
+        cover_url: track.cover_url || undefined,
+        source_type: track.source_type,
+        external_id: track.external_id,
+        track_number: track.track_number ?? undefined,
+        disc_number: track.disc_number ?? undefined,
+        stream_url: (track as any).stream_url || (track.path?.startsWith('http') ? track.path : undefined),
+    });
+
+    const savedTrack = await getTrackById(dbId);
+    if (savedTrack) {
+        if (!savedTrack.cover_url && track.cover_url) {
+            savedTrack.cover_url = track.cover_url;
+        }
+        addExternalTrackToLibrary(savedTrack);
+    } else {
+        addExternalTrackToLibrary({ ...track, id: dbId });
+    }
+    track.id = dbId;
+    return dbId;
 }
 
 type Tfn = (key: string) => string;
@@ -339,6 +380,10 @@ export interface TrackMenuOptions {
     onMetadataOpen?: (track: Track) => void;
     /** called after successful delete (e.g. FullscreenPlayer passes toggleFullScreen) */
     onAfterDelete?: () => void;
+    /** optional override for Go to Album (e.g. in-Discover navigation) */
+    onGoToAlbum?: (track: Track) => void;
+    /** optional override for Go to Artist (e.g. in-Discover navigation) */
+    onGoToArtist?: (artistName: string, track: Track) => void;
     t: Tfn;
 }
 
@@ -357,6 +402,12 @@ export interface AlbumMenuOptions {
      * set false on surfaces that don't reflect pin state visually
      */
     showPin?: boolean;
+    /** include Change Artwork. default true */
+    showChangeArtwork?: boolean;
+    /** custom track loader for external/provider albums (defaults to getTracksByAlbum) */
+    getTracks?: (album: Album) => Promise<Track[]>;
+    /** optional override for Go to Artist */
+    onGoToArtist?: (artistName: string) => void;
     /**
      * component's local playAlbum function, required when showPlay is true
      * lives in the component because it needs playingAlbumId / pausedAlbumId
@@ -372,6 +423,14 @@ export interface ArtistMenuOptions<A extends Artist | { name: string } = Artist>
     artist: A;
     /** include a Play item. default true */
     showPlay?: boolean;
+    /** include an Add to Queue item. default false */
+    showAddToQueue?: boolean;
+    /** include Pin/Unpin to top. default true */
+    showPin?: boolean;
+    /** include Change Artwork. default true */
+    showChangeArtwork?: boolean;
+    /** custom track loader for external/provider artists (defaults to getTracksByArtist) */
+    getTracks?: (artist: A) => Promise<Track[]>;
     /**
      * component's local playArtist function. required when showPlay is true
      * lives in the component because it needs playingArtistName / pausedArtistName
@@ -477,7 +536,10 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         async (pid) => {
             try {
                 const results = await Promise.allSettled(
-                    targetTracks.map((tr) => addTrackToPlaylist(pid, tr.id)),
+                    targetTracks.map(async (tr) => {
+                        const dbId = await ensureTrackPersisted(tr);
+                        return addTrackToPlaylist(pid, dbId);
+                    }),
                 );
                 const succeeded = results.filter((r) => r.status === 'fulfilled').length;
                 if (succeeded > 0) adjustPlaylistTrackCount(pid, succeeded);
@@ -505,17 +567,32 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             return {
                 label: withCount(allLiked ? t('contextMenu.unlike') : t('contextMenu.like')),
                 icon: allLiked ? 'heart-filled' : 'heart',
-                action: () => {
-                    bulkTracks.forEach((tr) => {
-                        const liked = isLiked(tr.id);
-                        if (allLiked === liked) toggleLike(tr.id);
-                    });
+                action: async () => {
+                    for (const tr of bulkTracks) {
+                        const dbId = await ensureTrackPersisted(tr);
+                        const liked = isLiked(dbId);
+                        if (allLiked === liked) await toggleLike(dbId);
+                    }
                 },
             };
         })()
         : isLiked(track.id)
-            ? { label: t('contextMenu.unlike'), icon: 'heart-filled', action: () => toggleLike(track.id) }
-            : { label: t('contextMenu.like'), icon: 'heart', action: () => toggleLike(track.id) };
+            ? {
+                label: t('contextMenu.unlike'),
+                icon: 'heart-filled',
+                action: async () => {
+                    const dbId = await ensureTrackPersisted(track);
+                    await toggleLike(dbId);
+                },
+            }
+            : {
+                label: t('contextMenu.like'),
+                icon: 'heart',
+                action: async () => {
+                    const dbId = await ensureTrackPersisted(track);
+                    await toggleLike(dbId);
+                },
+            };
 
     // playlist-only (FullscreenPlayer mobile long-press) ===============================
     if (variant === 'playlist-only') {
@@ -592,6 +669,8 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     // full (TrackList, SearchResults)========================================================================
     //
 
+    const isCatalogTrack = track.id < 0;
+
     const items: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
         SEP,
@@ -631,17 +710,27 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         },
         SEP,
         addToPlaylistItem,
+        ...(!isCatalogTrack ? [
+            SEP,
+            buildChangeArtworkItem(t, 'track', track.id, () => {
+                opts.onArtworkCacheInvalidate?.(track.id);
+            }),
+        ] : []),
         SEP,
-        buildChangeArtworkItem(t, 'track', track.id, () => {
-            opts.onArtworkCacheInvalidate?.(track.id);
-        }),
-        SEP,
-        buildGoToArtistItem(t, track.artist, track.artists),
+        buildGoToArtistItem(
+            t,
+            track.artist,
+            track.artists,
+            opts.onGoToArtist ? (name) => opts.onGoToArtist!(name, track) : undefined,
+        ),
         {
             label: t('contextMenu.goToAlbum'),
             icon: 'disc',
-            action: () => { if (track.album_id) goToAlbumDetail(track.album_id); },
-            disabled: !track.album_id,
+            action: () => {
+                if (opts.onGoToAlbum) opts.onGoToAlbum(track);
+                else if (track.album_id) goToAlbumDetail(track.album_id);
+            },
+            disabled: opts.onGoToAlbum ? (!track.album && !track.album_id) : !track.album_id,
         },
         SEP,
         {
@@ -716,50 +805,52 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     // per-track deletable check
     // (matters for bulk: a mixed selection may have some local and some streaming-only tracks)
     const isTrackDeletable = (tr: Track) =>
-        !tr.source_type || tr.source_type === 'local' || tr.source_type === 'server';
+        tr.id > 0 && (!tr.source_type || tr.source_type === 'local' || tr.source_type === 'server');
 
-    items.push(
-        SEP,
-        {
-            label: withCount(t('contextMenu.deleteFromLibrary')),
-            icon: 'trash',
-            danger: true,
-            disabled: bulkTracks ? !bulkTracks.some(isTrackDeletable) : !isDeletable,
-            action: async () => {
-                const deletableTracks = targetTracks.filter(isTrackDeletable);
-                if (deletableTracks.length === 0) return;
+    if (!isCatalogTrack) {
+        items.push(
+            SEP,
+            {
+                label: withCount(t('contextMenu.deleteFromLibrary')),
+                icon: 'trash',
+                danger: true,
+                disabled: bulkTracks ? !bulkTracks.some(isTrackDeletable) : !isDeletable,
+                action: async () => {
+                    const deletableTracks = targetTracks.filter(isTrackDeletable);
+                    if (deletableTracks.length === 0) return;
 
-                const ok = await confirm(
-                    deletableTracks.length > 1
-                        ? `Are you sure you want to delete ${deletableTracks.length} tracks from your library? This will also remove the files from your computer.`
-                        : `Are you sure you want to delete "${deletableTracks[0].title}" from your library? This will also remove the file from your computer.`,
-                    { title: 'Delete Track', confirmLabel: 'Delete', danger: true },
-                );
-                if (!ok) return;
-
-                const results = await Promise.allSettled(deletableTracks.map((tr) => deleteTrack(tr.id)));
-                const deletedIds = new Set(
-                    deletableTracks.filter((_, i) => results[i].status === 'fulfilled').map((tr) => tr.id),
-                );
-                deletedIds.forEach((id) => {
-                    opts.onArtworkCacheInvalidate?.(id);
-                    opts.onAvailabilityCacheInvalidate?.(id);
-                });
-                if (deletedIds.size > 0) {
-                    await loadLibrary();
-                    opts.onTracksUpdated?.(sortedTracks.filter((t) => !deletedIds.has(t.id)));
-                    if (bulkTracks) multiSelect.clearSelections();
-                }
-                const failed = results.length - deletedIds.size;
-                if (failed > 0) {
-                    console.error(
-                        `[contextMenus] deleteTrack: ${failed} of ${results.length} tracks failed to delete`,
-                        results.filter((r) => r.status === 'rejected'),
+                    const ok = await confirm(
+                        deletableTracks.length > 1
+                            ? `Are you sure you want to delete ${deletableTracks.length} tracks from your library? This will also remove the files from your computer.`
+                            : `Are you sure you want to delete "${deletableTracks[0].title}" from your library? This will also remove the file from your computer.`,
+                        { title: 'Delete Track', confirmLabel: 'Delete', danger: true },
                     );
-                }
+                    if (!ok) return;
+
+                    const results = await Promise.allSettled(deletableTracks.map((tr) => deleteTrack(tr.id)));
+                    const deletedIds = new Set(
+                        deletableTracks.filter((_, i) => results[i].status === 'fulfilled').map((tr) => tr.id),
+                    );
+                    deletedIds.forEach((id) => {
+                        opts.onArtworkCacheInvalidate?.(id);
+                        opts.onAvailabilityCacheInvalidate?.(id);
+                    });
+                    if (deletedIds.size > 0) {
+                        await loadLibrary();
+                        opts.onTracksUpdated?.(sortedTracks.filter((t) => !deletedIds.has(t.id)));
+                        if (bulkTracks) multiSelect.clearSelections();
+                    }
+                    const failed = results.length - deletedIds.size;
+                    if (failed > 0) {
+                        console.error(
+                            `[contextMenus] deleteTrack: ${failed} of ${results.length} tracks failed to delete`,
+                            results.filter((r) => r.status === 'rejected'),
+                        );
+                    }
+                },
             },
-        },
-    );
+        );
+    }
 
     return items;
 }
@@ -772,6 +863,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
         showGoToArtist = false,
         showDelete = false,
         showPin = true,
+        showChangeArtwork = true,
         t,
     } = opts;
 
@@ -785,7 +877,9 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
                 icon: 'queue',
                 action: async () => {
                     try {
-                        const tracks = await getTracksByAlbum(album.id);
+                        const tracks = opts.getTracks
+                            ? await opts.getTracks(album)
+                            : await getTracksByAlbum(album.id);
                         if (tracks.length === 0) return;
                         addToQueue(tracks);
                         addToast(t('contextMenu.addedToQueue'), 'success');
@@ -800,13 +894,16 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             buildPinItem(t, 'album', album.id),
             SEP,
         ] : []),
-        buildChangeArtworkItem(t, 'album', album.id),
+        ...(showChangeArtwork ? [buildChangeArtworkItem(t, 'album', album.id)] : []),
         ...(showGoToArtist ? [
-            SEP,
+            ...(showChangeArtwork ? [SEP] : []),
             {
                 label: t('contextMenu.goToArtist'),
                 icon: 'user',
-                action: () => goToArtistDetail(album.artist || ''),
+                action: () => {
+                    if (opts.onGoToArtist) opts.onGoToArtist(album.artist || '');
+                    else goToArtistDetail(album.artist || '');
+                },
                 disabled: !album.artist,
             },
         ] : []),
@@ -836,17 +933,30 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
 }
 
 export function buildArtistContextMenu<A extends Artist | { name: string } = Artist>(opts: ArtistMenuOptions<A>): ContextMenuItem[] {
-    const { artist, showPlay = true, t } = opts;
+    const {
+        artist,
+        showPlay = true,
+        showAddToQueue = false,
+        showPin = true,
+        showChangeArtwork = true,
+        t,
+    } = opts;
+
+    const loadArtistTracks = async () =>
+        opts.getTracks ? await opts.getTracks(artist) : await getTracksByArtist(artist.name);
 
     // bulk-add all tracks by this artist to the target playlist
     // no dedicated addArtistToPlaylist backend command; we load the
     // artist's tracks via getTracksByArtist and fan out addTrackToPlaylist calls
     const addToPlaylistItem = buildAddToPlaylistItem(t, async (pid) => {
         try {
-            const tracks = await getTracksByArtist(artist.name);
+            const tracks = await loadArtistTracks();
             if (tracks.length === 0) return;
             const results = await Promise.allSettled(
-                tracks.map((track) => addTrackToPlaylist(pid, track.id)),
+                tracks.map(async (track) => {
+                    const dbId = await ensureTrackPersisted(track);
+                    return addTrackToPlaylist(pid, dbId);
+                }),
             );
             const succeeded = results.filter((r) => r.status === 'fulfilled').length;
             if (succeeded > 0) {
@@ -867,12 +977,32 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
     return [
         ...(showPlay ? [
             { label: t('contextMenu.play'), icon: 'play', action: () => opts.onPlay?.(artist) },
+        ] : []),
+        ...(showAddToQueue ? [
+            {
+                label: t('contextMenu.addToQueue'),
+                icon: 'queue',
+                action: async () => {
+                    try {
+                        const tracks = await loadArtistTracks();
+                        if (tracks.length === 0) return;
+                        addToQueue(tracks);
+                        addToast(t('contextMenu.addedToQueue'), 'success');
+                    } catch (err) {
+                        console.error('[contextMenus] addArtistToQueue failed:', err);
+                    }
+                },
+            },
+        ] : []),
+        ...(showPlay || showAddToQueue ? [SEP] : []),
+        ...(showPin ? [
+            buildPinItem(t, 'artist', artist.name),
             SEP,
         ] : []),
-        buildPinItem(t, 'artist', artist.name),
-        SEP,
-        buildChangeArtworkItem(t, 'artist', artist.name),
-        SEP,
+        ...(showChangeArtwork ? [
+            buildChangeArtworkItem(t, 'artist', artist.name),
+            SEP,
+        ] : []),
         addToPlaylistItem,
     ];
 }

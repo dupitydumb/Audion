@@ -31,6 +31,13 @@
 
     export let albums: Album[] = [];
     export let externalScroll: boolean = false;
+    export let disableLoadMore: boolean = false;
+    export let disablePinSorting: boolean = false;
+    export let getCoverUrl: ((album: Album) => string | null) | undefined = undefined;
+    export let onAlbumClick: ((album: Album, e: MouseEvent) => void) | undefined = undefined;
+    export let onAlbumPlay: ((album: Album) => void) | undefined = undefined;
+    export let onAlbumContextMenu: ((album: Album, e: MouseEvent) => void) | undefined = undefined;
+    export let onArtistClick: ((artistName: string) => void) | undefined = undefined;
 
     // Playback state
     $: playingAlbumId = $currentAlbumId;
@@ -38,13 +45,15 @@
     $: pausedAlbumId = !playing ? playingAlbumId : null;
 
     // Sorting/Pinning logic
-    $: sortedAlbums = [...albums].sort((a, b) => {
-        const aPinned = isPinned("album", a.id, $pinnedItems);
-        const bPinned = isPinned("album", b.id, $pinnedItems);
-        if (aPinned && !bPinned) return -1;
-        if (!aPinned && bPinned) return 1;
-        return 0; // Maintain original order if both same
-    });
+    $: sortedAlbums = disablePinSorting
+        ? albums
+        : [...albums].sort((a, b) => {
+            const aPinned = isPinned("album", a.id, $pinnedItems);
+            const bPinned = isPinned("album", b.id, $pinnedItems);
+            if (aPinned && !bPinned) return -1;
+            if (!aPinned && bPinned) return 1;
+            return 0; // Maintain original order if both same
+        });
 
     // Image error cache
     let failedImages = new Set<string>();
@@ -65,6 +74,10 @@
 
     // Playback
     async function playAlbum(album: Album) {
+        if (onAlbumPlay) {
+            onAlbumPlay(album);
+            return;
+        }
         if (pausedAlbumId === album.id) {
             togglePlay();
             return;
@@ -87,10 +100,18 @@
     // Navigation
     function handleAlbumClick(album: Album, e: MouseEvent) {
         if ((e.target as HTMLElement).closest("[data-mediacard-play]")) return;
+        if (onAlbumClick) {
+            onAlbumClick(album, e);
+            return;
+        }
         goToAlbumDetail(album.id);
     }
 
     function handleAlbumContextMenu(album: Album, e: MouseEvent) {
+        if (onAlbumContextMenu) {
+            onAlbumContextMenu(album, e);
+            return;
+        }
         contextMenu.set({
             visible: true,
             x: e.clientX,
@@ -106,6 +127,7 @@
     }
 
     async function handleLoadMore(): Promise<boolean> {
+        if (disableLoadMore) return false;
         return await loadMoreAlbums();
     }
 
@@ -127,14 +149,14 @@
     emptyStateConfig={emptyState}
     let:item={album}
 >
-    {@const cover = getAlbumCoverFromTracks(album.id)}
+    {@const cover = getCoverUrl ? getCoverUrl(album) : getAlbumCoverFromTracks(album.id)}
     {@const isNowPlaying = playingAlbumId === album.id && playing}
     {@const isPaused = pausedAlbumId === album.id}
 
     <MediaCard
         {isNowPlaying}
         {isPaused}
-        isPinned={isPinned("album", album.id, $pinnedItems)}
+        isPinned={!disablePinSorting && isPinned("album", album.id, $pinnedItems)}
         coverTransitionName={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : ""}
         playTooltip={$_("common.playAlbum")}
         resumeTooltip={$_("common.resumeAlbum")}
@@ -153,7 +175,10 @@
                 marqueeTrigger="external"
                 marqueeActive={isActive}
                 resetKey={album.id}
-                on:select={(e) => goToArtistDetail(e.detail)}
+                on:select={(e) => {
+                    if (onArtistClick) onArtistClick(e.detail);
+                    else goToArtistDetail(e.detail);
+                }}
             />
         </svelte:fragment>
         <svelte:fragment slot="cover">

@@ -69,6 +69,10 @@
   export let showMobileActionBar: boolean = true;
   export let externalScroll: boolean = false;
   export let queueTracks: Track[] | null = null; // New prop for unified queue context
+  export let showToolbar: boolean = true;
+  export let onPlayTrack: ((track: Track, index: number, sortedTracks: Track[]) => void) | undefined = undefined;
+  export let onGoToAlbum: ((track: Track) => void) | undefined = undefined;
+  export let onGoToArtist: ((artistName: string, track: Track) => void) | undefined = undefined;
 
   let localSelectMode = false;
   $: effectiveMultiSelectMode = multiSelectMode || localSelectMode;
@@ -533,6 +537,11 @@
 
     trackSelectionStore.selectSingle(trackId, trackIndex);
 
+    if (onPlayTrack) {
+      onPlayTrack(track, trackIndex, sortedTracks);
+      return;
+    }
+
     if (queueTracks) {
       const globalIndex = queueTracks.findIndex((t) => t.id === trackId);
       if (globalIndex !== -1) {
@@ -580,6 +589,8 @@
         onMetadataOpen: (t) => { metadataModalTrack = t; },
         onArtworkCacheInvalidate: (id) => { trackAlbumArtCache.delete(id); },
         onAvailabilityCacheInvalidate: (id) => { availabilityCache.delete(id); },
+        onGoToAlbum,
+        onGoToArtist,
         onTracksUpdated: (updated) => {
           tracks = updated;
           trackSelectionStore.clearSelections();
@@ -1477,7 +1488,7 @@
 {/if}
 
 <div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
-  {#if !$isMobile}
+  {#if !$isMobile && showToolbar}
     <div class="list-toolbar">
       <span class="toolbar-hint"
         >{showAdvancedMetadata
