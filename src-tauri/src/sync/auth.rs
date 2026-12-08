@@ -137,6 +137,18 @@ struct RefreshResponse {
     refresh_token_camel: Option<String>,
 }
 
+impl RefreshResponse {
+    fn rotated_access_token(&self) -> Option<&str> {
+        self.access_token.as_deref().or(self.token.as_deref())
+    }
+
+    fn rotated_refresh_token(&self) -> Option<&str> {
+        self.refresh_token
+            .as_deref()
+            .or(self.refresh_token_camel.as_deref())
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct JwtClaims {
     sub: Option<String>,
@@ -491,10 +503,10 @@ async fn refresh_access_token_with_hint(
     })?;
 
     let new_access_token = data
-        .access_token
-        .or(data.token)
+        .rotated_access_token()
+        .map(str::to_string)
         .ok_or_else(|| "Missing token in refresh response".to_string())?;
-    let rotated_refresh = data.refresh_token.or(data.refresh_token_camel);
+    let rotated_refresh = data.rotated_refresh_token().map(str::to_string);
 
     // Store the new access token (and rotated refresh token if returned, or for custom server single-token JWT)
     {
@@ -884,20 +896,20 @@ mod tests {
     fn refresh_response_accepts_token_and_access_token_aliases() {
         let r1: RefreshResponse =
             serde_json::from_str(r#"{"token":"t1"}"#).expect("parse token");
-        assert_eq!(r1.token, "t1");
-        assert!(r1.refresh_token.is_none());
+        assert_eq!(r1.rotated_access_token(), Some("t1"));
+        assert!(r1.rotated_refresh_token().is_none());
 
         let r2: RefreshResponse =
             serde_json::from_str(r#"{"access_token":"t2","refresh_token":"rt2"}"#)
                 .expect("parse access_token + refresh_token");
-        assert_eq!(r2.token, "t2");
-        assert_eq!(r2.refresh_token.as_deref(), Some("rt2"));
+        assert_eq!(r2.rotated_access_token(), Some("t2"));
+        assert_eq!(r2.rotated_refresh_token(), Some("rt2"));
 
         let r3: RefreshResponse =
             serde_json::from_str(r#"{"access_token":"t3","refreshToken":"rt3"}"#)
                 .expect("parse camelCase refreshToken");
-        assert_eq!(r3.token, "t3");
-        assert_eq!(r3.refresh_token.as_deref(), Some("rt3"));
+        assert_eq!(r3.rotated_access_token(), Some("t3"));
+        assert_eq!(r3.rotated_refresh_token(), Some("rt3"));
     }
 
     #[test]
