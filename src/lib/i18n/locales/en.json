@@ -1329,7 +1329,11 @@
     "hoursAgo": "{hours}h ago",
     "lastSynced": "Last synced: {time}",
     "minutesAgo": "{minutes}m ago",
-    "pendingCount": "{count} pending"
+    "pendingCount": "{count} pending",
+    "offline": "Offline",
+    "offlineShort": "changes will sync when you're back online",
+    "offlineHint": "You're offline — changes will sync when you're back online.",
+    "syncError": "Sync failed"
   },
   "search": {
     "loadMore": "Load more ({count} left)",

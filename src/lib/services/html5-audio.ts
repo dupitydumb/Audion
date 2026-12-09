@@ -256,7 +256,8 @@ export async function html5Preload(
     preloadReplayGainDb = replayGainDb;
 
     preloadAudio = new Audio();
-    
+    const preloadElement = preloadAudio;
+
     // Wire up events on the preload element
     preloadAudio.addEventListener('canplaythrough', () => {
         if (preloadPath === path) {
@@ -281,7 +282,28 @@ export async function html5Preload(
     });
 
     preloadAudio.addEventListener('error', (e) => {
-        const err = (e.target as HTMLAudioElement)?.error;
+        const el = e.target as HTMLAudioElement | null;
+        // Ignore stale errors from an element that has already been replaced.
+        if (!el || preloadAudio !== el) return;
+
+        const err = el.error;
+        const attemptedUrl = el.currentSrc || el.src || path;
+        const attemptedCors =
+            el.crossOrigin === 'anonymous' && classifyAudioPath(attemptedUrl) === 'stream';
+
+        if (attemptedCors) {
+            // The host refused the CORS request (e.g. a YouTube CDN). Remember it
+            // so playback skips the WebAudio graph, then retry the preload without CORS.
+            console.warn(
+                '[Html5Audio] Preload blocked by CORS; bypassing EQ for this stream:',
+                attemptedUrl,
+            );
+            notifyCorsEqBypass(attemptedUrl);
+            html5ClearPreload();
+            void html5Preload(path, trackId, replayGainDb);
+            return;
+        }
+
         console.error('[Html5Audio] Preload error for:', path, 'code:', err?.code, 'message:', err?.message);
         html5ClearPreload();
     });
@@ -323,6 +345,10 @@ export async function html5Preload(
         preloadAudio.src = resolvedPath;
         preloadAudio.load();
     }
+
+    // The error handler may have replaced this preload synchronously
+    // (CORS retry); the replacement owns the timeout/state now.
+    if (preloadAudio !== preloadElement) return;
 
     preloadTimeoutId = setTimeout(() => {
         if (preloadPath === path && preloadAudio) {
@@ -1035,12 +1061,28 @@ function getStreamHost(path: string): string | null {
     }
 }
 
+// Hosts that never send CORS headers on media responses. A crossOrigin request
+// fails before playback starts, so EQ/replay-gain must be bypassed up front
+// instead of attempting the graph once per CDN node.
+const KNOWN_CORS_HOSTILE_SUFFIXES = ['googlevideo.com'];
+
+function isKnownCorsHostileHost(host: string | null): boolean {
+    if (!host) return false;
+    const lower = host.toLowerCase();
+    return KNOWN_CORS_HOSTILE_SUFFIXES.some(
+        (suffix) => lower === suffix || lower.endsWith(`.${suffix}`),
+    );
+}
+
 function notifyCorsEqBypass(path: string): void {
     const host = getStreamHost(path);
+    const warningKey = isKnownCorsHostileHost(host) ? 'known-cors-hostile-host' : host;
     if (host) {
         corsBypassedHosts.add(host);
-        if (lastEqBypassWarningHost === host) return;
-        lastEqBypassWarningHost = host;
+    }
+    if (warningKey) {
+        if (lastEqBypassWarningHost === warningKey) return;
+        lastEqBypassWarningHost = warningKey;
     }
     addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
 }
@@ -1076,7 +1118,7 @@ function canUseHtml5EqForPath(path: string): boolean {
     if (kind !== 'stream') return true;
 
     const host = getStreamHost(path);
-    if (host && corsBypassedHosts.has(host)) return false;
+    if (host && (corsBypassedHosts.has(host) || isKnownCorsHostileHost(host))) return false;
 
     return true;
 }

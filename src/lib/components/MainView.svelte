@@ -34,6 +34,7 @@
     import DesktopHome from "./DesktopHome.svelte";
     import LikedSongs from "./LikedSongs.svelte";
     import EmptyState from "./EmptyState.svelte";
+    import SyncStatus from "./SyncStatus.svelte";
 
     import TrackList from "./track-list/TrackList.svelte";
     import AlbumGrid from "./AlbumGrid.svelte";
@@ -889,6 +890,7 @@
                     <span class="mobile-top-title truncate">{mobileTopTitle}</span>
                 </div>
                 <div class="mobile-top-actions">
+                    <SyncStatus variant="mobile" size={22} />
                     <button
                         class="mobile-top-btn"
                         on:click={openMobileSearch}

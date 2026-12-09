@@ -560,7 +560,7 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(trySkipOnPlaybackError('unsupported feature: aac: aac too complex')).toBe(true);
     });
 
-    it('routes HE-AAC and muxed video/mp4 YouTube streams directly to HTML5 without nativeAudioPlay', async () => {
+    it('routes HE-AAC YouTube streams directly to HTML5 without nativeAudioPlay', async () => {
         setPlayerNativeAudioUsed(true);
         mocks.nativeAudioPlay.mockClear();
         mocks.html5Play.mockClear();
@@ -577,6 +577,81 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
         expect(mocks.html5Play).toHaveBeenCalledWith(heAudioTrack.path, expect.any(Number), 0, null);
         expect(get(activeBackend)).toBe('html5');
+    });
+
+    it('routes muxed AAC-LC video/mp4 YouTube streams through nativeAudioPlay', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const muxedAacTrack: Track = {
+            ...makeTrack({ id: 93 }),
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4&c=ANDROID',
+            format: 'AAC',
+            bitrate: 96,
+        };
+
+        await playTrack(muxedAacTrack);
+
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(
+            muxedAacTrack.path,
+            muxedAacTrack.id,
+            null,
+        );
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('native');
+    });
+
+    it('still routes audio-only HE-AAC streams to HTML5', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const heAacAudioTrack: Track = {
+            ...makeTrack({ id: 94 }),
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=139&mime=audio%2Fmp4',
+            format: 'AAC',
+            bitrate: 48,
+        };
+
+        await playTrack(heAacAudioTrack);
+
+        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
+        expect(mocks.html5Play).toHaveBeenCalledWith(heAacAudioTrack.path, expect.any(Number), 0, null);
+        expect(get(activeBackend)).toBe('html5');
+    });
+
+    it('preloads muxed AAC-LC plugin streams natively', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.nativeAudioPreload.mockClear();
+
+        const local = makeTrack({ id: 95, path: '/music/current.flac' });
+        const streamUrl = 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4&c=ANDROID';
+        const nextStream = makeTrack({
+            id: 96,
+            path: 'youtube://next',
+            source_type: 'youtube' as any,
+            external_id: 'next',
+            stream_url: streamUrl,
+        } as any);
+
+        queue.set([local, nextStream]);
+        queueIndex.set(0);
+        shuffle.set(false);
+        shuffledIndices.set([]);
+        shuffledIndex.set(0);
+        userQueueCount.set(0);
+        repeat.set('none');
+
+        await playTrack(local);
+        await new Promise(r => setTimeout(r, 25));
+
+        expect(mocks.nativeAudioPreload).toHaveBeenCalledWith(
+            streamUrl,
+            nextStream.id,
+            null,
+            expect.any(Number),
+        );
     });
 
     it('advances UI without restarting playback when iOS AVQueuePlayer already auto-advanced, and keeps preferHttp on iOS', async () => {

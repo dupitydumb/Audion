@@ -1,6 +1,5 @@
 <script lang="ts">
     import {
-        authState,
         syncStatus,
         syncProgress,
         isLoggedIn,
@@ -8,15 +7,50 @@
         triggerSync,
         showLoginModal,
     } from "$lib/stores/sync";
+    import { isOnline } from "$lib/stores/network";
+    import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
+    import { readable } from "svelte/store";
+
+    /** Icon pixel size. Sidebar uses 16, mobile top bars pass 20–22. */
+    export let size = 16;
+    /**
+     * "sidebar" is the compact header chip; "mobile" matches the 40px touch
+     * targets in the mobile top bars.
+     */
+    export let variant: "sidebar" | "mobile" = "sidebar";
+
+    // Relative labels ("2m ago") must age even when no status event arrives.
+    const clock = readable(Date.now(), (set) => {
+        const id = setInterval(() => set(Date.now()), 30_000);
+        return () => clearInterval(id);
+    });
+
+    $: offline = $isLoggedIn && !$isOnline;
 
     function handleClick() {
-        if ($isLoggedIn) {
-            triggerSync();
-        } else {
+        if (!$isLoggedIn) {
             showLoginModal.set(true);
+            return;
         }
+        if (!$isOnline) {
+            addToast(
+                $_("syncStatus.offlineHint", {
+                    default: "You're offline — changes will sync when you're back online.",
+                }),
+                "info",
+            );
+            return;
+        }
+        if ($syncStatus.last_error) {
+            addToast(
+                formatSyncError($syncStatus.last_error) ||
+                    $_("syncStatus.syncError", { default: "Sync failed" }),
+                "error",
+            );
+        }
+        triggerSync();
     }
 
     // Format the last sync time as relative (e.g., "2m ago")
@@ -24,19 +58,20 @@
         timestamp: string | null,
         currentLocale: string | null | undefined,
         t: typeof $_,
+        nowMs: number,
     ): string {
-        if (!timestamp) return t('syncStatus.never');
+        if (!timestamp) return t("syncStatus.never");
 
         const date = new Date(timestamp);
         const seconds = Math.floor(date.getTime() / 1000);
-        if (isNaN(seconds)) return t('syncStatus.never');
+        if (isNaN(seconds)) return t("syncStatus.never");
 
-        const now = Math.floor(Date.now() / 1000);
+        const now = Math.floor(nowMs / 1000);
         const diff = now - seconds;
 
-        if (diff < 60) return t('syncStatus.justNow');
-        if (diff < 3600) return t('syncStatus.minutesAgo', { values: { minutes: Math.floor(diff / 60) } });
-        if (diff < 86400) return t('syncStatus.hoursAgo', { values: { hours: Math.floor(diff / 3600) } });
+        if (diff < 60) return t("syncStatus.justNow");
+        if (diff < 3600) return t("syncStatus.minutesAgo", { values: { minutes: Math.floor(diff / 60) } });
+        if (diff < 86400) return t("syncStatus.hoursAgo", { values: { hours: Math.floor(diff / 3600) } });
 
         return new Intl.DateTimeFormat(currentLocale || undefined, {
             day: "2-digit",
@@ -65,72 +100,91 @@
             ? Math.round(($syncProgress.current / $syncProgress.total) * 100)
             : 0;
 
-    $: lastSyncLabel = formatLastSync($syncStatus.last_sync_at, $locale, $_);
+    $: lastSyncLabel = formatLastSync($syncStatus.last_sync_at, $locale, $_, $clock);
 
-    let statusTitle = "";
-    $: {
+    $: pendingText =
+        $syncStatus.pending_changes > 0
+            ? $_("syncStatus.pendingCount", {
+                  values: { count: $syncStatus.pending_changes },
+              })
+            : "";
+
+    $: pendingLabel = $syncStatus.pending_changes > 99 ? "99+" : String($syncStatus.pending_changes);
+
+    $: statusTitle = (() => {
         if (!$isLoggedIn) {
-            statusTitle = $_('syncStatus.signInToSync');
-        } else if ($isSyncing) {
-            statusTitle = $syncProgress.message || $_('syncOverlay.synchronizing');
-        } else {
-            const parts = [
-                $_('syncStatus.lastSynced', { values: { time: lastSyncLabel } }),
-            ];
-            if ($syncStatus.pending_changes > 0) {
-                parts.push(
-                    $_('syncStatus.pendingCount', {
-                        values: { count: $syncStatus.pending_changes },
-                    }),
-                );
-            }
-            if ($syncStatus.last_error) {
-                parts.push(formatSyncError($syncStatus.last_error));
-            }
-            statusTitle = parts.join(" • ");
+            return $_("syncStatus.signInToSync");
         }
-    }
+        if (offline) {
+            const parts = [
+                $_("syncStatus.offline", { default: "Offline" }),
+                $_("syncStatus.offlineShort", {
+                    default: "changes will sync when you're back online",
+                }),
+            ];
+            if (pendingText) parts.push(pendingText);
+            return parts.join(" • ");
+        }
+        if ($isSyncing) {
+            return $syncProgress.message || $_("syncOverlay.synchronizing");
+        }
+        const parts = [
+            $_("syncStatus.lastSynced", { values: { time: lastSyncLabel } }),
+        ];
+        if (pendingText) parts.push(pendingText);
+        if ($syncStatus.last_error) parts.push(formatSyncError($syncStatus.last_error));
+        return parts.join(" • ");
+    })();
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
+<button
+    type="button"
     class="sync-status"
+    class:mobile={variant === "mobile"}
     class:logged-in={$isLoggedIn}
     class:syncing={$isSyncing}
-    class:has-error={$syncStatus.last_error}
+    class:offline
+    class:has-error={!!$syncStatus.last_error}
     on:click={handleClick}
     title={statusTitle}
+    aria-label={statusTitle}
 >
-    {#if $isLoggedIn}
-        {#if $isSyncing}
-            <!-- Spinning sync icon + progress text -->
-            <Icon name="sync" size={16} className="icon spinning" />
-            {#if $syncProgress.message}
-                <span class="progress-text">
-                    {#if $syncProgress.total > 0}
-                        {progressPercent}%
-                    {:else}
-                        …
-                    {/if}
-                </span>
-            {/if}
-        {:else if $syncStatus.last_error}
-            <!-- Error icon -->
-            <Icon name="alert-circle" size={16} className="icon error" />
-        {:else if $syncStatus.pending_changes > 0}
-            <!-- Pending changes dot -->
-            <Icon name="sync" size={16} className="icon pending" />
-            <span class="badge">{$syncStatus.pending_changes}</span>
-        {:else}
-            <!-- Synced (check) icon -->
-            <Icon name="check-circle" size={16} className="icon synced" />
-        {/if}
-    {:else}
+    {#if !$isLoggedIn}
         <!-- Cloud off icon (not logged in) -->
-        <Icon name="cloud-off" size={16} className="icon cloud-off" />
+        <Icon name="cloud-off" size={size} className="icon cloud-off" />
+    {:else if offline}
+        <!-- Logged in but the device has no connection -->
+        <Icon name="cloud-off" size={size} className="icon offline" />
+        {#if $syncStatus.pending_changes > 0}
+            <span class="badge">{pendingLabel}</span>
+        {/if}
+    {:else if $isSyncing}
+        <!-- Spinning sync icon + progress text -->
+        <Icon name="sync" size={size} className="icon spinning" />
+        {#if $syncProgress.message}
+            <span class="progress-text">
+                {#if $syncProgress.total > 0}
+                    {progressPercent}%
+                {:else}
+                    …
+                {/if}
+            </span>
+        {/if}
+    {:else if $syncStatus.last_error}
+        <!-- Error icon, with pending count when changes are queued behind it -->
+        <Icon name="alert-circle" size={size} className="icon error" />
+        {#if $syncStatus.pending_changes > 0}
+            <span class="badge error-badge">{pendingLabel}</span>
+        {/if}
+    {:else if $syncStatus.pending_changes > 0}
+        <!-- Pending changes dot -->
+        <Icon name="sync" size={size} className="icon pending" />
+        <span class="badge">{pendingLabel}</span>
+    {:else}
+        <!-- Synced (check) icon -->
+        <Icon name="check-circle" size={size} className="icon synced" />
     {/if}
-</div>
+</button>
 
 <style>
     .sync-status {
@@ -140,13 +194,29 @@
         position: relative;
         cursor: pointer;
         padding: 6px;
+        border: none;
         border-radius: 8px;
-        transition: all var(--transition-fast);
         background: transparent;
+        color: inherit;
+        font: inherit;
+        transition: all var(--transition-fast);
+        -webkit-tap-highlight-color: transparent;
     }
 
     .sync-status:hover {
         background: var(--bg-highlight);
+    }
+
+    .sync-status:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+    }
+
+    .sync-status.mobile {
+        width: 40px;
+        height: 40px;
+        padding: 8px;
+        border-radius: var(--radius-full, 9999px);
     }
 
     .icon {
@@ -154,6 +224,11 @@
         height: 15px;
         color: var(--text-subdued);
         transition: all var(--transition-fast);
+    }
+
+    .sync-status.mobile .icon {
+        width: 22px;
+        height: 22px;
     }
 
     .sync-status:hover .icon {
@@ -174,6 +249,11 @@
 
     .icon.cloud-off {
         color: var(--text-subdued);
+    }
+
+    .icon.offline {
+        color: var(--text-subdued);
+        opacity: 0.6;
     }
 
     .spinning {
@@ -210,6 +290,16 @@
         box-shadow: 0 0 0 2px var(--bg-base);
     }
 
+    .sync-status.mobile .badge {
+        top: 1px;
+        right: 1px;
+    }
+
+    .badge.error-badge {
+        background: var(--error-color);
+        color: #fff;
+    }
+
     .progress-text {
         font-size: 10px;
         font-weight: var(--font-weight-bold);
@@ -220,5 +310,11 @@
         text-align: center;
         font-variant-numeric: tabular-nums;
         letter-spacing: -0.02em;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .spinning {
+            animation: none;
+        }
     }
 </style>

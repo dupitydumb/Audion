@@ -8,6 +8,8 @@
         addExternalTrack,
         getTrackById,
         type Track,
+        type Album,
+        type Artist,
     } from "$lib/api/tauri";
     import {
         globalProviders,
@@ -18,6 +20,11 @@
     } from "$lib/plugins/providers";
     import { playTracks, currentTrack, isPlaying } from "$lib/stores/player";
     import { addToast } from "$lib/stores/toast";
+    import { contextMenu } from "$lib/stores/ui";
+    import {
+        buildAlbumContextMenu,
+        buildArtistContextMenu,
+    } from "$lib/menus/contextMenus";
     import {
         goToArtistDetail,
         goToAlbumDetail,
@@ -29,7 +36,9 @@
         addExternalTrackToLibrary,
     } from "$lib/stores/library";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
-    import MediaCard from "./MediaCard.svelte";
+    import TrackList from "./track-list/TrackList.svelte";
+    import AlbumGrid from "./AlbumGrid.svelte";
+    import ArtistGrid from "./ArtistGrid.svelte";
     import Icon from "$lib/components/Icon.svelte";
 
     type Tab = "all" | "tracks" | "albums" | "artists";
@@ -511,6 +520,250 @@
         };
     }
 
+    // Native TrackList / AlbumGrid / ArtistGrid adapters
+    let discoverAlbumMeta = new Map<number, MetadataAlbumItem>();
+    let discoverArtistMeta = new Map<string, MetadataArtistItem>();
+
+    function toNativeAlbum(
+        item: MetadataAlbumItem,
+        fallbackArtist?: string,
+    ): Album {
+        const syntheticId = -(Math.abs(hashString(`${item.provider_id || ""}:${item.id}:${item.title}`)) % 9000000) - 1;
+        const artistName = item.artist || fallbackArtist || "";
+        const enriched: MetadataAlbumItem = { ...item, artist: artistName };
+        discoverAlbumMeta.set(syntheticId, enriched);
+        return {
+            id: syntheticId,
+            name: item.title,
+            artist: artistName || null,
+            art_data: null,
+        };
+    }
+
+    function toNativeArtist(item: MetadataArtistItem): Artist {
+        discoverArtistMeta.set(item.name, item);
+        return {
+            name: item.name,
+            track_count: item.tracks?.length || 0,
+            album_count: item.albums?.length || 0,
+        };
+    }
+
+    $: nativeSearchTracks = trackResults.map((t) => toAudionTrack(t));
+    $: nativeSearchTopTracks = nativeSearchTracks.slice(0, 5);
+    $: nativeSearchAlbums = albumResults.map((a) => toNativeAlbum(a));
+    $: nativeSearchTopAlbums = nativeSearchAlbums.slice(0, 6);
+    $: nativeSearchArtists = artistResults.map((a) => toNativeArtist(a));
+    $: nativeSearchTopArtists = nativeSearchArtists.slice(0, 6);
+    $: nativeAlbumTracks = (currentAlbumDetail?.tracks || []).map((t) =>
+        toAudionTrack(
+            t,
+            currentAlbumDetail?.title,
+            currentAlbumDetail?.cover_url,
+            currentAlbumDetail?.artist,
+        ),
+    );
+    $: nativeArtistTopTracks = (currentArtistDetail?.tracks || [])
+        .slice(0, 10)
+        .map((t) =>
+            toAudionTrack(
+                t,
+                t.album,
+                t.cover_url || currentArtistDetail?.avatar_url,
+                t.artist || currentArtistDetail?.name,
+            ),
+        );
+    $: nativeArtistDiscography = filteredDiscography.map((a) =>
+        toNativeAlbum(a, currentArtistDetail?.name),
+    );
+
+    async function handleDiscoverTrackPlay(
+        track: Track,
+        index: number,
+        sortedTracks: Track[],
+    ) {
+        if (
+            track.source_type === "musicbrainz" &&
+            activeStreamProviders.length === 0
+        ) {
+            await playViaListenBrainz({
+                id: track.external_id || String(track.id),
+                external_id: track.external_id || undefined,
+                title: track.title || "Unknown Title",
+                artist: track.artist || "Unknown Artist",
+                album: track.album || undefined,
+                duration: track.duration || undefined,
+                cover_url: track.cover_url || undefined,
+                source_type: track.source_type || undefined,
+            });
+            return;
+        }
+        playTracks(sortedTracks, index);
+    }
+
+    function handleDiscoverTrackGoToAlbum(track: Track) {
+        if (track.album_id) {
+            goToAlbumDetail(track.album_id);
+            return;
+        }
+        if (track.album) {
+            navigateToAlbum(
+                undefined,
+                track.album,
+                track.artist || undefined,
+                track.source_type || undefined,
+                track.cover_url || undefined,
+            );
+        }
+    }
+
+    function handleDiscoverTrackGoToArtist(artistName: string, track: Track) {
+        if (!artistName) return;
+        navigateToArtist(
+            undefined,
+            artistName,
+            track.source_type || undefined,
+        );
+    }
+
+    async function fetchDiscoverAlbumTracks(album: Album): Promise<Track[]> {
+        const meta = discoverAlbumMeta.get(album.id);
+        if (!meta) return [];
+        if (meta.tracks && meta.tracks.length > 0) {
+            return meta.tracks.map((t) =>
+                toAudionTrack(t, meta.title, meta.cover_url, meta.artist),
+            );
+        }
+        const detail = await globalProviders.getAlbum(
+            meta.id,
+            meta.provider_id,
+        );
+        if (!detail?.tracks?.length) return [];
+        return detail.tracks.map((t: MetadataTrackItem) =>
+            toAudionTrack(t, detail.title, detail.cover_url, detail.artist),
+        );
+    }
+
+    async function fetchDiscoverArtistTracks(artist: Artist): Promise<Track[]> {
+        const meta = discoverArtistMeta.get(artist.name);
+        if (!meta) return [];
+        if (meta.tracks && meta.tracks.length > 0) {
+            return meta.tracks.map((t) =>
+                toAudionTrack(t, t.album, t.cover_url || meta.avatar_url, t.artist || meta.name),
+            );
+        }
+        const detail = await globalProviders.getArtist(
+            meta.id,
+            meta.provider_id,
+        );
+        if (!detail?.tracks?.length) return [];
+        return detail.tracks.map((t: MetadataTrackItem) =>
+            toAudionTrack(t, t.album, t.cover_url || detail.avatar_url, t.artist || detail.name),
+        );
+    }
+
+    function handleDiscoverAlbumClick(album: Album) {
+        const meta = discoverAlbumMeta.get(album.id);
+        if (!meta) return;
+        navigateToAlbum(
+            meta.id,
+            meta.title,
+            meta.artist,
+            meta.provider_id,
+            meta.cover_url,
+        );
+    }
+
+    async function handleDiscoverAlbumPlay(album: Album) {
+        const meta = discoverAlbumMeta.get(album.id);
+        if (!meta) return;
+        try {
+            const tracks = await fetchDiscoverAlbumTracks(album);
+            if (tracks.length > 0) {
+                playTracks(tracks, 0, {
+                    type: "album",
+                    displayName: meta.title,
+                });
+            } else {
+                handleDiscoverAlbumClick(album);
+            }
+        } catch {
+            handleDiscoverAlbumClick(album);
+        }
+    }
+
+    function handleDiscoverAlbumContextMenu(album: Album, e: MouseEvent) {
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: buildAlbumContextMenu({
+                album,
+                showPlay: true,
+                showAddToQueue: true,
+                showGoToArtist: !!album.artist,
+                showPin: false,
+                showChangeArtwork: false,
+                showDelete: false,
+                getTracks: fetchDiscoverAlbumTracks,
+                onPlay: handleDiscoverAlbumPlay,
+                onGoToArtist: (artistName) => {
+                    const meta = discoverAlbumMeta.get(album.id);
+                    navigateToArtist(undefined, artistName, meta?.provider_id);
+                },
+                t: $_,
+            }),
+        });
+    }
+
+    function handleDiscoverArtistClick(artist: Artist) {
+        const meta = discoverArtistMeta.get(artist.name);
+        if (!meta) return;
+        navigateToArtist(
+            meta.id,
+            meta.name,
+            meta.provider_id,
+            meta.avatar_url,
+        );
+    }
+
+    async function handleDiscoverArtistPlay(artist: Artist) {
+        const meta = discoverArtistMeta.get(artist.name);
+        if (!meta) return;
+        try {
+            const tracks = await fetchDiscoverArtistTracks(artist);
+            if (tracks.length > 0) {
+                playTracks(tracks, 0, {
+                    type: "artist",
+                    artistName: meta.name,
+                    displayName: meta.name,
+                });
+            } else {
+                handleDiscoverArtistClick(artist);
+            }
+        } catch {
+            handleDiscoverArtistClick(artist);
+        }
+    }
+
+    function handleDiscoverArtistContextMenu(artist: Artist, e: MouseEvent) {
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: buildArtistContextMenu({
+                artist,
+                showPlay: true,
+                showAddToQueue: true,
+                showPin: false,
+                showChangeArtwork: false,
+                getTracks: fetchDiscoverArtistTracks,
+                onPlay: handleDiscoverArtistPlay,
+                t: $_,
+            }),
+        });
+    }
+
     async function playSong(
         track: MetadataTrackItem,
         contextTracks?: MetadataTrackItem[],
@@ -896,144 +1149,15 @@
                                         <Icon name="arrow-right" size={14} />
                                     </button>
                                 </div>
-                                <div class="song-table">
-                                    {#each trackResults.slice(0, 5) as track, idx}
-                                        <div
-                                            class="song-row"
-                                            class:playing={isCurrentTrackPlaying(
-                                                track,
-                                            )}
-                                            role="button"
-                                            tabindex="0"
-                                            on:click={(e) => {
-                                                if ($isMobile && !(e.target as HTMLElement).closest("button, .song-col-art")) {
-                                                    playSong(track, trackResults);
-                                                }
-                                            }}
-                                            on:keydown={(e) =>
-                                                handleSongRowKeydown(e, () =>
-                                                    playSong(track, trackResults),
-                                                )}
-                                            on:dblclick={() =>
-                                                playSong(track, trackResults)}
-                                        >
-                                            <div class="song-col-play">
-                                                <button
-                                                    class="play-icon-btn"
-                                                    on:click={() =>
-                                                        playSong(
-                                                            track,
-                                                            trackResults,
-                                                        )}
-                                                    title={$_("discover.play")}
-                                                >
-                                                    {#if loadingStreamId === (track.id || track.external_id || track.title)}
-                                                        <div
-                                                            class="spinner-tiny"
-                                                        ></div>
-                                                    {:else if isCurrentTrackPlaying(track)}
-                                                        <Icon
-                                                            name="pause"
-                                                            size={16}
-                                                        />
-                                                    {:else}
-                                                        <Icon
-                                                            name="play"
-                                                            size={16}
-                                                        />
-                                                    {/if}
-                                                </button>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                class="song-col-art"
-                                                aria-label={track.album || $_("discover.tabReleases")}
-                                                on:click|stopPropagation={() =>
-                                                    navigateToAlbum(
-                                                        track.album_id,
-                                                        track.album,
-                                                        track.artist,
-                                                        track.provider_id,
-                                                        track.cover_url,
-                                                    )}
-                                            >
-                                                {#if track.cover_url}
-                                                    <img
-                                                        src={track.cover_url}
-                                                        alt=""
-                                                        loading="lazy"
-                                                    />
-                                                {:else}
-                                                    <div
-                                                        class="art-placeholder"
-                                                    >
-                                                        <Icon
-                                                            name="music"
-                                                            size={16}
-                                                        />
-                                                    </div>
-                                                {/if}
-                                            </button>
-                                            <div class="song-col-info">
-                                                <span class="song-title"
-                                                    >{track.title}</span
-                                                >
-                                                <button
-                                                    class="song-artist link-btn"
-                                                    on:click={() =>
-                                                        navigateToArtist(
-                                                            track.artist_id,
-                                                            track.artist,
-                                                            track.provider_id,
-                                                        )}
-                                                >
-                                                    {track.artist}
-                                                </button>
-                                            </div>
-                                            <div class="song-col-album">
-                                                {#if track.album}
-                                                    <button
-                                                        class="link-btn truncate"
-                                                        on:click={() =>
-                                                            navigateToAlbum(
-                                                                track.album_id,
-                                                                track.album,
-                                                                track.artist,
-                                                                track.provider_id,
-                                                                track.cover_url,
-                                                            )}
-                                                    >
-                                                        {track.album}
-                                                    </button>
-                                                {:else}
-                                                    <span class="dim">-</span>
-                                                {/if}
-                                            </div>
-                                            <div class="song-col-love">
-                                                <button
-                                                    class="love-btn"
-                                                    class:saved={isTrackSaved(track)}
-                                                    on:click|stopPropagation={() => saveTrackToLibrary(track)}
-                                                    title={isTrackSaved(track) ? "In library" : "Save to library"}
-                                                    aria-label={isTrackSaved(track) ? "In library" : "Save to library"}
-                                                >
-                                                    {#if savingId === discoverTrackKey(track)}
-                                                        <div class="spinner-tiny"></div>
-                                                    {:else}
-                                                        <Icon name={isTrackSaved(track) ? "heart-filled" : "heart"} size={14} />
-                                                    {/if}
-                                                </button>
-                                            </div>
-                                            <div class="song-col-dur">
-                                                {track.duration
-                                                    ? formatDuration(
-                                                          track.duration,
-                                                      )
-                                                    : "--:--"}
-                                            </div>
-                                        </div>
-                                    {/each}
-                                </div>
+                                <TrackList
+                                    tracks={nativeSearchTopTracks}
+                                    queueTracks={nativeSearchTracks}
+                                    externalScroll={true}
+                                    showToolbar={false}
+                                    onPlayTrack={handleDiscoverTrackPlay}
+                                    onGoToAlbum={handleDiscoverTrackGoToAlbum}
+                                    onGoToArtist={handleDiscoverTrackGoToArtist}
+                                />
                             </section>
                         {/if}
 
@@ -1054,69 +1178,17 @@
                                         <Icon name="arrow-right" size={14} />
                                     </button>
                                 </div>
-                                <div class="card-grid">
-                                    {#each albumResults.slice(0, 6) as album}
-                                        <div class="card-wrapper">
-                                            <MediaCard
-                                                primaryText={album.title}
-                                                secondaryText={album.artist}
-                                                isNowPlaying={findLocalAlbumId(
-                                                    album.title,
-                                                ) !== undefined}
-                                                on:click={() =>
-                                                    navigateToAlbum(
-                                                        album.id,
-                                                        album.title,
-                                                        album.artist,
-                                                        album.provider_id,
-                                                        album.cover_url,
-                                                    )}
-                                                on:play={() =>
-                                                    navigateToAlbum(
-                                                        album.id,
-                                                        album.title,
-                                                        album.artist,
-                                                        album.provider_id,
-                                                        album.cover_url,
-                                                    )}
-                                            >
-                                                <div
-                                                    slot="cover"
-                                                    class="release-cover"
-                                                >
-                                                    {#if album.cover_url}
-                                                        <img
-                                                            src={album.cover_url}
-                                                            alt=""
-                                                            loading="lazy"
-                                                        />
-                                                    {:else}
-                                                        <Icon
-                                                            name="disc"
-                                                            size={36}
-                                                        />
-                                                    {/if}
-                                                </div>
-                                                <div
-                                                    slot="extra-info"
-                                                    class="card-meta"
-                                                >
-                                                    {#if album.year}
-                                                        <span class="meta-chip"
-                                                            >{album.year}</span
-                                                        >
-                                                    {/if}
-                                                    {#if album.release_type}
-                                                        <span
-                                                            class="meta-chip type-chip"
-                                                            >{album.release_type}</span
-                                                        >
-                                                    {/if}
-                                                </div>
-                                            </MediaCard>
-                                        </div>
-                                    {/each}
-                                </div>
+                                <AlbumGrid
+                                    albums={nativeSearchTopAlbums}
+                                    externalScroll={true}
+                                    disableLoadMore={true}
+                                    disablePinSorting={true}
+                                    getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
+                                    onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
+                                    onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
+                                    onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
+                                    onArtistClick={(name) => navigateToArtist(undefined, name)}
+                                />
                             </section>
                         {/if}
 
@@ -1137,70 +1209,19 @@
                                         <Icon name="arrow-right" size={14} />
                                     </button>
                                 </div>
-                                <div class="card-grid">
-                                    {#each artistResults.slice(0, 6) as artist}
-                                        <div class="card-wrapper">
-                                            <MediaCard
-                                                variant="round"
-                                                primaryText={artist.name}
-                                                secondaryText={artist.disambiguation ||
-                                                    artist.country ||
-                                                    ""}
-                                                isNowPlaying={isArtistInLibrary(
-                                                    artist.name,
-                                                )}
-                                                on:click={() =>
-                                                    navigateToArtist(
-                                                        artist.id,
-                                                        artist.name,
-                                                        artist.provider_id,
-                                                        artist.avatar_url,
-                                                    )}
-                                                on:play={() =>
-                                                    navigateToArtist(
-                                                        artist.id,
-                                                        artist.name,
-                                                        artist.provider_id,
-                                                        artist.avatar_url,
-                                                    )}
-                                            >
-                                                <div
-                                                    slot="cover"
-                                                    class="artist-avatar"
-                                                >
-                                                    {#if artist.avatar_url}
-                                                        <img
-                                                            src={artist.avatar_url}
-                                                            alt=""
-                                                            loading="lazy"
-                                                        />
-                                                    {:else}
-                                                        <span
-                                                            >{artistInitial(
-                                                                artist.name,
-                                                            )}</span
-                                                        >
-                                                    {/if}
-                                                </div>
-                                                <div
-                                                    slot="extra-info"
-                                                    class="card-meta"
-                                                >
-                                                    {#if artist.country}
-                                                        <span class="meta-chip"
-                                                            >{artist.country}</span
-                                                        >
-                                                    {/if}
-                                                    {#if artist.active_years}
-                                                        <span class="meta-chip"
-                                                            >{artist.active_years}</span
-                                                        >
-                                                    {/if}
-                                                </div>
-                                            </MediaCard>
-                                        </div>
-                                    {/each}
-                                </div>
+                                <ArtistGrid
+                                    artists={nativeSearchTopArtists}
+                                    externalScroll={true}
+                                    disablePinSorting={true}
+                                    getPictureUrl={(a) => discoverArtistMeta.get(a.name)?.avatar_url || null}
+                                    getSecondaryText={(a) => {
+                                        const meta = discoverArtistMeta.get(a.name);
+                                        return meta?.disambiguation || meta?.country || "";
+                                    }}
+                                    onArtistClick={(a) => handleDiscoverArtistClick(a)}
+                                    onArtistPlay={(a) => handleDiscoverArtistPlay(a)}
+                                    onArtistContextMenu={(a, e) => handleDiscoverArtistContextMenu(a, e)}
+                                />
                             </section>
                         {/if}
 
@@ -1215,146 +1236,13 @@
                                 </p>
                             </div>
                         {:else}
-                            <div class="song-table full-table">
-                                {#each trackResults as track}
-                                    <div
-                                        class="song-row"
-                                        class:playing={isCurrentTrackPlaying(
-                                            track,
-                                        )}
-                                        role="button"
-                                        tabindex="0"
-                                        on:click={(e) => {
-                                            if ($isMobile && !(e.target as HTMLElement).closest("button, .song-col-art")) {
-                                                playSong(track, trackResults);
-                                            }
-                                        }}
-                                        on:keydown={(e) =>
-                                            handleSongRowKeydown(e, () =>
-                                                playSong(track, trackResults),
-                                            )}
-                                        on:dblclick={() =>
-                                            playSong(track, trackResults)}
-                                    >
-                                        <div class="song-col-play">
-                                            <button
-                                                class="play-icon-btn"
-                                                on:click={() =>
-                                                    playSong(
-                                                        track,
-                                                        trackResults,
-                                                    )}
-                                                title={$_("discover.play")}
-                                            >
-                                                {#if loadingStreamId === (track.id || track.external_id || track.title)}
-                                                    <div
-                                                        class="spinner-tiny"
-                                                    ></div>
-                                                {:else if isCurrentTrackPlaying(track)}
-                                                    <Icon
-                                                        name="pause"
-                                                        size={16}
-                                                    />
-                                                {:else}
-                                                    <Icon
-                                                        name="play"
-                                                        size={16}
-                                                    />
-                                                {/if}
-                                            </button>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            class="song-col-art"
-                                            aria-label={track.album || $_("discover.tabReleases")}
-                                            on:click|stopPropagation={() =>
-                                                navigateToAlbum(
-                                                    track.album_id,
-                                                    track.album,
-                                                    track.artist,
-                                                    track.provider_id,
-                                                    track.cover_url,
-                                                )}
-                                        >
-                                            {#if track.cover_url}
-                                                <img
-                                                    src={track.cover_url}
-                                                    alt=""
-                                                    loading="lazy"
-                                                />
-                                            {:else}
-                                                <div class="art-placeholder">
-                                                    <Icon
-                                                        name="music"
-                                                        size={16}
-                                                    />
-                                                </div>
-                                            {/if}
-                                        </button>
-                                        <div class="song-col-info">
-                                            <span class="song-title"
-                                                >{track.title}</span
-                                            >
-                                            <button
-                                                class="song-artist link-btn"
-                                                on:click={() =>
-                                                    navigateToArtist(
-                                                        track.artist_id,
-                                                        track.artist,
-                                                        track.provider_id,
-                                                    )}
-                                            >
-                                                {track.artist}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-album">
-                                            {#if track.album}
-                                                <button
-                                                    class="link-btn truncate"
-                                                    on:click={() =>
-                                                        navigateToAlbum(
-                                                            track.album_id,
-                                                            track.album,
-                                                            track.artist,
-                                                            track.provider_id,
-                                                            track.cover_url,
-                                                        )}
-                                                >
-                                                    {track.album}
-                                                </button>
-                                            {:else}
-                                                <span class="dim">-</span>
-                                            {/if}
-                                        </div>
-                                        <div class="song-col-love">
-                                            <button
-                                                class="love-btn"
-                                                class:saved={isTrackSaved(track)}
-                                                on:click|stopPropagation={() =>
-                                                    saveTrackToLibrary(
-                                                        track,
-                                                        track.album,
-                                                        track.cover_url || currentArtistDetail?.avatar_url,
-                                                        track.artist || currentArtistDetail?.name,
-                                                    )}
-                                                title={isTrackSaved(track) ? "In library" : "Save to library"}
-                                                aria-label={isTrackSaved(track) ? "In library" : "Save to library"}
-                                            >
-                                                {#if savingId === discoverTrackKey(track)}
-                                                    <div class="spinner-tiny"></div>
-                                                {:else}
-                                                    <Icon name={isTrackSaved(track) ? "heart-filled" : "heart"} size={14} />
-                                                {/if}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-dur">
-                                            {track.duration
-                                                ? formatDuration(track.duration)
-                                                : "--:--"}
-                                        </div>
-                                    </div>
-                                {/each}
-                            </div>
+                            <TrackList
+                                tracks={nativeSearchTracks}
+                                externalScroll={true}
+                                onPlayTrack={handleDiscoverTrackPlay}
+                                onGoToAlbum={handleDiscoverTrackGoToAlbum}
+                                onGoToArtist={handleDiscoverTrackGoToArtist}
+                            />
                         {/if}
 
                         <!-- ALBUMS ONLY TAB -->
@@ -1368,69 +1256,17 @@
                                 </p>
                             </div>
                         {:else}
-                            <div class="card-grid">
-                                {#each albumResults as album}
-                                    <div class="card-wrapper">
-                                        <MediaCard
-                                            primaryText={album.title}
-                                            secondaryText={album.artist}
-                                            isNowPlaying={findLocalAlbumId(
-                                                album.title,
-                                            ) !== undefined}
-                                            on:click={() =>
-                                                navigateToAlbum(
-                                                    album.id,
-                                                    album.title,
-                                                    album.artist,
-                                                    album.provider_id,
-                                                    album.cover_url,
-                                                )}
-                                            on:play={() =>
-                                                navigateToAlbum(
-                                                    album.id,
-                                                    album.title,
-                                                    album.artist,
-                                                    album.provider_id,
-                                                    album.cover_url,
-                                                )}
-                                        >
-                                            <div
-                                                slot="cover"
-                                                class="release-cover"
-                                            >
-                                                {#if album.cover_url}
-                                                    <img
-                                                        src={album.cover_url}
-                                                        alt=""
-                                                        loading="lazy"
-                                                    />
-                                                {:else}
-                                                    <Icon
-                                                        name="disc"
-                                                        size={36}
-                                                    />
-                                                {/if}
-                                            </div>
-                                            <div
-                                                slot="extra-info"
-                                                class="card-meta"
-                                            >
-                                                {#if album.year}
-                                                    <span class="meta-chip"
-                                                        >{album.year}</span
-                                                    >
-                                                {/if}
-                                                {#if album.release_type}
-                                                    <span
-                                                        class="meta-chip type-chip"
-                                                        >{album.release_type}</span
-                                                    >
-                                                {/if}
-                                            </div>
-                                        </MediaCard>
-                                    </div>
-                                {/each}
-                            </div>
+                            <AlbumGrid
+                                albums={nativeSearchAlbums}
+                                externalScroll={true}
+                                disableLoadMore={true}
+                                disablePinSorting={true}
+                                getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
+                                onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
+                                onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
+                                onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
+                                onArtistClick={(name) => navigateToArtist(undefined, name)}
+                            />
                         {/if}
 
                         <!-- ARTISTS ONLY TAB -->
@@ -1444,70 +1280,19 @@
                                 </p>
                             </div>
                         {:else}
-                            <div class="card-grid">
-                                {#each artistResults as artist}
-                                    <div class="card-wrapper">
-                                        <MediaCard
-                                            variant="round"
-                                            primaryText={artist.name}
-                                            secondaryText={artist.disambiguation ||
-                                                artist.country ||
-                                                ""}
-                                            isNowPlaying={isArtistInLibrary(
-                                                artist.name,
-                                            )}
-                                            on:click={() =>
-                                                navigateToArtist(
-                                                    artist.id,
-                                                    artist.name,
-                                                    artist.provider_id,
-                                                    artist.avatar_url,
-                                                )}
-                                            on:play={() =>
-                                                navigateToArtist(
-                                                    artist.id,
-                                                    artist.name,
-                                                    artist.provider_id,
-                                                    artist.avatar_url,
-                                                )}
-                                        >
-                                            <div
-                                                slot="cover"
-                                                class="artist-avatar"
-                                            >
-                                                {#if artist.avatar_url}
-                                                    <img
-                                                        src={artist.avatar_url}
-                                                        alt=""
-                                                        loading="lazy"
-                                                    />
-                                                {:else}
-                                                    <span
-                                                        >{artistInitial(
-                                                            artist.name,
-                                                        )}</span
-                                                    >
-                                                {/if}
-                                            </div>
-                                            <div
-                                                slot="extra-info"
-                                                class="card-meta"
-                                            >
-                                                {#if artist.country}
-                                                    <span class="meta-chip"
-                                                        >{artist.country}</span
-                                                    >
-                                                {/if}
-                                                {#if artist.active_years}
-                                                    <span class="meta-chip"
-                                                        >{artist.active_years}</span
-                                                    >
-                                                {/if}
-                                            </div>
-                                        </MediaCard>
-                                    </div>
-                                {/each}
-                            </div>
+                            <ArtistGrid
+                                artists={nativeSearchArtists}
+                                externalScroll={true}
+                                disablePinSorting={true}
+                                getPictureUrl={(a) => discoverArtistMeta.get(a.name)?.avatar_url || null}
+                                getSecondaryText={(a) => {
+                                    const meta = discoverArtistMeta.get(a.name);
+                                    return meta?.disambiguation || meta?.country || "";
+                                }}
+                                onArtistClick={(a) => handleDiscoverArtistClick(a)}
+                                onArtistPlay={(a) => handleDiscoverArtistPlay(a)}
+                                onArtistContextMenu={(a, e) => handleDiscoverArtistContextMenu(a, e)}
+                            />
                         {/if}
                     {/if}
                 {/if}
@@ -1636,127 +1421,15 @@
                     <div class="detail-tracklist-section">
                         <h3>{$_("common.tracks")}</h3>
                         {#if currentAlbumDetail.tracks && currentAlbumDetail.tracks.length > 0}
-                            <div class="song-table full-table">
-                                {#each currentAlbumDetail.tracks as track, idx}
-                                    <div
-                                        class="song-row"
-                                        class:playing={isCurrentTrackPlaying(
-                                            track,
-                                        )}
-                                        role="button"
-                                        tabindex="0"
-                                        on:click={(e) => {
-                                            if ($isMobile && !(e.target as HTMLElement).closest("button, .song-col-art") && currentAlbumDetail?.tracks) {
-                                                playSong(
-                                                    track,
-                                                    currentAlbumDetail.tracks,
-                                                    currentAlbumDetail.title,
-                                                    currentAlbumDetail.cover_url,
-                                                );
-                                            }
-                                        }}
-                                        on:keydown={(e) =>
-                                            handleSongRowKeydown(e, () => {
-                                                if (currentAlbumDetail?.tracks) {
-                                                    playSong(
-                                                        track,
-                                                        currentAlbumDetail.tracks,
-                                                        currentAlbumDetail.title,
-                                                        currentAlbumDetail.cover_url,
-                                                    );
-                                                }
-                                            })}
-                                        on:dblclick={() =>
-                                            currentAlbumDetail?.tracks &&
-                                            playSong(
-                                                track,
-                                                currentAlbumDetail.tracks,
-                                                currentAlbumDetail.title,
-                                                currentAlbumDetail.cover_url,
-                                            )}
-                                    >
-                                        <div class="song-col-num">
-                                            {track.track_number || idx + 1}
-                                        </div>
-                                        <div class="song-col-play">
-                                            <button
-                                                class="play-icon-btn"
-                                                on:click={() =>
-                                                    currentAlbumDetail?.tracks &&
-                                                    playSong(
-                                                        track,
-                                                        currentAlbumDetail.tracks,
-                                                        currentAlbumDetail.title,
-                                                        currentAlbumDetail.cover_url,
-                                                    )}
-                                                title={$_("discover.play")}
-                                            >
-                                                {#if loadingStreamId === (track.id || track.external_id || track.title)}
-                                                    <div
-                                                        class="spinner-tiny"
-                                                    ></div>
-                                                {:else if isCurrentTrackPlaying(track)}
-                                                    <Icon
-                                                        name="pause"
-                                                        size={16}
-                                                    />
-                                                {:else}
-                                                    <Icon
-                                                        name="play"
-                                                        size={16}
-                                                    />
-                                                {/if}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-info">
-                                            <span class="song-title"
-                                                >{track.title}</span
-                                            >
-                                            <button
-                                                class="song-artist link-btn"
-                                                on:click={() =>
-                                                    navigateToArtist(
-                                                        track.artist_id ||
-                                                            currentAlbumDetail?.artist_id,
-                                                        track.artist ||
-                                                            currentAlbumDetail?.artist,
-                                                        track.provider_id ||
-                                                            currentAlbumDetail?.provider_id,
-                                                    )}
-                                            >
-                                                {track.artist ||
-                                                    currentAlbumDetail.artist}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-love">
-                                            <button
-                                                class="love-btn"
-                                                class:saved={isTrackSaved(track)}
-                                                on:click|stopPropagation={() =>
-                                                    saveTrackToLibrary(
-                                                        track,
-                                                        currentAlbumDetail?.title,
-                                                        currentAlbumDetail?.cover_url,
-                                                        currentAlbumDetail?.artist,
-                                                    )}
-                                                title={isTrackSaved(track) ? "In library" : "Save to library"}
-                                                aria-label={isTrackSaved(track) ? "In library" : "Save to library"}
-                                            >
-                                                {#if savingId === discoverTrackKey(track)}
-                                                    <div class="spinner-tiny"></div>
-                                                {:else}
-                                                    <Icon name={isTrackSaved(track) ? "heart-filled" : "heart"} size={14} />
-                                                {/if}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-dur">
-                                            {track.duration
-                                                ? formatDuration(track.duration)
-                                                : "--:--"}
-                                        </div>
-                                    </div>
-                                {/each}
-                            </div>
+                            <TrackList
+                                tracks={nativeAlbumTracks}
+                                externalScroll={true}
+                                showAlbum={false}
+                                playbackContext={{ type: "album", displayName: currentAlbumDetail.title }}
+                                onPlayTrack={handleDiscoverTrackPlay}
+                                onGoToAlbum={handleDiscoverTrackGoToAlbum}
+                                onGoToArtist={handleDiscoverTrackGoToArtist}
+                            />
                         {:else}
                             <p class="hint">
                                 {$_("discover.noTracksForRelease")}
@@ -1890,123 +1563,15 @@
                             <div class="section-header">
                                 <h3>{$_("discover.topSongs")}</h3>
                             </div>
-                            <div class="song-table full-table">
-                                {#each currentArtistDetail.tracks.slice(0, 10) as track, idx}
-                                    <div
-                                        class="song-row"
-                                        class:playing={isCurrentTrackPlaying(
-                                            track,
-                                        )}
-                                        role="button"
-                                        tabindex="0"
-                                        on:click={(e) => {
-                                            if ($isMobile && !(e.target as HTMLElement).closest("button, .song-col-art") && currentArtistDetail?.tracks) {
-                                                playSong(
-                                                    track,
-                                                    currentArtistDetail.tracks,
-                                                );
-                                            }
-                                        }}
-                                        on:keydown={(e) =>
-                                            handleSongRowKeydown(e, () => {
-                                                if (currentArtistDetail?.tracks) {
-                                                    playSong(
-                                                        track,
-                                                        currentArtistDetail.tracks,
-                                                    );
-                                                }
-                                            })}
-                                        on:dblclick={() =>
-                                            currentArtistDetail?.tracks &&
-                                            playSong(
-                                                track,
-                                                currentArtistDetail.tracks,
-                                            )}
-                                    >
-                                        <div class="song-col-num">{idx + 1}</div>
-                                        <div class="song-col-play">
-                                            <button
-                                                class="play-icon-btn"
-                                                on:click={() =>
-                                                    currentArtistDetail?.tracks &&
-                                                    playSong(
-                                                        track,
-                                                        currentArtistDetail.tracks,
-                                                    )}
-                                                title={$_("discover.play")}
-                                            >
-                                                {#if loadingStreamId === (track.id || track.external_id || track.title)}
-                                                    <div
-                                                        class="spinner-tiny"
-                                                    ></div>
-                                                {:else if isCurrentTrackPlaying(track)}
-                                                    <Icon
-                                                        name="pause"
-                                                        size={16}
-                                                    />
-                                                {:else}
-                                                    <Icon
-                                                        name="play"
-                                                        size={16}
-                                                    />
-                                                {/if}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-info">
-                                            <span class="song-title"
-                                                >{track.title}</span
-                                            >
-                                            <span class="song-artist dim"
-                                                >{track.artist}</span
-                                            >
-                                        </div>
-                                        <div class="song-col-album">
-                                            {#if track.album}
-                                                <button
-                                                    class="link-btn truncate"
-                                                    on:click={() =>
-                                                        navigateToAlbum(
-                                                            track.album_id,
-                                                            track.album,
-                                                            track.artist,
-                                                            track.provider_id,
-                                                        )}
-                                                >
-                                                    {track.album}
-                                                </button>
-                                            {:else}
-                                                <span class="dim">-</span>
-                                            {/if}
-                                        </div>
-                                        <div class="song-col-love">
-                                            <button
-                                                class="love-btn"
-                                                class:saved={isTrackSaved(track)}
-                                                on:click|stopPropagation={() =>
-                                                    saveTrackToLibrary(
-                                                        track,
-                                                        track.album,
-                                                        track.cover_url || currentArtistDetail?.avatar_url,
-                                                        track.artist || currentArtistDetail?.name,
-                                                    )}
-                                                title={isTrackSaved(track) ? "In library" : "Save to library"}
-                                                aria-label={isTrackSaved(track) ? "In library" : "Save to library"}
-                                            >
-                                                {#if savingId === discoverTrackKey(track)}
-                                                    <div class="spinner-tiny"></div>
-                                                {:else}
-                                                    <Icon name={isTrackSaved(track) ? "heart-filled" : "heart"} size={14} />
-                                                {/if}
-                                            </button>
-                                        </div>
-                                        <div class="song-col-dur">
-                                            {track.duration
-                                                ? formatDuration(track.duration)
-                                                : "--:--"}
-                                        </div>
-                                    </div>
-                                {/each}
-                            </div>
+                            <TrackList
+                                tracks={nativeArtistTopTracks}
+                                externalScroll={true}
+                                showToolbar={false}
+                                playbackContext={{ type: "artist", artistName: currentArtistDetail.name, displayName: currentArtistDetail.name }}
+                                onPlayTrack={handleDiscoverTrackPlay}
+                                onGoToAlbum={handleDiscoverTrackGoToAlbum}
+                                onGoToArtist={handleDiscoverTrackGoToArtist}
+                            />
                         </section>
                     {/if}
 
@@ -2033,65 +1598,17 @@
                                     </button>
                                 {/if}
                             </div>
-                            <div class="card-grid">
-                                {#each filteredDiscography as album}
-                                    <div class="card-wrapper">
-                                        <MediaCard
-                                            primaryText={album.title}
-                                            secondaryText={album.year
-                                                ? String(album.year)
-                                                : album.release_type || ""}
-                                            on:click={() =>
-                                                navigateToAlbum(
-                                                    album.id,
-                                                    album.title,
-                                                    album.artist ||
-                                                        currentArtistDetail?.name,
-                                                    album.provider_id,
-                                                    album.cover_url,
-                                                )}
-                                            on:play={() =>
-                                                navigateToAlbum(
-                                                    album.id,
-                                                    album.title,
-                                                    album.artist ||
-                                                        currentArtistDetail?.name,
-                                                    album.provider_id,
-                                                    album.cover_url,
-                                                )}
-                                        >
-                                            <div
-                                                slot="cover"
-                                                class="release-cover"
-                                            >
-                                                {#if album.cover_url}
-                                                    <img
-                                                        src={album.cover_url}
-                                                        alt=""
-                                                        loading="lazy"
-                                                    />
-                                                {:else}
-                                                    <Icon
-                                                        name="disc"
-                                                        size={36}
-                                                    />
-                                                {/if}
-                                            </div>
-                                            <div
-                                                slot="extra-info"
-                                                class="card-meta"
-                                            >
-                                                {#if album.release_type}
-                                                    <span
-                                                        class="meta-chip type-chip"
-                                                        >{album.release_type}</span
-                                                    >
-                                                {/if}
-                                            </div>
-                                        </MediaCard>
-                                    </div>
-                                {/each}
-                            </div>
+                            <AlbumGrid
+                                albums={nativeArtistDiscography}
+                                externalScroll={true}
+                                disableLoadMore={true}
+                                disablePinSorting={true}
+                                getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
+                                onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
+                                onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
+                                onAlbumContextMenu={(a, e) => handleDiscoverAlbumContextMenu(a, e)}
+                                onArtistClick={(name) => navigateToArtist(undefined, name)}
+                            />
                         </section>
                     {/if}
                 {/if}

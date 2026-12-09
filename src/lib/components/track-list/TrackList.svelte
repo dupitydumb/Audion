@@ -42,6 +42,11 @@
   import { trackSelectionStore } from "$lib/stores/trackSelectionStore";
   import { isMobile, isTV, registerBackHandler } from "$lib/stores/mobile";
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
+  import {
+    getTrackListSort,
+    setTrackListSort,
+    type TrackListSortField,
+  } from "$lib/stores/trackListSort";
   import MetadataModal from "$lib/components/MetadataModal.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -55,6 +60,8 @@
   let metadataModalTrack: Track | null = null;
 
   export let scrollKey: string | null = null;
+  // Optional explicit sort-memory scope. Defaults to scrollKey, then "default".
+  export let sortKey: string | null = null;
 
   export let tracks: Track[] = [];
   // export let title = ""; // unused
@@ -69,6 +76,10 @@
   export let showMobileActionBar: boolean = true;
   export let externalScroll: boolean = false;
   export let queueTracks: Track[] | null = null; // New prop for unified queue context
+  export let showToolbar: boolean = true;
+  export let onPlayTrack: ((track: Track, index: number, sortedTracks: Track[]) => void) | undefined = undefined;
+  export let onGoToAlbum: ((track: Track) => void) | undefined = undefined;
+  export let onGoToArtist: ((artistName: string, track: Track) => void) | undefined = undefined;
 
   let localSelectMode = false;
   $: effectiveMultiSelectMode = multiSelectMode || localSelectMode;
@@ -170,17 +181,50 @@
   }
 
   // Sorting state
-  type SortField =
-    | "title"
-    | "track_number"
-    | "artist"
-    | "album"
-    | "duration"
-    | "date_added"
-    | null;
-  let sortField: SortField = null;
-  let sortDirection: "asc" | "desc" = "asc";
+  type SortField = TrackListSortField;
+
+  // Stable scope for the persisted sort: explicit key > scroll memory key >
+  // playlist/album/artist identity > a shared default for ad-hoc lists.
+  function sortScopeForCurrentList(): string {
+    if (sortKey) return sortKey;
+    if (scrollKey) return scrollKey;
+    if (playlistId != null) return `playlist:${playlistId}`;
+    if (playbackContext) {
+      switch (playbackContext.type) {
+        case "album":
+          return `album:${playbackContext.albumId ?? playbackContext.displayName ?? ""}`;
+        case "playlist":
+          return `playlist:${playbackContext.playlistId ?? playbackContext.displayName ?? ""}`;
+        case "artist":
+          return `artist:${playbackContext.artistName ?? playbackContext.displayName ?? ""}`;
+      }
+    }
+    return "default";
+  }
+
+  const initialSortScope = sortScopeForCurrentList();
+  const initialSort = getTrackListSort(initialSortScope);
+  $: sortScope = sortScopeForCurrentList();
+  let sortField: SortField = initialSort.field;
+  let sortDirection: "asc" | "desc" = initialSort.direction;
+  let lastSortScope = initialSortScope;
   let showAdvancedMetadata = false;
+
+  // Restore the scope's saved sort when the same component instance is reused
+  // for a different list (e.g. navigating between subsonic albums).
+  $: if (sortScope !== lastSortScope) {
+    lastSortScope = sortScope;
+    const saved = getTrackListSort(sortScope);
+    sortField = saved.field;
+    sortDirection = saved.direction;
+  }
+
+  function persistSortState() {
+    setTrackListSort(sortScope, {
+      field: sortField,
+      direction: sortDirection,
+    });
+  }
 
   function toggleSort(field: SortField) {
     if (sortField === field) {
@@ -196,6 +240,7 @@
       sortDirection = field === "date_added" ? "desc" : "asc";
     }
     trackSelectionStore.resetAnchor();
+    persistSortState();
   }
 
   // Optimized sorting with memoization
@@ -533,6 +578,11 @@
 
     trackSelectionStore.selectSingle(trackId, trackIndex);
 
+    if (onPlayTrack) {
+      onPlayTrack(track, trackIndex, sortedTracks);
+      return;
+    }
+
     if (queueTracks) {
       const globalIndex = queueTracks.findIndex((t) => t.id === trackId);
       if (globalIndex !== -1) {
@@ -580,6 +630,8 @@
         onMetadataOpen: (t) => { metadataModalTrack = t; },
         onArtworkCacheInvalidate: (id) => { trackAlbumArtCache.delete(id); },
         onAvailabilityCacheInvalidate: (id) => { availabilityCache.delete(id); },
+        onGoToAlbum,
+        onGoToArtist,
         onTracksUpdated: (updated) => {
           tracks = updated;
           trackSelectionStore.clearSelections();
@@ -647,6 +699,7 @@
             sortField = null;
             sortDirection = "asc";
             trackSelectionStore.resetAnchor();
+            persistSortState();
           },
         },
         { type: "separator" },
@@ -1477,7 +1530,7 @@
 {/if}
 
 <div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
-  {#if !$isMobile}
+  {#if !$isMobile && showToolbar}
     <div class="list-toolbar">
       <span class="toolbar-hint"
         >{showAdvancedMetadata

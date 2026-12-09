@@ -73,6 +73,9 @@ pub fn infer_url_extension(path_or_url: &str) -> Option<String> {
         if lower.contains("mime=audio%2fmp4") || lower.contains("mime=audio/mp4") {
             return Some("m4a".to_string());
         }
+        if lower.contains("mime=video%2fmp4") || lower.contains("mime=video/mp4") {
+            return Some("mp4".to_string());
+        }
         if lower.contains("mime=audio%2fmpeg") || lower.contains("mime=audio/mpeg") {
             return Some("mp3".to_string());
         }
@@ -119,11 +122,53 @@ fn infer_stream_user_agent(url: &reqwest::Url) -> Option<&'static str> {
     }
 }
 
+/// HTTP streams that carry a muxed video track (e.g. YouTube itag 18). These are
+/// opened progressively so playback can start before the whole video is downloaded.
+pub fn is_muxed_video_stream(path_or_url: &str) -> bool {
+    if !is_http_url(path_or_url) {
+        return false;
+    }
+    let lower = path_or_url.to_ascii_lowercase();
+    lower.contains("mime=video%2fmp4") || lower.contains("mime=video/mp4")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamOpenMode {
+    /// Historical behavior: byte length via seek-to-end, seekable immediately.
+    EagerSeekable,
+    /// Non-seekable while probing/opening; seeking is allowed later via `SeekGate`
+    /// or once the background download completes.
+    Progressive,
+}
+
+/// Lets the decoder enable real seeking on a progressive stream the first time
+/// the user seeks (or repeat-one wraps), after the probe/open window has passed.
+#[derive(Clone, Debug)]
+pub struct SeekGate {
+    flag: Arc<AtomicBool>,
+}
+
+impl SeekGate {
+    pub fn allow(&self) {
+        self.flag.store(true, Ordering::Release);
+    }
+}
+
+pub struct OpenedMediaSource {
+    pub source: Box<dyn MediaSource>,
+    pub seek_gate: Option<SeekGate>,
+}
+
 pub struct HttpMediaSource {
     reader: Option<StreamDownload<TempStorageProvider>>,
     byte_len: Option<u64>,
     download_complete: Arc<AtomicBool>,
+    seekable: Arc<AtomicBool>,
+    progressive: bool,
     cache_target: Option<CachePersistTarget>,
+    /// Progressive sources defer taking the cache target until the download
+    /// completes, so a failed probe's eager reopen can still claim it.
+    cache_url: Option<String>,
 }
 
 impl Read for HttpMediaSource {
@@ -149,7 +194,8 @@ impl Seek for HttpMediaSource {
 
 impl MediaSource for HttpMediaSource {
     fn is_seekable(&self) -> bool {
-        self.byte_len.is_some()
+        self.seekable.load(Ordering::Acquire)
+            || (self.progressive && self.download_complete.load(Ordering::Acquire))
     }
 
     fn byte_len(&self) -> Option<u64> {
@@ -161,6 +207,11 @@ impl Drop for HttpMediaSource {
     fn drop(&mut self) {
         if !self.download_complete.load(Ordering::Acquire) {
             return;
+        }
+        if self.cache_target.is_none() {
+            if let Some(url) = self.cache_url.take() {
+                self.cache_target = take_cache_target(&url);
+            }
         }
         let Some(mut reader) = self.reader.take() else {
             return;
@@ -205,17 +256,45 @@ pub fn open_media_source(path_or_url: &str) -> Result<Box<dyn MediaSource>, Stri
     open_media_source_with_progress(path_or_url, None)
 }
 
+/// Eager opener used by Opus, replay-gain, and format probing.
+/// Preserves the historical seek-to-end behavior for non-muxed streams.
 pub fn open_media_source_with_progress(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
 ) -> Result<Box<dyn MediaSource>, String> {
+    open_media_source_ex(path_or_url, event_tx, StreamOpenMode::EagerSeekable)
+        .map(|opened| opened.source)
+}
+
+/// Opener used by the Symphonia playback path. Muxed video streams open in
+/// progressive mode so audio can start before the whole file is downloaded.
+pub fn open_media_source_for_playback(
+    path_or_url: &str,
+    event_tx: Option<Sender<AudioEvent>>,
+) -> Result<OpenedMediaSource, String> {
+    let mode = if is_muxed_video_stream(path_or_url) {
+        StreamOpenMode::Progressive
+    } else {
+        StreamOpenMode::EagerSeekable
+    };
+    open_media_source_ex(path_or_url, event_tx, mode)
+}
+
+fn open_media_source_ex(
+    path_or_url: &str,
+    event_tx: Option<Sender<AudioEvent>>,
+    mode: StreamOpenMode,
+) -> Result<OpenedMediaSource, String> {
     if !is_http_url(path_or_url) {
         let file = File::open(path_or_url)
             .map_err(|e| format!("Failed to open {}: {}", path_or_url, e))?;
         if let Some(ref tx) = event_tx {
             let _ = tx.try_send(AudioEvent::BufferProgress { ratio: 1.0 });
         }
-        return Ok(Box::new(file));
+        return Ok(OpenedMediaSource {
+            source: Box::new(file),
+            seek_gate: None,
+        });
     }
 
     let parsed: reqwest::Url = path_or_url
@@ -281,16 +360,45 @@ pub fn open_media_source_with_progress(
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
-    let byte_len = reader.seek(SeekFrom::End(0)).ok();
-    let _ = reader.seek(SeekFrom::Start(0));
-    let cache_target = take_cache_target(path_or_url);
+    let progressive = mode == StreamOpenMode::Progressive;
+    let (byte_len, seekable, seek_gate, cache_target, cache_url) = if progressive {
+        let byte_len = reader.content_length();
+        let seekable = Arc::new(AtomicBool::new(false));
+        let gate = SeekGate {
+            flag: Arc::clone(&seekable),
+        };
+        (
+            byte_len,
+            seekable,
+            Some(gate),
+            None,
+            Some(path_or_url.to_string()),
+        )
+    } else {
+        let byte_len = reader.seek(SeekFrom::End(0)).ok();
+        let _ = reader.seek(SeekFrom::Start(0));
+        let seekable = Arc::new(AtomicBool::new(byte_len.is_some()));
+        (
+            byte_len,
+            seekable,
+            None,
+            take_cache_target(path_or_url),
+            None,
+        )
+    };
 
-    Ok(Box::new(HttpMediaSource {
-        reader: Some(reader),
-        byte_len,
-        download_complete,
-        cache_target,
-    }))
+    Ok(OpenedMediaSource {
+        source: Box::new(HttpMediaSource {
+            reader: Some(reader),
+            byte_len,
+            download_complete,
+            seekable,
+            progressive,
+            cache_target,
+            cache_url,
+        }),
+        seek_gate,
+    })
 }
 
 #[cfg(test)]
@@ -308,6 +416,14 @@ mod tests {
             Some("m4a")
         );
         assert_eq!(
+            infer_url_extension("https://rr1---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4&c=ANDROID").as_deref(),
+            Some("mp4")
+        );
+        assert_eq!(
+            infer_url_extension("https://example.com/stream?itag=18&mime=video/mp4").as_deref(),
+            Some("mp4")
+        );
+        assert_eq!(
             infer_url_extension("https://example.com/tracks/song.flac?token=abc#frag").as_deref(),
             Some("flac")
         );
@@ -323,6 +439,128 @@ mod tests {
         assert!(is_http_url("http://localhost:8080/stream"));
         assert!(!is_http_url("/Users/test/song.flac"));
         assert!(!is_http_url("blob:https://app/123"));
+    }
+
+    #[test]
+    fn is_muxed_video_stream_matches_http_video_mp4_only() {
+        assert!(is_muxed_video_stream(
+            "https://rr1---sn.googlevideo.com/videoplayback?mime=video%2Fmp4&itag=18"
+        ));
+        assert!(is_muxed_video_stream(
+            "https://example.com/stream?mime=video/mp4"
+        ));
+        assert!(!is_muxed_video_stream(
+            "https://example.com/stream?mime=audio%2Fmp4&itag=140"
+        ));
+        assert!(!is_muxed_video_stream("/music/movie.mp4"));
+    }
+
+    /// Serves a response with the given Content-Length, waits `body_delay`,
+    /// then writes `body_len` bytes (possibly fewer than Content-Length).
+    /// Handles Range requests and multiple connections so stream-download's
+    /// seek/reconnect logic can finish the download.
+    fn spawn_delayed_http_server(
+        content_length: usize,
+        body_delay: std::time::Duration,
+        body_len: usize,
+    ) -> String {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..32 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            request.extend_from_slice(&buf[..n]);
+                            if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let request_text = String::from_utf8_lossy(&request);
+                let range_start = request_text.lines().find_map(|line| {
+                    let line = line.trim();
+                    if !line.to_ascii_lowercase().starts_with("range:") {
+                        return None;
+                    }
+                    let spec = line.split_once(':')?.1.trim();
+                    spec.strip_prefix("bytes=")?
+                        .split('-')
+                        .next()?
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                });
+
+                if let Some(start) = range_start {
+                    let start = start.min(content_length);
+                    let len = content_length.saturating_sub(start);
+                    let headers = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        len,
+                        start,
+                        content_length.saturating_sub(1),
+                        content_length
+                    );
+                    let _ = stream.write_all(headers.as_bytes());
+                    let _ = stream.write_all(&vec![0u8; len]);
+                } else {
+                    let headers = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        content_length
+                    );
+                    let _ = stream.write_all(headers.as_bytes());
+                    let _ = stream.flush();
+                    std::thread::sleep(body_delay);
+                    let _ = stream.write_all(&vec![0u8; body_len]);
+                }
+                let _ = stream.flush();
+            }
+        });
+        format!(
+            "http://{}/videoplayback?itag=18&mime=video%2Fmp4&c=ANDROID",
+            addr
+        )
+    }
+
+    #[test]
+    fn progressive_muxed_stream_open_does_not_wait_for_full_download() {
+        let url = spawn_delayed_http_server(1_000_000, std::time::Duration::from_secs(3), 1024);
+
+        let started = std::time::Instant::now();
+        let opened = open_media_source_for_playback(&url, None).expect("open progressive stream");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "progressive open blocked for {:?}",
+            elapsed
+        );
+        assert!(opened.seek_gate.is_some());
+        assert!(!opened.source.is_seekable());
+        assert_eq!(opened.source.byte_len(), Some(1_000_000));
+
+        opened.seek_gate.as_ref().unwrap().allow();
+        assert!(opened.source.is_seekable());
+    }
+
+    #[test]
+    fn eager_http_open_remains_seekable() {
+        let url = spawn_delayed_http_server(32 * 1024, std::time::Duration::ZERO, 32 * 1024);
+        let source = open_media_source(&url).expect("open eager stream");
+
+        assert!(source.is_seekable());
+        assert_eq!(source.byte_len(), Some(32 * 1024));
     }
 
     #[test]

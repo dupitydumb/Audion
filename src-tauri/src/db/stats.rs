@@ -25,6 +25,82 @@ pub fn record_play(
     Ok(())
 }
 
+/// Record a local play that is also queued for sync.
+/// The remote id and timestamp are fixed here so the pushed event and the local
+/// row describe the same play; `played_at` uses SQLite's "YYYY-MM-DD HH:MM:SS" UTC format.
+pub fn record_play_with_remote(
+    conn: &Connection,
+    track_id: i64,
+    album_id: Option<i64>,
+    duration_played: i64,
+    remote_id: &str,
+    played_at: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO play_history (track_id, album_id, duration_played, played_at, remote_id)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?1)",
+        params![track_id, album_id, duration_played, played_at, remote_id],
+    )?;
+    Ok(())
+}
+
+/// Import a play event pulled from another device.
+/// Returns true when a new row was inserted, false when the play was already known.
+pub fn import_play(
+    conn: &Connection,
+    track_id: i64,
+    album_id: Option<i64>,
+    duration_played: i64,
+    remote_id: &str,
+    played_at: &str,
+) -> Result<bool> {
+    let already: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM play_history WHERE remote_id = ?1 LIMIT 1",
+            params![remote_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if already.is_some() {
+        return Ok(false);
+    }
+
+    // Match a play we already recorded locally: rows from before remote ids
+    // existed have remote_id NULL, and one server event can arrive under two
+    // ids after an upgrade. Compare track + duration + a ±2s timestamp window.
+    let existing: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT id, remote_id FROM play_history
+             WHERE track_id = ?1
+               AND duration_played = ?2
+               AND played_at IS NOT NULL
+               AND ABS(CAST(strftime('%s', played_at) AS INTEGER)
+                       - CAST(strftime('%s', ?3) AS INTEGER)) <= 2
+             LIMIT 1",
+            params![track_id, duration_played, played_at],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+
+    if let Some((row_id, existing_remote)) = existing {
+        if existing_remote.is_none() {
+            conn.execute(
+                "UPDATE play_history SET remote_id = ?1 WHERE id = ?2",
+                params![remote_id, row_id],
+            )?;
+        }
+        return Ok(false);
+    }
+
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO play_history (track_id, album_id, duration_played, played_at, remote_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![track_id, album_id, duration_played, played_at, remote_id],
+    )?;
+    Ok(inserted > 0)
+}
+
 pub fn get_top_tracks(conn: &Connection, limit: i32) -> Result<Vec<TrackWithCount>> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.path, t.title, t.artist, t.album, t.track_number, t.duration, t.album_id, t.format, t.bitrate, t.source_type, t.cover_url, t.external_id, t.local_src, t.track_cover_path, t.disc_number, t.metadata_json, t.date_added, COUNT(ph.id) as play_count

@@ -29,6 +29,22 @@ const MAX_RETRY_COUNT: i32 = 10;
 /// Max changes per push request to avoid Cloudflare Worker timeouts.
 const PUSH_CHUNK_SIZE: usize = 500;
 
+/// Play history pull page size (matches the server's max of 1000).
+const HISTORY_PAGE_LIMIT: usize = 500;
+
+/// How far back the first history pull reaches. Older plays stay on the server
+/// until the client is reset; the stats UI only needs the current month.
+const HISTORY_BACKFILL_DAYS: i64 = 365;
+
+/// Max pull-only pages drained after the local push loop. The server keeps at
+/// most 2000 change-log rows per user (~4 pages of 500), so this is ample.
+const MAX_PULL_PAGES: usize = 50;
+
+/// Meta key/version for the one-time library-track backfill. Devices that
+/// synced while library_track changes were ignored have a gap behind their cursor.
+const LIBRARY_BACKFILL_META: &str = "library_delta_import_version";
+const LIBRARY_BACKFILL_VERSION: &str = "1";
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +90,8 @@ struct SyncPushResponse {
     new_cursor: i64,
     #[serde(rename = "serverChanges", default)]
     server_changes: Vec<ServerChange>,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
     #[serde(default)]
     conflicts: Vec<ServerChange>,
     errors: Option<Vec<serde_json::Value>>,
@@ -89,6 +107,39 @@ struct ServerChange {
     entity_id: String,
     operation: String,
     payload: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncHistoryResponse {
+    #[serde(default)]
+    items: Vec<SyncHistoryItem>,
+    #[serde(rename = "nextCursor")]
+    next_cursor: i64,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SyncHistoryItem {
+    id: String,
+    #[serde(rename = "trackHash", default)]
+    track_hash: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    artist: Option<String>,
+    #[serde(default)]
+    album: Option<String>,
+    #[serde(default)]
+    duration: Option<i64>,
+    #[serde(rename = "durationPlayed", default)]
+    duration_played: Option<i64>,
+    #[serde(rename = "sourceType", default)]
+    source_type: Option<String>,
+    #[serde(rename = "externalId", default)]
+    external_id: Option<String>,
+    #[serde(rename = "playedAt", default)]
+    played_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -543,13 +594,21 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
             .iter()
             .flat_map(|(item, _)| item.queue_ids.iter().copied())
             .collect();
-        let idempotency_key =
-            compute_batch_idempotency_key(&device_id, cursor, &batch_queue_ids, &changes);
+        let idempotency_key = if changes.is_empty() {
+            None
+        } else {
+            Some(compute_batch_idempotency_key(
+                &device_id,
+                cursor,
+                &batch_queue_ids,
+                &changes,
+            ))
+        };
 
         let push_body = SyncPushRequest {
             cursor,
             device_id: device_id.clone(),
-            idempotency_key: Some(idempotency_key),
+            idempotency_key,
             changes,
         };
 
@@ -617,6 +676,65 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
         }
 
         sent_changes += batch.len();
+    }
+
+    // A push/pull response contains at most one page of server changes. Keep
+    // pulling until hasMore is false so one manual sync always catches up.
+    for page in 0..MAX_PULL_PAGES {
+        let cursor = auth::get_sync_cursor(db)?;
+        let push_body = SyncPushRequest {
+            cursor,
+            device_id: device_id.clone(),
+            idempotency_key: None,
+            changes: Vec::new(),
+        };
+        let body_json = serde_json::to_string(&push_body)
+            .map_err(|e| format!("Failed to serialize pull page: {}", e))?;
+        let resp_body =
+            auth::authenticated_request(db, &server_url, "POST", "/sync/push", Some(&body_json))
+                .await?;
+        let response: SyncPushResponse = serde_json::from_str(&resp_body).map_err(|e| {
+            format!(
+                "Failed to parse pull page response: {} — Raw body: {}",
+                e, resp_body
+            )
+        })?;
+
+        if response.cursor_expired == Some(true) {
+            tracing::warn!("Server reported cursor_expired=true during pull — triggering full sync");
+            return Box::pin(perform_full_sync_inner(db, sync_state)).await;
+        }
+
+        let advanced = response.new_cursor != cursor || !response.server_changes.is_empty();
+        {
+            let conn = db.conn.lock().map_err(|e| e.to_string())?;
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            queries::set_sync_meta(&tx, "sync_cursor", &response.new_cursor.to_string())
+                .map_err(|e| e.to_string())?;
+            apply_server_changes_with_conn(&tx, &response.server_changes)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        if !response.has_more || !advanced {
+            break;
+        }
+        if page + 1 == MAX_PULL_PAGES {
+            tracing::warn!(
+                "Stopped draining server changes after {} pages",
+                MAX_PULL_PAGES
+            );
+        }
+    }
+
+    // One-time recovery for devices whose cursor already moved past
+    // library_track changes under the old no-op handler.
+    if let Err(e) = backfill_library_tracks_once(db, sync_state).await {
+        tracing::warn!("Library track backfill failed (will retry next sync): {}", e);
+    }
+
+    // Play history uses a separate cursor; a failure must not fail the sync.
+    if let Err(e) = pull_play_history(db, sync_state).await {
+        tracing::warn!("Play history pull failed (will retry next sync): {}", e);
     }
 
     get_sync_status(db, sync_state)
@@ -711,12 +829,19 @@ async fn perform_full_sync_inner(
     );
     push_local_data_to_server(db, sync_state).await?;
 
+    // Pull account-wide listening history so stats include other devices.
+    if let Err(e) = pull_play_history(db, sync_state).await {
+        tracing::warn!("Play history pull failed (will retry next sync): {}", e);
+    }
+
     emit_progress(sync_state, "done", "Sync complete!", 1, 1);
 
-    // Mark full sync as completed
+    // Mark full sync as completed; the full response already imported the
+    // account library, so the delta backfill is not needed on this device.
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
         let _ = queries::set_sync_meta(&conn, "full_sync_done", "true");
+        let _ = queries::set_sync_meta(&conn, LIBRARY_BACKFILL_META, LIBRARY_BACKFILL_VERSION);
     }
 
     get_sync_status(db, sync_state)
@@ -1319,6 +1444,194 @@ fn find_or_create_synced_track(
     }
 }
 
+/// Import one library-track payload from the server into the local `tracks`
+/// table. Used by both the full sync response and delta `library_track` changes.
+/// Returns true when a new placeholder row was created.
+fn import_library_track_from_payload(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+    payload: &serde_json::Value,
+) -> Result<bool, String> {
+    let track_hash = payload
+        .get("trackHash")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if track_hash.is_empty() {
+        return Err("library_track payload is missing trackHash".to_string());
+    }
+
+    let title = payload.get("title").and_then(|v| v.as_str());
+    let artist = payload.get("artist").and_then(|v| v.as_str());
+    let album = payload.get("album").and_then(|v| v.as_str());
+    let track_number = payload
+        .get("trackNumber")
+        .and_then(|v| v.as_i64())
+        .map(|n| n as i32);
+    let disc_number = payload
+        .get("discNumber")
+        .and_then(|v| v.as_i64())
+        .map(|n| n as i32);
+    let duration = payload
+        .get("duration")
+        .and_then(|v| v.as_i64())
+        .map(|d| d as i32);
+    let format = payload.get("format").and_then(|v| v.as_str());
+    let bitrate = payload.get("bitrate").and_then(|v| v.as_i64()).map(|b| b as i32);
+    let source_type = payload.get("sourceType").and_then(|v| v.as_str());
+    let external_id = payload.get("externalId").and_then(|v| v.as_str());
+    let content_hash = payload.get("contentHash").and_then(|v| v.as_str());
+    let cover_url = payload.get("coverUrl").and_then(|v| v.as_str());
+
+    // Map an existing scanned/local track instead of creating a placeholder.
+    if let (Some(t), Some(a)) = (title, artist) {
+        if let Ok(track_id) = find_local_track_by_metadata(conn, t, a) {
+            if !server_id.is_empty() {
+                let lib_local_id = format!("lib_{}", track_id);
+                let _ = queries::store_id_mapping(conn, &lib_local_id, "library_track", server_id);
+            }
+            return Ok(false);
+        }
+    }
+
+    // Reuse an existing sync placeholder for the same track hash.
+    let sync_path = format!("sync://{}", track_hash);
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM tracks WHERE path = ?1",
+            rusqlite::params![sync_path],
+            |row| row.get(0),
+        )
+        .ok();
+    if let Some(track_id) = existing {
+        if !server_id.is_empty() {
+            let lib_local_id = format!("lib_{}", track_id);
+            let _ = queries::store_id_mapping(conn, &lib_local_id, "library_track", server_id);
+        }
+        return Ok(false);
+    }
+
+    let track = queries::TrackInsert {
+        path: sync_path,
+        title: title.map(|s| s.to_string()),
+        artist: artist.map(|s| s.to_string()),
+        album: album.map(|s| s.to_string()),
+        album_artist: None,
+        track_number,
+        disc_number,
+        duration,
+        album_art: None,
+        track_cover: None,
+        format: format.map(|s| s.to_string()),
+        bitrate,
+        source_type: source_type.map(|s| s.to_string()),
+        cover_url: cover_url.map(|s| s.to_string()),
+        external_id: external_id.map(|s| s.to_string()),
+        content_hash: Some(
+            content_hash
+                .map(|hash| hash.to_string())
+                .unwrap_or_else(|| track_hash.to_string()),
+        ),
+        local_src: None,
+        musicbrainz_recording_id: None,
+        metadata_json: None,
+        file_id: None, // sync placeholder track(no filesystem identity)
+        mtime: None,
+        size: None,
+    };
+
+    match queries::insert_or_update_track(conn, &track) {
+        Ok((id, _)) if id > 0 => {
+            if !server_id.is_empty() {
+                let lib_local_id = format!("lib_{}", id);
+                let _ = queries::store_id_mapping(conn, &lib_local_id, "library_track", server_id);
+            }
+            tracing::debug!(
+                "Created library track from server: id={}, title={:?}, artist={:?}",
+                id,
+                title,
+                artist,
+            );
+            Ok(true)
+        }
+        Ok(_) => Ok(false), // duplicate detected
+        Err(e) => Err(format!("Failed to create library track: {}", e)),
+    }
+}
+
+/// Remove a synced placeholder that left the account library. Real local files
+/// and placeholders still referenced by playlists/likes are kept.
+fn remove_synced_library_track(
+    conn: &rusqlite::Connection,
+    server_id: &str,
+) -> Result<(), String> {
+    let local_id: Option<String> = conn
+        .query_row(
+            "SELECT local_id FROM sync_id_map
+             WHERE server_id = ?1 AND entity_type = 'library_track' LIMIT 1",
+            rusqlite::params![server_id],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(local_id) = local_id else {
+        return Ok(());
+    };
+    let Some(track_id) = local_id
+        .strip_prefix("lib_")
+        .and_then(|raw| raw.parse::<i64>().ok())
+    else {
+        return Ok(());
+    };
+
+    let path: Option<String> = conn
+        .query_row(
+            "SELECT path FROM tracks WHERE id = ?1",
+            rusqlite::params![track_id],
+            |row| row.get(0),
+        )
+        .ok();
+    let Some(path) = path else {
+        let _ = conn.execute(
+            "DELETE FROM sync_id_map WHERE local_id = ?1 AND entity_type = 'library_track'",
+            rusqlite::params![local_id],
+        );
+        return Ok(());
+    };
+
+    if !path.starts_with("sync://") {
+        // Never delete a real local file because it left the account library.
+        return Ok(());
+    }
+
+    let referenced: i64 = conn
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM playlist_tracks WHERE track_id = ?1)
+                  + (SELECT COUNT(*) FROM liked_tracks WHERE track_id = ?1)
+                  + (SELECT COUNT(*) FROM play_history WHERE track_id = ?1)",
+            rusqlite::params![track_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if referenced > 0 {
+        tracing::info!(
+            "Keeping synced placeholder track {} after library delete (still referenced)",
+            track_id
+        );
+        return Ok(());
+    }
+
+    conn.execute(
+        "DELETE FROM tracks WHERE id = ?1",
+        rusqlite::params![track_id],
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = conn.execute(
+        "DELETE FROM sync_id_map WHERE local_id = ?1 AND entity_type = 'library_track'",
+        rusqlite::params![local_id],
+    );
+    tracing::info!("Removed synced library placeholder track {}", track_id);
+    Ok(())
+}
+
 /// Apply library tracks from the full sync response to the local DB.
 /// These are metadata-only references — actual audio files must be present locally to play.
 /// Creates placeholder tracks so the library view shows what's synced across devices.
@@ -1470,6 +1783,189 @@ fn apply_full_sync_library_tracks(
         total - imported,
     );
     Ok(())
+}
+
+/// One-time recovery for devices that already advanced their cursor past
+/// `library_track` changes while the old delta handler ignored them.
+async fn backfill_library_tracks_once(
+    db: &Database,
+    sync_state: &SyncState,
+) -> Result<(), String> {
+    {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        if queries::get_sync_meta(&conn, LIBRARY_BACKFILL_META)
+            .map_err(|e| e.to_string())?
+            .as_deref()
+            == Some(LIBRARY_BACKFILL_VERSION)
+        {
+            return Ok(());
+        }
+    }
+
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+    emit_progress(
+        sync_state,
+        "pull",
+        "Backfilling synced library tracks...",
+        0,
+        0,
+    );
+    let resp_body = auth::authenticated_request(db, &server_url, "GET", "/sync/full", None).await?;
+    let response: SyncFullResponse = serde_json::from_str(&resp_body).map_err(|e| {
+        format!(
+            "Failed to parse full sync response during library backfill: {} — Raw body: {}",
+            e, resp_body
+        )
+    })?;
+
+    apply_full_sync_library_tracks(db, &response.library_tracks, sync_state)?;
+
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::set_sync_meta(&conn, LIBRARY_BACKFILL_META, LIBRARY_BACKFILL_VERSION)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ─── Play history pull ──────────────────────────────────────────────────────
+
+/// Pull play events from other devices. History has its own cursor because it
+/// is excluded from the change log (it would evict other entities at the
+/// server's 2000-row retention). Failures are non-fatal: stats catch up later.
+async fn pull_play_history(db: &Database, sync_state: &SyncState) -> Result<(), String> {
+    let server_url = sync_state.server_url.lock().unwrap().clone();
+
+    let mut cursor: i64 = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        queries::get_sync_meta(&conn, "history_cursor")
+            .map_err(|e| e.to_string())?
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(0)
+    };
+
+    // Z suffix (not +00:00) so the timestamp survives the query string untouched.
+    let from = (chrono::Utc::now() - chrono::Duration::days(HISTORY_BACKFILL_DAYS))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+    loop {
+        let path = format!(
+            "/sync/history?cursor={}&limit={}&from={}",
+            cursor, HISTORY_PAGE_LIMIT, from
+        );
+        let resp_body = auth::authenticated_request(db, &server_url, "GET", &path, None).await?;
+        let response: SyncHistoryResponse = serde_json::from_str(&resp_body).map_err(|e| {
+            format!(
+                "Failed to parse history response: {} — Raw body: {}",
+                e, resp_body
+            )
+        })?;
+
+        let mut imported = 0usize;
+        if !response.items.is_empty() {
+            let conn = db.conn.lock().map_err(|e| e.to_string())?;
+            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+            for item in &response.items {
+                match import_history_item(&tx, item) {
+                    Ok(true) => imported += 1,
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!("Failed to import play history event {}: {}", item.id, e)
+                    }
+                }
+            }
+            queries::set_sync_meta(&tx, "history_cursor", &response.next_cursor.to_string())
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        if imported > 0 {
+            tracing::info!("Imported {} play history events from server", imported);
+            emit_progress(
+                sync_state,
+                "history",
+                &format!("Synced {} plays...", imported),
+                imported,
+                imported,
+            );
+        }
+
+        cursor = response.next_cursor;
+        if !response.has_more {
+            break;
+        }
+    }
+
+    Ok(())
+}
+
+/// Apply one server play event. Returns true when local stats gained a play.
+fn import_history_item(
+    conn: &rusqlite::Connection,
+    item: &SyncHistoryItem,
+) -> Result<bool, String> {
+    if item.id.is_empty() {
+        return Ok(false);
+    }
+
+    let track_hash = item.track_hash.as_deref().unwrap_or("");
+    let (hash_title, hash_artist, hash_album) = split_track_hash(track_hash);
+
+    let track_id = find_or_create_synced_track(
+        conn,
+        track_hash,
+        item.title.as_deref().or(hash_title),
+        item.artist.as_deref().or(hash_artist),
+        item.album.as_deref().or(hash_album),
+        item.duration.map(|d| d as i32),
+        item.source_type.as_deref(),
+        item.external_id.as_deref(),
+        None,
+    )?;
+    let Some(track_id) = track_id else {
+        return Ok(false);
+    };
+
+    // Album stats join play_history.album_id; take it from the resolved track
+    // (placeholder tracks get one from their album metadata).
+    let album_id: Option<i64> = conn
+        .query_row(
+            "SELECT album_id FROM tracks WHERE id = ?1",
+            rusqlite::params![track_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(None);
+
+    // Clients store UTC as "YYYY-MM-DD HH:MM:SS" so strftime month bucketing
+    // keeps working; playedAt itself is RFC3339 from the server.
+    let played_at = item
+        .played_at
+        .as_deref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| {
+            dt.with_timezone(&chrono::Utc)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string());
+
+    let duration_played = item.duration_played.unwrap_or(0).max(0);
+    queries::import_play(
+        conn,
+        track_id,
+        album_id,
+        duration_played,
+        &item.id,
+        &played_at,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Split the "title|artist|album" track hash used across sync payloads.
+fn split_track_hash(track_hash: &str) -> (Option<&str>, Option<&str>, Option<&str>) {
+    let mut parts = track_hash.splitn(3, '|');
+    let title = parts.next().filter(|s| !s.is_empty());
+    let artist = parts.next().filter(|s| !s.is_empty());
+    let album = parts.next().filter(|s| !s.is_empty());
+    (title, artist, album)
 }
 
 // ─── Apply server changes ───────────────────────────────────────────────────
@@ -1798,50 +2294,60 @@ fn apply_single_server_change_with_conn(
             }
         }
         "library_track" => {
-            tracing::info!(
-                "Server change: library_track {} {} (track library synced)",
-                change.entity_id,
-                change.operation
-            );
-            // Library tracks from server are metadata-only references.
-            // The actual audio files must be present locally to play.
-            // This is informational — the client already has its own scan-based library.
+            // Library tracks are metadata-only references: create placeholders
+            // so tracks added on another device show up here too.
+            match change.operation.as_str() {
+                "create" | "update" => {
+                    match import_library_track_from_payload(conn, &change.entity_id, &change.payload)
+                    {
+                        Ok(true) => tracing::info!(
+                            "Imported library track {} from server change",
+                            change.entity_id
+                        ),
+                        Ok(false) => {}
+                        Err(e) => tracing::warn!(
+                            "Failed to apply library_track {} change {}: {}",
+                            change.operation,
+                            change.entity_id,
+                            e
+                        ),
+                    }
+                }
+                "delete" => {
+                    if let Err(e) = remove_synced_library_track(conn, &change.entity_id) {
+                        tracing::warn!(
+                            "Failed to apply library_track delete {}: {}",
+                            change.entity_id,
+                            e
+                        );
+                    }
+                }
+                other => tracing::warn!("Unknown library_track operation: {}", other),
+            }
         }
         "play_history" => {
+            // The server keeps history out of the change log, so this path is
+            // only a forward-compatibility net; pulls use pull_play_history.
             if change.operation == "create" {
-                let track_hash = change
-                    .payload
-                    .get("trackHash")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let duration_played = change
-                    .payload
-                    .get("durationPlayed")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
-                let _played_at = change.payload.get("playedAt").and_then(|v| v.as_str());
-
-                if !track_hash.is_empty() {
-                    let parts: Vec<&str> = track_hash.splitn(3, '|').collect();
-                    if parts.len() == 3 {
-                        let title = if parts[0].is_empty() {
-                            None
-                        } else {
-                            Some(parts[0])
-                        };
-                        let artist = if parts[1].is_empty() {
-                            None
-                        } else {
-                            Some(parts[1])
-                        };
-
-                        if let (Some(t), Some(a)) = (title, artist) {
-                            if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
-                                let _ =
-                                    queries::record_play(&conn, track_id, None, duration_played);
-                            }
+                let mut value = change.payload.clone();
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("id".to_string(), serde_json::json!(change.entity_id));
+                }
+                match serde_json::from_value::<SyncHistoryItem>(value) {
+                    Ok(item) => {
+                        if let Err(e) = import_history_item(conn, &item) {
+                            tracing::warn!(
+                                "Failed to apply play history change {}: {}",
+                                change.entity_id,
+                                e
+                            );
                         }
                     }
+                    Err(e) => tracing::warn!(
+                        "Invalid play_history payload for {}: {}",
+                        change.entity_id,
+                        e
+                    ),
                 }
             }
         }
@@ -2247,5 +2753,245 @@ mod tests {
 
         let id = find_local_track_by_metadata(&conn, "bohemian rhapsody", "QUEEN").unwrap();
         assert!(id > 0);
+    }
+
+    fn make_history_item(id: &str, played_at: &str) -> SyncHistoryItem {
+        SyncHistoryItem {
+            id: id.to_string(),
+            track_hash: Some("History Song|History Artist|History Album".to_string()),
+            title: Some("History Song".to_string()),
+            artist: Some("History Artist".to_string()),
+            album: Some("History Album".to_string()),
+            duration: Some(200),
+            duration_played: Some(180),
+            source_type: Some("local".to_string()),
+            external_id: None,
+            played_at: Some(played_at.to_string()),
+        }
+    }
+
+    #[test]
+    fn history_import_is_idempotent_and_preserves_played_at() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        let item = make_history_item("play_remote_1", "2025-11-30T23:00:00Z");
+
+        assert!(import_history_item(&conn, &item).unwrap());
+        // Re-pulling the same event (cursor reset, full sync) must not double-count.
+        assert!(!import_history_item(&conn, &item).unwrap());
+
+        let (count, played_at): (i64, String) = conn
+            .query_row("SELECT COUNT(*), MAX(played_at) FROM play_history", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(played_at, "2025-11-30 23:00:00");
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM play_history WHERE strftime('%Y-%m', played_at) = '2025-11'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn history_import_backfills_legacy_rows_without_remote_id() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist, album, duration)
+             VALUES ('/music/h.mp3', 'History Song', 'History Artist', 'History Album', 200)",
+            [],
+        )
+        .unwrap();
+        let track_id: i64 = conn
+            .query_row("SELECT id FROM tracks LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        conn.execute(
+            "INSERT INTO play_history (track_id, duration_played, played_at)
+             VALUES (?1, 180, '2025-11-30 23:00:00')",
+            rusqlite::params![track_id],
+        )
+        .unwrap();
+
+        // Same play recorded before remote ids existed arrives 1s later from the server.
+        let item = make_history_item("play_remote_legacy", "2025-11-30T23:00:01Z");
+        assert!(!import_history_item(&conn, &item).unwrap());
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM play_history", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let remote: Option<String> = conn
+            .query_row("SELECT remote_id FROM play_history LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(remote.as_deref(), Some("play_remote_legacy"));
+    }
+
+    fn library_change(
+        operation: &str,
+        server_id: &str,
+        payload: serde_json::Value,
+    ) -> ServerChange {
+        ServerChange {
+            entity_type: "library_track".to_string(),
+            entity_id: server_id.to_string(),
+            operation: operation.to_string(),
+            payload,
+        }
+    }
+
+    fn library_payload(title: &str) -> serde_json::Value {
+        serde_json::json!({
+            "trackHash": format!("{}|Artist|Album", title),
+            "title": title,
+            "artist": "Artist",
+            "album": "Album",
+            "duration": 200,
+            "format": "AAC",
+            "bitrate": 96,
+            "sourceType": "youtube",
+            "externalId": format!("ext-{}", title),
+        })
+    }
+
+    #[test]
+    fn delta_library_track_create_imports_placeholder_and_is_idempotent() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        let change = library_change("create", "srv-lib-1", library_payload("New Song"));
+
+        apply_single_server_change_with_conn(&conn, &change).unwrap();
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let track_id: i64 = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE path = ?1",
+                rusqlite::params!["sync://New Song|Artist|Album"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mapping: Option<String> = conn
+            .query_row(
+                "SELECT server_id FROM sync_id_map
+                 WHERE local_id = ?1 AND entity_type = 'library_track'",
+                rusqlite::params![format!("lib_{}", track_id)],
+                |row| row.get(0),
+            )
+            .ok();
+        assert_eq!(mapping.as_deref(), Some("srv-lib-1"));
+
+        // Re-delivery (page overlap, cursor reset) must not duplicate.
+        apply_single_server_change_with_conn(&conn, &change).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn delta_library_track_delete_keeps_referenced_and_real_tracks() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+
+        // A placeholder still used by a playlist must survive the library delete.
+        apply_single_server_change_with_conn(
+            &conn,
+            &library_change("create", "srv-lib-2", library_payload("Playlist Song")),
+        )
+        .unwrap();
+        let referenced_id: i64 = conn
+            .query_row("SELECT id FROM tracks LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        let playlist_id = queries::create_playlist(&conn, "Keep", None).unwrap();
+        conn.execute(
+            "INSERT INTO playlist_tracks (playlist_id, track_id) VALUES (?1, ?2)",
+            rusqlite::params![playlist_id, referenced_id],
+        )
+        .unwrap();
+
+        apply_single_server_change_with_conn(
+            &conn,
+            &library_change("delete", "srv-lib-2", serde_json::json!({})),
+        )
+        .unwrap();
+        let still_there: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE id = ?1",
+                rusqlite::params![referenced_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(still_there, 1);
+
+        // An unreferenced placeholder is removed.
+        apply_single_server_change_with_conn(
+            &conn,
+            &library_change("create", "srv-lib-3", library_payload("Unused Song")),
+        )
+        .unwrap();
+        let unused_id: i64 = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE id != ?1 LIMIT 1",
+                rusqlite::params![referenced_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        apply_single_server_change_with_conn(
+            &conn,
+            &library_change("delete", "srv-lib-3", serde_json::json!({})),
+        )
+        .unwrap();
+        let gone: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE id = ?1",
+                rusqlite::params![unused_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(gone, 0);
+
+        // A real local file must never be deleted by a library delete.
+        conn.execute(
+            "INSERT INTO tracks (path, title, artist) VALUES ('/music/real.flac', 'Real', 'Artist')",
+            [],
+        )
+        .unwrap();
+        let real_id: i64 = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE path = '/music/real.flac'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        queries::store_id_mapping(
+            &conn,
+            &format!("lib_{}", real_id),
+            "library_track",
+            "srv-lib-4",
+        )
+        .unwrap();
+        apply_single_server_change_with_conn(
+            &conn,
+            &library_change("delete", "srv-lib-4", serde_json::json!({})),
+        )
+        .unwrap();
+        let real_still: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tracks WHERE id = ?1",
+                rusqlite::params![real_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(real_still, 1, "real local tracks must not be deleted");
     }
 }

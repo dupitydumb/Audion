@@ -434,6 +434,7 @@ pub(crate) fn probe_with_fallback(
     path: &str,
     mss: MediaSourceStream<'static>,
     hint: &Hint,
+    event_tx: Option<Sender<AudioEvent>>,
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
     use symphonia::core::errors::Error as SymphoniaError;
 
@@ -451,9 +452,15 @@ pub(crate) fn probe_with_fallback(
                 path
             );
 
-            let media_src = super::stream_source::open_media_source(path).map_err(|e| {
-                SymphoniaError::IoError(std::io::Error::new(std::io::ErrorKind::NotFound, e))
-            })?;
+            // Reopen eagerly: formats that need the stream length or an
+            // end-of-file moov atom (non-faststart MP4) require a seekable source.
+            let media_src = super::stream_source::open_media_source_with_progress(path, event_tx)
+                .map_err(|e| {
+                    SymphoniaError::IoError(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        e,
+                    ))
+                })?;
             let mss_retry = MediaSourceStream::new(media_src, Default::default());
 
             let opts = ProbeOptions {
@@ -492,6 +499,8 @@ pub struct SymphoniaSource {
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub use_coarse_seek: bool,
+    /// Progressive muxed streams start non-seekable; the first seek opts in.
+    pub seek_gate: Option<super::stream_source::SeekGate>,
     pub codec_name: String,
     pub bits_per_sample: Option<u16>,
     pub skip_silence_enabled: Arc<AtomicBool>,
@@ -512,19 +521,20 @@ impl SymphoniaSource {
         skip_silence_enabled: Arc<AtomicBool>,
         device_channels: NonZero<u16>,
     ) -> Result<Self, String> {
-        let media_src = super::stream_source::open_media_source_with_progress(
+        let opened = super::stream_source::open_media_source_for_playback(
             path,
             Some(event_tx.clone()),
         )?;
+        let super::stream_source::OpenedMediaSource { source, seek_gate } = opened;
 
-        let mss = MediaSourceStream::new(media_src, Default::default());
+        let mss = MediaSourceStream::new(source, Default::default());
 
         let mut hint = Hint::new();
         if let Some(ext) = super::stream_source::infer_url_extension(path) {
             hint.with_extension(&ext);
         }
 
-        let mut format = probe_with_fallback(path, mss, &hint)
+        let mut format = probe_with_fallback(path, mss, &hint, Some(event_tx.clone()))
             .map_err(|e| format!("Failed to probe {}: {}", path, e))?;
         let track = format.default_track(symphonia::core::formats::TrackType::Audio)
         .ok_or_else(|| format!("No audio track found in {}", path))?;
@@ -610,6 +620,7 @@ impl SymphoniaSource {
             event_tx,
             generation,
             use_coarse_seek,
+            seek_gate,
             codec_name,
             bits_per_sample,
             skip_silence_enabled,
@@ -632,6 +643,9 @@ impl SymphoniaSource {
         } else {
             SeekMode::Accurate
         };
+        if let Some(gate) = &self.seek_gate {
+            gate.allow();
+        }
         match self.format.seek(seek_mode, SeekTo::Time {
             time,
             track_id: Some(self.track_id),

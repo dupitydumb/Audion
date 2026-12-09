@@ -21,6 +21,13 @@
   let currentScrollTop = getScroll("artists");
 
   export let artists: Artist[] = [];
+  export let externalScroll: boolean = false;
+  export let disablePinSorting: boolean = false;
+  export let getPictureUrl: ((artist: Artist) => string | null) | undefined = undefined;
+  export let getSecondaryText: ((artist: Artist) => string) | undefined = undefined;
+  export let onArtistClick: ((artist: Artist, e: MouseEvent) => void) | undefined = undefined;
+  export let onArtistPlay: ((artist: Artist) => void) | undefined = undefined;
+  export let onArtistContextMenu: ((artist: Artist, e: MouseEvent) => void) | undefined = undefined;
 
   // Playback state
   $: playingArtistName = $currentArtistName;
@@ -28,13 +35,15 @@
   $: pausedArtistName = !playing ? playingArtistName : null;
 
   // Sorting/Pinning logic
-  $: sortedArtists = [...artists].sort((a, b) => {
-    const aPinned = isPinned("artist", a.name, $pinnedItems);
-    const bPinned = isPinned("artist", b.name, $pinnedItems);
-    if (aPinned && !bPinned) return -1;
-    if (!aPinned && bPinned) return 1;
-    return 0; // Maintain original order if both same
-  });
+  $: sortedArtists = disablePinSorting
+    ? artists
+    : [...artists].sort((a, b) => {
+        const aPinned = isPinned("artist", a.name, $pinnedItems);
+        const bPinned = isPinned("artist", b.name, $pinnedItems);
+        if (aPinned && !bPinned) return -1;
+        if (!aPinned && bPinned) return 1;
+        return 0; // Maintain original order if both same
+      });
 
   // Picture
   let resolvedPictures = new Map<string, string | null>();
@@ -73,7 +82,7 @@
     return resolveArtistPicture(artistName);
   }
 
-  $: resolveArtistPictures(artists);
+  $: if (!getPictureUrl) resolveArtistPictures(artists);
 
   function handleImageError(e: Event) {
     const img = e.target as HTMLImageElement;
@@ -88,6 +97,10 @@
 
   // Playback
   async function playArtist(artist: Artist) {
+    if (onArtistPlay) {
+      onArtistPlay(artist);
+      return;
+    }
     if (pausedArtistName === artist.name) {
       togglePlay();
       return;
@@ -111,10 +124,18 @@
   function handleArtistClick(artist: Artist, e: MouseEvent) {
     // The play button inside MediaCard
     if ((e.target as HTMLElement).closest("[data-mediacard-play]")) return;
+    if (onArtistClick) {
+      onArtistClick(artist, e);
+      return;
+    }
     goToArtistDetail(artist.name);
   }
 
   function handleArtistContextMenu(artist: Artist, e: MouseEvent) {
+    if (onArtistContextMenu) {
+      onArtistContextMenu(artist, e);
+      return;
+    }
     contextMenu.set({
       visible: true,
       x: e.clientX,
@@ -148,6 +169,7 @@
 
 <VirtualizedGrid
   items={sortedArtists}
+  {externalScroll}
   bind:currentScrollTop
   initialScrollTop={currentScrollTop}
   getItemKey={(artist: Artist) => artist.name}
@@ -158,21 +180,21 @@
   cardHeightDesktop={240}
   let:item={artist}
 >
-  {@const pictureUrl = resolvedPictures.get(artist.name) ?? null}
+  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : (resolvedPictures.get(artist.name) ?? null)}
   {@const isNowPlaying = playingArtistName === artist.name && playing}
   {@const isPaused = pausedArtistName === artist.name}
 
   <MediaCard
     {isNowPlaying}
     {isPaused}
-    isPinned={isPinned("artist", artist.name, $pinnedItems)}
+    isPinned={!disablePinSorting && isPinned("artist", artist.name, $pinnedItems)}
     coverTransitionName={$activeHeroKey === `artist:${artist.name}` ? "active-hero-art" : ""}
     playTooltip={$_("common.playArtist")}
     resumeTooltip={$_("common.resumeArtist")}
     pauseTooltip={$_("common.pause")}
     ariaLabel={artist.name}
     primaryText={artist.name}
-    secondaryText="{$_('artist.albums', { values: { count: artist.album_count } })} • {$_('artist.songs', { values: { count: artist.track_count } })}"
+    secondaryText={getSecondaryText ? getSecondaryText(artist) : `${$_('artist.albums', { values: { count: artist.album_count } })} • ${$_('artist.songs', { values: { count: artist.track_count } })}`}
     variant="round"
     coverBackground="linear-gradient(135deg, var(--accent-primary) 0%, #1a1a1a 100%)"
     on:play={() => playArtist(artist)}

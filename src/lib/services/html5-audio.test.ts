@@ -88,6 +88,12 @@ class MockAudio {
         this.listeners.set(event, list);
     }
 
+    emit(event: string) {
+        for (const cb of this.listeners.get(event) ?? []) {
+            (cb as (e: Event) => void)({ target: this } as unknown as Event);
+        }
+    }
+
     pause() {
         this.paused = true;
     }
@@ -449,12 +455,91 @@ describe('html5-audio raw blob URL lifecycle', () => {
         vi.stubGlobal('AudioContext', RunningAudioContext);
         try {
             const { html5Play, html5Cleanup } = await import('./html5-audio');
-            await html5Play('https://no-cors.googlevideo.com/videoplayback?itag=18', 0.8);
+            await html5Play('https://cors-retry.example.com/videoplayback?itag=18', 0.8);
 
             expect(createdSource).toBe(true);
             expect(attempts).toHaveLength(2);
             expect(attempts[0].crossOrigin).toBe('anonymous');
             expect(attempts[1].crossOrigin).toBeNull();
+            html5Cleanup();
+        } finally {
+            eqMockState.enabled = false;
+        }
+    });
+
+    it('bypasses EQ up front for known CORS-hostile hosts (googlevideo)', async () => {
+        eqMockState.enabled = true;
+        let createdSource = false;
+        let lastAudio = null as MockAudio | null;
+
+        class KnownHostileMockAudio extends MockAudio {
+            constructor() {
+                super();
+                lastAudio = this;
+            }
+        }
+        class RunningAudioContext {
+            state = 'running';
+            currentTime = 0;
+            sampleRate = 48000;
+            destination = {};
+            createMediaElementSource() {
+                createdSource = true;
+                return { connect() {}, disconnect() {} };
+            }
+            createGain() {
+                return { gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime() {} }, connect() {}, disconnect() {} };
+            }
+            createAnalyser() {
+                return { fftSize: 256, smoothingTimeConstant: 0.8, connect() {}, disconnect() {}, context: this };
+            }
+            async resume() {}
+            async close() {}
+        }
+
+        vi.stubGlobal('Audio', KnownHostileMockAudio);
+        vi.stubGlobal('AudioContext', RunningAudioContext);
+        try {
+            const { html5Play, html5Cleanup } = await import('./html5-audio');
+            await html5Play('https://rr5---sn-abc.googlevideo.com/videoplayback?itag=18', 0.8);
+
+            expect(createdSource).toBe(false);
+            expect(lastAudio?.crossOrigin).toBeNull();
+            expect(lastAudio?.paused).toBe(false);
+            html5Cleanup();
+        } finally {
+            eqMockState.enabled = false;
+        }
+    });
+
+    it('retries preload without CORS when an unknown host blocks anonymous requests', async () => {
+        eqMockState.enabled = true;
+        const created: Array<MockAudio> = [];
+
+        class CorsFailPreloadMockAudio extends MockAudio {
+            constructor() {
+                super();
+                created.push(this);
+            }
+            override load() {
+                // Chromium surfaces a CORS rejection as a media error; simulate it
+                // only for the anonymous attempt so the retry can succeed.
+                if (this.crossOrigin === 'anonymous' && this.src) {
+                    this.emit('error');
+                }
+            }
+        }
+
+        vi.stubGlobal('Audio', CorsFailPreloadMockAudio);
+        try {
+            const { html5Preload, html5Cleanup } = await import('./html5-audio');
+            await html5Preload('https://preload-cors.example.com/stream.mp4', 42, null);
+            await new Promise((r) => setTimeout(r, 10));
+
+            expect(created.length).toBe(2);
+            expect(created[0].crossOrigin).toBe('anonymous');
+            expect(created[1].crossOrigin).toBeNull();
+            expect(created[1].src).toBe('https://preload-cors.example.com/stream.mp4');
             html5Cleanup();
         } finally {
             eqMockState.enabled = false;
