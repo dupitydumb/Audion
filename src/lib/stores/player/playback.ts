@@ -14,7 +14,7 @@ import { resolveTrackReplayGainDb } from '$lib/stores/replayGain';
 import { appSettings } from '$lib/stores/settings';
 import { equalizer, toNativeBands } from '$lib/stores/equalizer';
 import { hasCustomArtworkForTrack } from '$lib/stores/customArtwork';
-import { tracks as libraryTracks, getFullTrack, updateTrackCover, updateTrackAudioInfoInMemory } from '$lib/stores/library';
+import { tracks as libraryTracks, getFullTrack, updateTrackCover, updateTrackAudioInfoInMemory, resolveTrackCover } from '$lib/stores/library';
 import {
     inferStreamAudioInfo,
     normalizeStreamBitrateKbps,
@@ -104,6 +104,29 @@ export function registerSleepTimerHooks(check: () => boolean, expire: () => Prom
 
 // ─── Broadcast ────────────────────────────────────────────────────────────────
 
+function getBroadcastCoverUrl(track: Track): string | null {
+    if (track.cover_url && (track.cover_url.startsWith('http://') || track.cover_url.startsWith('https://') || track.cover_url.startsWith('data:'))) {
+        return track.cover_url;
+    }
+    const resolved = resolveTrackCover(track);
+    if (
+        resolved &&
+        (resolved.startsWith('http://') || resolved.startsWith('https://') || resolved.startsWith('data:')) &&
+        !resolved.includes('asset.localhost')
+    ) {
+        return resolved;
+    }
+    const fallback = getTrackCoverSrc(track);
+    if (
+        fallback &&
+        (fallback.startsWith('http://') || fallback.startsWith('https://') || fallback.startsWith('data:')) &&
+        !fallback.includes('asset.localhost')
+    ) {
+        return fallback;
+    }
+    return null;
+}
+
 let lastBroadcast = 0;
 export function broadcastState(force = false) {
     if (get(activeBackend) === 'remote') return;
@@ -123,7 +146,7 @@ export function broadcastState(force = false) {
                 title: track.title,
                 artist: track.artist,
                 album: track.album,
-                coverUrl: getTrackCoverSrc(track)
+                coverUrl: getBroadcastCoverUrl(track),
             } : null,
             isPlaying: playing,
             currentTime: pos,

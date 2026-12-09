@@ -17,7 +17,7 @@ export interface RemotePlayerState {
         title: string;
         artist: string;
         album: string;
-        coverUrl: string;
+        coverUrl: string | null;
     } | null;
     isPlaying: boolean;
     currentTime: number;
@@ -25,6 +25,7 @@ export interface RemotePlayerState {
     volume: number;
     shuffle: boolean;
     repeat: 'none' | 'one' | 'all';
+    updatedAt?: number;
 }
 
 export const activeRemoteDevice = writable<string | null>(null);
@@ -150,9 +151,10 @@ function createWebsocketStore() {
 
             case 'player_state':
                 update(s => {
+                    const now = Date.now();
                     const devices = s.devices.map(d => {
                         if (d.deviceId === payload.deviceId) {
-                            return { ...d, playerState: payload };
+                            return { ...d, playerState: { ...payload, updatedAt: now } };
                         }
                         return d;
                     });

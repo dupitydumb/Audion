@@ -179,6 +179,56 @@ pub fn soft_delete_playlist(conn: &Connection, playlist_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Restore a soft-deleted playlist and sync its metadata from the server.
+pub fn restore_playlist(
+    conn: &Connection,
+    playlist_id: i64,
+    name: &str,
+    cover_url: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE playlists SET deleted = 0, name = ?2, cover_url = ?3 WHERE id = ?1",
+        params![playlist_id, name, cover_url],
+    )?;
+    Ok(())
+}
+
+/// List all active local playlists that have been synced with the cloud server (excluding Subsonic).
+pub fn get_synced_playlists(conn: &Connection) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT p.id, p.server_id
+         FROM playlists p
+         WHERE p.server_id IS NOT NULL
+           AND COALESCE(p.deleted, 0) = 0
+           AND NOT EXISTS (
+               SELECT 1 FROM sync_id_map m
+               WHERE m.entity_type = 'subsonic_playlist'
+                 AND m.local_id = CAST(p.id AS TEXT)
+           )",
+    )?;
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+/// List local track_ids that are currently liked and previously synced with the server.
+pub fn get_synced_liked_track_ids(conn: &Connection) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT lt.track_id
+         FROM liked_tracks lt
+         WHERE EXISTS (
+             SELECT 1 FROM sync_id_map m
+             WHERE m.entity_type = 'liked_track'
+               AND m.local_id = 'liked_' || CAST(lt.track_id AS TEXT)
+         )",
+    )?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Get the content_hash for a track by ID (used to identify tracks across devices).
 pub fn get_track_content_hash(conn: &Connection, track_id: i64) -> Result<Option<String>> {
     conn.query_row(

@@ -1320,8 +1320,8 @@ html.layout-mobile .accordion-title {
 }
 
 .settings-card.upgrade-card {
-  background: linear-gradient(135deg, rgba(80, 20, 140, 0.15) 0%, color-mix(in srgb, var(--bg-surface), transparent 50%) 100%);
-  border-color: rgba(80, 20, 140, 0.3);
+  background: var(--bg-elevated);
+  border-color: var(--border-color);
 }
 
 .premium-card-badge {
@@ -1458,8 +1458,8 @@ html.layout-mobile .account-options-grid {
 }
 
 .upgrade-card {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent-primary), transparent 92%) 0%, color-mix(in srgb, var(--accent-primary), transparent 97%) 100%);
-  border-color: color-mix(in srgb, var(--accent-primary), transparent 80%);
+  background: var(--bg-elevated);
+  border-color: var(--border-color);
 }
 
 .card-header-row {

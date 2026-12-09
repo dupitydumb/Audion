@@ -32,7 +32,7 @@ export {
 export { initAudioBackend, cleanupPlayer, shutdownPlayer, openAssociatedFile } from './backend';
 
 // Remote
-export { sendRemoteCommand, transferPlayback } from './remote';
+export { sendRemoteCommand, transferPlayback, resolveRemoteTrackObject, syncRemoteTicker } from './remote';
 
 // Media session / SMTC (consumed directly by persist.ts for restoring
 // last-played-track state into the os media controls on startup

@@ -587,10 +587,26 @@ impl LibraryProvider for LocalProvider {
 
         // Enqueue sync change
         if queries::is_logged_in(&conn) {
+            let track_order: Vec<String> = track_ids
+                .iter()
+                .filter_map(|tid| {
+                    queries::get_track_by_id(&conn, *tid)
+                        .ok()
+                        .flatten()
+                        .map(|t| {
+                            queries::build_track_hash_str(
+                                t.title.as_deref(),
+                                t.artist.as_deref(),
+                                t.album.as_deref(),
+                            )
+                        })
+                })
+                .collect();
             let payload = serde_json::json!({
                 "playlistId": format!("local_{}", playlist_id),
                 "fromIndex": from_index,
                 "toIndex": to_index,
+                "trackOrder": track_order,
             })
             .to_string();
             let _ = queries::enqueue_sync_change(

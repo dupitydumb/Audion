@@ -146,6 +146,8 @@ struct SyncHistoryItem {
 struct SyncFullResponse {
     cursor: i64,
     playlists: Vec<serde_json::Value>,
+    #[serde(rename = "deletedPlaylistIds", default)]
+    deleted_playlist_ids: Vec<String>,
     #[serde(rename = "likedTracks")]
     liked_tracks: Vec<serde_json::Value>,
     #[serde(rename = "libraryTracks")]
@@ -804,7 +806,7 @@ async fn perform_full_sync_inner(
     }
 
     // Apply playlists (with their tracks) from server
-    apply_full_sync_playlists(db, &response.playlists, sync_state)?;
+    apply_full_sync_playlists(db, &response.playlists, &response.deleted_playlist_ids, sync_state)?;
 
     // Apply liked tracks from server
     apply_full_sync_liked_tracks(db, &response.liked_tracks, sync_state)?;
@@ -1125,21 +1127,21 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
 fn apply_full_sync_playlists(
     db: &Database,
     playlists: &[serde_json::Value],
+    deleted_playlist_ids: &[String],
     sync_state: &SyncState,
 ) -> Result<(), String> {
     let total = playlists.len();
-    if total == 0 {
-        tracing::info!("No playlists to import from server");
-        return Ok(());
+    if total > 0 {
+        emit_progress(
+            sync_state,
+            "pull",
+            &format!("Importing {} playlists...", total),
+            0,
+            total,
+        );
     }
 
-    emit_progress(
-        sync_state,
-        "pull",
-        &format!("Importing {} playlists...", total),
-        0,
-        total,
-    );
+    let mut active_server_ids = std::collections::HashSet::new();
 
     for (i, pl) in playlists.iter().enumerate() {
         let server_id = pl.get("id").and_then(|v| v.as_str()).unwrap_or_default();
@@ -1154,6 +1156,7 @@ fn apply_full_sync_playlists(
             tracing::warn!("Skipping playlist with missing server_id");
             continue;
         }
+        active_server_ids.insert(server_id.to_string());
 
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
 
@@ -1162,6 +1165,7 @@ fn apply_full_sync_playlists(
             queries::find_playlist_by_server_id(&conn, server_id).map_err(|e| e.to_string())?;
 
         let local_playlist_id = if let Some(id) = existing {
+            queries::restore_playlist(&conn, id, name, cover_url).map_err(|e| e.to_string())?;
             id
         } else {
             // Create the playlist
@@ -1177,9 +1181,10 @@ fn apply_full_sync_playlists(
             id
         };
 
-        // Add tracks to the playlist
+        // Reconcile tracks and positions in the playlist to match server 1:1
+        let mut server_track_ids = std::collections::HashSet::new();
         if let Some(tracks) = tracks {
-            for track_val in tracks {
+            for (pos_idx, track_val) in tracks.iter().enumerate() {
                 let track_hash = track_val
                     .get("trackHash")
                     .and_then(|v| v.as_str())
@@ -1208,7 +1213,23 @@ fn apply_full_sync_playlists(
                 );
 
                 if let Ok(Some(track_id)) = local_track_id {
-                    let _ = queries::add_track_to_playlist(&conn, local_playlist_id, track_id);
+                    server_track_ids.insert(track_id);
+                    let _ = queries::set_playlist_track_position(
+                        &conn,
+                        local_playlist_id,
+                        track_id,
+                        pos_idx as i32,
+                    );
+                }
+            }
+        }
+
+        if existing.is_some() {
+            if let Ok(local_tracks) = queries::get_playlist_tracks(&conn, local_playlist_id) {
+                for lt in local_tracks {
+                    if !server_track_ids.contains(&lt.id) {
+                        let _ = queries::remove_track_from_playlist(&conn, local_playlist_id, lt.id);
+                    }
                 }
             }
         }
@@ -1224,6 +1245,24 @@ fn apply_full_sync_playlists(
         );
     }
 
+    // Reconcile deleted playlists: soft-delete any previously-synced local playlist
+    // that is no longer active on the server.
+    let deleted_set: std::collections::HashSet<&str> =
+        deleted_playlist_ids.iter().map(|s| s.as_str()).collect();
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    if let Ok(synced_playlists) = queries::get_synced_playlists(&conn) {
+        for (local_id, server_id) in synced_playlists {
+            if deleted_set.contains(server_id.as_str()) || !active_server_ids.contains(&server_id) {
+                let _ = queries::soft_delete_playlist(&conn, local_id);
+                tracing::info!(
+                    "Soft-deleted local playlist {} (server_id={}) during full sync reconciliation",
+                    local_id,
+                    server_id
+                );
+            }
+        }
+    }
+
     tracing::info!("Imported {} playlists from server", total);
     Ok(())
 }
@@ -1235,20 +1274,18 @@ fn apply_full_sync_liked_tracks(
     sync_state: &SyncState,
 ) -> Result<(), String> {
     let total = liked_tracks.len();
-    if total == 0 {
-        tracing::info!("No liked tracks to import from server");
-        return Ok(());
+    if total > 0 {
+        emit_progress(
+            sync_state,
+            "pull",
+            &format!("Importing {} liked tracks...", total),
+            0,
+            total,
+        );
     }
 
-    emit_progress(
-        sync_state,
-        "pull",
-        &format!("Importing {} liked tracks...", total),
-        0,
-        total,
-    );
-
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    let mut server_liked_ids = std::collections::HashSet::new();
 
     for (i, lt) in liked_tracks.iter().enumerate() {
         let track_hash = lt.get("trackHash").and_then(|v| v.as_str()).unwrap_or("");
@@ -1278,6 +1315,7 @@ fn apply_full_sync_liked_tracks(
         );
 
         if let Ok(Some(track_id)) = local_track_id {
+            server_liked_ids.insert(track_id);
             let _ = queries::like_track(&conn, track_id);
             if !server_id.is_empty() {
                 let liked_local_id = format!("liked_{}", track_id);
@@ -1296,8 +1334,30 @@ fn apply_full_sync_liked_tracks(
         }
     }
 
+    if let Ok(synced_liked_ids) = queries::get_synced_liked_track_ids(&conn) {
+        for track_id in synced_liked_ids {
+            if !server_liked_ids.contains(&track_id) {
+                let _ = queries::unlike_track(&conn, track_id);
+            }
+        }
+    }
+
     tracing::info!("Imported {} liked tracks from server", total);
     Ok(())
+}
+
+/// Backfill `cover_url` on an existing track only when it currently has none.
+fn backfill_track_cover_url(
+    conn: &rusqlite::Connection,
+    track_id: i64,
+    cover_url: Option<&str>,
+) {
+    if let Some(url) = cover_url.filter(|u| !u.is_empty()) {
+        let _ = conn.execute(
+            "UPDATE tracks SET cover_url = ?1 WHERE id = ?2 AND (cover_url IS NULL OR cover_url = '')",
+            rusqlite::params![url, track_id],
+        );
+    }
 }
 
 /// Find an existing local track by metadata, or create a placeholder track.
@@ -1316,6 +1376,7 @@ fn find_or_create_synced_track(
     // 1. Try to find by title + artist in existing local tracks
     if let (Some(t), Some(a)) = (title, artist) {
         if let Ok(track_id) = find_local_track_by_metadata(conn, t, a) {
+            backfill_track_cover_url(conn, track_id, cover_url);
             return Ok(Some(track_id));
         }
     }
@@ -1331,6 +1392,7 @@ fn find_or_create_synced_track(
         .ok();
 
     if let Some(id) = existing {
+        backfill_track_cover_url(conn, id, cover_url);
         return Ok(Some(id));
     }
 
@@ -1597,10 +1659,110 @@ fn apply_full_sync_library_tracks(
     let mut imported = 0usize;
     for (i, lt) in library_tracks.iter().enumerate() {
         let server_id = lt.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        match import_library_track_from_payload(&conn, server_id, lt) {
-            Ok(true) => imported += 1,
-            Ok(false) => {}
-            Err(e) => tracing::warn!("Failed to create library track: {}", e),
+        let track_hash = lt.get("trackHash").and_then(|v| v.as_str()).unwrap_or("");
+        let title = lt.get("title").and_then(|v| v.as_str());
+        let artist = lt.get("artist").and_then(|v| v.as_str());
+        let album = lt.get("album").and_then(|v| v.as_str());
+        let track_number = lt
+            .get("trackNumber")
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32);
+        let disc_number = lt
+            .get("discNumber")
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32);
+        let duration = lt
+            .get("duration")
+            .and_then(|v| v.as_i64())
+            .map(|d| d as i32);
+        let format = lt.get("format").and_then(|v| v.as_str());
+        let bitrate = lt.get("bitrate").and_then(|v| v.as_i64()).map(|b| b as i32);
+        let source_type = lt.get("sourceType").and_then(|v| v.as_str());
+        let external_id = lt.get("externalId").and_then(|v| v.as_str());
+        let content_hash = lt.get("contentHash").and_then(|v| v.as_str());
+        let cover_url = lt.get("coverUrl").and_then(|v| v.as_str());
+
+        // Skip if a local track with this title+artist already exists
+        if let (Some(t), Some(a)) = (title, artist) {
+            if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
+                backfill_track_cover_url(&conn, track_id, cover_url);
+                if !server_id.is_empty() {
+                    let lib_local_id = format!("lib_{}", track_id);
+                    let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
+                }
+                continue;
+            }
+        }
+
+        // Skip if a sync placeholder already exists for this track hash
+        let sync_path = format!("sync://{}", track_hash);
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM tracks WHERE path = ?1",
+                rusqlite::params![sync_path],
+                |row| row.get(0),
+            )
+            .ok();
+
+        if let Some(existing_id) = existing {
+            backfill_track_cover_url(&conn, existing_id, cover_url);
+            if !server_id.is_empty() {
+                let lib_local_id = format!("lib_{}", existing_id);
+                let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
+            }
+            continue;
+        }
+
+        // Create the track with full metadata from the server
+        let track = queries::TrackInsert {
+            path: sync_path,
+            title: title.map(|s| s.to_string()),
+            artist: artist.map(|s| s.to_string()),
+            album: album.map(|s| s.to_string()),
+            album_artist: None,
+            track_number,
+            disc_number,
+            duration,
+            album_art: None,
+            track_cover: None,
+            format: format.map(|s| s.to_string()),
+            bitrate,
+            source_type: source_type.map(|s| s.to_string()),
+            cover_url: cover_url.map(|s| s.to_string()),
+            external_id: external_id.map(|s| s.to_string()),
+            content_hash: if let Some(hash) = content_hash {
+                Some(hash.to_string())
+            } else if !track_hash.is_empty() {
+                Some(track_hash.to_string())
+            } else {
+                None
+            },
+            local_src: None,
+            musicbrainz_recording_id: None,
+            metadata_json: None,
+            file_id: None, // sync placeholder track(no filesystem identity)
+            mtime: None,
+            size: None,
+        };
+
+        match queries::insert_or_update_track(&conn, &track) {
+            Ok((id, _)) if id > 0 => {
+                if !server_id.is_empty() {
+                    let lib_local_id = format!("lib_{}", id);
+                    let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
+                }
+                imported += 1;
+                tracing::debug!(
+                    "Created library track from server: id={}, title={:?}, artist={:?}",
+                    id,
+                    title,
+                    artist,
+                );
+            }
+            Ok(_) => {} // duplicate detected, skip
+            Err(e) => {
+                tracing::warn!("Failed to create library track: {}", e);
+            }
         }
 
         if (i + 1) % 100 == 0 || i + 1 == total {
@@ -1849,7 +2011,15 @@ fn apply_single_server_change_with_conn(
                     let existing = queries::find_playlist_by_server_id(&conn, &change.entity_id)
                         .map_err(|e| e.to_string())?;
 
-                    if existing.is_none() {
+                    if let Some(local_id) = existing {
+                        queries::restore_playlist(&conn, local_id, name, cover_url)
+                            .map_err(|e| e.to_string())?;
+                        tracing::info!(
+                            "Restored local playlist {} (server_id={})",
+                            local_id,
+                            change.entity_id
+                        );
+                    } else {
                         // Create the playlist locally
                         let local_id =
                             queries::create_playlist(&conn, name, cover_url).map_err(|e| e.to_string())?;
@@ -1914,7 +2084,70 @@ fn apply_single_server_change_with_conn(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
 
-            if !playlist_server_id.is_empty() && !track_hash.is_empty() {
+            if !playlist_server_id.is_empty() && track_hash.is_empty() && change.operation == "update" {
+                if let Ok(Some(local_playlist_id)) =
+                    queries::find_playlist_by_server_id(conn, playlist_server_id)
+                {
+                    if let Some(track_order) = change.payload.get("trackOrder").and_then(|v| v.as_array()) {
+                        if let Ok(local_tracks) = queries::get_playlist_tracks(conn, local_playlist_id) {
+                            let mut by_hash: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+                            for t in &local_tracks {
+                                let h = queries::build_track_hash_str(
+                                    t.title.as_deref(),
+                                    t.artist.as_deref(),
+                                    t.album.as_deref(),
+                                );
+                                by_hash.insert(h, t.id);
+                            }
+                            let mut ordered_ids: Vec<i64> = Vec::new();
+                            let mut seen = std::collections::HashSet::new();
+                            for hash_val in track_order {
+                                if let Some(h) = hash_val.as_str() {
+                                    if let Some(&tid) = by_hash.get(h) {
+                                        if seen.insert(tid) {
+                                            ordered_ids.push(tid);
+                                        }
+                                    }
+                                }
+                            }
+                            for t in &local_tracks {
+                                if seen.insert(t.id) {
+                                    ordered_ids.push(t.id);
+                                }
+                            }
+                            for (idx, tid) in ordered_ids.iter().enumerate() {
+                                let _ = queries::set_playlist_track_position(
+                                    conn,
+                                    local_playlist_id,
+                                    *tid,
+                                    idx as i32,
+                                );
+                            }
+                        }
+                    } else if let (Some(from_idx), Some(to_idx)) = (
+                        change.payload.get("fromIndex").and_then(|v| v.as_i64()),
+                        change.payload.get("toIndex").and_then(|v| v.as_i64()),
+                    ) {
+                        if let Ok(local_tracks) = queries::get_playlist_tracks(conn, local_playlist_id) {
+                            let mut track_ids: Vec<i64> = local_tracks.iter().map(|t| t.id).collect();
+                            let from = from_idx as usize;
+                            let to = to_idx as usize;
+                            if from < track_ids.len() && to < track_ids.len() {
+                                let moved = track_ids.remove(from);
+                                track_ids.insert(to, moved);
+                                for (idx, tid) in track_ids.iter().enumerate() {
+                                    let _ = queries::set_playlist_track_position(
+                                        conn,
+                                        local_playlist_id,
+                                        *tid,
+                                        idx as i32,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if !playlist_server_id.is_empty() && !track_hash.is_empty() {
                 if let Ok(Some(local_playlist_id)) =
                     queries::find_playlist_by_server_id(conn, playlist_server_id)
                 {
