@@ -53,6 +53,15 @@ pub fn get_sync_queue_count(conn: &Connection) -> Result<i64> {
     conn.query_row("SELECT COUNT(*) FROM sync_queue", [], |row| row.get(0))
 }
 
+/// Get the count of sendable sync queue entries (below the max retry limit).
+pub fn get_pending_sync_queue_count(conn: &Connection, max_retry_count: i32) -> Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sync_queue WHERE retry_count < ?1",
+        params![max_retry_count],
+        |row| row.get(0),
+    )
+}
+
 /// Delete processed sync queue entries (by their IDs).
 pub fn delete_sync_queue_entries(conn: &Connection, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {

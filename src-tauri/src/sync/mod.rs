@@ -236,7 +236,8 @@ fn emit_progress(sync_state: &SyncState, phase: &str, message: &str, current: us
 pub fn get_sync_status(db: &Database, sync_state: &SyncState) -> Result<SyncStatus, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
 
-    let pending = queries::get_sync_queue_count(&conn).map_err(|e| e.to_string())?;
+    let pending =
+        queries::get_pending_sync_queue_count(&conn, MAX_RETRY_COUNT).map_err(|e| e.to_string())?;
 
     let last_sync_at = queries::get_sync_meta(&conn, "last_sync_at").map_err(|e| e.to_string())?;
 
@@ -2993,5 +2994,45 @@ mod tests {
             )
             .unwrap();
         assert_eq!(real_still, 1, "real local tracks must not be deleted");
+    }
+
+    #[test]
+    fn pending_sync_queue_count_excludes_exhausted_retries() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE sync_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entity_type TEXT NOT NULL,
+                entity_id TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                payload TEXT,
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                retry_count INTEGER NOT NULL DEFAULT 0
+            )",
+            [],
+        )
+        .unwrap();
+
+        let id1 = queries::enqueue_sync_change(&conn, "playlist", "local_1", "create", None).unwrap();
+        let id2 = queries::enqueue_sync_change(&conn, "playlist", "local_2", "create", None).unwrap();
+
+        assert_eq!(queries::get_sync_queue_count(&conn).unwrap(), 2);
+        assert_eq!(queries::get_pending_sync_queue_count(&conn, MAX_RETRY_COUNT).unwrap(), 2);
+
+        conn.execute(
+            "UPDATE sync_queue SET retry_count = ?1 WHERE id = ?2",
+            rusqlite::params![MAX_RETRY_COUNT, id1],
+        )
+        .unwrap();
+        assert_eq!(queries::get_sync_queue_count(&conn).unwrap(), 2);
+        assert_eq!(queries::get_pending_sync_queue_count(&conn, MAX_RETRY_COUNT).unwrap(), 1);
+
+        conn.execute(
+            "UPDATE sync_queue SET retry_count = ?1 WHERE id = ?2",
+            rusqlite::params![MAX_RETRY_COUNT + 1, id2],
+        )
+        .unwrap();
+        assert_eq!(queries::get_sync_queue_count(&conn).unwrap(), 2);
+        assert_eq!(queries::get_pending_sync_queue_count(&conn, MAX_RETRY_COUNT).unwrap(), 0);
     }
 }
