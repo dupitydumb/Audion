@@ -1,3 +1,10 @@
+## [v1.6.3-2] - 2026-12-09
+
+### ☁️ Sync Fixes
+- **Fixed infinite 0-change sync loop:** Sync queue entries that have exceeded `MAX_RETRY_COUNT` are no longer counted toward `pending_changes` in `get_sync_status`, preventing automatic real-time sync from repeatedly triggering 0-change `/sync/push` and `/sync/history` requests every 2 seconds.
+
+---
+
 ## [v1.6.3-1] - 2026-12-09
 
 ### 🔊 Unified Native Playback Fixes
