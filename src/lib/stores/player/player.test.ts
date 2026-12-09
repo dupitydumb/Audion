@@ -148,6 +148,7 @@ import {
     activeBackend,
     currentTrack,
     isPlaying,
+    isTrackLoading,
 } from './stores';
 import { _advanceQueueIndex } from './queue';
 import {
@@ -157,6 +158,8 @@ import {
     setPlayerNativeAudioUsed,
     trySkipOnPlaybackError,
     resetPlaybackErrorSkipCount,
+    onNativeStreamReady,
+    isAwaitingNativeStreamReady,
 } from './playback';
 import * as playerBridge from './player';
 import * as iosAudio from '$lib/services/ios-audio';
@@ -747,5 +750,94 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         await playTrack(next);
         expect(get(currentTrack)?.id).toBe(402);
         expect(get(isPlaying)).toBe(true);
+    });
+
+    it('returns to native playback on html5_natural_end when unified native is enabled', async () => {
+        vi.spyOn(iosAudio, 'detectIsIOS').mockResolvedValue(false);
+        setPlayerNativeAudioUsed(true);
+
+        const html5Track = makeTrack({
+            id: 501,
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&xtags=heaudio%3Dtrue&mime=video%2Fmp4',
+        });
+        const nextNativeStream = makeTrack({
+            id: 502,
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4',
+        });
+
+        queue.set([html5Track, nextNativeStream]);
+        queueIndex.set(0);
+        currentTrack.set(html5Track);
+        activeBackend.set('html5');
+
+        mocks.html5Preload.mockClear();
+        mocks.nativeAudioPlay.mockClear();
+
+        (playerBridge as any).emitTestDirective({
+            type: 'Advance',
+            data: {
+                generation: 3,
+                reason: 'html5_natural_end',
+                track: { id: 502, path: nextNativeStream.path, duration_secs: 180, is_streaming: true },
+                queue_index: 1,
+            },
+        });
+
+        await new Promise(r => setTimeout(r, 20));
+
+        expect(get(currentTrack)?.id).toBe(502);
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(nextNativeStream.path, 502, null);
+        expect(get(activeBackend)).toBe('native');
+        expect(mocks.html5Preload).not.toHaveBeenCalled();
+
+        vi.restoreAllMocks();
+    });
+
+    it('does not preload next track onto HTML5 on desktop when unified native is enabled', async () => {
+        vi.spyOn(iosAudio, 'detectIsIOS').mockResolvedValue(false);
+        setPlayerNativeAudioUsed(true);
+
+        const html5Track = makeTrack({
+            id: 503,
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&xtags=heaudio%3Dtrue&mime=video%2Fmp4',
+        });
+        const nextTrackObj = makeTrack({
+            id: 504,
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4',
+        });
+
+        queue.set([html5Track, nextTrackObj]);
+        queueIndex.set(0);
+        mocks.html5Preload.mockClear();
+
+        await playTrack(html5Track);
+        await new Promise(r => setTimeout(r, 20));
+
+        expect(get(activeBackend)).toBe('html5');
+        expect(mocks.html5Preload).not.toHaveBeenCalled();
+
+        vi.restoreAllMocks();
+    });
+
+    it('keeps isTrackLoading true for native HTTP streams until onNativeStreamReady fires', async () => {
+        setPlayerNativeAudioUsed(true);
+        const streamTrack = makeTrack({
+            id: 505,
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=18&mime=video%2Fmp4',
+        });
+
+        queue.set([streamTrack]);
+        queueIndex.set(0);
+
+        await playTrack(streamTrack);
+
+        expect(get(activeBackend)).toBe('native');
+        expect(isAwaitingNativeStreamReady()).toBe(true);
+        expect(get(isTrackLoading)).toBe(true);
+
+        onNativeStreamReady(0);
+
+        expect(isAwaitingNativeStreamReady()).toBe(false);
+        expect(get(isTrackLoading)).toBe(false);
     });
 });

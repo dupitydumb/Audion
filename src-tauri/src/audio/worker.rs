@@ -699,14 +699,16 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
+                                    let mut initial_pos_secs = 0.0_f64;
 
                                     if let Some(frac) = engine.pending_seek_fraction.take() {
                                         if let Some(dur) = duration {
                                             let pos = std::time::Duration::from_secs_f64(
                                                 dur.as_secs_f64() * frac.clamp(0.0, 1.0),
                                             );
+                                            initial_pos_secs = pos.as_secs_f64();
                                             let _ = slot.handle.seek_tx.send(pos);
-                                            let seek_frames = (pos.as_secs_f64()
+                                            let seek_frames = (initial_pos_secs
                                                 * engine.device_sample_rate.get() as f64)
                                                 .round() as u64;
                                             let clock_now = engine.gated_clock.now();
@@ -720,6 +722,7 @@ impl PlaybackStateSync {
                                     // paused_flag is kept in sync too
                                     // since it's what set_output_device itself reads back as
                                     // was_paused on a subsequent switch
+                                    let started_paused = engine.pending_paused;
                                     if engine.pending_paused {
                                         engine.pending_paused = false;
                                         slot.handle.set_paused(true);
@@ -727,8 +730,19 @@ impl PlaybackStateSync {
                                         engine.paused_at = Some(engine.gated_clock.now());
                                     }
 
+                                    if let Some(ref mut info) = engine.current_info {
+                                        info.offset = Duration::from_secs_f64(initial_pos_secs);
+                                        info.started = Instant::now();
+                                    }
+
                                     engine.decision.load_current(slot);
                                     publish_engine_telemetry(engine);
+
+                                    if !started_paused {
+                                        emit(AudioEvent::StateChanged {
+                                            position: initial_pos_secs,
+                                        });
+                                    }
 
                                     tracing::info!(
                                         "[AUDIO] Gated source ready and scheduled (gen {}), duration={:?}",

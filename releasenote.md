@@ -1,3 +1,12 @@
+## [v1.6.3-a] - 2026-12-09
+
+### 🔊 Unified Native Playback Fixes
+- **Fixed HTML5 → Native transition desync:** Native streams now wait for the Rust audio engine to actually schedule and start audio output before advancing the progress timer and clearing the loading indicator, preventing silent playback with a running timer/spinner.
+- **Fixed HTML5 preload stickiness:** When unified native playback is enabled on desktop/Android, HTML5 no longer preloads the next stream or swaps into preloaded HTML5 tracks on track end, returning playback to the native engine automatically.
+- **Improved stream routing diagnostics:** Added clear logging when a stream routes to HTML5 so fallback reasons are immediately visible.
+
+---
+
 ## [v1.6.3] - 2026-12-08
 
 **Your listening history now follows you across devices.** This release also adds email/password sign-in, a native Subsonic library and Discover view, a redesigned Wrapped, and fixes for EQ playback on CORS-restricted streams.

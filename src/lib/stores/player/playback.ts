@@ -74,6 +74,7 @@ let _currentSessionId = 0;
 let _activeLoadAbort: AbortController | null = null;
 let _playStartTime: number = 0;
 let _nativeAudioUsed = false;
+let _awaitingNativeStreamReady = false;
 let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
@@ -267,6 +268,7 @@ export function syncPlayerQueue(): void {
 function _stopAtQueueEnd(): void {
     ++_currentSessionId;
     _activeLoadAbort?.abort();
+    _awaitingNativeStreamReady = false;
     const backend = get(activeBackend);
     activeBackend.set('none');
     isTrackLoading.set(false);
@@ -364,6 +366,9 @@ registerPlayerDirectiveHandler((directive: PlayerDirective) => {
         if (get(activeBackend) === 'html5' && reason === 'html5_natural_end') {
             if (iosAudioConsumeAutoAdvanced(track.id)) {
                 _advanceUiToTrack(track);
+            } else if (_nativeAudioUsed) {
+                console.log('[Player] HTML5 track ended with unified native enabled, returning to playTrack');
+                playTrack(track).catch(console.error);
             } else {
                 const vol = sliderToAudioVolume(get(volume));
                 html5SwapPreload(track.id, vol).then(swapped => {
@@ -599,6 +604,7 @@ export async function playTrack(
     }
 
     // Optimistic UI update so stream clicks show immediate feedback while resolving/buffering
+    _awaitingNativeStreamReady = false;
     isTrackLoading.set(true);
     currentTrack.set(track);
     currentTime.set(startTime);
@@ -976,6 +982,7 @@ export async function playTrack(
 
                         _schedulePreload();
                         _nativeErrCount = 0;
+                        _awaitingNativeStreamReady = true;
                         playedViaNative = true;
                         console.log('[Player] Unified native stream playback started:', track.title);
                     } catch (nativeStreamErr) {
@@ -985,6 +992,9 @@ export async function playTrack(
                 }
 
                 if (!playedViaNative) {
+                    console.log(
+                        `[Player] Routing stream to HTML5: nativeUsed=${_nativeAudioUsed}, isHttpStream=${isHttpStream}, isRadio=${isRadio}, isManifestOrBlob=${isManifestOrBlob}, isNativeUnsupported=${isNativeUnsupported}`,
+                    );
                     activeBackend.set('html5');
                     await html5Play(audioPath, sliderToAudioVolume(get(volume)), startTime, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                     if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
@@ -1058,7 +1068,9 @@ export async function playTrack(
         _errorSkipCount = 0;
 
         if (get(activeBackend) === 'native') {
-            _startReckoning(startTime);
+            if (!_awaitingNativeStreamReady) {
+                _startReckoning(startTime);
+            }
         } else if (get(activeBackend) === 'html5') {
             // Re-commit metadata after duration.set() and html5Play() so iOS
             // MPNowPlayingInfoCenter refreshes lock-screen metadata when AVPlayer starts.
@@ -1098,7 +1110,7 @@ export async function playTrack(
             addToast(`Playback failed: ${errMsg}`, 'error');
         }
     } finally {
-        if (sessionId === _currentSessionId) {
+        if (sessionId === _currentSessionId && !_awaitingNativeStreamReady) {
             isTrackLoading.set(false);
         }
     }
@@ -1193,6 +1205,7 @@ export async function togglePlay(): Promise<void> {
         // Cancel an in-flight load rather than calling pause()/resume() on an unready element
         ++_currentSessionId;
         _activeLoadAbort?.abort();
+        _awaitingNativeStreamReady = false;
         isTrackLoading.set(false);
         isPlaying.set(false);
         activeBackend.set('none');
@@ -1220,6 +1233,7 @@ export async function pause(): Promise<void> {
         if (get(activeBackend) === 'html5') {
             html5Pause();
         } else if (get(activeBackend) === 'native') {
+            _awaitingNativeStreamReady = false;
             await nativeAudioPause();
             _stopReckoning(get(currentTime));
         }
@@ -1246,6 +1260,7 @@ export function dismissPlayer(): void {
     resetCrossfadeFlags();
 
     const backend = get(activeBackend);
+    _awaitingNativeStreamReady = false;
     activeBackend.set('none');
     isTrackLoading.set(false);
     isPlaying.set(false);
@@ -1873,6 +1888,7 @@ export function _schedulePreload(): void {
 
 async function _scheduleHtml5Preload(): Promise<void> {
     if (get(activeBackend) !== 'html5') return;
+    if (_nativeAudioUsed && !(await detectIsIOS())) return;
     if (get(repeat) === 'one') {
         iosAudioClearNext();
         return;
@@ -2082,6 +2098,20 @@ async function _scheduleHtml5Preload(): Promise<void> {
 // Export for use in backend.ts native init
 export function setPlayerNativeAudioUsed(val: boolean): void { _nativeAudioUsed = val; }
 export function getPlayerNativeAudioUsed(): boolean { return _nativeAudioUsed; }
+export function isAwaitingNativeStreamReady(): boolean { return _awaitingNativeStreamReady; }
+export function clearNativeStreamAwaiting(): void { _awaitingNativeStreamReady = false; }
+export function onNativeStreamReady(positionSecs: number): void {
+    const wasAwaiting = _awaitingNativeStreamReady;
+    _awaitingNativeStreamReady = false;
+    if (get(activeBackend) === 'native') {
+        isTrackLoading.set(false);
+        if (wasAwaiting) {
+            _startReckoning(positionSecs);
+        } else {
+            _correctReckoning(positionSecs);
+        }
+    }
+}
 export function incrementPlayerNativeErrorCount(): number { return ++_nativeErrCount; }
 export function resetPlayerNativeErrorCount(): void { _nativeErrCount = 0; }
 export const PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD = 3;

@@ -42,6 +42,7 @@ import {
     resetPlayerNativeErrorCount,
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
     trySkipOnPlaybackError,
+    isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
 } from './playback';
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
@@ -206,6 +207,8 @@ export async function initAudioBackend(): Promise<void> {
                 _stopReckoning(get(currentTime));
             } else if (event.type === 'TrackAdvanced') {
                 if (get(activeBackend) !== 'native') return;
+                clearNativeStreamAwaiting();
+                isTrackLoading.set(false);
                 resetPlayerNativeErrorCount();
                 _startReckoning(0);
                 if (event.data.duration != null) {
@@ -214,7 +217,7 @@ export async function initAudioBackend(): Promise<void> {
                 }
             } else if (event.type === 'StateChanged') {
                 if (get(activeBackend) !== 'native') return;
-                _correctReckoning(event.data.position);
+                onNativeStreamReady(event.data.position);
                 if (event.data.position === 0) {
                     isPlaying.set(true);
                     updateMediaSessionPlaybackState('playing');
@@ -269,6 +272,7 @@ export async function initAudioBackend(): Promise<void> {
                 }
             } else if (event.type === 'Error') {
                 if (get(activeBackend) !== 'native') return;
+                clearNativeStreamAwaiting();
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');
@@ -290,6 +294,7 @@ export async function initAudioBackend(): Promise<void> {
                 const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|no audio track|timeout|network/i.test(msg);
                 const errCount = isStreamOrDecodeError ? 0 : incrementPlayerNativeErrorCount();
                 _stopReckoning(get(currentTime));
+                isTrackLoading.set(false);
                 isPlaying.set(false);
                 updateMediaSessionPlaybackState('paused');
                 updateSmtcPlaybackState('paused');
@@ -321,7 +326,7 @@ export async function initAudioBackend(): Promise<void> {
     function _syncTickers(playing: boolean, backend: typeof activeBackend extends import('svelte/store').Writable<infer T> ? T : never): void {
         updateWindowsThumbarState(playing).catch(() => { });
 
-        if (playing && backend === 'native') {
+        if (playing && backend === 'native' && !isAwaitingNativeStreamReady()) {
             _startReckoning(get(currentTime));
         } else {
             _stopReckoning();
