@@ -1,4 +1,4 @@
-## [v1.6.3-a] - 2026-12-09
+## [v1.6.3-1] - 2026-12-09
 
 ### 🔊 Unified Native Playback Fixes
 - **Fixed HTML5 → Native transition desync:** Native streams now wait for the Rust audio engine to actually schedule and start audio output before advancing the progress timer and clearing the loading indicator, preventing silent playback with a running timer/spinner.
