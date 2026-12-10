@@ -65,7 +65,7 @@ Audion is a desktop, mobile, and TV player for the music you already own. Index 
   </tr>
 </table>
 
-### Mobile (Android)
+### Mobile (Android & IOS)
 
 <table>
   <tr>
