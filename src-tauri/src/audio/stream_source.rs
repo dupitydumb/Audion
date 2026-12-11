@@ -270,37 +270,65 @@ pub struct StreamDiagnostics {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct StreamDiagnosticsHandle(Arc<Mutex<Option<StreamDiagnostics>>>);
+pub struct StreamDiagnosticsHandle {
+    inner: Arc<Mutex<Option<StreamDiagnostics>>>,
+    bytes_streamed: Arc<AtomicU64>,
+    chunks_completed: Arc<AtomicU64>,
+}
 
 impl StreamDiagnosticsHandle {
     pub fn new() -> Self {
-        Self(Arc::new(Mutex::new(None)))
+        Self {
+            inner: Arc::new(Mutex::new(None)),
+            bytes_streamed: Arc::new(AtomicU64::new(0)),
+            chunks_completed: Arc::new(AtomicU64::new(0)),
+        }
     }
 
     pub fn record(&self, diag: StreamDiagnostics) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.inner.lock() {
             *guard = Some(diag);
         }
     }
 
+    pub fn add_bytes_streamed(&self, n: u64) {
+        self.bytes_streamed.fetch_add(n, Ordering::Relaxed);
+    }
+
+    pub fn inc_chunks_completed(&self) {
+        self.chunks_completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn has_runtime_error(&self) -> bool {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|d| d.last_runtime_error.is_some()))
+            .unwrap_or(false)
+    }
+
     pub fn record_runtime_error(&self, err: String) {
-        if let Ok(mut guard) = self.0.lock() {
+        if let Ok(mut guard) = self.inner.lock() {
             let entry = guard.get_or_insert_with(StreamDiagnostics::default);
             entry.last_runtime_error = Some(err);
         }
     }
 
     pub fn summary(&self) -> Option<String> {
-        let guard = self.0.lock().ok()?;
+        let guard = self.inner.lock().ok()?;
         let d = guard.as_ref()?;
+        let streamed = self.bytes_streamed.load(Ordering::Relaxed);
+        let chunks = self.chunks_completed.load(Ordering::Relaxed);
         let mut s = format!(
-            "strategy={} status={} ct={} clen={} chunk0={} head={} attempts=[{}]",
+            "strategy={} status={} ct={} clen={} chunk0={} streamed={} chunks={} head={} attempts=[{}]",
             d.strategy,
             d.status,
             d.content_type.as_deref().unwrap_or("-"),
             d.content_length
                 .map_or_else(|| "-".to_string(), |n| n.to_string()),
             d.first_chunk_len,
+            streamed,
+            chunks,
             if d.head_hex.is_empty() {
                 "-"
             } else {
@@ -433,6 +461,22 @@ struct ChunkedContinuation {
     diagnostics: StreamDiagnosticsHandle,
 }
 
+fn describe_reqwest_err(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        "timeout"
+    } else if e.is_connect() {
+        "connect"
+    } else if e.is_body() {
+        "body"
+    } else if e.is_decode() {
+        "decode"
+    } else if e.is_request() {
+        "request"
+    } else {
+        "io"
+    }
+}
+
 async fn fetch_googlevideo_range_chunk(
     client: &ReqwestClient,
     url: &reqwest::Url,
@@ -463,7 +507,7 @@ async fn fetch_googlevideo_range_chunk(
         let req_end = start.saturating_add(sz.saturating_sub(1)).min(end_incl);
         for use_query in modes {
             let label = format!("{}{}k", if use_query { "q" } else { "c" }, sz / 1024);
-            let send_res = if use_query {
+            let mut send_res = if use_query {
                 let q_url = with_range_query_param(url, start, req_end);
                 client.get(q_url).send().await
             } else {
@@ -473,6 +517,25 @@ async fn fetch_googlevideo_range_chunk(
                     .send()
                     .await
             };
+            if send_res.is_err() {
+                // Retry once on a fresh connection in case a pooled socket was reset by peer (common on iOS).
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                send_res = if use_query {
+                    let q_url = with_range_query_param(url, start, req_end);
+                    client
+                        .get(q_url)
+                        .header(header::CONNECTION, "close")
+                        .send()
+                        .await
+                } else {
+                    client
+                        .get(url.clone())
+                        .header(header::RANGE, format!("bytes={}-{}", start, req_end))
+                        .header(header::CONNECTION, "close")
+                        .send()
+                        .await
+                };
+            }
             match send_res {
                 Ok(resp) => {
                     let st = resp.status();
@@ -492,8 +555,8 @@ async fn fetch_googlevideo_range_chunk(
                     attempts.push(tag);
                     last_resp = Some(resp);
                 }
-                Err(_) => {
-                    attempts.push(format!("{}=net_err", label));
+                Err(e) => {
+                    attempts.push(format!("{}=net_err({})", label, describe_reqwest_err(&e)));
                 }
             }
         }
@@ -623,6 +686,7 @@ impl ClientResponse for AudionHttpResponse {
                     use_query_range: Arc<AtomicBool>,
                     diagnostics: StreamDiagnosticsHandle,
                     chunk_bytes_read: u64,
+                    chunk_retries: u8,
                 },
                 Done,
             }
@@ -638,6 +702,7 @@ impl ClientResponse for AudionHttpResponse {
                 use_query_range: cont.use_query_range,
                 diagnostics: cont.diagnostics,
                 chunk_bytes_read: 0,
+                chunk_retries: 0,
             };
 
             let unfolded = futures::stream::unfold(initial, |mut state| async move {
@@ -655,9 +720,11 @@ impl ClientResponse for AudionHttpResponse {
                             use_query_range,
                             diagnostics,
                             chunk_bytes_read,
+                            chunk_retries,
                         } => match stream.next().await {
                             Some(Ok(bytes)) => {
                                 let len = bytes.len() as u64;
+                                diagnostics.add_bytes_streamed(len);
                                 let next_state = ChunkStreamState::Reading {
                                     stream,
                                     client,
@@ -669,10 +736,43 @@ impl ClientResponse for AudionHttpResponse {
                                     use_query_range,
                                     diagnostics,
                                     chunk_bytes_read: chunk_bytes_read.saturating_add(len),
+                                    chunk_retries: 0,
                                 };
                                 return Some((Ok(bytes), next_state));
                             }
                             Some(Err(e)) => {
+                                if chunk_retries < 2 && offset <= end_inclusive {
+                                    tokio::time::sleep(Duration::from_millis(150)).await;
+                                    let prefer_query = use_query_range.load(Ordering::Acquire);
+                                    if let Ok((resp, next_sz, used_query)) =
+                                        fetch_googlevideo_range_chunk(
+                                            &client,
+                                            &url,
+                                            offset,
+                                            end_inclusive,
+                                            chunk_size,
+                                            prefer_query,
+                                        )
+                                        .await
+                                    {
+                                        chunk_size_atomic.store(next_sz, Ordering::Release);
+                                        use_query_range.store(used_query, Ordering::Release);
+                                        state = ChunkStreamState::Reading {
+                                            stream: Box::pin(resp.bytes_stream()),
+                                            client,
+                                            url,
+                                            offset,
+                                            end_inclusive,
+                                            chunk_size: next_sz,
+                                            chunk_size_atomic,
+                                            use_query_range,
+                                            diagnostics,
+                                            chunk_bytes_read: 0,
+                                            chunk_retries: chunk_retries + 1,
+                                        };
+                                        continue;
+                                    }
+                                }
                                 diagnostics.record_runtime_error(format!(
                                     "chunk_read@{}: {}",
                                     offset, e
@@ -680,6 +780,7 @@ impl ClientResponse for AudionHttpResponse {
                                 return Some((Err(e), ChunkStreamState::Done));
                             }
                             None => {
+                                diagnostics.inc_chunks_completed();
                                 if offset > end_inclusive || chunk_bytes_read == 0 {
                                     return None;
                                 }
@@ -708,6 +809,7 @@ impl ClientResponse for AudionHttpResponse {
                                             use_query_range,
                                             diagnostics,
                                             chunk_bytes_read: 0,
+                                            chunk_retries: 0,
                                         };
                                     }
                                     Err((last_resp, summary)) => {
@@ -1841,6 +1943,9 @@ fn open_media_source_ex(
             let mut plain_builder = ReqwestClient::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .default_headers(plain_headers);
+            if let Some(local_addr) = extract_bound_local_addr(&parsed) {
+                plain_builder = plain_builder.local_address(local_addr);
+            }
             if let Some(ref user_agent) = ua {
                 plain_builder = plain_builder.user_agent(user_agent);
             }
@@ -2977,5 +3082,123 @@ mod tests {
         assert!(summary.contains("err="), "missing runtime error in '{}'", summary);
         assert!(summary.contains("65536"), "missing failing offset in '{}'", summary);
         assert!(summary.contains("403"), "missing 403 in '{}'", summary);
+    }
+
+    #[test]
+    fn googlevideo_chunked_resumes_mid_chunk_drop_and_tracks_bytes() {
+        use std::io::{Read as _, Write as _};
+        use std::sync::atomic::AtomicUsize;
+
+        let total_len: usize = 900_000;
+        let payload: Vec<u8> = (0..total_len).map(|i| ((i * 31) % 251) as u8).collect();
+        let payload_bg = Arc::new(payload.clone());
+        let drop_once = Arc::new(AtomicUsize::new(0));
+        let drop_bg = Arc::clone(&drop_once);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        std::thread::spawn(move || {
+            for _ in 0..24 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 2048];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req_text = String::from_utf8_lossy(&req);
+                let header_range = req_text.lines().find_map(|line| {
+                    let t = line.trim();
+                    if !t.to_ascii_lowercase().starts_with("range:") {
+                        return None;
+                    }
+                    let spec = t.split_once(':')?.1.trim().strip_prefix("bytes=")?;
+                    let (s, e) = spec.split_once('-')?;
+                    Some((s.trim().parse::<usize>().ok()?, e.trim().parse::<usize>().ok()?))
+                });
+                if let Some((start, end)) = header_range {
+                    let end = end.min(total_len - 1);
+                    let span = end.saturating_sub(start) + 1;
+                    if span <= 524_288 && start < total_len {
+                        let resp = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            span, start, end, total_len
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        // Simulate a mid-chunk TCP drop on the first chunk-1 fetch.
+                        if start == 524_288 && drop_bg.fetch_add(1, Ordering::SeqCst) == 0 {
+                            let partial = (start + 65_536).min(end + 1);
+                            let _ = stream.write_all(&payload_bg[start..partial]);
+                            let _ = stream.flush();
+                            continue;
+                        }
+                        let _ = stream.write_all(&payload_bg[start..=end]);
+                    } else {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                } else {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+                let _ = stream.flush();
+            }
+        });
+
+        let url: reqwest::Url = format!(
+            "http://{}/videoplayback?itag=140&mime=audio%2Fmp4&clen={}",
+            addr, total_len
+        )
+        .parse()
+        .unwrap();
+        let diag = StreamDiagnosticsHandle::new();
+        let diag_clone = diag.clone();
+        let rt = stream_runtime().unwrap();
+        let mut reader = rt
+            .block_on(async move {
+                let client = AudionHttpClient::new(ReqwestClient::new(), ReqwestClient::new())
+                    .with_force_googlevideo()
+                    .with_diagnostics(diag_clone);
+                let stream = HttpStream::new(client, url).await.unwrap();
+                StreamDownload::from_stream(stream, TempStorageProvider::new(), Settings::default())
+                    .await
+            })
+            .expect("open chunked stream");
+
+        let mut downloaded = Vec::new();
+        reader.read_to_end(&mut downloaded).expect("read full stream");
+        assert_eq!(downloaded.len(), total_len);
+        assert_eq!(downloaded, payload);
+
+        let summary = diag.summary().expect("diagnostics summary");
+        assert!(
+            summary.contains(&format!("streamed={}", total_len)),
+            "expected streamed={} in '{}'",
+            total_len,
+            summary
+        );
+        assert!(
+            summary.contains("chunks="),
+            "expected chunks counter in '{}'",
+            summary
+        );
+        assert!(
+            !diag.has_runtime_error(),
+            "recovered mid-chunk drop should not set runtime error: '{}'",
+            summary
+        );
     }
 }

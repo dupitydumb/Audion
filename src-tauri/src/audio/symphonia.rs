@@ -523,6 +523,9 @@ pub struct SymphoniaSource {
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub intro_silence_trimmed: bool,
     pub seek_flushed: bool,
+    pub diagnostics: Option<super::stream_source::StreamDiagnosticsHandle>,
+    pub packets_decoded: u64,
+    pub decoded_frames: u64,
 }
 
 impl SymphoniaSource {
@@ -659,6 +662,9 @@ impl SymphoniaSource {
             skip_silence_enabled,
             intro_silence_trimmed: false,
             seek_flushed: false,
+            diagnostics,
+            packets_decoded: 0,
+            decoded_frames: 0,
         })
     }
 
@@ -692,23 +698,74 @@ impl SymphoniaSource {
         self.done = false;
     }
 
-    fn refill(&mut self) -> bool {
+    fn refill(&mut self) -> RefillResult {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return false,
-                Err(SymphoniaError::IoError(_)) => return false,
+                Ok(None) => {
+                    if let Some(ref diag) = self.diagnostics {
+                        let expected_secs = self.duration.map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                        let decoded_secs =
+                            self.decoded_frames as f64 / self.sample_rate.get() as f64;
+                        if diag.has_runtime_error()
+                            || (expected_secs >= 10.0 && decoded_secs < (expected_secs * 0.25).min(5.0))
+                        {
+                            let summary = diag.summary().unwrap_or_default();
+                            let msg = format!(
+                                "Stream ended prematurely at {:.2}s/{:.1}s ({} packets) [stream: {}]",
+                                decoded_secs, expected_secs, self.packets_decoded, summary
+                            );
+                            tracing::warn!("[AUDIO] {}", msg);
+                            let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
+                            return RefillResult::Error;
+                        }
+                    }
+                    return RefillResult::Eof;
+                }
+                Err(SymphoniaError::IoError(ref io_err)) => {
+                    let is_eof = io_err.kind() == std::io::ErrorKind::UnexpectedEof;
+                    if let Some(ref diag) = self.diagnostics {
+                        if !is_eof || diag.has_runtime_error() {
+                            let decoded_secs =
+                                self.decoded_frames as f64 / self.sample_rate.get() as f64;
+                            let summary = diag.summary().unwrap_or_default();
+                            let msg = format!(
+                                "Stream I/O error at {:.2}s ({} packets): {} [stream: {}]",
+                                decoded_secs, self.packets_decoded, io_err, summary
+                            );
+                            tracing::warn!("[AUDIO] {}", msg);
+                            let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
+                            return RefillResult::Error;
+                        }
+                    }
+                    return RefillResult::Eof;
+                }
                 Err(SymphoniaError::ResetRequired) => {
                     self.decoder.reset();
                     continue;
                 }
-                Err(_) => return false,
+                Err(ref err) => {
+                    if let Some(ref diag) = self.diagnostics {
+                        let decoded_secs =
+                            self.decoded_frames as f64 / self.sample_rate.get() as f64;
+                        let summary = diag.summary().unwrap_or_default();
+                        let msg = format!(
+                            "Stream demux error at {:.2}s ({} packets): {} [stream: {}]",
+                            decoded_secs, self.packets_decoded, err, summary
+                        );
+                        tracing::warn!("[AUDIO] {}", msg);
+                        let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
+                        return RefillResult::Error;
+                    }
+                    return RefillResult::Eof;
+                }
             };
             if packet.track_id != self.track_id {
                 continue;
             }
             match self.decoder.decode(&packet) {
                 Ok(decoded) => {
+                    self.packets_decoded = self.packets_decoded.saturating_add(1);
                     let buf = self.sample_buf.get_or_insert_with(Vec::new);
                     buf.clear();
                     decoded.copy_to_vec_interleaved(buf);
@@ -718,6 +775,9 @@ impl SymphoniaSource {
                     if decoded_ch != dst_ch {
                         channel_map(buf, decoded_ch, dst_ch);
                     }
+                    self.decoded_frames = self
+                        .decoded_frames
+                        .saturating_add((buf.len() / dst_ch as usize) as u64);
 
                     if self.skip_silence_enabled.load(Ordering::Relaxed) && !self.intro_silence_trimmed {
                         const SILENCE_THRESH: f32 = 0.001; // -60 dBFS
@@ -734,7 +794,7 @@ impl SymphoniaSource {
                         if let Some(audible_idx) = first_audible_idx {
                             self.intro_silence_trimmed = true;
                             self.sample_pos = audible_idx;
-                            return true;
+                            return RefillResult::Filled;
                         } else {
                             // Entire buffer is silence during intro; skip to next packet
                             continue;
@@ -742,13 +802,20 @@ impl SymphoniaSource {
                     }
 
                     self.sample_pos = 0;
-                    return true;
+                    return RefillResult::Filled;
                 }
                 Err(SymphoniaError::DecodeError(_)) => continue,
-                Err(_) => return false,
+                Err(_) => return RefillResult::Eof,
             }
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefillResult {
+    Filled,
+    Eof,
+    Error,
 }
 
 impl Iterator for SymphoniaSource {
@@ -796,19 +863,26 @@ impl Iterator for SymphoniaSource {
                     return Some(s * vol);
                 }
             }
-            if !self.refill() {
-                if self.repeat_one {
-                    self.seek(Duration::ZERO);
-                    let _ = self
-                        .event_tx
-                        .try_send(AudioEvent::StateChanged { position: 0.0 });
-                    continue;
+            match self.refill() {
+                RefillResult::Filled => {}
+                RefillResult::Error => {
+                    self.done = true;
+                    return None;
                 }
-                self.done = true;
-                let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
-                    generation: self.generation,
-                });
-                return None;
+                RefillResult::Eof => {
+                    if self.repeat_one {
+                        self.seek(Duration::ZERO);
+                        let _ = self
+                            .event_tx
+                            .try_send(AudioEvent::StateChanged { position: 0.0 });
+                        continue;
+                    }
+                    self.done = true;
+                    let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
+                        generation: self.generation,
+                    });
+                    return None;
+                }
             }
         }
     }
