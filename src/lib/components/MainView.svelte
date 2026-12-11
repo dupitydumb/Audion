@@ -6,6 +6,7 @@
         goToAlbums,
         goToArtists,
         goToPlaylists,
+        goToLikedSongs,
         goToSettings,
         goBack,
         navigationHistory,
@@ -950,6 +951,13 @@
                 >
                     {$_("sidebar.playlists")}
                 </button>
+                <button
+                    class="lib-tab"
+                    class:active={$currentView.type === "liked-songs"}
+                    on:click={goToLikedSongs}
+                >
+                    {$_("sidebar.likedSongs")}
+                </button>
             </div>
         </div>
     {/if}
@@ -1631,24 +1639,24 @@
         color: var(--text-primary);
     }
 
-    /* ===== Mobile Sticky 48px Library Tabs ===== */
+    /* ===== Mobile Sticky Underline Library Tabs ===== */
     .mobile-library-tabs-wrapper {
         flex-shrink: 0;
         position: sticky;
         top: 0;
         z-index: var(--z-sticky, 100);
-        min-height: 52px;
+        min-height: 44px;
         display: flex;
-        align-items: center;
-        padding: 4px calc(var(--spacing-md) + var(--safe-area-right, 0px)) 4px calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        align-items: stretch;
+        padding: 0 calc(var(--spacing-md) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-md) + var(--safe-area-left, 0px));
         background-color: var(--bg-base);
         border-bottom: 1px solid var(--border-subtle);
     }
 
     .mobile-library-tabs {
         display: flex;
-        align-items: center;
-        gap: 8px;
+        align-items: stretch;
+        gap: 4px;
         width: 100%;
         overflow-x: auto;
         scrollbar-width: none;
@@ -1662,32 +1670,43 @@
     }
 
     .lib-tab {
+        position: relative;
         flex-shrink: 0;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         height: 44px;
         min-height: 44px;
-        padding: 0 16px;
-        border-radius: var(--radius-full);
+        padding: 0 12px;
+        border-radius: 0;
         font-size: var(--font-size-sm);
         font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-        background-color: var(--surface-subtle);
+        color: var(--text-secondary);
+        background: transparent;
         border: none;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: color var(--transition-fast);
         -webkit-tap-highlight-color: transparent;
         white-space: nowrap;
     }
 
     .lib-tab.active {
+        color: var(--text-primary);
+    }
+
+    .lib-tab.active::after {
+        content: "";
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: 0;
+        height: 2px;
+        border-radius: 2px 2px 0 0;
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
     }
 
     .lib-tab:active:not(.active) {
-        background-color: var(--surface-subtle-hover);
+        color: var(--text-primary);
     }
 
     /* Mobile: hide the big heading => the pill tabs above already show
@@ -1708,8 +1727,8 @@
     }
 
     :global(html.layout-mobile) .source-pill {
-        min-height: 36px;
-        padding: 6px 14px;
+        min-height: 44px;
+        padding: 8px 16px;
     }
 
     /* tracks view: the scan-status line can still appear in the now-empty

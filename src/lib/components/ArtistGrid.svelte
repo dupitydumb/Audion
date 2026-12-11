@@ -1,7 +1,9 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import type { Artist } from "$lib/api/tauri";
-  import { goToArtistDetail, activeHeroKey } from "$lib/stores/view";
+  import { goToArtistDetail, goToSettings, activeHeroKey } from "$lib/stores/view";
+  import { isMobile } from "$lib/stores/mobile";
+  import Icon from "$lib/components/Icon.svelte";
   import {
     currentArtistName,
     isPlaying,
@@ -34,16 +36,53 @@
   $: playing = $isPlaying;
   $: pausedArtistName = !playing ? playingArtistName : null;
 
+  // Mobile sort state
+  type ArtistSortMode = "default" | "name-asc" | "name-desc" | "tracks-desc";
+  let artistSortMode: ArtistSortMode = "default";
+
+  function artistSortLabel(mode: ArtistSortMode): string {
+    switch (mode) {
+      case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
+      case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
+      case "tracks-desc": return $_("artist.mostSongs", { default: "Most Songs" });
+      default: return $_("trackList.sort", { default: "Sort" });
+    }
+  }
+
+  function openArtistSortMenu(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    contextMenu.set({
+      visible: true,
+      x: rect.right - 160,
+      y: rect.bottom + 6,
+      items: [
+        { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => { artistSortMode = "default"; } },
+        { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => { artistSortMode = "name-asc"; } },
+        { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => { artistSortMode = "name-desc"; } },
+        { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: "music", action: () => { artistSortMode = "tracks-desc"; } },
+      ],
+    });
+  }
+
   // Sorting/Pinning logic
-  $: sortedArtists = disablePinSorting
-    ? artists
-    : [...artists].sort((a, b) => {
-        const aPinned = isPinned("artist", a.name, $pinnedItems);
-        const bPinned = isPinned("artist", b.name, $pinnedItems);
-        if (aPinned && !bPinned) return -1;
-        if (!aPinned && bPinned) return 1;
-        return 0; // Maintain original order if both same
-      });
+  $: sortedArtists = (() => {
+    const list = [...artists];
+    if (artistSortMode === "name-asc") {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (artistSortMode === "name-desc") {
+      list.sort((a, b) => b.name.localeCompare(a.name));
+    } else if (artistSortMode === "tracks-desc") {
+      list.sort((a, b) => (b.track_count ?? 0) - (a.track_count ?? 0) || a.name.localeCompare(b.name));
+    }
+    if (disablePinSorting) return list;
+    return list.sort((a, b) => {
+      const aPinned = isPinned("artist", a.name, $pinnedItems);
+      const bPinned = isPinned("artist", b.name, $pinnedItems);
+      if (aPinned && !bPinned) return -1;
+      if (!aPinned && bPinned) return 1;
+      return 0;
+    });
+  })();
 
   // Picture
   let resolvedPictures = new Map<string, string | null>();
@@ -157,6 +196,8 @@
     icon: "users",
     title: $_("artist.noArtistsFound"),
     description: $_("artist.emptyHint"),
+    actionLabel: $_("settings.addFolder", { default: "Add Music Folder" }),
+    onAction: () => goToSettings(),
   };
 
   onDestroy(() => {
@@ -166,6 +207,21 @@
     failedImages.clear();
   });
 </script>
+
+{#if $isMobile && !externalScroll && artists.length > 0}
+  <div class="mobile-grid-toolbar">
+    <span class="mobile-grid-count">{artists.length} {$_("sidebar.artists")}</span>
+    <button
+      type="button"
+      class="mobile-grid-sort-btn"
+      class:active={artistSortMode !== "default"}
+      on:click|stopPropagation={openArtistSortMenu}
+    >
+      <Icon name="arrow-up-down" size={16} />
+      <span>{artistSortLabel(artistSortMode)}</span>
+    </button>
+  </div>
+{/if}
 
 <VirtualizedGrid
   items={sortedArtists}
@@ -232,5 +288,40 @@
 
   :global(html.layout-mobile) .artist-initial {
     font-size: 2rem;
+  }
+
+  .mobile-grid-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--spacing-xs) var(--spacing-md) 0;
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+
+  .mobile-grid-count {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .mobile-grid-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-full);
+    background: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    border: none;
+    cursor: pointer;
+  }
+
+  .mobile-grid-sort-btn.active {
+    color: var(--accent-primary);
+    background: var(--accent-subtle);
   }
 </style>

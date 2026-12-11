@@ -1,6 +1,7 @@
 <script lang="ts">
     import { _ } from "svelte-i18n";
-    import { playlists, loadPlaylists } from "$lib/stores/library";
+    import { playlists, playlistTrackCounts, loadPlaylists } from "$lib/stores/library";
+    import { isMobile } from "$lib/stores/mobile";
     import { goToPlaylistDetail, activeHeroKey } from "$lib/stores/view";
     import type { Playlist } from "$lib/api/tauri";
     import {
@@ -294,10 +295,39 @@
         return 0;
     });
 
+    function openMobileImportMenu(e: MouseEvent) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        contextMenu.set({
+            visible: true,
+            x: rect.left,
+            y: rect.bottom + 6,
+            items: [
+                {
+                    label: $_("playlists.importPlaylist", { default: "Import Playlist" }),
+                    icon: "upload",
+                    action: () => {
+                        showImportModal = true;
+                    },
+                },
+                {
+                    label: $_("playlists.importFolder"),
+                    icon: "folder",
+                    action: () => {
+                        handleImportFolder();
+                    },
+                },
+            ],
+        });
+    }
+
     $: emptyState = {
         icon: "list-music",
         title: $_("playlists.emptyTitle"),
         description: $_("playlists.emptyDescription"),
+        actionLabel: $_("playlists.newPlaylist"),
+        onAction: () => {
+            showCreateForm = true;
+        },
     };
 </script>
 
@@ -305,30 +335,50 @@
     <header class="view-header">
         <h1>{$_("sidebar.playlists")}</h1>
         <div class="header-actions">
-            <button
-                class="btn-secondary"
-                on:click={() => (showImportModal = true)}
-                title={$_("playlists.importPlaylistHint", { default: "Import .m3u, .m3u8, JSON or text playlist" })}
-            >
-                <Icon name="upload" size={20} />
-                {$_("playlists.importPlaylist", { default: "Import Playlist" })}
-            </button>
-            <button
-                class="btn-secondary"
-                on:click={handleImportFolder}
-            >
-                <Icon name="folder" size={20} />
-                {$_("playlists.importFolder")}
-            </button>
-            <button
-            class="btn-primary"
-            on:click={() => (showCreateForm = !showCreateForm)}
-            aria-expanded={showCreateForm}
-            aria-controls="create-form"
-        >
-            <Icon name="plus" size={20} />
-            {$_("playlists.newPlaylist")}
-        </button>
+            {#if $isMobile}
+                <button
+                    class="btn-primary"
+                    on:click={() => (showCreateForm = !showCreateForm)}
+                    aria-expanded={showCreateForm}
+                    aria-controls="create-form"
+                >
+                    <Icon name="plus" size={20} />
+                    {$_("playlists.newPlaylist")}
+                </button>
+                <button
+                    class="btn-secondary"
+                    on:click|stopPropagation={openMobileImportMenu}
+                    aria-haspopup="menu"
+                >
+                    <Icon name="upload" size={20} />
+                    {$_("common.import", { default: "Import" })}
+                </button>
+            {:else}
+                <button
+                    class="btn-secondary"
+                    on:click={() => (showImportModal = true)}
+                    title={$_("playlists.importPlaylistHint", { default: "Import .m3u, .m3u8, JSON or text playlist" })}
+                >
+                    <Icon name="upload" size={20} />
+                    {$_("playlists.importPlaylist", { default: "Import Playlist" })}
+                </button>
+                <button
+                    class="btn-secondary"
+                    on:click={handleImportFolder}
+                >
+                    <Icon name="folder" size={20} />
+                    {$_("playlists.importFolder")}
+                </button>
+                <button
+                    class="btn-primary"
+                    on:click={() => (showCreateForm = !showCreateForm)}
+                    aria-expanded={showCreateForm}
+                    aria-controls="create-form"
+                >
+                    <Icon name="plus" size={20} />
+                    {$_("playlists.newPlaylist")}
+                </button>
+            {/if}
         </div>
     </header>
 
@@ -414,6 +464,7 @@
         {@const cover = getCoverSrc(playlist)}
         {@const isNowPlaying = playingPlaylistId === playlist.id && playing}
         {@const isPaused = pausedPlaylistId === playlist.id}
+        {@const pCount = $playlistTrackCounts[playlist.id]}
 
         <MediaCard
             {isNowPlaying}
@@ -425,7 +476,7 @@
             pauseTooltip={$_("common.pause")}
             ariaLabel={playlist.name}
             primaryText={playlist.name}
-            secondaryText={$_("common.playlist")}
+            secondaryText={pCount !== undefined ? `${pCount} ${pCount === 1 ? $_("common.song", { default: "song" }) : $_("common.songs", { default: "songs" })}` : $_("common.playlist")}
             on:play={() => handlePlayPlaylist(playlist.id)}
             on:pause={togglePlay}
         >
@@ -495,12 +546,9 @@
 
     :global(html.layout-mobile) .header-actions {
         width: 100%;
-        gap: var(--spacing-xs);
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
-        padding-bottom: 2px;
+        gap: var(--spacing-sm);
+        flex-wrap: wrap;
+        justify-content: flex-start;
     }
 
     :global(html.layout-mobile) .header-actions::-webkit-scrollbar {

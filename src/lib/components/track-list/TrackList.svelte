@@ -41,6 +41,7 @@
   import { multiSelect } from "$lib/stores/multiselect";
   import { trackSelectionStore } from "$lib/stores/trackSelectionStore";
   import { isMobile, isTV, registerBackHandler } from "$lib/stores/mobile";
+  import { goToSettings } from "$lib/stores/view";
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
   import {
     getTrackListSort,
@@ -1269,6 +1270,64 @@
     containerElement.scrollTop = index * rowHeight;
   }
 
+  let scrubberEl: HTMLElement | null = null;
+  let lastScrubLetter = "";
+
+  async function jumpToLetter(char: string) {
+    if (jumpInFlight) return;
+    const normalized = char.toLowerCase();
+    showJumpIndicator(normalized);
+
+    jumpInFlight = true;
+    try {
+      let index = findFirstStartingWith(normalized);
+
+      // not in what's loaded: keep loading library batches until found or none are left
+      let busyRetries = 0;
+      while (index === -1 && canLoadMoreLibrary()) {
+        const loaded = await loadMoreTracks();
+        if (!loaded) {
+          if (++busyRetries > 20) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          continue;
+        }
+        busyRetries = 0;
+        await tick();
+        index = findFirstStartingWith(normalized);
+      }
+
+      if (index !== -1) {
+        scrollToIndex(index);
+        trackSelectionStore.setFocusedIndex(index);
+      } else if (jumpLetter === normalized.toUpperCase()) {
+        jumpMatched = false;
+      }
+    } finally {
+      jumpInFlight = false;
+    }
+  }
+
+  function handleScrubberTouch(e: TouchEvent) {
+    if (!scrubberEl || e.touches.length === 0) return;
+    e.preventDefault();
+    const rect = scrubberEl.getBoundingClientRect();
+    if (rect.height <= 0) return;
+    const relY = Math.max(0, Math.min(rect.height - 1, e.touches[0].clientY - rect.top));
+    const idx = Math.min(
+      JUMP_STRIP_LETTERS.length - 1,
+      Math.floor((relY / rect.height) * JUMP_STRIP_LETTERS.length),
+    );
+    const letter = JUMP_STRIP_LETTERS[idx];
+    if (letter && letter !== lastScrubLetter) {
+      lastScrubLetter = letter;
+      jumpToLetter(letter);
+    }
+  }
+
+  function handleScrubberTouchEnd() {
+    lastScrubLetter = "";
+  }
+
   async function handleAlphabeticalJump(e: KeyboardEvent) {
     const settings = get(appSettings);
     if (!settings.alphabeticalJump || !settings.shortcutsEnabled) return;
@@ -1287,37 +1346,7 @@
     if (jumpInFlight) return;
 
     e.preventDefault();
-    const char = e.key.toLowerCase();
-    showJumpIndicator(char);
-
-    jumpInFlight = true;
-    try {
-      let index = findFirstStartingWith(char);
-
-      // not in what's loaded: keep loading library batches until found or none are left
-      let busyRetries = 0;
-      while (index === -1 && canLoadMoreLibrary()) {
-        const loaded = await loadMoreTracks();
-        if (!loaded) {
-          // loadMoreTracks also returns false while another load is running - wait, then retry
-          if (++busyRetries > 20) break;
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          continue;
-        }
-        busyRetries = 0;
-        await tick(); // let the new tracks flow through the sort
-        index = findFirstStartingWith(char);
-      }
-
-      if (index !== -1) {
-        scrollToIndex(index);
-        trackSelectionStore.setFocusedIndex(index);
-      } else if (jumpLetter === char.toUpperCase()) {
-        jumpMatched = false; // nothing starts with this letter: show it dimmed
-      }
-    } finally {
-      jumpInFlight = false;
-    }
+    await jumpToLetter(e.key);
   }
 
   function ensureIndexVisible(index: number) {
@@ -1698,6 +1727,8 @@
           icon="music"
           title={$_('trackList.noTracksFound')}
           description={$_('trackList.addFolderToGetStarted')}
+          actionLabel={playlistId === null ? $_('settings.addFolder', { default: 'Add Music Folder' }) : ''}
+          onAction={playlistId === null ? () => goToSettings() : null}
         />
       </div>
     </div>
@@ -1722,6 +1753,30 @@
       <!-- letters outside A–Z (e.g. Cyrillic) have no cell: show the bubble beside the strip centre -->
       {#if jumpBubbleVisible && jumpLetterIndex === -1}
         <span class="jump-bubble jump-bubble-free" class:nomatch={!jumpMatched} transition:fade={{ duration: 180 }}>{jumpLetter}</span>
+      {/if}
+    </div>
+  {:else if sortedTracks.length > 20 && sortField && JUMP_SORT_FIELDS.has(sortField) && !externalScroll}
+    <div
+      class="mobile-alpha-scrubber"
+      bind:this={scrubberEl}
+      on:touchstart={handleScrubberTouch}
+      on:touchmove={handleScrubberTouch}
+      on:touchend={handleScrubberTouchEnd}
+      on:touchcancel={handleScrubberTouchEnd}
+      aria-label={$_('trackList.alphabeticalScrubber', { default: 'Alphabetical fast scroll' })}
+    >
+      {#each JUMP_STRIP_LETTERS as letter, i}
+        <span class="scrubber-letter" class:active={jumpBubbleVisible && i === jumpLetterIndex}>{letter}</span>
+      {/each}
+      {#if jumpBubbleVisible && jumpLetterIndex >= 0}
+        <span
+          class="jump-bubble mobile-scrubber-bubble"
+          class:nomatch={!jumpMatched}
+          style="top: {((jumpLetterIndex + 0.5) / JUMP_STRIP_LETTERS.length) * 100}%;"
+          transition:fade={{ duration: 150 }}
+        >
+          {jumpLetter}
+        </span>
       {/if}
     </div>
   {/if}
@@ -2134,8 +2189,8 @@
   :global(html.layout-mobile .cover-play-overlay) { display: none; }
   :global(html.layout-mobile .drag-handle) {
     opacity: 1;
-    width: 32px;
-    min-width: 0;
+    width: 44px;
+    min-width: 44px;
     height: 44px;
     min-height: 44px;
   }
@@ -2222,7 +2277,7 @@
   :global(html.layout-mobile) .list-body.mobile-album :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-album :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); }
   :global(html.layout-mobile) .list-body.mobile-album :global(.col-duration) { font-size: var(--font-size-xs); color: var(--text-subdued); }
-  :global(html.layout-mobile) .list-body.mobile-album.with-drag :global(.track-row-inner) { grid-template-columns: 32px 32px 1fr auto 44px; }
+  :global(html.layout-mobile) .list-body.mobile-album.with-drag :global(.track-row-inner) { grid-template-columns: 44px 32px 1fr auto 44px; }
   :global(html.layout-mobile) .list-body.mobile-album.multiselect :global(.track-row-inner) { grid-template-columns: 44px 32px 1fr auto 44px; }
 
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-row-inner) { grid-template-columns: 48px 1fr auto 44px; padding-left: var(--spacing-sm); }
@@ -2234,7 +2289,7 @@
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); margin-top: 0; }
   :global(html.layout-mobile) .list-body.mobile-playlist :global(.col-duration) { font-size: var(--font-size-xs); color: var(--text-subdued); }
-  :global(html.layout-mobile) .list-body.mobile-playlist.with-drag :global(.track-row-inner) { grid-template-columns: 32px 48px 1fr auto 44px; }
+  :global(html.layout-mobile) .list-body.mobile-playlist.with-drag :global(.track-row-inner) { grid-template-columns: 44px 48px 1fr auto 44px; }
   :global(html.layout-mobile) .list-body.mobile-playlist.multiselect :global(.track-row-inner) { grid-template-columns: 44px 48px 1fr auto 44px; }
 
   :global(html.layout-mobile) .list-body.mobile-library :global(.track-row-inner) { grid-template-columns: 48px 1fr auto 44px; padding-left: var(--spacing-sm); }
@@ -2246,7 +2301,7 @@
   :global(html.layout-mobile) .list-body.mobile-library :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.track-artist) { font-size: var(--font-size-xs); color: var(--text-subdued); margin-top: 2px; }
   :global(html.layout-mobile) .list-body.mobile-library :global(.col-duration) { font-size: var(--font-size-xs); color: var(--text-subdued); }
-  :global(html.layout-mobile) .list-body.mobile-library.with-drag :global(.track-row-inner) { grid-template-columns: 32px 48px 1fr auto 44px; }
+  :global(html.layout-mobile) .list-body.mobile-library.with-drag :global(.track-row-inner) { grid-template-columns: 44px 48px 1fr auto 44px; }
   :global(html.layout-mobile) .list-body.mobile-library.multiselect :global(.track-row-inner),
   :global(html.layout-mobile) .list-body.mobile-library.multiselect.no-album :global(.track-row-inner) { grid-template-columns: 44px 48px 1fr auto 44px; }
 
@@ -2358,7 +2413,48 @@
   :global(html.layout-tv) .list-body.mobile-playlist.with-drag:not(.no-album) :global(.track-row-inner),
   :global(html.layout-wide-mobile) .list-body.mobile-library.with-drag:not(.no-album) :global(.track-row-inner),
   :global(html.layout-tv) .list-body.mobile-library.with-drag:not(.no-album) :global(.track-row-inner) {
-    grid-template-columns: 32px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+    grid-template-columns: 44px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+  }
+
+  .mobile-alpha-scrubber {
+    position: absolute;
+    right: 2px;
+    top: 56px;
+    bottom: 8px;
+    width: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 0;
+    z-index: 25;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .scrubber-letter {
+    font-size: 9px;
+    line-height: 1;
+    font-weight: 600;
+    color: var(--text-subdued);
+    pointer-events: none;
+    transition: color 0.12s ease, transform 0.12s ease;
+  }
+
+  .scrubber-letter.active {
+    color: var(--accent-primary);
+    transform: scale(1.35);
+    font-weight: 700;
+  }
+
+  .mobile-scrubber-bubble {
+    right: 34px;
+    min-width: 40px;
+    height: 40px;
+    font-size: 20px;
+    border-radius: var(--radius-md);
+    pointer-events: none;
   }
 
   :global(html.layout-wide-mobile) .list-body.mobile-playlist.multiselect:not(.no-album) :global(.track-row-inner),

@@ -20,6 +20,8 @@
         icon: string;
         title: string;
         description: string;
+        actionLabel?: string;
+        onAction?: () => void;
     } | undefined = undefined;
 
     // Virtual scrolling configuration
@@ -400,6 +402,11 @@
         {/if}
         <h3>{emptyStateConfig.title}</h3>
         <p>{emptyStateConfig.description}</p>
+        {#if emptyStateConfig.actionLabel && emptyStateConfig.onAction}
+            <button type="button" class="empty-action" on:click={emptyStateConfig.onAction}>
+                {emptyStateConfig.actionLabel}
+            </button>
+        {/if}
     </div>
 {/if}
 
@@ -501,5 +508,23 @@
         width: 48px;
         height: 48px;
         fill: currentColor;
+    }
+
+    .empty-action {
+        margin-top: var(--spacing-sm);
+        min-height: 44px;
+        padding: var(--spacing-sm) var(--spacing-lg);
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
+        font-weight: var(--font-weight-semibold);
+        font-size: var(--font-size-base);
+        border: none;
+        cursor: pointer;
+        transition: transform var(--transition-fast), opacity var(--transition-fast);
+    }
+
+    .empty-action:active {
+        transform: scale(0.97);
     }
 </style>
