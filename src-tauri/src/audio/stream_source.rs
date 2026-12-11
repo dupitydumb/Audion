@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam::channel::Sender;
-use stream_download::http::HttpStream;
+use stream_download::http::{ContentType, HttpStream};
 use stream_download::http::reqwest::Client as StreamReqwestClient;
 use stream_download::http::reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use stream_download::source::SourceStream;
@@ -203,11 +203,14 @@ pub fn is_muxed_video_stream(path_or_url: &str) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamOpenMode {
-    /// Historical behavior: byte length via seek-to-end, seekable immediately.
+    /// Historical behavior: seekable immediately using Content-Length.
     EagerSeekable,
     /// Non-seekable while probing/opening; seeking is allowed later via `SeekGate`
     /// or once the background download completes.
     Progressive,
+    /// Automatically choose `Progressive` for IsoMP4 containers (which probe
+    /// `SeekFrom::End(0)` if seekable) and `EagerSeekable` for all other streams.
+    AutoForPlayback,
 }
 
 /// Lets the decoder enable real seeking on a progressive stream the first time
@@ -226,6 +229,64 @@ impl SeekGate {
 pub struct OpenedMediaSource {
     pub source: Box<dyn MediaSource>,
     pub seek_gate: Option<SeekGate>,
+    pub content_type_ext: Option<String>,
+}
+
+fn infer_content_type_extension(ct: &ContentType) -> Option<String> {
+    let ty = ct.r#type.to_ascii_lowercase();
+    let subtype = ct.subtype.to_ascii_lowercase();
+    match subtype.as_str() {
+        "mp4" => Some(if ty == "video" { "mp4" } else { "m4a" }.to_string()),
+        "m4a" | "x-m4a" | "m4b" | "quicktime" => Some("m4a".to_string()),
+        "webm" => Some("webm".to_string()),
+        "ogg" => Some("ogg".to_string()),
+        "opus" => Some("opus".to_string()),
+        "mpeg" => Some("mp3".to_string()),
+        "flac" | "x-flac" => Some("flac".to_string()),
+        "wav" | "x-wav" => Some("wav".to_string()),
+        "matroska" | "x-matroska" => Some("mkv".to_string()),
+        _ => None,
+    }
+}
+
+fn is_isomp4_stream(path_or_url: &str, content_type: Option<&ContentType>) -> bool {
+    if !is_http_url(path_or_url) {
+        return false;
+    }
+    if matches!(
+        infer_url_extension(path_or_url).as_deref(),
+        Some("mp4" | "m4a" | "m4b" | "m4p" | "m4r" | "m4v" | "mov")
+    ) {
+        return true;
+    }
+    content_type.is_some_and(|ct| {
+        matches!(
+            ct.subtype.to_ascii_lowercase().as_str(),
+            "mp4" | "m4a" | "x-m4a" | "m4b" | "quicktime"
+        )
+    })
+}
+
+fn merge_downloaded_range(
+    ranges: &mut Vec<std::ops::Range<u64>>,
+    range: std::ops::Range<u64>,
+) -> u64 {
+    if range.end > range.start {
+        let pos = ranges.partition_point(|r| r.start < range.start);
+        ranges.insert(pos, range);
+        let mut merged: Vec<std::ops::Range<u64>> = Vec::with_capacity(ranges.len());
+        for r in ranges.drain(..) {
+            if let Some(last) = merged.last_mut() {
+                if r.start <= last.end {
+                    last.end = last.end.max(r.end);
+                    continue;
+                }
+            }
+            merged.push(r);
+        }
+        *ranges = merged;
+    }
+    ranges.iter().map(|r| r.end - r.start).sum()
 }
 
 pub struct HttpMediaSource {
@@ -322,47 +383,53 @@ impl Drop for HttpMediaSource {
 }
 
 pub fn open_media_source(path_or_url: &str) -> Result<Box<dyn MediaSource>, String> {
-    open_media_source_with_progress(path_or_url, None)
+    open_media_source_with_progress(path_or_url, None, 0)
 }
 
-/// Eager opener used by Opus, replay-gain, and format probing.
-/// Preserves the historical seek-to-end behavior for non-muxed streams.
+/// Eager opener used by probe fallback.
 pub fn open_media_source_with_progress(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
 ) -> Result<Box<dyn MediaSource>, String> {
-    open_media_source_ex(path_or_url, event_tx, StreamOpenMode::EagerSeekable)
+    open_media_source_ex(path_or_url, event_tx, generation, StreamOpenMode::EagerSeekable)
         .map(|opened| opened.source)
 }
 
-/// Opener used by the Symphonia playback path. Muxed video streams open in
-/// progressive mode so audio can start before the whole file is downloaded.
+/// Opener used by playback paths. IsoMP4 streams open in progressive mode so
+/// audio starts immediately without `IsoMp4Reader` seeking to EOF during probe.
 pub fn open_media_source_for_playback(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
 ) -> Result<OpenedMediaSource, String> {
-    let mode = if is_muxed_video_stream(path_or_url) {
-        StreamOpenMode::Progressive
-    } else {
-        StreamOpenMode::EagerSeekable
-    };
-    open_media_source_ex(path_or_url, event_tx, mode)
+    open_media_source_ex(
+        path_or_url,
+        event_tx,
+        generation,
+        StreamOpenMode::AutoForPlayback,
+    )
 }
 
 fn open_media_source_ex(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
     mode: StreamOpenMode,
 ) -> Result<OpenedMediaSource, String> {
     if !is_http_url(path_or_url) {
         let file = File::open(path_or_url)
             .map_err(|e| format!("Failed to open {}: {}", path_or_url, e))?;
         if let Some(ref tx) = event_tx {
-            let _ = tx.try_send(AudioEvent::BufferProgress { ratio: 1.0 });
+            let _ = tx.try_send(AudioEvent::BufferProgress {
+                generation,
+                ratio: 1.0,
+            });
         }
         return Ok(OpenedMediaSource {
             source: Box::new(file),
             seek_gate: None,
+            content_type_ext: None,
         });
     }
 
@@ -372,19 +439,36 @@ fn open_media_source_ex(
     let rt = stream_runtime()?;
 
     if let Some(ref tx) = event_tx {
-        let _ = tx.try_send(AudioEvent::BufferProgress { ratio: 0.0 });
+        let _ = tx.try_send(AudioEvent::BufferProgress {
+            generation,
+            ratio: 0.0,
+        });
     }
 
     let download_complete = Arc::new(AtomicBool::new(false));
     let complete_flag = Arc::clone(&download_complete);
     let progress_tx = event_tx.clone();
     let mut last_reported: f32 = -1.0;
+    let mut downloaded_ranges: Vec<std::ops::Range<u64>> = Vec::new();
     let settings = Settings::default().on_progress(
         move |stream: &HttpStream<StreamReqwestClient>, state, _| {
             let is_complete = matches!(state.phase, StreamPhase::Complete);
             if is_complete {
                 complete_flag.store(true, Ordering::Release);
             }
+            let chunk_bytes = match state.phase {
+                StreamPhase::Prefetching { chunk_size, .. }
+                | StreamPhase::Downloading { chunk_size, .. } => chunk_size as u64,
+                _ => 0,
+            };
+            let total_downloaded = if chunk_bytes > 0 {
+                let end = state.current_position;
+                let start = end.saturating_sub(chunk_bytes);
+                merge_downloaded_range(&mut downloaded_ranges, start..end)
+            } else {
+                downloaded_ranges.iter().map(|r| r.end - r.start).sum()
+            };
+
             let Some(ref tx) = progress_tx else {
                 return;
             };
@@ -392,7 +476,7 @@ fn open_media_source_ex(
                 1.0
             } else if let Some(len) = stream.content_length() {
                 if len > 0 {
-                    (state.current_position as f32 / len as f32).clamp(0.0, 1.0)
+                    (total_downloaded as f32 / len as f32).clamp(0.0, 0.999)
                 } else {
                     return;
                 }
@@ -402,64 +486,51 @@ fn open_media_source_ex(
 
             if (ratio >= 1.0 && last_reported < 1.0) || (ratio - last_reported >= 0.01) {
                 last_reported = ratio;
-                let _ = tx.try_send(AudioEvent::BufferProgress { ratio });
+                let _ = tx.try_send(AudioEvent::BufferProgress { generation, ratio });
             }
         },
     );
 
     let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
-    let mut reader = rt
+    let (reader, content_type) = rt
         .block_on(async move {
-            if ua.is_some() || !extra_headers.is_empty() {
-                let mut builder = StreamReqwestClient::builder();
-                if !extra_headers.is_empty() {
-                    builder = builder.default_headers(extra_headers);
-                }
-                if let Some(user_agent) = ua {
-                    builder = builder.user_agent(user_agent);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-                let stream = HttpStream::new(client, parsed)
-                    .await
-                    .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
-                StreamDownload::from_stream(stream, TempStorageProvider::new(), settings)
-                    .await
-                    .map_err(|e| format!("Failed to start stream download: {}", e))
-            } else {
-                StreamDownload::new_http(parsed, TempStorageProvider::new(), settings)
-                    .await
-                    .map_err(|e| format!("Failed to open HTTP stream: {}", e))
+            let mut builder = StreamReqwestClient::builder();
+            if !extra_headers.is_empty() {
+                builder = builder.default_headers(extra_headers);
             }
+            if let Some(user_agent) = ua {
+                builder = builder.user_agent(user_agent);
+            }
+            let client = builder
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+            let stream = HttpStream::new(client, parsed)
+                .await
+                .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
+            let content_type = stream.content_type().clone();
+            let reader = StreamDownload::from_stream(stream, TempStorageProvider::new(), settings)
+                .await
+                .map_err(|e| format!("Failed to start stream download: {}", e))?;
+            Ok::<_, String>((reader, content_type))
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
-    let progressive = mode == StreamOpenMode::Progressive;
-    let (byte_len, seekable, seek_gate, cache_target, cache_url) = if progressive {
-        let byte_len = reader.content_length();
+    let content_type_ext = content_type.as_ref().and_then(infer_content_type_extension);
+    let progressive = match mode {
+        StreamOpenMode::Progressive => true,
+        StreamOpenMode::EagerSeekable => false,
+        StreamOpenMode::AutoForPlayback => is_isomp4_stream(path_or_url, content_type.as_ref()),
+    };
+
+    let byte_len = reader.content_length();
+    let (seekable, seek_gate) = if progressive {
         let seekable = Arc::new(AtomicBool::new(false));
         let gate = SeekGate {
             flag: Arc::clone(&seekable),
         };
-        (
-            byte_len,
-            seekable,
-            Some(gate),
-            None,
-            Some(path_or_url.to_string()),
-        )
+        (seekable, Some(gate))
     } else {
-        let byte_len = reader.seek(SeekFrom::End(0)).ok();
-        let _ = reader.seek(SeekFrom::Start(0));
-        let seekable = Arc::new(AtomicBool::new(byte_len.is_some()));
-        (
-            byte_len,
-            seekable,
-            None,
-            take_cache_target(path_or_url),
-            None,
-        )
+        (Arc::new(AtomicBool::new(byte_len.is_some())), None)
     };
 
     Ok(OpenedMediaSource {
@@ -469,10 +540,11 @@ fn open_media_source_ex(
             download_complete,
             seekable,
             progressive,
-            cache_target,
-            cache_url,
+            cache_target: None,
+            cache_url: Some(path_or_url.to_string()),
         }),
         seek_gate,
+        content_type_ext,
     })
 }
 
@@ -539,6 +611,22 @@ mod tests {
         body_delay: std::time::Duration,
         body_len: usize,
     ) -> String {
+        spawn_delayed_http_server_with_type(
+            content_length,
+            body_delay,
+            body_len,
+            "video/mp4",
+            "/videoplayback?itag=18&mime=video%2Fmp4&c=ANDROID",
+        )
+    }
+
+    fn spawn_delayed_http_server_with_type(
+        content_length: usize,
+        body_delay: std::time::Duration,
+        body_len: usize,
+        content_type: &'static str,
+        url_suffix: &'static str,
+    ) -> String {
         use std::io::{Read as _, Write as _};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -581,18 +669,20 @@ mod tests {
                     let start = start.min(content_length);
                     let len = content_length.saturating_sub(start);
                     let headers = format!(
-                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
                         len,
                         start,
                         content_length.saturating_sub(1),
-                        content_length
+                        content_length,
+                        content_type
                     );
                     let _ = stream.write_all(headers.as_bytes());
                     let _ = stream.write_all(&vec![0u8; len]);
                 } else {
                     let headers = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
-                        content_length
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        content_length,
+                        content_type
                     );
                     let _ = stream.write_all(headers.as_bytes());
                     let _ = stream.flush();
@@ -602,10 +692,7 @@ mod tests {
                 let _ = stream.flush();
             }
         });
-        format!(
-            "http://{}/videoplayback?itag=18&mime=video%2Fmp4&c=ANDROID",
-            addr
-        )
+        format!("http://{}{}", addr, url_suffix)
     }
 
     #[test]
@@ -613,7 +700,7 @@ mod tests {
         let url = spawn_delayed_http_server(1_000_000, std::time::Duration::from_secs(3), 1024);
 
         let started = std::time::Instant::now();
-        let opened = open_media_source_for_playback(&url, None).expect("open progressive stream");
+        let opened = open_media_source_for_playback(&url, None, 0).expect("open progressive stream");
         let elapsed = started.elapsed();
 
         assert!(
@@ -627,6 +714,124 @@ mod tests {
 
         opened.seek_gate.as_ref().unwrap().allow();
         assert!(opened.source.is_seekable());
+    }
+
+    #[test]
+    fn audio_mp4_stream_opens_progressively_without_waiting_for_full_download() {
+        let url = spawn_delayed_http_server_with_type(
+            1_000_000,
+            std::time::Duration::from_secs(3),
+            1024,
+            "audio/mp4",
+            "/videoplayback?itag=140&mime=audio%2Fmp4&c=ANDROID",
+        );
+
+        let started = std::time::Instant::now();
+        let opened = open_media_source_for_playback(&url, None, 0).expect("open audio/mp4 stream");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "audio/mp4 open blocked for {:?}",
+            elapsed
+        );
+        assert!(opened.seek_gate.is_some());
+        assert!(!opened.source.is_seekable());
+        assert_eq!(opened.source.byte_len(), Some(1_000_000));
+        assert_eq!(opened.content_type_ext.as_deref(), Some("m4a"));
+    }
+
+    #[test]
+    fn eager_http_open_does_not_block_for_full_download() {
+        let url = spawn_delayed_http_server_with_type(
+            1_000_000,
+            std::time::Duration::from_secs(3),
+            1024,
+            "audio/webm",
+            "/videoplayback?itag=251&mime=audio%2Fwebm&c=WEB_REMIX",
+        );
+
+        let started = std::time::Instant::now();
+        let source = open_media_source(&url).expect("open eager stream");
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < std::time::Duration::from_millis(1500),
+            "eager open blocked for {:?}",
+            elapsed
+        );
+        assert!(source.is_seekable());
+        assert_eq!(source.byte_len(), Some(1_000_000));
+    }
+
+    #[test]
+    fn extensionless_audio_mp4_content_type_opens_progressively() {
+        let url = spawn_delayed_http_server_with_type(
+            1_000_000,
+            std::time::Duration::from_secs(3),
+            1024,
+            "audio/mp4",
+            "/stream/track42",
+        );
+
+        let opened = open_media_source_for_playback(&url, None, 0)
+            .expect("open extensionless audio/mp4 stream");
+
+        assert!(opened.seek_gate.is_some());
+        assert!(!opened.source.is_seekable());
+        assert_eq!(opened.content_type_ext.as_deref(), Some("m4a"));
+    }
+
+    #[test]
+    fn merge_downloaded_range_handles_tail_seeks_and_overlaps() {
+        let mut ranges = Vec::new();
+        assert_eq!(merge_downloaded_range(&mut ranges, 0..32_768), 32_768);
+        assert_eq!(
+            merge_downloaded_range(&mut ranges, 4_998_000..5_000_000),
+            34_768
+        );
+        // Adjacent and overlapping ranges merge cleanly without double counting.
+        assert_eq!(
+            merge_downloaded_range(&mut ranges, 32_768..65_536),
+            67_536
+        );
+        assert_eq!(
+            merge_downloaded_range(&mut ranges, 16_384..80_000),
+            82_000
+        );
+        assert_eq!(ranges, vec![0..80_000, 4_998_000..5_000_000]);
+    }
+
+    #[test]
+    fn buffer_progress_events_carry_generation() {
+        let url = spawn_delayed_http_server_with_type(
+            32 * 1024,
+            std::time::Duration::ZERO,
+            32 * 1024,
+            "audio/webm",
+            "/videoplayback?itag=251&mime=audio%2Fwebm",
+        );
+        let (tx, rx) = crossbeam::channel::unbounded();
+        let opened = open_media_source_for_playback(&url, Some(tx), 42).expect("open stream");
+        drop(opened);
+
+        let mut saw_initial = false;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            match rx.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(AudioEvent::BufferProgress { generation, .. }) => {
+                    assert_eq!(generation, 42);
+                    saw_initial = true;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    if saw_initial {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(saw_initial, "expected BufferProgress event for generation 42");
     }
 
     #[test]

@@ -21,18 +21,12 @@ use super::opus::OpusSource;
 use super::resampler::RubatoResampler;
 use super::symphonia::SymphoniaSource;
 
-/// picks SymphoniaSource or OpusSource for 'path' based on file extension
+/// Opens and probes `path` once, then dispatches to `OpusSource` when the
+/// probed audio track is Opus (`CODEC_ID_OPUS`) or `SymphoniaSource` otherwise.
 ///
-/// extension-sniffing rather than a real codec probe
-/// symphonia's probe only tells us the container,
-/// and for a .ogg file that could be Vorbis or Opus
-/// telling those apart without decoding requires:
-/// reading into the stream far enough to see the first packet's codec identification header,
-/// which SymphoniaSource's own open() already does internally as part of building its decoder
-///
-/// so: try Symphonia first (handles Vorbis-in-Ogg, and everything else,
-/// and only fall back to OpusSource if
-/// Symphonia's decoder construction fails specifically because there's no registered decoder for the codec found
+/// Doing a single open+probe avoids downloading HTTP streams twice when
+/// Opus-in-WebM or Opus-in-Ogg would otherwise fail `SymphoniaSource::open`
+/// after probing and reopen in `OpusSource::open`.
 fn open_decoded_source(
     path: &str,
     replay_gain_db: Option<f32>,
@@ -45,13 +39,45 @@ fn open_decoded_source(
     skip_silence_enabled: Arc<AtomicBool>,
     device_channels: NonZero<u16>,
 ) -> Result<DecodedSource, String> {
-    let ext = super::stream_source::infer_url_extension(path);
+    let opened = super::stream_source::open_media_source_for_playback(
+        path,
+        Some(event_tx.clone()),
+        generation,
+    )?;
+    let super::stream_source::OpenedMediaSource {
+        source,
+        seek_gate,
+        content_type_ext,
+    } = opened;
 
-    // .opus is unambiguous per RFC 7845
-    // for that extension skip straight to OpusSource rather than doing a doomed SymphoniaSource attempt first
-    if ext.as_deref() == Some("opus") {
-        return OpusSource::open(
+    let mss = symphonia::core::io::MediaSourceStream::new(source, Default::default());
+    let mut hint = symphonia::core::formats::probe::Hint::new();
+    if let Some(ext) = super::stream_source::infer_url_extension(path).or(content_type_ext) {
+        hint.with_extension(&ext);
+    }
+
+    let format = super::symphonia::probe_with_fallback(
+        path,
+        mss,
+        &hint,
+        Some(event_tx.clone()),
+        generation,
+    )
+    .map_err(|e| format!("Failed to probe {}: {}", path, e))?;
+
+    let is_opus = format
+        .default_track(symphonia::core::formats::TrackType::Audio)
+        .and_then(|t| match &t.codec_params {
+            Some(symphonia::core::codecs::CodecParameters::Audio(p)) => Some(p.codec),
+            _ => None,
+        })
+        == Some(symphonia::core::codecs::audio::well_known::CODEC_ID_OPUS);
+
+    if is_opus {
+        OpusSource::from_probed(
             path,
+            format,
+            seek_gate,
             replay_gain_db,
             seek_rx,
             repeat_one_rx,
@@ -61,42 +87,23 @@ fn open_decoded_source(
             replay_gain_enabled,
             device_channels,
         )
-        .map(DecodedSource::Opus);
-    }
-
-    match SymphoniaSource::open(
-        path,
-        replay_gain_db,
-        seek_rx.clone(),
-        repeat_one_rx.clone(),
-        event_tx.clone(),
-        generation,
-        Arc::clone(&volume),
-        Arc::clone(&replay_gain_enabled),
-        skip_silence_enabled,
-        device_channels,
-    ) {
-        Ok(src) => Ok(DecodedSource::Symphonia(src)),
-        Err(e) if matches!(ext.as_deref(), Some("ogg" | "oga" | "webm" | "mka" | "mkv")) => {
-            tracing::info!(
-                "[AUDIO] Symphonia couldn't decode '{}' ({}) — retrying as Opus",
-                path,
-                e
-            );
-            OpusSource::open(
-                path,
-                replay_gain_db,
-                seek_rx,
-                repeat_one_rx,
-                event_tx,
-                generation,
-                volume,
-                replay_gain_enabled,
-                device_channels,
-            )
-            .map(DecodedSource::Opus)
-        }
-        Err(e) => Err(e),
+        .map(DecodedSource::Opus)
+    } else {
+        SymphoniaSource::from_probed(
+            path,
+            format,
+            seek_gate,
+            replay_gain_db,
+            seek_rx,
+            repeat_one_rx,
+            event_tx,
+            generation,
+            volume,
+            replay_gain_enabled,
+            skip_silence_enabled,
+            device_channels,
+        )
+        .map(DecodedSource::Symphonia)
     }
 }
 

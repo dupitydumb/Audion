@@ -1003,4 +1003,25 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
 
         vi.restoreAllMocks();
     });
+
+    it('clears isTrackLoading even if onNativeStreamReady fires before nativeAudioPlay resolves', async () => {
+        setPlayerNativeAudioUsed(true);
+        mocks.nativeAudioPlay.mockImplementationOnce(async () => {
+            onNativeStreamReady(0);
+        });
+
+        const streamTrack = makeTrack({
+            id: 605,
+            path: 'https://rr3---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4',
+        });
+
+        queue.set([streamTrack]);
+        queueIndex.set(0);
+
+        await playTrack(streamTrack);
+
+        expect(get(activeBackend)).toBe('native');
+        expect(isAwaitingNativeStreamReady()).toBe(false);
+        expect(get(isTrackLoading)).toBe(false);
+    });
 });

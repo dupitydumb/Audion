@@ -5,8 +5,6 @@
 //! this module reuses symphonia as a packet-level demuxer and routes the raw Opus packet payloads to
 //! opus_rs::OpusDecoder instead of symphonia::core::codecs::audio::AudioDecoder
 //!
-use std::fs::File;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -183,6 +181,7 @@ pub struct OpusSource {
     pub repeat_one: bool,
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
+    pub seek_gate: Option<super::stream_source::SeekGate>,
     pub seek_flushed: bool,
 }
 
@@ -198,20 +197,55 @@ impl OpusSource {
         replay_gain_enabled: Arc<AtomicBool>,
         device_channels: NonZero<u16>,
     ) -> Result<Self, String> {
-        let media_src = super::stream_source::open_media_source_with_progress(
+        let opened = super::stream_source::open_media_source_for_playback(
             path,
             Some(event_tx.clone()),
+            generation,
         )?;
-        let mss = MediaSourceStream::new(media_src, Default::default());
+        let super::stream_source::OpenedMediaSource {
+            source,
+            seek_gate,
+            content_type_ext,
+        } = opened;
+        let mss = MediaSourceStream::new(source, Default::default());
 
         let mut hint = Hint::new();
-        if let Some(ext) = super::stream_source::infer_url_extension(path) {
+        if let Some(ext) = super::stream_source::infer_url_extension(path).or(content_type_ext) {
             hint.with_extension(&ext);
         }
 
-        let mut format =
+        let format =
             probe_opus(path, mss, &hint).map_err(|e| format!("Failed to probe {}: {}", path, e))?;
 
+        Self::from_probed(
+            path,
+            format,
+            seek_gate,
+            replay_gain_db,
+            seek_rx,
+            repeat_one_rx,
+            event_tx,
+            generation,
+            volume,
+            replay_gain_enabled,
+            device_channels,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_probed(
+        path: &str,
+        mut format: Box<dyn FormatReader>,
+        seek_gate: Option<super::stream_source::SeekGate>,
+        replay_gain_db: Option<f32>,
+        seek_rx: Receiver<Duration>,
+        repeat_one_rx: Receiver<bool>,
+        event_tx: Sender<AudioEvent>,
+        generation: u64,
+        volume: Arc<AtomicU32>,
+        replay_gain_enabled: Arc<AtomicBool>,
+        device_channels: NonZero<u16>,
+    ) -> Result<Self, String> {
         let track = format
             .default_track(symphonia::core::formats::TrackType::Audio)
             .ok_or_else(|| format!("No audio track found in {}", path))?;
@@ -308,6 +342,7 @@ impl OpusSource {
             repeat_one: false,
             event_tx,
             generation,
+            seek_gate,
             seek_flushed: false,
         })
     }
@@ -319,6 +354,9 @@ impl OpusSource {
             tracing::warn!("[AUDIO] opus seek: invalid position {:?}", pos);
             return;
         };
+        if let Some(gate) = &self.seek_gate {
+            gate.allow();
+        }
         match self.format.seek(
             SeekMode::Accurate,
             SeekTo::Time {

@@ -1106,7 +1106,6 @@ export async function playTrack(
 
                     _schedulePreload();
                     _nativeErrCount = 0;
-                    _awaitingNativeStreamReady = true;
                     return true;
                 };
 
@@ -1120,12 +1119,17 @@ export async function playTrack(
                     try {
                         html5Stop();
                         await _registerTrackStreamHeaders(audioPath, initialHeaders);
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        activeBackend.set('native');
+                        _awaitingNativeStreamReady = true;
                         await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                         if (!(await configureNativePlaybackAfterStart())) return;
                         playedViaNative = true;
                         console.log('[Player] Unified native stream playback started:', track.title);
                     } catch (nativeStreamErr) {
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        _awaitingNativeStreamReady = false;
+                        if (get(activeBackend) === 'native') activeBackend.set('none');
                         console.warn('[Player] Native stream playback failed on first attempt, refreshing stream once:', nativeStreamErr);
                         const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
@@ -1144,11 +1148,17 @@ export async function playTrack(
                         if (refreshed?.url && isHttpStream && !isManifestOrBlob && !isNativeUnsupported) {
                             try {
                                 await _registerTrackStreamHeaders(audioPath, refreshed.headers);
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                                activeBackend.set('native');
+                                _awaitingNativeStreamReady = true;
                                 await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                                 if (!(await configureNativePlaybackAfterStart())) return;
                                 playedViaNative = true;
                                 console.log('[Player] Unified native stream playback recovered on retry:', track.title);
                             } catch (retryErr) {
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                                _awaitingNativeStreamReady = false;
+                                if (get(activeBackend) === 'native') activeBackend.set('none');
                                 console.warn('[Player] Native stream retry also failed, falling back to HTML5:', retryErr);
                                 recordStreamFallback('native-throw', trackForPlugins, audioPath, String(retryErr));
                                 recordedNativeThrowFallback = true;
@@ -1162,6 +1172,7 @@ export async function playTrack(
                 }
 
                 if (!playedViaNative) {
+                    _awaitingNativeStreamReady = false;
                     if (!recordedNativeThrowFallback) {
                         const skipReason: StreamFallbackReason = !_nativeAudioUsed
                             ? 'native-disabled'

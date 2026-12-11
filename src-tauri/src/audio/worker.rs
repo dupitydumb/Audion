@@ -171,7 +171,12 @@ impl PlaybackStateSync {
             // AudioEngine's own bookkeeping (used by seek(),
             // the gated_open_result_rx generation matching arms, etc.) has to be kept in sync here
             // at the one call site all three trigger paths (tick, manual, natural end gapless handoff) funnel through
-            let poll_and_apply = |engine: &mut AudioEngine, emit: &dyn Fn(AudioEvent)| {
+            let mut buffer_ratios: std::collections::HashMap<u64, f32> =
+                std::collections::HashMap::new();
+
+            let poll_and_apply = |engine: &mut AudioEngine,
+                                  emit: &dyn Fn(AudioEvent),
+                                  buffer_ratios: &mut std::collections::HashMap<u64, f32>| {
                 // _with_outgoing variant (see directive.rs)
                 // so the promoted away outgoing slot gets kept in engine.fading_out
                 // instead of dropped
@@ -179,6 +184,7 @@ impl PlaybackStateSync {
                 if let Some((evt, outgoing)) =
                     directive::poll_completed_transition_with_outgoing(&mut engine.decision)
                 {
+                    let mut promoted_gen: Option<u64> = None;
                     if let AudioEvent::TrackAdvanced { generation, ref new_path, duration } = evt {
                         engine.current_generation = generation;
                         engine.current_info = Some(TrackInfo {
@@ -187,10 +193,19 @@ impl PlaybackStateSync {
                             started: Instant::now(),
                             offset: Duration::ZERO,
                         });
+                        promoted_gen = Some(generation);
                     }
                     engine.fading_out = outgoing;
                     publish_engine_telemetry(engine);
                     emit(evt);
+                    if let Some(generation) = promoted_gen {
+                        if let Some(&ratio) = buffer_ratios.get(&generation) {
+                            emit(AudioEvent::BufferProgress { generation, ratio });
+                        }
+                        buffer_ratios.retain(|&g, _| {
+                            g == engine.current_generation || g == engine.gated_preload_generation
+                        });
+                    }
                 }
             };
 
@@ -281,7 +296,7 @@ impl PlaybackStateSync {
                             // poll once to see if that fire has ALSO become live on the shared clock
                             // has_fired() alone isn't enough (see directive.rs's doc comment)
                             // if so, promote next=>current and emit TrackAdvanced
-                            poll_and_apply(engine, &emit);
+                            poll_and_apply(engine, &emit, &mut buffer_ratios);
 
                             if engine.exclusive_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
@@ -359,6 +374,7 @@ impl PlaybackStateSync {
                                     &emit,
                                 );
                                 engine.play(&path, rg);
+                                buffer_ratios.retain(|&g, _| g == engine.current_generation);
                             }
                             AudioCommand::Preload(path, rg, crossfade_seconds) => {
                                 let skip = engine.exclusive_active
@@ -536,7 +552,7 @@ impl PlaybackStateSync {
                                 // same reasoning as the crossfade_tick arm above
                                 // a manual trigger_manual() fire needs the same live-check-then-promote-
                                 // then-emit step
-                                poll_and_apply(engine, &emit);
+                                poll_and_apply(engine, &emit, &mut buffer_ratios);
                             }
                         }
                     }
@@ -789,7 +805,7 @@ impl PlaybackStateSync {
                                     // included anyway for polling after every state changing DecisionThread call
                                     // not just the two that are currently known to matter
                                     // so a future change to that bail out logic doesn't reopen a missed emission gap here
-                                    poll_and_apply(engine, &emit);
+                                    poll_and_apply(engine, &emit, &mut buffer_ratios);
 
                                     tracing::debug!(
                                         "[AUDIO] Gated preload ready and registered (gen {}), duration={:?}",
@@ -831,7 +847,7 @@ impl PlaybackStateSync {
                                                 if !engine.decision.has_fired() {
                                                     engine.decision.trigger_manual();
                                                 }
-                                                poll_and_apply(engine, &emit);
+                                                poll_and_apply(engine, &emit, &mut buffer_ratios);
                                             }
                                             directive::NaturalEndAction::DeferToInFlightPreload => {
                                                 // a preload is in flight but hasn't finished decoding yet
@@ -849,6 +865,12 @@ impl PlaybackStateSync {
                                                 engine.gated_preload_generation = 0;
                                                 engine.current_info = None;
                                                 engine.pending_track_advanced = true;
+                                                if let Some(&ratio) = buffer_ratios.get(&engine.current_generation) {
+                                                    emit(AudioEvent::BufferProgress {
+                                                        generation: engine.current_generation,
+                                                        ratio,
+                                                    });
+                                                }
                                             }
                                             directive::NaturalEndAction::PlainFinish => {
                                                 engine.current_info = None;
@@ -865,6 +887,18 @@ impl PlaybackStateSync {
                                             info.started = Instant::now();
                                         }
                                         emit(AudioEvent::StateChanged { position });
+                                    }
+
+                                    AudioEvent::BufferProgress { generation, ratio } => {
+                                        if generation == engine.current_generation
+                                            || generation == engine.gated_preload_generation
+                                        {
+                                            buffer_ratios.insert(generation, ratio);
+                                        }
+                                        if generation != engine.current_generation {
+                                            continue;
+                                        }
+                                        emit(AudioEvent::BufferProgress { generation, ratio });
                                     }
 
                                     other => emit(other),
