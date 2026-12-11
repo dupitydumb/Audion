@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, type ComponentProps } from "svelte";
   import { fade, fly, scale, slide } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { _ } from "svelte-i18n";
@@ -9,9 +9,11 @@
     pluginStore,
     curatedPlugins,
     communityPlugins,
+    searchSortedMarketplace,
     type PluginInfo,
+    type PluginSortBy,
   } from "$lib/stores/plugin-store";
-  import type { MarketplacePlugin } from "$lib/plugins/marketplace";
+  import { filterByCategory, type MarketplacePlugin } from "$lib/plugins/marketplace";
   import {
     PLUGIN_PERMISSIONS,
     getPermissionDescription,
@@ -36,6 +38,7 @@
   import { goToSettings } from "$lib/stores/view";
   import {
     CATEGORIES,
+    normalizeCategory,
     getCategoryLabel,
     getDisplayCapabilities,
     getCapabilityLabel,
@@ -112,7 +115,7 @@
       activeTab = next;
     }
   }
-  let sortBy: 'stars' | 'downloads' | 'name' | 'updated' = $pluginStore.sortBy;
+  let sortBy: PluginSortBy = $pluginStore.sortBy;
   let sortOpen = false;
 
   function handleAddRegistry() {
@@ -203,15 +206,59 @@
   type InstallState = "idle" | "loading" | "success" | "error";
   let installState: InstallState = "idle";
 
-  // Categories for filtering
-  const categories = [
-    { id: "all", key: "pluginManager.categoryAll", label: "All" },
-    ...CATEGORIES.map((id) => ({
-      id,
-      key: `pluginManager.category${id[0].toUpperCase()}${id.slice(1)}`,
-      label: getCategoryLabel(id),
-    })),
-  ];
+  type CategoryIconName = ComponentProps<Icon>["name"];
+
+  const CATEGORY_ICONS: Record<string, CategoryIconName> = {
+    all: "grid",
+    streaming: "radio",
+    metadata: "search",
+    lyrics: "mic-2",
+    library: "library",
+    integration: "plugin",
+    appearance: "palette",
+    utility: "sliders",
+  };
+
+  $: activeTabPlugins = activeTab === "community"
+    ? $searchSortedMarketplace.filter((p) => !p.curated)
+    : $searchSortedMarketplace.filter((p) => p.curated);
+
+  // Dynamic categories for the active tab, showing counts and hiding empty buckets
+  $: categories = (() => {
+    const base = [
+      { id: "all", key: "pluginManager.categoryAll", label: "All", icon: CATEGORY_ICONS.all, count: activeTabPlugins.length },
+    ];
+    const seen = new Set<string>(CATEGORIES);
+    const dynamicIds: string[] = [...CATEGORIES];
+    for (const p of activeTabPlugins) {
+      const cat = normalizeCategory(p.manifest.category) ?? p.manifest.category?.trim().toLowerCase();
+      if (cat && !seen.has(cat)) {
+        seen.add(cat);
+        dynamicIds.push(cat);
+      }
+    }
+    for (const id of dynamicIds) {
+      const count = filterByCategory(activeTabPlugins, id).length;
+      if (count > 0) {
+        base.push({
+          id,
+          key: `pluginManager.category${id[0].toUpperCase()}${id.slice(1)}`,
+          label: getCategoryLabel(id),
+          icon: CATEGORY_ICONS[id] ?? "tag",
+          count,
+        });
+      }
+    }
+    return base;
+  })();
+
+  $: if (
+    $pluginStore.categoryFilter !== "all" &&
+    activeTabPlugins.length > 0 &&
+    !categories.some((c) => c.id === $pluginStore.categoryFilter)
+  ) {
+    pluginStore.setCategoryFilter("all");
+  }
 
   let confettiParticles: {
     x: number;
@@ -609,13 +656,15 @@
   {#if activeTab !== "installed" && activeTab !== "registries"}
     <div class="filter-sort-bar">
       <div class="category-filters">
-        {#each categories as category}
+        {#each categories as category (category.id)}
           <button
             class="category-chip"
             class:active={$pluginStore.categoryFilter === category.id}
             on:click={() => pluginStore.setCategoryFilter(category.id)}
           >
-            {$_(category.key, { default: category.label })}
+            <Icon name={category.icon} size={13} />
+            <span>{$_(category.key, { default: category.label })}</span>
+            <span class="category-count">{category.count}</span>
           </button>
         {/each}
       </div>
@@ -627,6 +676,7 @@
         >
           {#if sortBy === 'stars'}{$_('pluginManager.sortStars')}
           {:else if sortBy === 'downloads'}{$_('pluginManager.sortDownloads')}
+          {:else if sortBy === 'newest'}{$_('pluginManager.sortNewest', { default: 'Newest' })}
           {:else if sortBy === 'updated'}{$_('pluginManager.sortUpdated')}
           {:else}{$_('pluginManager.sortName')}
           {/if}
@@ -636,6 +686,7 @@
           <div class="sort-dropdown" in:popoverInTransition out:popoverOutTransition>
             <button class="sort-option" class:active={sortBy === 'stars'} on:click={() => selectSort('stars')}>{$_('pluginManager.sortStars')}</button>
             <button class="sort-option" class:active={sortBy === 'downloads'} on:click={() => selectSort('downloads')}>{$_('pluginManager.sortDownloads')}</button>
+            <button class="sort-option" class:active={sortBy === 'newest'} on:click={() => selectSort('newest')}>{$_('pluginManager.sortNewest', { default: 'Newest' })}</button>
             <button class="sort-option" class:active={sortBy === 'updated'} on:click={() => selectSort('updated')}>{$_('pluginManager.sortUpdated')}</button>
             <button class="sort-option" class:active={sortBy === 'name'} on:click={() => selectSort('name')}>{$_('pluginManager.sortName')}</button>
           </div>
@@ -1318,15 +1369,28 @@
   }
 
   .category-chip {
-    padding: var(--spacing-xs) var(--spacing-md);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
     border-radius: var(--radius-full);
-    background-color: var(--bg-elevated);
+    background-color: var(--bg-surface);
     color: var(--text-secondary);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
     white-space: nowrap;
     transition: all var(--transition-fast);
     border: 1px solid transparent;
+  }
+
+  .category-count {
+    font-size: 0.7rem;
+    opacity: 0.7;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .category-chip.active .category-count {
+    opacity: 0.9;
   }
 
   .category-chip:hover {
