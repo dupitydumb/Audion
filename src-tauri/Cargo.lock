@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "audion"
-version = "1.6.3-7"
+version = "1.6.3-8"
 dependencies = [
  "android_logger",
  "base64 0.22.1",
