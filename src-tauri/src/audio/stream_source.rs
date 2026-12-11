@@ -139,6 +139,32 @@ fn is_googlevideo_url(url: &reqwest::Url) -> bool {
         .unwrap_or(false)
 }
 
+fn is_googlevideo_url_str(path_or_url: &str) -> bool {
+    is_http_url(path_or_url)
+        && path_or_url
+            .parse::<reqwest::Url>()
+            .map(|u| is_googlevideo_url(&u))
+            .unwrap_or(false)
+}
+
+fn with_range_query_param(url: &reqwest::Url, start: u64, end_incl: u64) -> reqwest::Url {
+    let mut cloned = url.clone();
+    let pairs: Vec<(String, String)> = cloned
+        .query_pairs()
+        .filter(|(k, _)| k != "range")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    {
+        let mut qp = cloned.query_pairs_mut();
+        qp.clear();
+        for (k, v) in pairs {
+            qp.append_pair(&k, &v);
+        }
+        qp.append_pair("range", &format!("{}-{}", start, end_incl));
+    }
+    cloned
+}
+
 fn extract_url_clen(url: &reqwest::Url) -> Option<u64> {
     url.query_pairs()
         .find(|(k, _)| k == "clen")
@@ -240,6 +266,7 @@ pub struct StreamDiagnostics {
     pub first_chunk_len: usize,
     pub head_hex: String,
     pub attempts: String,
+    pub last_runtime_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -256,10 +283,17 @@ impl StreamDiagnosticsHandle {
         }
     }
 
+    pub fn record_runtime_error(&self, err: String) {
+        if let Ok(mut guard) = self.0.lock() {
+            let entry = guard.get_or_insert_with(StreamDiagnostics::default);
+            entry.last_runtime_error = Some(err);
+        }
+    }
+
     pub fn summary(&self) -> Option<String> {
         let guard = self.0.lock().ok()?;
         let d = guard.as_ref()?;
-        Some(format!(
+        let mut s = format!(
             "strategy={} status={} ct={} clen={} chunk0={} head={} attempts=[{}]",
             d.strategy,
             d.status,
@@ -273,7 +307,11 @@ impl StreamDiagnosticsHandle {
                 &d.head_hex
             },
             d.attempts
-        ))
+        );
+        if let Some(ref err) = d.last_runtime_error {
+            s.push_str(&format!(" err={}", err));
+        }
+        Some(s)
     }
 }
 
@@ -390,6 +428,78 @@ struct ChunkedContinuation {
     start_offset: u64,
     end_inclusive: u64,
     chunk_size: u64,
+    chunk_size_atomic: Arc<AtomicU64>,
+    use_query_range: Arc<AtomicBool>,
+    diagnostics: StreamDiagnosticsHandle,
+}
+
+async fn fetch_googlevideo_range_chunk(
+    client: &ReqwestClient,
+    url: &reqwest::Url,
+    start: u64,
+    end_incl: u64,
+    preferred_chunk_size: u64,
+    prefer_query_range: bool,
+) -> Result<(ReqwestResponse, u64, bool), (Option<ReqwestResponse>, String)> {
+    let mut sizes: Vec<u64> = Vec::new();
+    if preferred_chunk_size > 0 {
+        sizes.push(preferred_chunk_size);
+    }
+    for &sz in GOOGLEVIDEO_CHUNK_SIZES {
+        if (preferred_chunk_size == 0 || sz < preferred_chunk_size) && !sizes.contains(&sz) {
+            sizes.push(sz);
+        }
+    }
+    let modes = if prefer_query_range {
+        [true, false]
+    } else {
+        [false, true]
+    };
+
+    let mut attempts: Vec<String> = Vec::new();
+    let mut last_resp: Option<ReqwestResponse> = None;
+
+    for sz in sizes {
+        let req_end = start.saturating_add(sz.saturating_sub(1)).min(end_incl);
+        for use_query in modes {
+            let label = format!("{}{}k", if use_query { "q" } else { "c" }, sz / 1024);
+            let send_res = if use_query {
+                let q_url = with_range_query_param(url, start, req_end);
+                client.get(q_url).send().await
+            } else {
+                client
+                    .get(url.clone())
+                    .header(header::RANGE, format!("bytes={}-{}", start, req_end))
+                    .send()
+                    .await
+            };
+            match send_res {
+                Ok(resp) => {
+                    let st = resp.status();
+                    if st.is_success()
+                        && !is_rejected_media_content_type(resp.headers())
+                        && header_content_length(resp.headers()) != Some(0)
+                    {
+                        return Ok((resp, sz, use_query));
+                    }
+                    let tag = if !st.is_success() {
+                        format!("{}={}", label, st.as_u16())
+                    } else if is_rejected_media_content_type(resp.headers()) {
+                        format!("{}={}(bad_ct)", label, st.as_u16())
+                    } else {
+                        format!("{}={}(clen0)", label, st.as_u16())
+                    };
+                    attempts.push(tag);
+                    last_resp = Some(resp);
+                }
+                Err(_) => {
+                    attempts.push(format!("{}=net_err", label));
+                }
+            }
+        }
+    }
+
+    Err((last_resp, attempts.join(", ")))
 }
 
 enum AudionResponseInner {
@@ -509,6 +619,9 @@ impl ClientResponse for AudionHttpResponse {
                     offset: u64,
                     end_inclusive: u64,
                     chunk_size: u64,
+                    chunk_size_atomic: Arc<AtomicU64>,
+                    use_query_range: Arc<AtomicBool>,
+                    diagnostics: StreamDiagnosticsHandle,
                     chunk_bytes_read: u64,
                 },
                 Done,
@@ -521,6 +634,9 @@ impl ClientResponse for AudionHttpResponse {
                 offset: cont.start_offset,
                 end_inclusive: cont.end_inclusive,
                 chunk_size: cont.chunk_size,
+                chunk_size_atomic: cont.chunk_size_atomic,
+                use_query_range: cont.use_query_range,
+                diagnostics: cont.diagnostics,
                 chunk_bytes_read: 0,
             };
 
@@ -535,6 +651,9 @@ impl ClientResponse for AudionHttpResponse {
                             offset,
                             end_inclusive,
                             chunk_size,
+                            chunk_size_atomic,
+                            use_query_range,
+                            diagnostics,
                             chunk_bytes_read,
                         } => match stream.next().await {
                             Some(Ok(bytes)) => {
@@ -546,48 +665,64 @@ impl ClientResponse for AudionHttpResponse {
                                     offset: offset.saturating_add(len),
                                     end_inclusive,
                                     chunk_size,
+                                    chunk_size_atomic,
+                                    use_query_range,
+                                    diagnostics,
                                     chunk_bytes_read: chunk_bytes_read.saturating_add(len),
                                 };
                                 return Some((Ok(bytes), next_state));
                             }
                             Some(Err(e)) => {
+                                diagnostics.record_runtime_error(format!(
+                                    "chunk_read@{}: {}",
+                                    offset, e
+                                ));
                                 return Some((Err(e), ChunkStreamState::Done));
                             }
                             None => {
                                 if offset > end_inclusive || chunk_bytes_read == 0 {
                                     return None;
                                 }
-                                let next_end = offset
-                                    .saturating_add(chunk_size.saturating_sub(1))
-                                    .min(end_inclusive);
-                                let range = format!("bytes={}-{}", offset, next_end);
-                                let resp = match client
-                                    .get(url.clone())
-                                    .header(header::RANGE, range)
-                                    .send()
-                                    .await
-                                {
-                                    Ok(r) => r,
-                                    Err(e) => return Some((Err(e), ChunkStreamState::Done)),
-                                };
-                                let resp = match resp.error_for_status() {
-                                    Ok(r) => r,
-                                    Err(e) => return Some((Err(e), ChunkStreamState::Done)),
-                                };
-                                if is_rejected_media_content_type(resp.headers())
-                                    || header_content_length(resp.headers()) == Some(0)
-                                {
-                                    return None;
-                                }
-                                state = ChunkStreamState::Reading {
-                                    stream: Box::pin(resp.bytes_stream()),
-                                    client,
-                                    url,
+                                let prefer_query = use_query_range.load(Ordering::Acquire);
+                                match fetch_googlevideo_range_chunk(
+                                    &client,
+                                    &url,
                                     offset,
                                     end_inclusive,
                                     chunk_size,
-                                    chunk_bytes_read: 0,
-                                };
+                                    prefer_query,
+                                )
+                                .await
+                                {
+                                    Ok((resp, next_sz, used_query)) => {
+                                        chunk_size_atomic.store(next_sz, Ordering::Release);
+                                        use_query_range.store(used_query, Ordering::Release);
+                                        state = ChunkStreamState::Reading {
+                                            stream: Box::pin(resp.bytes_stream()),
+                                            client,
+                                            url,
+                                            offset,
+                                            end_inclusive,
+                                            chunk_size: next_sz,
+                                            chunk_size_atomic,
+                                            use_query_range,
+                                            diagnostics,
+                                            chunk_bytes_read: 0,
+                                        };
+                                    }
+                                    Err((last_resp, summary)) => {
+                                        diagnostics.record_runtime_error(format!(
+                                            "chunk({}-{})=[{}]",
+                                            offset, end_inclusive, summary
+                                        ));
+                                        if let Some(resp) = last_resp {
+                                            if let Err(e) = resp.error_for_status() {
+                                                return Some((Err(e), ChunkStreamState::Done));
+                                            }
+                                        }
+                                        return None;
+                                    }
+                                }
                             }
                         },
                     }
@@ -701,6 +836,7 @@ struct AudionHttpClient {
     plain: ReqwestClient,
     chunk_size: Arc<AtomicU64>,
     use_plain: Arc<AtomicBool>,
+    use_query_range: Arc<AtomicBool>,
     force_googlevideo: bool,
     diagnostics: StreamDiagnosticsHandle,
 }
@@ -712,6 +848,7 @@ impl AudionHttpClient {
             plain,
             chunk_size: Arc::new(AtomicU64::new(0)),
             use_plain: Arc::new(AtomicBool::new(false)),
+            use_query_range: Arc::new(AtomicBool::new(false)),
             force_googlevideo: false,
             diagnostics: StreamDiagnosticsHandle::new(),
         }
@@ -745,6 +882,7 @@ impl AudionHttpClient {
             first_chunk_len: first_chunk.len(),
             head_hex: format_head_hex(first_chunk),
             attempts: attempts.join(", "),
+            last_runtime_error: None,
         });
     }
 
@@ -833,60 +971,73 @@ impl AudionHttpClient {
             }
         }
 
-        // 3. Adaptive bounded chunked Range streaming on plain client
+        // 3. Adaptive bounded chunked Range streaming on plain client (HTTP Range header, then &range= query param)
         for &chunk_sz in GOOGLEVIDEO_CHUNK_SIZES {
             let first_end = clen.map_or(chunk_sz - 1, |n| (chunk_sz - 1).min(n - 1));
-            let strategy = format!("c{}k", chunk_sz / 1024);
-            let resp = self
-                .plain
-                .get(url.clone())
-                .header(header::RANGE, format!("bytes=0-{}", first_end))
-                .send()
-                .await?;
-            if let PeekedResponse::Accepted {
-                status,
-                headers,
-                first_chunk,
-                body,
-            } = validate_and_peek_googlevideo_response(resp, &strategy, &mut attempts).await
-            {
-                let total = headers
-                    .get(header::CONTENT_RANGE)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(parse_content_range_total)
-                    .or(clen);
-                let resolved_len = total.or_else(|| header_content_length(&headers));
-                self.record_accepted_diag(
-                    &strategy,
-                    status,
-                    &headers,
-                    resolved_len,
-                    &first_chunk,
-                    &attempts,
-                );
-                self.use_plain.store(true, Ordering::Release);
-                let continuation = if status == reqwest::StatusCode::PARTIAL_CONTENT
-                    && total.is_some_and(|t| t > first_end + 1)
-                {
-                    self.chunk_size.store(chunk_sz, Ordering::Release);
-                    Some(ChunkedContinuation {
-                        client: self.plain.clone(),
-                        url: url.clone(),
-                        start_offset: 0,
-                        end_inclusive: total.unwrap() - 1,
-                        chunk_size: chunk_sz,
-                    })
+            for use_query in [false, true] {
+                let strategy = format!("{}{}k", if use_query { "q" } else { "c" }, chunk_sz / 1024);
+                let resp = if use_query {
+                    self.plain
+                        .get(with_range_query_param(url, 0, first_end))
+                        .send()
+                        .await?
                 } else {
-                    None
+                    self.plain
+                        .get(url.clone())
+                        .header(header::RANGE, format!("bytes=0-{}", first_end))
+                        .send()
+                        .await?
                 };
-                return Ok(AudionHttpResponse {
-                    inner: AudionResponseInner::Peeked {
-                        headers,
-                        body: SyncByteStream(Mutex::new(body)),
-                    },
-                    url: url.clone(),
-                    continuation,
-                });
+                if let PeekedResponse::Accepted {
+                    status,
+                    headers,
+                    first_chunk,
+                    body,
+                } = validate_and_peek_googlevideo_response(resp, &strategy, &mut attempts).await
+                {
+                    let total = headers
+                        .get(header::CONTENT_RANGE)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(parse_content_range_total)
+                        .or(clen);
+                    let resolved_len = total.or_else(|| header_content_length(&headers));
+                    self.record_accepted_diag(
+                        &strategy,
+                        status,
+                        &headers,
+                        resolved_len,
+                        &first_chunk,
+                        &attempts,
+                    );
+                    self.use_plain.store(true, Ordering::Release);
+                    self.use_query_range.store(use_query, Ordering::Release);
+                    let continuation = if (use_query
+                        || status == reqwest::StatusCode::PARTIAL_CONTENT)
+                        && total.is_some_and(|t| t > first_end + 1)
+                    {
+                        self.chunk_size.store(chunk_sz, Ordering::Release);
+                        Some(ChunkedContinuation {
+                            client: self.plain.clone(),
+                            url: url.clone(),
+                            start_offset: 0,
+                            end_inclusive: total.unwrap() - 1,
+                            chunk_size: chunk_sz,
+                            chunk_size_atomic: Arc::clone(&self.chunk_size),
+                            use_query_range: Arc::clone(&self.use_query_range),
+                            diagnostics: self.diagnostics.clone(),
+                        })
+                    } else {
+                        None
+                    };
+                    return Ok(AudionHttpResponse {
+                        inner: AudionResponseInner::Peeked {
+                            headers,
+                            body: SyncByteStream(Mutex::new(body)),
+                        },
+                        url: url.clone(),
+                        continuation,
+                    });
+                }
             }
         }
 
@@ -1061,6 +1212,7 @@ impl StreamHttpClient for AudionHttpClient {
                 first_chunk_len: 0,
                 head_hex: String::new(),
                 attempts: format!("{}={}", strategy, resp.status().as_u16()),
+                last_runtime_error: None,
             });
             None
         };
@@ -1093,34 +1245,81 @@ impl StreamHttpClient for AudionHttpClient {
             let total_end = end.or_else(|| extract_url_clen(url).map(|n| n.saturating_sub(1)));
             if let Some(end_incl) = total_end {
                 if end_incl >= start {
-                    let first_end = start.saturating_add(learned_chunk - 1).min(end_incl);
-                    let range = format!("bytes={}-{}", start, first_end);
-                    let resp = client
-                        .get(url.clone())
-                        .header(header::RANGE, range)
-                        .send()
-                        .await?;
-                    let continuation = if resp.status() == reqwest::StatusCode::PARTIAL_CONTENT
-                        && end_incl > first_end
+                    let prefer_query = self.use_query_range.load(Ordering::Acquire);
+                    match fetch_googlevideo_range_chunk(
+                        &self.plain,
+                        url,
+                        start,
+                        end_incl,
+                        learned_chunk,
+                        prefer_query,
+                    )
+                    .await
                     {
-                        Some(ChunkedContinuation {
-                            client: client.clone(),
-                            url: url.clone(),
-                            start_offset: start,
-                            end_inclusive: end_incl,
-                            chunk_size: learned_chunk,
-                        })
-                    } else {
-                        None
-                    };
-                    return Ok(AudionHttpResponse {
-                        inner: AudionResponseInner::Raw {
-                            response: resp,
-                            attempts: None,
-                        },
-                        url: url.clone(),
-                        continuation,
-                    });
+                        Ok((resp, chosen_sz, used_query)) => {
+                            self.use_plain.store(true, Ordering::Release);
+                            self.chunk_size.store(chosen_sz, Ordering::Release);
+                            self.use_query_range.store(used_query, Ordering::Release);
+                            let first_end = start
+                                .saturating_add(chosen_sz.saturating_sub(1))
+                                .min(end_incl);
+                            let continuation = if (used_query
+                                || resp.status() == reqwest::StatusCode::PARTIAL_CONTENT)
+                                && end_incl > first_end
+                            {
+                                Some(ChunkedContinuation {
+                                    client: self.plain.clone(),
+                                    url: url.clone(),
+                                    start_offset: start,
+                                    end_inclusive: end_incl,
+                                    chunk_size: chosen_sz,
+                                    chunk_size_atomic: Arc::clone(&self.chunk_size),
+                                    use_query_range: Arc::clone(&self.use_query_range),
+                                    diagnostics: self.diagnostics.clone(),
+                                })
+                            } else {
+                                None
+                            };
+                            return Ok(AudionHttpResponse {
+                                inner: AudionResponseInner::Raw {
+                                    response: resp,
+                                    attempts: None,
+                                },
+                                url: url.clone(),
+                                continuation,
+                            });
+                        }
+                        Err((last_resp, summary)) => {
+                            self.diagnostics.record_runtime_error(format!(
+                                "range({}-{})=[{}]",
+                                start, end_incl, summary
+                            ));
+                            if let Some(resp) = last_resp {
+                                if !resp.status().is_success() {
+                                    return Ok(AudionHttpResponse {
+                                        inner: AudionResponseInner::Raw {
+                                            response: resp,
+                                            attempts: Some(summary),
+                                        },
+                                        url: url.clone(),
+                                        continuation: None,
+                                    });
+                                }
+                            }
+                            return Ok(AudionHttpResponse {
+                                inner: AudionResponseInner::Rejected {
+                                    headers: HeaderMap::new(),
+                                    message: format!(
+                                        "Range {}-{} failed on googlevideo",
+                                        start, end_incl
+                                    ),
+                                    attempts: Some(summary),
+                                },
+                                url: url.clone(),
+                                continuation: None,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -1129,7 +1328,7 @@ impl StreamHttpClient for AudionHttpClient {
             Some(end) => format!("bytes={}-{}", start, end),
             None => format!("bytes={}-", start),
         };
-        let mut resp = client
+        let resp = client
             .get(url.clone())
             .header(header::RANGE, range)
             .send()
@@ -1142,23 +1341,14 @@ impl StreamHttpClient for AudionHttpClient {
 
         if should_fallback_chunked {
             let total_end = end.or_else(|| extract_url_clen(url).map(|n| n.saturating_sub(1)));
-            for &chunk_sz in GOOGLEVIDEO_CHUNK_SIZES {
-                let first_end = match total_end {
-                    Some(e) if e >= start => start.saturating_add(chunk_sz - 1).min(e),
-                    _ => start.saturating_add(chunk_sz - 1),
-                };
-                let chunk_range = format!("bytes={}-{}", start, first_end);
-                let retry = self
-                    .plain
-                    .get(url.clone())
-                    .header(header::RANGE, chunk_range)
-                    .send()
-                    .await?;
-                if retry.status().is_success()
-                    && !is_rejected_media_content_type(retry.headers())
-                    && header_content_length(retry.headers()) != Some(0)
-                {
+            let end_incl = total_end
+                .filter(|&e| e >= start)
+                .unwrap_or_else(|| start.saturating_add(GOOGLEVIDEO_CHUNK_SIZES[0] - 1));
+            match fetch_googlevideo_range_chunk(&self.plain, url, start, end_incl, 0, false).await {
+                Ok((retry, chosen_sz, used_query)) => {
                     self.use_plain.store(true, Ordering::Release);
+                    self.chunk_size.store(chosen_sz, Ordering::Release);
+                    self.use_query_range.store(used_query, Ordering::Release);
                     let parsed_total = retry
                         .headers()
                         .get(header::CONTENT_RANGE)
@@ -1166,16 +1356,22 @@ impl StreamHttpClient for AudionHttpClient {
                         .and_then(parse_content_range_total)
                         .or_else(|| extract_url_clen(url));
                     let resolved_end = end.or_else(|| parsed_total.map(|n| n.saturating_sub(1)));
-                    let continuation = if retry.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                    let first_end = start
+                        .saturating_add(chosen_sz.saturating_sub(1))
+                        .min(resolved_end.unwrap_or(end_incl));
+                    let continuation = if (used_query
+                        || retry.status() == reqwest::StatusCode::PARTIAL_CONTENT)
                         && resolved_end.is_some_and(|e| e > first_end)
                     {
-                        self.chunk_size.store(chunk_sz, Ordering::Release);
                         Some(ChunkedContinuation {
                             client: self.plain.clone(),
                             url: url.clone(),
                             start_offset: start,
                             end_inclusive: resolved_end.unwrap(),
-                            chunk_size: chunk_sz,
+                            chunk_size: chosen_sz,
+                            chunk_size_atomic: Arc::clone(&self.chunk_size),
+                            use_query_range: Arc::clone(&self.use_query_range),
+                            diagnostics: self.diagnostics.clone(),
                         })
                     } else {
                         None
@@ -1189,8 +1385,32 @@ impl StreamHttpClient for AudionHttpClient {
                         continuation,
                     });
                 }
-                resp = retry;
+                Err((last_resp, summary)) => {
+                    self.diagnostics.record_runtime_error(format!(
+                        "range({}-{})=[{}]",
+                        start, end_incl, summary
+                    ));
+                    if let Some(last) = last_resp {
+                        return Ok(AudionHttpResponse {
+                            inner: AudionResponseInner::Raw {
+                                response: last,
+                                attempts: Some(summary),
+                            },
+                            url: url.clone(),
+                            continuation: None,
+                        });
+                    }
+                }
             }
+        }
+
+        if !resp.status().is_success() {
+            self.diagnostics.record_runtime_error(format!(
+                "range({}-{})={}",
+                start,
+                end.map_or_else(|| "".to_string(), |e| e.to_string()),
+                resp.status().as_u16()
+            ));
         }
 
         Ok(AudionHttpResponse {
@@ -1331,6 +1551,8 @@ pub struct HttpMediaSource {
     download_complete: Arc<AtomicBool>,
     seekable: Arc<AtomicBool>,
     progressive: bool,
+    cursor_pos: u64,
+    pending_eof: bool,
     cache_target: Option<CachePersistTarget>,
     /// Progressive sources defer taking the cache target until the download
     /// completes, so a failed probe's eager reopen can still claim it.
@@ -1339,8 +1561,15 @@ pub struct HttpMediaSource {
 
 impl Read for HttpMediaSource {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pending_eof {
+            return Ok(0);
+        }
         match self.reader.as_mut() {
-            Some(r) => r.read(buf),
+            Some(r) => {
+                let n = r.read(buf)?;
+                self.cursor_pos = self.cursor_pos.saturating_add(n as u64);
+                Ok(n)
+            }
             None => Ok(0),
         }
     }
@@ -1348,8 +1577,50 @@ impl Read for HttpMediaSource {
 
 impl Seek for HttpMediaSource {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        // Symphonia demuxers (notably isomp4) probe stream length via
+        // `seek(SeekFrom::End(0))` + `seek(SeekFrom::Start(pos))`. Forwarding
+        // `End(0)` or a no-op `Start(cursor_pos)` / `Current(0)` to
+        // `StreamDownload` while prefetching causes `HttpStream` to replace
+        // the live stream with `stream::empty()` and issue a new range request.
+        if let (SeekFrom::End(0), Some(len)) = (pos, self.byte_len) {
+            if !self.download_complete.load(Ordering::Acquire) {
+                self.pending_eof = true;
+                return Ok(len);
+            }
+        }
+        if matches!(pos, SeekFrom::Current(0)) {
+            if self.pending_eof {
+                return Ok(self.byte_len.unwrap_or(self.cursor_pos));
+            }
+            return Ok(self.cursor_pos);
+        }
+        if let SeekFrom::Start(target) = pos {
+            if target == self.cursor_pos {
+                self.pending_eof = false;
+                return Ok(target);
+            }
+        }
+        let effective_pos = if self.pending_eof {
+            self.pending_eof = false;
+            if let (SeekFrom::Current(delta), Some(len)) = (pos, self.byte_len) {
+                let target = if delta >= 0 {
+                    len.saturating_add(delta as u64)
+                } else {
+                    len.saturating_sub(delta.unsigned_abs())
+                };
+                SeekFrom::Start(target)
+            } else {
+                pos
+            }
+        } else {
+            pos
+        };
         match self.reader.as_mut() {
-            Some(r) => r.seek(pos),
+            Some(r) => {
+                let new_pos = r.seek(effective_pos)?;
+                self.cursor_pos = new_pos;
+                Ok(new_pos)
+            }
             None => Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "Stream reader closed",
@@ -1440,13 +1711,14 @@ pub fn open_media_source_with_diagnostics(
     Ok((opened.source, opened.diagnostics))
 }
 
-/// Opener used by the Symphonia playback path. Muxed video streams open in
-/// progressive mode so audio can start before the whole file is downloaded.
+/// Opener used by the Symphonia playback path. Muxed video streams and YouTube
+/// `googlevideo.com` streams open in progressive mode so `isomp4` parses
+/// `ftyp`/`moov`/`sidx` without seeking to EOF before playback begins.
 pub fn open_media_source_for_playback(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
 ) -> Result<OpenedMediaSource, String> {
-    let mode = if is_muxed_video_stream(path_or_url) {
+    let mode = if is_muxed_video_stream(path_or_url) || is_googlevideo_url_str(path_or_url) {
         StreamOpenMode::Progressive
     } else {
         StreamOpenMode::EagerSeekable
@@ -1607,6 +1879,8 @@ fn open_media_source_ex(
             download_complete,
             seekable,
             progressive,
+            cursor_pos: 0,
+            pending_eof: false,
             cache_target,
             cache_url,
         }),
@@ -2438,5 +2712,270 @@ mod tests {
         assert!(msg.contains("[attempts:"), "missing attempts summary in '{}'", msg);
         assert!(msg.contains("full=200(empty0)"), "missing full=200(empty0) in '{}'", msg);
         assert!(msg.contains("c64k=200(empty0)"), "missing c64k=200(empty0) in '{}'", msg);
+    }
+
+    #[test]
+    fn googlevideo_eof_seek_probe_does_not_kill_active_stream() {
+        use std::io::{Read as _, Write as _};
+
+        assert!(is_googlevideo_url_str(
+            "https://rr3---sn-cp1oxu-jb3el.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4"
+        ));
+        assert!(!is_googlevideo_url_str("https://example.com/track.m4a"));
+
+        let content_length: usize = 512 * 1024;
+        let saw_range = Arc::new(AtomicBool::new(false));
+        let range_bg = Arc::clone(&saw_range);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req_lower = String::from_utf8_lossy(&req).to_ascii_lowercase();
+                if req_lower.contains("range:") {
+                    range_bg.store(true, Ordering::Release);
+                    let resp = "HTTP/1.1 500 Unexpected Range Seek\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                } else {
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        content_length
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    let chunk = vec![0x42u8; 32 * 1024];
+                    for _ in 0..(content_length / chunk.len()) {
+                        if stream.write_all(&chunk).is_err() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                }
+                let _ = stream.flush();
+            }
+        });
+
+        let url = format!("http://{}/track.m4a", addr);
+        let mut src = open_media_source(&url).expect("open eager stream");
+        // Emulate symphonia-format-isomp4 probing length via SeekFrom::End(0) + SeekFrom::Start(0)
+        assert_eq!(src.seek(SeekFrom::End(0)).unwrap(), content_length as u64);
+        assert_eq!(src.seek(SeekFrom::Current(0)).unwrap(), content_length as u64);
+        let mut eof_buf = [0u8; 4];
+        assert_eq!(src.read(&mut eof_buf).unwrap(), 0);
+        assert_eq!(src.seek(SeekFrom::Start(0)).unwrap(), 0);
+
+        let mut head = [0u8; 16];
+        src.read_exact(&mut head).expect("read initial bytes after End(0) length probe");
+        assert_eq!(head, [0x42u8; 16]);
+        assert!(
+            !saw_range.load(Ordering::Acquire),
+            "SeekFrom::End(0) length probe must not trigger a Range request or kill active stream"
+        );
+    }
+
+    #[test]
+    fn chunked_continuation_steps_down_chunk_size_and_falls_back_to_query_range_on_403() {
+        use std::io::{Read as _, Write as _};
+
+        let total_len: usize = 700_000;
+        let mut payload: Vec<u8> = (0..total_len).map(|i| ((i % 239) + 1) as u8).collect();
+        payload[..12].copy_from_slice(b"\x00\x00\x00\x18ftypdash");
+        let payload_bg = Arc::new(payload.clone());
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        std::thread::spawn(move || {
+            for _ in 0..64 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 2048];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req_text = String::from_utf8_lossy(&req);
+                let first_line = req_text.lines().next().unwrap_or("");
+                let target_path = first_line.split_whitespace().nth(1).unwrap_or("");
+                let query_range = target_path
+                    .split_once('?')
+                    .and_then(|(_, q)| {
+                        q.split('&').find_map(|pair| {
+                            let (k, v) = pair.split_once('=')?;
+                            if k != "range" {
+                                return None;
+                            }
+                            let (s, e) = v.split_once('-')?;
+                            Some((s.parse::<usize>().ok()?, e.parse::<usize>().ok()?))
+                        })
+                    });
+                let header_range = req_text.lines().find_map(|line| {
+                    let trimmed = line.trim();
+                    if !trimmed.to_ascii_lowercase().starts_with("range:") {
+                        return None;
+                    }
+                    let spec = trimmed.split_once(':')?.1.trim().strip_prefix("bytes=")?;
+                    let (s, e) = spec.split_once('-')?;
+                    Some((s.trim().parse::<usize>().ok()?, e.trim().parse::<usize>().ok()?))
+                });
+
+                if let Some((start, end)) = query_range {
+                    let end = end.min(total_len - 1);
+                    let span = end.saturating_sub(start) + 1;
+                    // Query-param &range= succeeds for chunks <= 64 KB at any offset (returns 200 OK)
+                    if span <= 65_536 && start < total_len {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/mp4\r\nConnection: close\r\n\r\n",
+                            span
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.write_all(&payload_bg[start..=end]);
+                    } else {
+                        let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                } else if let Some((start, end)) = header_range {
+                    let end = end.min(total_len - 1);
+                    let span = end.saturating_sub(start) + 1;
+                    // HTTP Range header ONLY succeeds for chunk 0 (start == 0, span <= 512 KB),
+                    // mimicking iOS c512k=206 on initial open followed by 403 on subsequent Range headers!
+                    if start == 0 && span <= 524_288 {
+                        let resp = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                            span, start, end, total_len
+                        );
+                        let _ = stream.write_all(resp.as_bytes());
+                        let _ = stream.write_all(&payload_bg[start..=end]);
+                    } else {
+                        let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        let _ = stream.write_all(resp.as_bytes());
+                    }
+                } else {
+                    let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                let _ = stream.flush();
+            }
+        });
+
+        let url: reqwest::Url = format!("http://{}/videoplayback?itag=140&clen={}", addr, total_len)
+            .parse()
+            .unwrap();
+        let rt = stream_runtime().unwrap();
+        let mut reader = rt
+            .block_on(async move {
+                let client = AudionHttpClient::new(ReqwestClient::new(), ReqwestClient::new())
+                    .with_force_googlevideo();
+                let stream = HttpStream::new(client, url).await.unwrap();
+                StreamDownload::from_stream(stream, TempStorageProvider::new(), Settings::default()).await
+            })
+            .expect("chunked continuation opens stream");
+
+        let mut actual = Vec::new();
+        reader.read_to_end(&mut actual).unwrap();
+        assert_eq!(actual.len(), total_len);
+        assert_eq!(actual, payload);
+    }
+
+    #[test]
+    fn get_range_records_runtime_error_in_diagnostics_when_all_chunks_fail() {
+        use std::io::{Read as _, Write as _};
+
+        let total_len: usize = 200_000;
+        let payload: Vec<u8> = (0..65_536usize).map(|i| ((i % 251) + 1) as u8).collect();
+        let payload_bg = Arc::new(payload);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        std::thread::spawn(move || {
+            for _ in 0..64 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 2048];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req_text = String::from_utf8_lossy(&req);
+                let is_first_64k = req_text.lines().any(|line| {
+                    let l = line.trim().to_ascii_lowercase();
+                    l == "range: bytes=0-65535"
+                });
+                if is_first_64k {
+                    let resp = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: 65536\r\nContent-Range: bytes 0-65535/{}\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        total_len
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(&payload_bg);
+                } else {
+                    let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                let _ = stream.flush();
+            }
+        });
+
+        let url: reqwest::Url = format!("http://{}/videoplayback?itag=140&clen={}", addr, total_len)
+            .parse()
+            .unwrap();
+        let diag = StreamDiagnosticsHandle::new();
+        let diag_clone = diag.clone();
+        let rt = stream_runtime().unwrap();
+        let mut reader = rt
+            .block_on(async move {
+                let client = AudionHttpClient::new(ReqwestClient::new(), ReqwestClient::new())
+                    .with_force_googlevideo()
+                    .with_diagnostics(diag_clone);
+                let stream = HttpStream::new(client, url).await.unwrap();
+                StreamDownload::from_stream(stream, TempStorageProvider::new(), Settings::default()).await
+            })
+            .expect("chunk 0 opens stream");
+
+        let mut sink = Vec::new();
+        let _ = reader.read_to_end(&mut sink);
+        let summary = diag.summary().expect("diagnostics recorded");
+        assert!(summary.contains("err="), "missing runtime error in '{}'", summary);
+        assert!(summary.contains("65536"), "missing failing offset in '{}'", summary);
+        assert!(summary.contains("403"), "missing 403 in '{}'", summary);
     }
 }
