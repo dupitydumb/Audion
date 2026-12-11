@@ -113,7 +113,7 @@ html:not(.layout-mobile) .main-view {
 }
 
 /* ============================================================
-   SIDEBAR NAVIGATION & LED INDICATORS
+   SIDEBAR NAVIGATION
    ============================================================ */
 .nav-section-title {
   font-family: var(--bh-font-mono) !important;
@@ -126,10 +126,9 @@ html:not(.layout-mobile) .main-view {
 }
 
 .nav-item {
-  position: relative !important;
   border-radius: 6px !important;
   margin: 2px 8px !important;
-  padding: 7px 10px 7px 14px !important;
+  padding: 7px 10px !important;
   font-size: 13px !important;
   font-weight: 500 !important;
   color: var(--skin-text-secondary) !important;
@@ -147,15 +146,8 @@ html:not(.layout-mobile) .main-view {
   font-weight: 600 !important;
 }
 
-.nav-item.active::before {
-  content: "" !important;
-  position: absolute !important;
-  left: 4px !important;
-  top: 22% !important;
-  bottom: 22% !important;
-  width: 3px !important;
-  border-radius: 99px !important;
-  background: var(--accent-primary) !important;
+.nav-item.active svg {
+  color: var(--accent-primary) !important;
 }
 
 .nav-count {
@@ -343,7 +335,6 @@ html:not(.layout-mobile) .player-bar {
 
 .track-row.playing {
   background: color-mix(in srgb, var(--accent-primary) 12%, var(--skin-bg-surface)) !important;
-  box-shadow: inset 3px 0 0 var(--accent-primary) !important;
 }
 
 .track-row.playing .track-name,
