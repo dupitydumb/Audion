@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -117,6 +118,9 @@ pub fn resolve_effective_headers_map(url_str: &str) -> HashMap<String, String> {
     };
     let (ua, header_map) = resolve_effective_headers(url_str, &parsed);
     let mut out = HashMap::new();
+    for (k, v) in infer_stream_extra_headers(&parsed) {
+        out.insert(k.to_string(), v.to_string());
+    }
     for (k, v) in header_map.iter() {
         if let Ok(val) = v.to_str() {
             out.insert(k.as_str().to_string(), val.to_string());
@@ -126,6 +130,58 @@ pub fn resolve_effective_headers_map(url_str: &str) -> HashMap<String, String> {
         out.insert("User-Agent".to_string(), user_agent);
     }
     out
+}
+
+fn is_googlevideo_url(url: &reqwest::Url) -> bool {
+    url.host_str()
+        .map(|h| h.to_ascii_lowercase().ends_with("googlevideo.com"))
+        .unwrap_or(false)
+}
+
+fn extract_url_clen(url: &reqwest::Url) -> Option<u64> {
+    url.query_pairs()
+        .find(|(k, _)| k == "clen")
+        .and_then(|(_, v)| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+}
+
+fn extract_bound_local_addr(url: &reqwest::Url) -> Option<IpAddr> {
+    let ip_str = url.query_pairs().find(|(k, _)| k == "ip")?.1;
+    let parsed: IpAddr = ip_str.parse().ok()?;
+    match parsed {
+        IpAddr::V4(_) => Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED)),
+        IpAddr::V6(_) => Some(IpAddr::V6(Ipv6Addr::UNSPECIFIED)),
+    }
+}
+
+fn parse_content_range_total(header_val: &str) -> Option<u64> {
+    let slash_idx = header_val.rfind('/')?;
+    let total_str = header_val[slash_idx + 1..].trim();
+    if total_str == "*" {
+        return None;
+    }
+    total_str.parse::<u64>().ok()
+}
+
+fn infer_stream_extra_headers(url: &reqwest::Url) -> Vec<(&'static str, &'static str)> {
+    if !is_googlevideo_url(url) {
+        return Vec::new();
+    }
+    let client_param = url
+        .query_pairs()
+        .find(|(k, _)| k == "c")
+        .map(|(_, v)| v.to_ascii_uppercase());
+    match client_param.as_deref() {
+        Some("WEB_REMIX") => vec![
+            ("Origin", "https://music.youtube.com"),
+            ("Referer", "https://music.youtube.com/"),
+        ],
+        Some("WEB") | Some("MWEB") | Some("WEB_EMBEDDED_PLAYER") => vec![
+            ("Origin", "https://www.youtube.com"),
+            ("Referer", "https://www.youtube.com/"),
+        ],
+        _ => Vec::new(),
+    }
 }
 
 static STREAM_TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -206,6 +262,15 @@ impl ClientResponse for AudionHttpResponse {
     type Headers = AudionHeaders;
 
     fn content_length(&self) -> Option<u64> {
+        if let Some(total) = self
+            .0
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_range_total)
+        {
+            return Some(total);
+        }
         self.0
             .headers()
             .get(header::CONTENT_LENGTH)
@@ -256,7 +321,65 @@ impl StreamHttpClient for AudionHttpClient {
     }
 
     async fn get(&self, url: &Self::Url) -> Result<Self::Response, Self::Error> {
-        self.0.get(url.clone()).send().await.map(AudionHttpResponse)
+        let host = url.host_str().unwrap_or("-");
+        let ip_bound = extract_bound_local_addr(url).is_some();
+        let mut used_range = false;
+
+        let resp = if is_googlevideo_url(url) {
+            used_range = true;
+            let clen = extract_url_clen(url);
+            let initial_range = match clen {
+                Some(n) => format!("bytes=0-{}", n - 1),
+                None => "bytes=0-".to_string(),
+            };
+            let mut resp = self
+                .0
+                .get(url.clone())
+                .header(header::RANGE, initial_range)
+                .send()
+                .await?;
+            let status = resp.status();
+            if clen.is_some()
+                && (status == reqwest::StatusCode::FORBIDDEN
+                    || status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE)
+            {
+                resp = self
+                    .0
+                    .get(url.clone())
+                    .header(header::RANGE, "bytes=0-")
+                    .send()
+                    .await?;
+            }
+            if resp.status() == reqwest::StatusCode::FORBIDDEN {
+                used_range = false;
+                resp = self.0.get(url.clone()).send().await?;
+            }
+            resp
+        } else {
+            let mut resp = self.0.get(url.clone()).send().await?;
+            if resp.status() == reqwest::StatusCode::FORBIDDEN {
+                used_range = true;
+                resp = self
+                    .0
+                    .get(url.clone())
+                    .header(header::RANGE, "bytes=0-")
+                    .send()
+                    .await?;
+            }
+            resp
+        };
+
+        if !resp.status().is_success() {
+            tracing::warn!(
+                "[Stream] HTTP {} from host={} range={} ip_bound={}",
+                resp.status(),
+                host,
+                used_range,
+                ip_bound
+            );
+        }
+
+        Ok(AudionHttpResponse(resp))
     }
 
     async fn get_range(
@@ -586,6 +709,15 @@ fn open_media_source_ex(
                 header::ACCEPT_LANGUAGE,
                 HeaderValue::from_static("en-US,en;q=0.9"),
             );
+            default_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            for (k, v) in infer_stream_extra_headers(&parsed) {
+                if let (Ok(name), Ok(val)) = (
+                    HeaderName::from_bytes(k.as_bytes()),
+                    HeaderValue::from_str(v),
+                ) {
+                    default_headers.insert(name, val);
+                }
+            }
             for (k, v) in extra_headers.iter() {
                 default_headers.insert(k.clone(), v.clone());
             }
@@ -593,6 +725,9 @@ fn open_media_source_ex(
             let mut builder = ReqwestClient::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .default_headers(default_headers);
+            if let Some(local_addr) = extract_bound_local_addr(&parsed) {
+                builder = builder.local_address(local_addr);
+            }
             if let Some(user_agent) = ua {
                 builder = builder.user_agent(user_agent);
             }
@@ -963,5 +1098,88 @@ mod tests {
             "missing custom referer in request:\n{}",
             requests[0]
         );
+    }
+
+    #[test]
+    fn extract_bound_local_addr_matches_ipv4_and_ipv6_query_params() {
+        let v4: reqwest::Url = "https://rr4.googlevideo.com/videoplayback?ip=118.99.103.181&c=WEB_REMIX"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            extract_bound_local_addr(&v4),
+            Some(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+        );
+
+        let v6: reqwest::Url = "https://rr4.googlevideo.com/videoplayback?ip=2001:4860:4860::8888"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            extract_bound_local_addr(&v6),
+            Some(IpAddr::V6(Ipv6Addr::UNSPECIFIED))
+        );
+
+        let none: reqwest::Url = "https://rr4.googlevideo.com/videoplayback?c=WEB_REMIX"
+            .parse()
+            .unwrap();
+        assert_eq!(extract_bound_local_addr(&none), None);
+    }
+
+    #[test]
+    fn parse_content_range_total_extracts_total_from_partial_content() {
+        assert_eq!(parse_content_range_total("bytes 0-1023/1024"), Some(1024));
+        assert_eq!(
+            parse_content_range_total("bytes 0-3419325/3419326"),
+            Some(3419326)
+        );
+        assert_eq!(parse_content_range_total("bytes 0-1023/*"), None);
+        assert_eq!(parse_content_range_total("invalid"), None);
+    }
+
+    #[test]
+    fn retry_with_range_header_recovers_from_403_on_bare_get() {
+        use std::io::{Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let req_lower = String::from_utf8_lossy(&req).to_ascii_lowercase();
+                if req_lower.contains("range:") {
+                    let body = [0u8; 1024];
+                    let resp = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes 0-1023/1024\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.write_all(&body);
+                } else {
+                    let resp = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                let _ = stream.flush();
+            }
+        });
+
+        let url = format!("http://{}/videoplayback?itag=140", addr);
+        let src = open_media_source(&url).expect("retry with Range header recovers from 403");
+        assert_eq!(src.byte_len(), Some(1024));
     }
 }
