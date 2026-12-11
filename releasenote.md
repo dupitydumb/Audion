@@ -1,3 +1,13 @@
+## [v1.6.3-4] - 2026-12-11
+
+### 🔊 Native-First Plugin & YouTube Stream Playback
+- **Forwarded plugin stream headers to native HTTP playback:** Plugin-supplied HTTP headers (`User-Agent`, `Referer`, `Origin`, etc.) are now registered with the native Rust stream opener (`audio_register_stream_headers`) before `audio_play` and `audio_preload`, preventing CDN `403` rejections when a stream plugin falls back across InnerTube clients.
+- **Completed YouTube InnerTube User-Agent fallback table:** `stream_source.rs` now infers matching User-Agents for `TVHTML5`, `TVHTML5_SIMPLY_EMBEDDED_PLAYER`, `WEB_REMIX`, `WEB_EMBEDDED_PLAYER`, `WEB`, and `ANDROID_VR` in addition to `IOS`, `ANDROID_MUSIC`, and `ANDROID`.
+- **Single refresh-and-retry before HTML5 fallback:** On synchronous or asynchronous native HTTP/stream/probe failures, Audion now re-resolves the stream once with `forceRefresh: true` and retries on the native engine before falling back to HTML5.
+- **Stream fallback diagnostics:** Added structured fallback logging (`[Player][fallback]`) and `window.__audionFallbackStats` to record the exact reason whenever a stream routes to HTML5.
+
+---
+
 ## [v1.6.3-3] - 2026-12-11
 
 ### 🗑️ Safe Track & Album File Deletion

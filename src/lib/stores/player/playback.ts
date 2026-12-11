@@ -29,7 +29,7 @@ import { pluginStore } from '$lib/stores/plugin-store';
 import {
     nativeAudioPlay, nativeAudioPreload, nativeAudioPause, nativeAudioResume,
     nativeAudioStop, nativeAudioSetVolume, nativeAudioSeek, nativeAudioSetRepeatOne,
-    nativeAudioSetEq,
+    nativeAudioSetEq, nativeAudioRegisterStreamHeaders,
 } from '$lib/services/native-audio';
 import {
     html5Play, html5Pause, html5Resume, html5Stop, html5Seek,
@@ -442,6 +442,125 @@ function _isNativeUnsupportedStream(audioPath: string): boolean {
     );
 }
 
+// ─── Stream fallback diagnostics (Phase 0) ────────────────────────────────────
+
+export type StreamFallbackReason =
+    | 'manifest-or-blob'
+    | 'he-aac-unsupported'
+    | 'radio'
+    | 'non-http'
+    | 'native-disabled'
+    | 'native-throw'
+    | 'native-decoder-error'
+    | 'native-http-error'
+    | 'manual-fallback';
+
+export interface StreamFallbackEvent {
+    timestamp: number;
+    reason: StreamFallbackReason;
+    trackId: number | null;
+    sourceType: string | null;
+    host: string | null;
+    client: string | null;
+    itag: string | null;
+    format: string | null;
+    detail?: string;
+}
+
+export interface StreamFallbackStats {
+    counts: Record<string, number>;
+    recent: StreamFallbackEvent[];
+    reset: () => void;
+}
+
+const MAX_FALLBACK_EVENTS = 50;
+const _fallbackCounts: Record<string, number> = {};
+const _fallbackRecent: StreamFallbackEvent[] = [];
+
+export function resetStreamFallbackStats(): void {
+    for (const k of Object.keys(_fallbackCounts)) {
+        delete _fallbackCounts[k];
+    }
+    _fallbackRecent.length = 0;
+}
+
+export function getStreamFallbackStats(): StreamFallbackStats {
+    return {
+        counts: { ..._fallbackCounts },
+        recent: [..._fallbackRecent],
+        reset: resetStreamFallbackStats,
+    };
+}
+
+function _exposeFallbackStatsOnWindow(): void {
+    if (typeof window !== 'undefined') {
+        (window as any).__audionFallbackStats = {
+            counts: _fallbackCounts,
+            recent: _fallbackRecent,
+            reset: resetStreamFallbackStats,
+        };
+    }
+}
+_exposeFallbackStatsOnWindow();
+
+export function recordStreamFallback(
+    reason: StreamFallbackReason,
+    track?: Track | null,
+    url?: string | null,
+    detail?: string,
+): void {
+    let host: string | null = null;
+    let client: string | null = null;
+    let itag: string | null = null;
+    if (url) {
+        if (url.startsWith('blob:')) {
+            host = 'blob:';
+        } else {
+            try {
+                const parsed = new URL(url);
+                host = parsed.hostname || null;
+                client = parsed.searchParams.get('c');
+                itag = parsed.searchParams.get('itag');
+            } catch {
+                // ignore malformed URLs
+            }
+        }
+    }
+    const sourceType = track?.source_type ?? null;
+    const format = track?.format ?? null;
+    const evt: StreamFallbackEvent = {
+        timestamp: Date.now(),
+        reason,
+        trackId: track?.id ?? null,
+        sourceType,
+        host,
+        client,
+        itag,
+        format,
+        ...(detail ? { detail } : {}),
+    };
+    _fallbackCounts[reason] = (_fallbackCounts[reason] ?? 0) + 1;
+    _fallbackRecent.push(evt);
+    if (_fallbackRecent.length > MAX_FALLBACK_EVENTS) {
+        _fallbackRecent.shift();
+    }
+    _exposeFallbackStatsOnWindow();
+    console.warn(
+        `[Player][fallback] reason=${reason} source=${sourceType ?? '-'} client=${client ?? '-'} host=${host ?? '-'} itag=${itag ?? '-'} format=${format ?? '-'}${detail ? ` detail=${detail}` : ''}`,
+    );
+}
+
+async function _registerTrackStreamHeaders(
+    url: string | null | undefined,
+    headers?: Record<string, string> | null,
+): Promise<void> {
+    if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) return;
+    if (!headers || Object.keys(headers).length === 0) return;
+    await nativeAudioRegisterStreamHeaders(url, headers);
+}
+
+let _asyncNativeRetriedTrackId: number | null = null;
+
 function _extractCustomSchemeIdentity(
     audioPath: string,
     track?: { source_type?: string | null; external_id?: string | null } | null,
@@ -542,7 +661,7 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
 
     const runtime = pluginStore.getRuntime();
     const hasDirectResolver = !!(
-        (runtime && track.source_type && runtime.streamResolvers.has(track.source_type)) ||
+        (runtime && track.source_type && runtime.streamResolvers?.has(track.source_type)) ||
         (track.source_type && globalProviders.getStreamProvider(track.source_type))
     );
 
@@ -574,6 +693,9 @@ async function _resolveCatalogStream(track: Track, audioPath: string | null | un
             const isHttpUrl = fullStream.url.startsWith('http://') || fullStream.url.startsWith('https://');
             const resolved = (preferHttp && isHttpUrl) ? fullStream.url : (fullStream.rawBlobUrl || fullStream.url);
             (track as any).stream_url = resolved;
+            if (fullStream.headers) {
+                (track as any).stream_headers = fullStream.headers;
+            }
             _applyInferredStreamAudioInfo(track, fullStream.url, fullStream);
             console.log(`[Player] Successfully resolved full-length audio stream (${fullStream.format || 'audio'}, ${track.bitrate || fullStream.bitrate || 'adaptive'} kbps)`);
             return resolved;
@@ -605,6 +727,7 @@ export async function playTrack(
 
     // Optimistic UI update so stream clicks show immediate feedback while resolving/buffering
     _awaitingNativeStreamReady = false;
+    _asyncNativeRetriedTrackId = null;
     isTrackLoading.set(true);
     currentTrack.set(track);
     currentTime.set(startTime);
@@ -915,6 +1038,10 @@ export async function playTrack(
                     if (resolved) {
                         _applyInferredStreamAudioInfo(trackForPlugins, resolvedMeta?.url || resolved, resolvedMeta);
                         (track as any).stream_url = resolved;
+                        if (resolvedMeta?.headers) {
+                            (track as any).stream_headers = resolvedMeta.headers;
+                            (trackForPlugins as any).stream_headers = resolvedMeta.headers;
+                        }
                         _syncCurrentTrackStream(track.id, resolved, trackForPlugins);
                         audioPath = resolved;
                     } else {
@@ -952,46 +1079,100 @@ export async function playTrack(
                 }
 
                 const isRadio = track.source_type === 'radio';
-                const isManifestOrBlob = _isManifestOrBlobStream(audioPath, resolvedMeta?.format || trackForPlugins.format || track.format);
-                const isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
-                const isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+                let isManifestOrBlob = _isManifestOrBlobStream(audioPath, resolvedMeta?.format || trackForPlugins.format || track.format);
+                let isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
+                let isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+
+                const configureNativePlaybackAfterStart = async (): Promise<boolean> => {
+                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return false;
+                    activeBackend.set('native');
+
+                    const eqState = get(equalizer);
+                    nativeAudioSetEq({
+                        enabled: eqState.enabled,
+                        bands: toNativeBands(eqState.bands),
+                        preamp_db: eqState.preampDb,
+                    }).catch(() => { });
+
+                    const vol = sliderToAudioVolume(get(volume));
+                    await nativeAudioSetVolume(vol);
+                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
+
+                    if (startTime > 0 && track.duration) {
+                        await nativeAudioSeek(startTime / track.duration);
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return false;
+                    }
+
+                    _schedulePreload();
+                    _nativeErrCount = 0;
+                    _awaitingNativeStreamReady = true;
+                    return true;
+                };
 
                 let playedViaNative = false;
+                let recordedNativeThrowFallback = false;
                 if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
+                    const initialHeaders =
+                        resolvedMeta?.headers ??
+                        (trackForPlugins as any).stream_headers ??
+                        (track as any).stream_headers;
                     try {
                         html5Stop();
+                        await _registerTrackStreamHeaders(audioPath, initialHeaders);
                         await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        activeBackend.set('native');
-
-                        const eqState = get(equalizer);
-                        nativeAudioSetEq({
-                            enabled: eqState.enabled,
-                            bands: toNativeBands(eqState.bands),
-                            preamp_db: eqState.preampDb,
-                        }).catch(() => { });
-
-                        const vol = sliderToAudioVolume(get(volume));
-                        await nativeAudioSetVolume(vol);
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
-
-                        if (startTime > 0 && track.duration) {
-                            await nativeAudioSeek(startTime / track.duration);
-                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted || get(activeBackend) !== 'native') return;
-                        }
-
-                        _schedulePreload();
-                        _nativeErrCount = 0;
-                        _awaitingNativeStreamReady = true;
+                        if (!(await configureNativePlaybackAfterStart())) return;
                         playedViaNative = true;
                         console.log('[Player] Unified native stream playback started:', track.title);
                     } catch (nativeStreamErr) {
-                        console.warn('[Player] Native stream playback failed, falling back to HTML5:', nativeStreamErr);
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        console.warn('[Player] Native stream playback failed on first attempt, refreshing stream once:', nativeStreamErr);
+                        const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+
+                        if (refreshed?.url) {
+                            audioPath = refreshed.url;
+                            (track as any).stream_url = refreshed.url;
+                            if (refreshed.headers) {
+                                (track as any).stream_headers = refreshed.headers;
+                            }
+                            isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+                            isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
+                            isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
+                        }
+
+                        if (refreshed?.url && isHttpStream && !isManifestOrBlob && !isNativeUnsupported) {
+                            try {
+                                await _registerTrackStreamHeaders(audioPath, refreshed.headers);
+                                await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+                                if (!(await configureNativePlaybackAfterStart())) return;
+                                playedViaNative = true;
+                                console.log('[Player] Unified native stream playback recovered on retry:', track.title);
+                            } catch (retryErr) {
+                                console.warn('[Player] Native stream retry also failed, falling back to HTML5:', retryErr);
+                                recordStreamFallback('native-throw', trackForPlugins, audioPath, String(retryErr));
+                                recordedNativeThrowFallback = true;
+                            }
+                        } else {
+                            recordStreamFallback('native-throw', trackForPlugins, audioPath, String(nativeStreamErr));
+                            recordedNativeThrowFallback = true;
+                        }
                     }
                     if (playedViaNative && get(activeBackend) !== 'native') return;
                 }
 
                 if (!playedViaNative) {
+                    if (!recordedNativeThrowFallback) {
+                        const skipReason: StreamFallbackReason = !_nativeAudioUsed
+                            ? 'native-disabled'
+                            : isRadio
+                              ? 'radio'
+                              : isManifestOrBlob
+                                ? 'manifest-or-blob'
+                                : isNativeUnsupported
+                                  ? 'he-aac-unsupported'
+                                  : 'non-http';
+                        recordStreamFallback(skipReason, trackForPlugins, audioPath);
+                    }
                     console.log(
                         `[Player] Routing stream to HTML5: nativeUsed=${_nativeAudioUsed}, isHttpStream=${isHttpStream}, isRadio=${isRadio}, isManifestOrBlob=${isManifestOrBlob}, isNativeUnsupported=${isNativeUnsupported}`,
                     );
@@ -1863,6 +2044,9 @@ export function _schedulePreload(): void {
                 }
                 if (resolved) {
                     _applyInferredStreamAudioInfo(nextTrackObj, preloadMeta?.url || resolved, preloadMeta);
+                    if (preloadMeta?.headers) {
+                        (nextTrackObj as any).stream_headers = preloadMeta.headers;
+                    }
                     audioPath = resolved;
                 }
             }
@@ -1874,6 +2058,7 @@ export function _schedulePreload(): void {
 
             (nextTrackObj as any).stream_url = audioPath;
             if (_isNativeUnsupportedStream(audioPath)) return;
+            await _registerTrackStreamHeaders(audioPath, (nextTrackObj as any).stream_headers);
             await nativeAudioPreload(
                 audioPath,
                 nextTrackObj.id,
@@ -2163,7 +2348,13 @@ function _syncCurrentTrackStream(trackId: number, streamUrl: string, sourceTrack
     if (!cur || cur.id !== trackId) return;
     const nextFormat = sourceTrack?.format ?? cur.format;
     const nextBitrate = sourceTrack?.bitrate ?? cur.bitrate;
-    if ((cur as any).stream_url === streamUrl && cur.format === nextFormat && cur.bitrate === nextBitrate) {
+    const nextHeaders = (sourceTrack as any)?.stream_headers ?? (cur as any).stream_headers;
+    if (
+        (cur as any).stream_url === streamUrl &&
+        cur.format === nextFormat &&
+        cur.bitrate === nextBitrate &&
+        (cur as any).stream_headers === nextHeaders
+    ) {
         return;
     }
     currentTrack.update(t => {
@@ -2171,10 +2362,155 @@ function _syncCurrentTrackStream(trackId: number, streamUrl: string, sourceTrack
         return {
             ...t,
             stream_url: streamUrl,
+            ...(nextHeaders ? { stream_headers: nextHeaders } : {}),
             format: sourceTrack?.format ?? t.format,
             bitrate: sourceTrack?.bitrate ?? t.bitrate,
         } as Track;
     });
+}
+
+async function _refreshStreamForNativeRetry(
+    track: Track,
+    currentUrl: string | null | undefined,
+): Promise<{ url: string; headers?: Record<string, string>; meta?: Partial<StreamSourceResult> | null } | null> {
+    if (track.local_src || !isStreaming(track)) return null;
+    const { sourceType, externalId } = _extractCustomSchemeIdentity(track.path || '', track);
+    const runtime = pluginStore.getRuntime();
+
+    try {
+        if (runtime && sourceType && externalId) {
+            if (typeof (runtime as any).resolveStreamInfo === 'function') {
+                const info = await _withTimeout(
+                    (runtime as any).resolveStreamInfo(sourceType, externalId, {
+                        track,
+                        preferHttp: true,
+                        forceRefresh: true,
+                    }) as Promise<Partial<StreamSourceResult> | null>,
+                    STREAM_RESOLVE_TIMEOUT_MS,
+                    `Native retry stream resolver (${sourceType})`,
+                );
+                if (info?.url) {
+                    if (info.headers) (track as any).stream_headers = info.headers;
+                    _applyInferredStreamAudioInfo(track, info.url, info);
+                    _syncCurrentTrackStream(track.id, info.url, track);
+                    return { url: info.url, headers: info.headers, meta: info };
+                }
+            } else if (typeof runtime.resolveStreamUrl === 'function') {
+                const url = await _withTimeout(
+                    runtime.resolveStreamUrl(sourceType, externalId, {
+                        track,
+                        preferHttp: true,
+                        forceRefresh: true,
+                    }),
+                    STREAM_RESOLVE_TIMEOUT_MS,
+                    `Native retry stream resolver (${sourceType})`,
+                );
+                if (url) {
+                    _applyInferredStreamAudioInfo(track, url, null);
+                    _syncCurrentTrackStream(track.id, url, track);
+                    return { url };
+                }
+            }
+        }
+
+        if (sourceType && externalId) {
+            const provider = globalProviders.getStreamProvider(sourceType);
+            if (provider && typeof (provider as any).getStream === 'function') {
+                const res = await _withTimeout(
+                    (provider as any).getStream(externalId, undefined, {
+                        track,
+                        preferHttp: true,
+                        forceRefresh: true,
+                    }) as Promise<Partial<StreamSourceResult> | string | null>,
+                    STREAM_RESOLVE_TIMEOUT_MS,
+                    `Native retry provider (${sourceType})`,
+                );
+                if (res) {
+                    const meta = typeof res === 'string' ? { url: res } : res;
+                    if (meta.url) {
+                        if (meta.headers) (track as any).stream_headers = meta.headers;
+                        _applyInferredStreamAudioInfo(track, meta.url, meta);
+                        _syncCurrentTrackStream(track.id, meta.url, track);
+                        return { url: meta.url, headers: meta.headers, meta };
+                    }
+                }
+            }
+        }
+
+        if (globalProviders.getAllStreamProviders().length > 0) {
+            const queryStream = await _withTimeout(
+                globalProviders.resolveTrackStream(track as any),
+                STREAM_RESOLVE_TIMEOUT_MS,
+                'Native retry query stream handoff',
+            );
+            if (queryStream?.isFullStream && queryStream.url && queryStream.url !== currentUrl) {
+                if (queryStream.headers) (track as any).stream_headers = queryStream.headers;
+                _applyInferredStreamAudioInfo(track, queryStream.url, queryStream);
+                _syncCurrentTrackStream(track.id, queryStream.url, track);
+                return { url: queryStream.url, headers: queryStream.headers, meta: queryStream };
+            }
+        }
+    } catch (err) {
+        console.warn('[Player] Stream refresh for native retry failed:', err);
+    }
+    return null;
+}
+
+/**
+ * Re-resolve a streaming track once (with `forceRefresh: true`) and retry it on
+ * the native Rust engine when an asynchronous stream/HTTP/probe error arrives.
+ * Guarded per track session so it never loops.
+ */
+export async function retryCurrentStreamTrackOnNative(track: Track, reason?: string): Promise<boolean> {
+    if (!_nativeAudioUsed || track.local_src || !isStreaming(track)) return false;
+    if (_asyncNativeRetriedTrackId === track.id) return false;
+    _asyncNativeRetriedTrackId = track.id;
+
+    const retrySessionId = _currentSessionId;
+    const prevUrl = (track as any).stream_url || track.path;
+    console.warn(`[Player] Attempting one native stream refresh-and-retry for "${track.title}" (${reason ?? 'stream error'})`);
+
+    const refreshed = await _refreshStreamForNativeRetry(track, prevUrl);
+    if (retrySessionId !== _currentSessionId || get(currentTrack)?.id !== track.id) return false;
+    if (!refreshed?.url) return false;
+
+    const url = refreshed.url;
+    const isHttp = url.startsWith('http://') || url.startsWith('https://');
+    const isManifestOrBlob = _isManifestOrBlobStream(url, refreshed.meta?.format || track.format);
+    const isUnsupported = _isNativeUnsupportedStream(url);
+    if (!isHttp || isManifestOrBlob || isUnsupported) {
+        (track as any).stream_url = url;
+        return false;
+    }
+
+    try {
+        (track as any).stream_url = url;
+        await _registerTrackStreamHeaders(url, refreshed.headers);
+        await nativeAudioPlay(url, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+        if (retrySessionId !== _currentSessionId || get(currentTrack)?.id !== track.id) {
+            nativeAudioStop().catch(() => { });
+            return false;
+        }
+        activeBackend.set('native');
+        isTrackLoading.set(true);
+        isPlaying.set(true);
+        _awaitingNativeStreamReady = true;
+
+        const eqState = get(equalizer);
+        nativeAudioSetEq({
+            enabled: eqState.enabled,
+            bands: toNativeBands(eqState.bands),
+            preamp_db: eqState.preampDb,
+        }).catch(() => { });
+        await nativeAudioSetVolume(sliderToAudioVolume(get(volume)));
+
+        updateMediaSessionPlaybackState('playing');
+        updateSmtcPlaybackState('playing');
+        return true;
+    } catch (err) {
+        console.warn('[Player] Async native stream retry failed:', err);
+        return false;
+    }
 }
 
 export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {

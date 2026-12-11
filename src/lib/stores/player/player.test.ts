@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     nativeAudioSetReplayGainEnabled: vi.fn().mockResolvedValue(undefined),
     nativeAudioSetCrossfadeSeconds: vi.fn().mockResolvedValue(undefined),
     nativeAudioSetRepeatOne: vi.fn().mockResolvedValue(undefined),
+    nativeAudioRegisterStreamHeaders: vi.fn().mockResolvedValue(undefined),
     html5Play: vi.fn().mockResolvedValue(undefined),
     html5Stop: vi.fn(),
     html5SwapPreload: vi.fn().mockResolvedValue(false),
@@ -54,6 +55,7 @@ vi.mock('$lib/services/native-audio', () => ({
     nativeAudioSetReplayGainEnabled: mocks.nativeAudioSetReplayGainEnabled,
     nativeAudioSetCrossfadeSeconds: mocks.nativeAudioSetCrossfadeSeconds,
     nativeAudioSetRepeatOne: mocks.nativeAudioSetRepeatOne,
+    nativeAudioRegisterStreamHeaders: mocks.nativeAudioRegisterStreamHeaders,
 }));
 
 vi.mock('$lib/services/html5-audio', () => ({
@@ -78,6 +80,7 @@ vi.mock('$lib/stores/library', () => {
         getFullTrack: mocks.getFullTrack,
         updateTrackCover: vi.fn(),
         updateTrackAudioInfoInMemory: vi.fn(),
+        resolveTrackCover: vi.fn().mockReturnValue(null),
     };
 });
 
@@ -160,6 +163,9 @@ import {
     resetPlaybackErrorSkipCount,
     onNativeStreamReady,
     isAwaitingNativeStreamReady,
+    retryCurrentStreamTrackOnNative,
+    getStreamFallbackStats,
+    resetStreamFallbackStats,
 } from './playback';
 import * as playerBridge from './player';
 import * as iosAudio from '$lib/services/ios-audio';
@@ -839,5 +845,162 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
 
         expect(isAwaitingNativeStreamReady()).toBe(false);
         expect(get(isTrackLoading)).toBe(false);
+    });
+
+    it('registers plugin stream headers before nativeAudioPlay', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetStreamFallbackStats();
+        mocks.nativeAudioRegisterStreamHeaders.mockClear();
+        mocks.nativeAudioPlay.mockClear();
+        mocks.html5Play.mockClear();
+
+        const resolvedUrl = 'https://rr1---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=WEB_REMIX';
+        const headers = { 'User-Agent': 'Mozilla/5.0 Chrome/133.0.0.0', Referer: 'https://music.youtube.com/' };
+        const resolveStreamInfo = vi.fn().mockResolvedValue({ url: resolvedUrl, headers, format: 'aac', bitrate: 128 });
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue({ resolveStreamInfo } as any);
+
+        const ytTrack = makeTrack({
+            id: 601,
+            path: 'youtube-music://vid601',
+            source_type: 'youtube-music',
+            external_id: 'vid601',
+        });
+
+        await playTrack(ytTrack);
+
+        expect(mocks.nativeAudioRegisterStreamHeaders).toHaveBeenCalledWith(resolvedUrl, headers);
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(resolvedUrl, 601, null);
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('native');
+        expect(Object.keys(getStreamFallbackStats().counts)).toHaveLength(0);
+
+        vi.restoreAllMocks();
+    });
+
+    it('re-resolves with forceRefresh and retries native once before HTML5 when nativeAudioPlay throws', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetStreamFallbackStats();
+        mocks.nativeAudioRegisterStreamHeaders.mockClear();
+        mocks.nativeAudioPlay.mockReset();
+        mocks.html5Play.mockClear();
+
+        const staleUrl = 'https://rr1---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=ANDROID_VR';
+        const freshUrl = 'https://rr2---sn.googlevideo.com/videoplayback?itag=251&mime=audio%2Fwebm&c=WEB_REMIX';
+        const freshHeaders = { 'User-Agent': 'Mozilla/5.0 Chrome/133.0.0.0' };
+
+        mocks.nativeAudioPlay
+            .mockRejectedValueOnce(new Error('HTTP 403 Forbidden'))
+            .mockResolvedValueOnce(undefined);
+
+        const resolveStreamInfo = vi.fn().mockImplementation((_src: string, _id: string, opts?: any) => {
+            if (opts?.forceRefresh) {
+                return Promise.resolve({ url: freshUrl, headers: freshHeaders, format: 'opus', bitrate: 160 });
+            }
+            return Promise.resolve({ url: staleUrl, headers: { 'User-Agent': 'VR/1.0' }, format: 'aac', bitrate: 128 });
+        });
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue({ resolveStreamInfo } as any);
+
+        const ytTrack = makeTrack({
+            id: 602,
+            path: 'youtube-music://vid602',
+            source_type: 'youtube-music',
+            external_id: 'vid602',
+        });
+
+        await playTrack(ytTrack);
+
+        expect(resolveStreamInfo).toHaveBeenCalledTimes(2);
+        expect(resolveStreamInfo.mock.calls[1][2]).toMatchObject({ preferHttp: true, forceRefresh: true });
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledTimes(2);
+        expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith(freshUrl, 602, null);
+        expect(mocks.nativeAudioRegisterStreamHeaders).toHaveBeenLastCalledWith(freshUrl, freshHeaders);
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('native');
+        expect(Object.keys(getStreamFallbackStats().counts)).toHaveLength(0);
+
+        mocks.nativeAudioPlay.mockResolvedValue(undefined);
+        vi.restoreAllMocks();
+    });
+
+    it('falls back to HTML5 and records diagnostics when native fails twice', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetStreamFallbackStats();
+        mocks.nativeAudioPlay.mockReset();
+        mocks.html5Play.mockClear();
+
+        const url1 = 'https://rr1---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=ANDROID_VR';
+        const url2 = 'https://rr2---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=WEB_REMIX';
+
+        mocks.nativeAudioPlay
+            .mockRejectedValueOnce(new Error('HTTP 403 first'))
+            .mockRejectedValueOnce(new Error('HTTP 403 second'));
+
+        const resolveStreamInfo = vi.fn()
+            .mockResolvedValueOnce({ url: url1, headers: { 'User-Agent': 'UA1' } })
+            .mockResolvedValueOnce({ url: url2, headers: { 'User-Agent': 'UA2' } });
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue({ resolveStreamInfo } as any);
+
+        const ytTrack = makeTrack({
+            id: 603,
+            path: 'youtube-music://vid603',
+            source_type: 'youtube-music',
+            external_id: 'vid603',
+        });
+
+        await playTrack(ytTrack);
+
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledTimes(2);
+        expect(mocks.html5Play).toHaveBeenCalledTimes(1);
+        expect(mocks.html5Play.mock.calls[0][0]).toBe(url2);
+        expect(get(activeBackend)).toBe('html5');
+        const stats = getStreamFallbackStats();
+        expect(stats.counts['native-throw']).toBe(1);
+        expect(stats.recent[0]).toMatchObject({
+            reason: 'native-throw',
+            sourceType: 'youtube-music',
+            client: 'WEB_REMIX',
+            itag: '140',
+        });
+
+        mocks.nativeAudioPlay.mockResolvedValue(undefined);
+        vi.restoreAllMocks();
+    });
+
+    it('retryCurrentStreamTrackOnNative retries async stream errors at most once per track session', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetStreamFallbackStats();
+        mocks.nativeAudioPlay.mockClear();
+        mocks.nativeAudioRegisterStreamHeaders.mockClear();
+
+        const initialUrl = 'https://rr1---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=ANDROID_VR';
+        const retryUrl = 'https://rr2---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=TVHTML5';
+        const retryHeaders = { 'User-Agent': 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version' };
+
+        const resolveStreamInfo = vi.fn()
+            .mockResolvedValueOnce({ url: initialUrl })
+            .mockResolvedValueOnce({ url: retryUrl, headers: retryHeaders });
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue({ resolveStreamInfo } as any);
+
+        const ytTrack = makeTrack({
+            id: 604,
+            path: 'youtube-music://vid604',
+            source_type: 'youtube-music',
+            external_id: 'vid604',
+        });
+
+        await playTrack(ytTrack);
+        expect(get(activeBackend)).toBe('native');
+
+        const cur = get(currentTrack)!;
+        const firstRetry = await retryCurrentStreamTrackOnNative(cur, 'Failed to open HTTP stream: 403');
+        expect(firstRetry).toBe(true);
+        expect(mocks.nativeAudioRegisterStreamHeaders).toHaveBeenLastCalledWith(retryUrl, retryHeaders);
+        expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith(retryUrl, 604, null);
+
+        // Guarded: second async error on the same track session must not loop
+        const secondRetry = await retryCurrentStreamTrackOnNative(cur, 'Failed to open HTTP stream: 403');
+        expect(secondRetry).toBe(false);
+
+        vi.restoreAllMocks();
     });
 });

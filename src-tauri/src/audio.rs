@@ -470,6 +470,17 @@ async fn resolve_audio_path_with_seq(
 static AUDIO_PLAY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[tauri::command]
+pub fn audio_register_stream_headers(
+    url: String,
+    headers: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    if !url.is_empty() && !headers.is_empty() {
+        stream_source::register_stream_headers(&url, headers);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn audio_play(
     path: String,
     track_id: Option<i64>,

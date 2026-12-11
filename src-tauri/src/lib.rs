@@ -1792,6 +1792,7 @@ pub fn run() {
                     // These commands control the native audio backend (rodio).
                     // Now available on all platforms.
                     // =========================================================================
+                    audio::audio_register_stream_headers,
                     audio::audio_play,
                     audio::audio_pause,
                     audio::audio_resume,
@@ -2080,6 +2081,7 @@ pub fn run() {
                     // =========================================================================
                     // NATIVE AUDIO COMMANDS
                     // =========================================================================
+                    audio::audio_register_stream_headers,
                     audio::audio_play,
                     audio::audio_pause,
                     audio::audio_resume,

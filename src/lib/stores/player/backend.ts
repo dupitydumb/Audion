@@ -4,7 +4,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
     activeBackend, isPlaying, isTrackLoading, currentTrack, currentTime, duration, bufferedProgress, volume,
     shuffle, repeat, queue, queueIndex,
-    sliderToAudioVolume, pluginEvents,
+    sliderToAudioVolume, pluginEvents, isStreaming,
 } from './stores';
 import { appSettings } from '$lib/stores/settings';
 import { equalizer, deviceProfiles, toNativeBands } from '$lib/stores/equalizer';
@@ -43,6 +43,7 @@ import {
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
     trySkipOnPlaybackError,
     isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
+    retryCurrentStreamTrackOnNative, recordStreamFallback,
 } from './playback';
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
@@ -277,8 +278,29 @@ export async function initAudioBackend(): Promise<void> {
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');
                 const track = get(currentTrack);
+                const streamingTrack = !!(track && !track.local_src && isStreaming(track));
+                if (track && streamingTrack && /http|stream|probe|timeout|network/i.test(msg)) {
+                    _stopReckoning(get(currentTime));
+                    retryCurrentStreamTrackOnNative(track, msg).then((recovered) => {
+                        if (recovered || get(currentTrack)?.id !== track.id) return;
+                        recordStreamFallback('native-http-error', track, (track as any).stream_url || track.path, msg);
+                        fallbackCurrentTrackToHtml5(track).then((ok) => {
+                            if (!ok && get(currentTrack)?.id === track.id) {
+                                isPlaying.set(false);
+                                isTrackLoading.set(false);
+                                updateMediaSessionPlaybackState('paused');
+                                updateSmtcPlaybackState('paused');
+                                trySkipOnPlaybackError(msg);
+                            }
+                        });
+                    });
+                    return;
+                }
                 if (track && /decoder|unsupported|aac|complex|no audio track/i.test(msg)) {
                     _stopReckoning(get(currentTime));
+                    if (streamingTrack) {
+                        recordStreamFallback('native-decoder-error', track, (track as any).stream_url || track.path, msg);
+                    }
                     console.warn('[Player] Unsupported native codec, falling back to HTML5/AVPlayer for track:', track.title);
                     fallbackCurrentTrackToHtml5(track).then((ok) => {
                         if (!ok && get(currentTrack)?.id === track.id) {

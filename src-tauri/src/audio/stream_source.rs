@@ -11,10 +11,12 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crossbeam::channel::Sender;
 use stream_download::http::HttpStream;
 use stream_download::http::reqwest::Client as StreamReqwestClient;
+use stream_download::http::reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use stream_download::source::SourceStream;
 use stream_download::storage::temp::TempStorageProvider;
 use stream_download::{Settings, StreamDownload, StreamPhase};
@@ -40,6 +42,70 @@ pub fn register_cache_target(url: &str, target: CachePersistTarget) {
 fn take_cache_target(url: &str) -> Option<CachePersistTarget> {
     let map = PENDING_CACHE_TARGETS.get()?;
     map.lock().ok()?.remove(url)
+}
+
+const STREAM_HEADERS_TTL: Duration = Duration::from_secs(60);
+
+struct RegisteredStreamHeaders {
+    headers: HashMap<String, String>,
+    expires_at: Instant,
+}
+
+static PENDING_STREAM_HEADERS: OnceLock<Mutex<HashMap<String, RegisteredStreamHeaders>>> =
+    OnceLock::new();
+
+pub fn register_stream_headers(url: &str, headers: HashMap<String, String>) {
+    register_stream_headers_with_ttl(url, headers, STREAM_HEADERS_TTL);
+}
+
+fn register_stream_headers_with_ttl(url: &str, headers: HashMap<String, String>, ttl: Duration) {
+    let map = PENDING_STREAM_HEADERS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut guard) = map.lock() {
+        let now = Instant::now();
+        guard.retain(|_, entry| entry.expires_at > now);
+        if !url.is_empty() && !headers.is_empty() {
+            guard.insert(
+                url.to_string(),
+                RegisteredStreamHeaders {
+                    headers,
+                    expires_at: now + ttl,
+                },
+            );
+        }
+    }
+}
+
+pub fn lookup_stream_headers(url: &str) -> Option<HashMap<String, String>> {
+    let map = PENDING_STREAM_HEADERS.get()?;
+    let mut guard = map.lock().ok()?;
+    let now = Instant::now();
+    guard.retain(|_, entry| entry.expires_at > now);
+    guard.get(url).map(|entry| entry.headers.clone())
+}
+
+fn resolve_effective_headers(url_str: &str, parsed: &reqwest::Url) -> (Option<String>, HeaderMap) {
+    let mut explicit_ua: Option<String> = None;
+    let mut header_map = HeaderMap::new();
+
+    if let Some(registered) = lookup_stream_headers(url_str) {
+        for (k, v) in registered {
+            if k.eq_ignore_ascii_case("user-agent") {
+                if !v.trim().is_empty() {
+                    explicit_ua = Some(v);
+                }
+                continue;
+            }
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(&v),
+            ) {
+                header_map.insert(name, val);
+            }
+        }
+    }
+
+    let effective_ua = explicit_ua.or_else(|| infer_stream_user_agent(parsed).map(str::to_string));
+    (effective_ua, header_map)
 }
 
 static STREAM_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
@@ -118,6 +184,9 @@ fn infer_stream_user_agent(url: &reqwest::Url) -> Option<&'static str> {
         Some("IOS") => Some("com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X; en_US)"),
         Some("ANDROID_MUSIC") => Some("com.google.android.apps.youtube.music/7.29.52 (Linux; U; Android 11) gzip"),
         Some("ANDROID") => Some("com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"),
+        Some("ANDROID_VR") => Some("com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 14; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip"),
+        Some("TVHTML5") | Some("TVHTML5_SIMPLY_EMBEDDED_PLAYER") => Some("Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"),
+        Some("WEB_REMIX") | Some("WEB_EMBEDDED_PLAYER") | Some("WEB") | Some("MWEB") => Some("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"),
         _ => Some("Mozilla/5.0 (Android 12; VR) AppleWebKit/537.36"),
     }
 }
@@ -338,12 +407,18 @@ fn open_media_source_ex(
         },
     );
 
-    let ua = infer_stream_user_agent(&parsed);
+    let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
     let mut reader = rt
         .block_on(async move {
-            if let Some(user_agent) = ua {
-                let client = StreamReqwestClient::builder()
-                    .user_agent(user_agent)
+            if ua.is_some() || !extra_headers.is_empty() {
+                let mut builder = StreamReqwestClient::builder();
+                if !extra_headers.is_empty() {
+                    builder = builder.default_headers(extra_headers);
+                }
+                if let Some(user_agent) = ua {
+                    builder = builder.user_agent(user_agent);
+                }
+                let client = builder
                     .build()
                     .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
                 let stream = HttpStream::new(client, parsed)
@@ -577,5 +652,143 @@ mod tests {
         assert!(first.is_some());
         assert_eq!(first.unwrap().dest_path, PathBuf::from("/tmp/stream_42.m4a"));
         assert!(take_cache_target(url).is_none());
+    }
+
+    #[test]
+    fn infer_stream_user_agent_matches_all_innertube_clients() {
+        let check = |c: &str, needle: &str| {
+            let u: reqwest::Url = format!(
+                "https://rr1---sn.googlevideo.com/videoplayback?itag=140&c={}",
+                c
+            )
+            .parse()
+            .unwrap();
+            let ua = infer_stream_user_agent(&u).expect("googlevideo UA");
+            assert!(
+                ua.contains(needle),
+                "c={} returned UA '{}', expected substring '{}'",
+                c,
+                ua,
+                needle
+            );
+        };
+
+        check("IOS", "com.google.ios.youtube");
+        check("ANDROID_MUSIC", "com.google.android.apps.youtube.music");
+        check("ANDROID", "com.google.android.youtube/21.26.364");
+        check("ANDROID_VR", "com.google.android.apps.youtube.vr.oculus");
+        check("TVHTML5", "Cobalt");
+        check("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "Cobalt");
+        check("WEB_REMIX", "Chrome/");
+        check("WEB_EMBEDDED_PLAYER", "Chrome/");
+        check("WEB", "Chrome/");
+
+        let non_yt: reqwest::Url = "https://cdn.example.com/audio.flac?c=WEB_REMIX"
+            .parse()
+            .unwrap();
+        assert!(infer_stream_user_agent(&non_yt).is_none());
+    }
+
+    #[test]
+    fn stream_header_registry_reuses_within_ttl_and_expires() {
+        let url = "https://rr2---sn.googlevideo.com/videoplayback?itag=251&c=WEB_REMIX&test=ttl";
+        let mut hdrs = HashMap::new();
+        hdrs.insert("User-Agent".to_string(), "CustomPluginUA/1.0".to_string());
+        hdrs.insert("Referer".to_string(), "https://music.youtube.com/".to_string());
+
+        register_stream_headers_with_ttl(url, hdrs, Duration::from_millis(80));
+        // Multiple lookups within TTL succeed (probe + Symphonia + Opus fallback).
+        assert_eq!(
+            lookup_stream_headers(url)
+                .as_ref()
+                .and_then(|m| m.get("User-Agent"))
+                .map(String::as_str),
+            Some("CustomPluginUA/1.0")
+        );
+        assert!(lookup_stream_headers(url).is_some());
+
+        std::thread::sleep(Duration::from_millis(120));
+        assert!(lookup_stream_headers(url).is_none());
+    }
+
+    #[test]
+    fn explicit_plugin_headers_override_inferred_user_agent_and_send_over_http() {
+        use std::io::{Read as _, Write as _};
+
+        // 1. Unit check: explicit User-Agent overrides googlevideo inferred UA
+        let yt_url = "https://rr3---sn.googlevideo.com/videoplayback?itag=140&c=IOS&test=override";
+        let parsed_yt: reqwest::Url = yt_url.parse().unwrap();
+        let mut reg = HashMap::new();
+        reg.insert("user-agent".to_string(), "PluginOverrideUA/2.0".to_string());
+        reg.insert("Origin".to_string(), "https://www.youtube.com".to_string());
+        register_stream_headers(yt_url, reg);
+
+        let (ua, map) = resolve_effective_headers(yt_url, &parsed_yt);
+        assert_eq!(ua.as_deref(), Some("PluginOverrideUA/2.0"));
+        assert_eq!(
+            map.get("origin").and_then(|v| v.to_str().ok()),
+            Some("https://www.youtube.com")
+        );
+
+        // 2. End-to-end HTTP check: open_media_source sends registered headers on wire
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured_bg = Arc::clone(&captured);
+
+        std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            req.extend_from_slice(&buf[..n]);
+                            if req.windows(4).any(|w| w == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                captured_bg
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&req).into_owned());
+                let body = [0u8; 1024];
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: audio/mp4\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes());
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+            }
+        });
+
+        let wire_url = format!("http://{}/videoplayback?itag=140", addr);
+        let mut wire_headers = HashMap::new();
+        wire_headers.insert("User-Agent".to_string(), "AudionPluginTestUA/9.9".to_string());
+        wire_headers.insert("Referer".to_string(), "https://www.youtube.com/tv".to_string());
+        register_stream_headers(&wire_url, wire_headers);
+
+        let _src = open_media_source(&wire_url).expect("open stream with custom headers");
+        let requests = captured.lock().unwrap();
+        assert!(!requests.is_empty(), "expected at least one HTTP request");
+        let first_req = requests[0].to_ascii_lowercase();
+        assert!(
+            first_req.contains("user-agent: audionplugintestua/9.9"),
+            "missing custom user-agent in request:\n{}",
+            requests[0]
+        );
+        assert!(
+            first_req.contains("referer: https://www.youtube.com/tv"),
+            "missing custom referer in request:\n{}",
+            requests[0]
+        );
     }
 }
