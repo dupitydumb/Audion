@@ -11,6 +11,7 @@
 
 ### 🖥️ Desktop UI, Settings & Visual Polish
 - **Two-pane desktop Settings:** Combined grouped category cards in the left navigation pane with a left-aligned content pane, unified search input styling, lighter row dividers, and hover-only card borders.
+- **Equalizer & Sound settings polish:** Styled the Sound **Save for Device** and **Configure** EQ buttons cleanly on desktop and mobile; added a scrollable band selector chip strip, full-height desktop graph layout, touch-friendly mobile filter pills/sliders, and **AutoEQ (`.txt`) export** alongside import.
 - **Depth, accent & PlayerBar polish:** Stepped dark surfaces across sidebar, content, and cards; aligned the default accent (`#6C5CE7`) with the Audion logo; unified search input corner radii; fixed **Community & Resources** button grid alignment; and added `12px` PlayerBar padding with `6px` album art corners.
 
 ---

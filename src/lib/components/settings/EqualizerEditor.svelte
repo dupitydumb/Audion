@@ -1,6 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher } from 'svelte';
   import { _ } from 'svelte-i18n';
+  import { isMobile } from '$lib/stores/mobile';
   import {
     equalizer,
     customEqPresets,
@@ -19,8 +20,53 @@
   import Icon from '$lib/components/Icon.svelte';
   import { addToast } from '$lib/stores/toast';
   import { portal } from '$lib/actions/portal';
+  import { isTauri } from '$lib/api/tauri';
 
   let autoEqInput: HTMLInputElement | null = null;
+
+  async function handleExportAutoEq() {
+    const content = equalizer.exportAutoEqText();
+    const rawName = $equalizer.currentPreset || 'audion-eq';
+    const safeName = rawName.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'audion-eq';
+    const fileName = `${safeName}.txt`;
+
+    if (isTauri() && !$isMobile) {
+      try {
+        const { save } = await import('@tauri-apps/plugin-dialog');
+        const { writeTextFile } = await import('@tauri-apps/plugin-fs');
+        const path = await save({
+          defaultPath: fileName,
+          filters: [{ name: 'AutoEQ / Text', extensions: ['txt'] }],
+        });
+        if (!path) return;
+        await writeTextFile(path, content);
+        addToast(`Exported EQ preset to ${fileName}`, 'success', 3000);
+        return;
+      } catch (err) {
+        console.warn('[Equalizer] Tauri export failed, falling back to browser download:', err);
+      }
+    }
+
+    try {
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      addToast(`Exported ${fileName}`, 'success', 3000);
+    } catch {
+      try {
+        await navigator.clipboard.writeText(content);
+        addToast('Copied AutoEQ preset to clipboard', 'success', 3000);
+      } catch (err) {
+        addToast(`Export failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    }
+  }
 
   async function handleAutoEqFileChange(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
@@ -96,11 +142,14 @@
 </script>
 
 <div class="eq-editor">
-  <div class="eq-editor-topbar">
-    <button class="eq-back-btn" on:click={() => dispatch('back')} aria-label={$_('settings.backToAudio')}>
-      <Icon name="chevron-left" size={16} />
-    </button>
-  </div>
+  {#if !$isMobile}
+    <div class="eq-editor-topbar">
+      <button class="eq-back-btn" on:click={() => dispatch('back')} aria-label={$_('settings.backToAudio')}>
+        <Icon name="arrow-left" size={16} />
+        <span>{$_('settings.backToAudio', { default: 'Back to Sound' })}</span>
+      </button>
+    </div>
+  {/if}
 
   <div class="eq-editor-body">
     <div class="eq-graph-header">
@@ -119,13 +168,43 @@
 
     <EqResponseCurve bind:selectedBandIndex on:select={(e) => selectedBandIndex = e.detail} />
 
+    {#if $equalizer.bands.length > 0}
+      <div class="eq-band-chips" role="listbox" aria-label="Equalizer bands">
+        {#each $equalizer.bands as band, i (i)}
+          {@const gainless = GAINLESS_FILTERS.has(band.filterType)}
+          <button
+            type="button"
+            class="eq-band-chip"
+            class:active={selectedBandIndex === i}
+            class:bypassed={!band.enabled}
+            role="option"
+            aria-selected={selectedBandIndex === i}
+            on:click={() => selectBand(i)}
+          >
+            <span class="eq-chip-freq">{formatFreqLabel(band.frequency)} Hz</span>
+            <span class="eq-chip-gain">
+              {gainless ? FILTER_TYPE_LABELS[band.filterType] : formatGain(band.gain)}
+            </span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+
     <div class="eq-editor-toolbar">
-      <button class="btn-secondary-small" on:click={addBand} disabled={$equalizer.bands.length >= MAX_BANDS}>
-        {$_('settings.eqAddBand')}
-      </button>
-      <button class="btn-secondary-small" on:click={() => autoEqInput?.click()}>
-        Import AutoEQ (.txt)
-      </button>
+      <div class="eq-editor-toolbar-actions">
+        <button class="btn-secondary-small" on:click={addBand} disabled={$equalizer.bands.length >= MAX_BANDS}>
+          <Icon name="plus" size={13} />
+          <span>{$_('settings.eqAddBand')}</span>
+        </button>
+        <button class="btn-secondary-small" on:click={() => autoEqInput?.click()}>
+          <Icon name="upload" size={13} />
+          <span>Import AutoEQ (.txt)</span>
+        </button>
+        <button class="btn-secondary-small" on:click={handleExportAutoEq} disabled={$equalizer.bands.length === 0}>
+          <Icon name="download" size={13} />
+          <span>Export (.txt)</span>
+        </button>
+      </div>
       <input
         bind:this={autoEqInput}
         type="file"

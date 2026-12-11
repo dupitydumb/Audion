@@ -5,6 +5,7 @@
   // uses real BiquadFilterNode.getFrequencyResponse via a throwaway OfflineAudioContext
   // guarantees the curve matches what actually plays on the HTML5 backend
   // closely tracks the native backend too
+  import { isMobile } from '$lib/stores/mobile';
   import { onMount, onDestroy, createEventDispatcher } from 'svelte';
   import {
     equalizer,
@@ -131,8 +132,8 @@
     const styles = getComputedStyle(canvas);
     const gridColor = styles.getPropertyValue('--border-color').trim() || 'rgba(255,255,255,0.08)';
     const textColor = styles.getPropertyValue('--text-subdued').trim() || 'rgba(255,255,255,0.4)';
-    const accent = styles.getPropertyValue('--accent-primary').trim() || '#1db954';
-    const accentRgb = styles.getPropertyValue('--accent-rgb').trim() || '29, 185, 84';
+    const accent = styles.getPropertyValue('--accent-primary').trim() || '#6c5ce7';
+    const accentRgb = styles.getPropertyValue('--accent-rgb').trim() || '108, 92, 231';
 
     // grid: frequency lines
     ctx.strokeStyle = gridColor;
@@ -340,27 +341,51 @@
   $: if (canvas) { selectedBandIndex; scheduleDraw(); }
 </script>
 
-<div class="eq-graph-container" bind:this={containerEl}>
-  <canvas
-    bind:this={canvas}
-    style="width: {width}px; height: {height}px;"
-    on:pointerdown={onPointerDown}
-    on:pointermove={onPointerMove}
-    on:pointerup={onPointerUp}
-    on:contextmenu={onContextMenu}
-  ></canvas>
-  <p class="eq-graph-hint">Drag a point to adjust frequency and gain · click empty space to add a band · right-click a point to remove it</p>
+<div class="eq-graph-wrap">
+  <div class="eq-graph-container" bind:this={containerEl}>
+    <canvas
+      bind:this={canvas}
+      style="width: {width}px; height: {height}px;"
+      on:pointerdown={onPointerDown}
+      on:pointermove={onPointerMove}
+      on:pointerup={onPointerUp}
+      on:contextmenu={onContextMenu}
+    ></canvas>
+  </div>
+  <p class="eq-graph-hint">
+    {$isMobile
+      ? 'Drag a point to adjust · tap a band below or Add Band'
+      : 'Drag a point to adjust · click empty space to add · right-click to remove'}
+  </p>
 </div>
 
 <style>
+  .eq-graph-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-height: 230px;
+    max-height: 440px;
+  }
   .eq-graph-container {
     width: 100%;
-    height: 260px;
+    flex: 1;
+    min-height: 210px;
     position: relative;
     border-radius: var(--radius-md);
-    background: var(--bg-highlight);
-    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    border: 1px solid rgba(255, 255, 255, 0.06);
     overflow: hidden;
+  }
+  :global(html.layout-mobile) .eq-graph-wrap {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: none;
+  }
+  :global(html.layout-mobile) .eq-graph-container {
+    flex: none;
+    height: 240px;
   }
   canvas {
     display: block;
@@ -368,13 +393,9 @@
     touch-action: none;
   }
   .eq-graph-hint {
-    position: absolute;
-    bottom: 4px;
-    right: 8px;
     margin: 0;
-    font-size: 0.65rem;
+    font-size: 0.7rem;
     color: var(--text-subdued);
-    pointer-events: none;
-    opacity: 0.8;
+    text-align: right;
   }
 </style>

@@ -542,6 +542,33 @@ function createEqualizerStore() {
 
             return { appliedBands: newBands.length, preampDb, name: presetName };
         },
+
+        exportAutoEqText(): string {
+            const state = this.getState();
+            const typeMap: Record<FilterType, string> = {
+                peaking: 'PK',
+                lowShelf: 'LSC',
+                highShelf: 'HSC',
+                lowPass: 'LP',
+                highPass: 'HP',
+                bandPass: 'BP',
+                notch: 'NO',
+                allPass: 'AP',
+            };
+            const lines: string[] = [
+                `# Audion EQ Export${state.currentPreset ? ` (${state.currentPreset})` : ''}`,
+                `Preamp: ${state.preampDb.toFixed(1)} dB`,
+            ];
+            state.bands.forEach((b, idx) => {
+                const status = b.enabled ? 'ON' : 'OFF';
+                const code = typeMap[b.filterType] ?? 'PK';
+                const freq = Math.round(b.frequency);
+                const gain = b.gain.toFixed(1);
+                const q = b.q.toFixed(2);
+                lines.push(`Filter ${idx + 1}: ${status} ${code} Fc ${freq} Hz Gain ${gain} dB Q ${q}`);
+            });
+            return lines.join('\n') + '\n';
+        },
     };
 }
 

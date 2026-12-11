@@ -1348,7 +1348,7 @@
       <main class="settings-main-pane">
         {#if showEqEditor}
           <div
-            class="settings-pane content-column"
+            class="settings-pane content-column eq-content-column"
             in:fly={{ y: 12, duration: 220, easing: cubicOut }}
             out:fly={{ y: -8, duration: 120, easing: cubicOut }}
           >
@@ -1915,6 +1915,14 @@
     box-sizing: border-box;
   }
 
+  .content-column.eq-content-column {
+    max-width: 920px;
+    padding: 24px 40px 28px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
   .category-header {
     margin-bottom: 24px;
     padding-bottom: 16px;
@@ -2069,7 +2077,7 @@
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 12px calc(14px + var(--safe-area-right, 0px)) calc(var(--player-height, 64px) + var(--safe-area-bottom, 0px) + 28px) calc(14px + var(--safe-area-left, 0px));
+    padding: 12px calc(14px + var(--safe-area-right, 0px)) 16px calc(14px + var(--safe-area-left, 0px));
     gap: 18px;
     scrollbar-width: none;
   }
@@ -2174,7 +2182,7 @@
   }
 
   .mobile-detail-pane {
-    padding: 14px calc(14px + var(--safe-area-right, 0px)) calc(var(--player-height, 64px) + var(--safe-area-bottom, 0px) + 28px) calc(14px + var(--safe-area-left, 0px));
+    padding: 14px calc(14px + var(--safe-area-right, 0px)) 16px calc(14px + var(--safe-area-left, 0px));
     scrollbar-width: none;
   }
 
