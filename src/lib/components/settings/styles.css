@@ -1211,14 +1211,20 @@ html.layout-mobile .accordion-title {
 
 .settings-card {
   background-color: var(--bg-surface);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
   padding: var(--spacing-lg);
   display: flex;
   flex-direction: column;
   gap: var(--spacing-lg);
   position: relative;
   overflow: visible;
+  transition: border-color var(--transition-fast);
+}
+
+.settings-card:hover,
+.settings-card:focus-within {
+  border-color: var(--border-color);
 }
 
 .settings-card.settings-list-card,
@@ -1503,12 +1509,18 @@ html.layout-mobile .account-options-grid {
 }
 
 .btn-outline-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 8px 16px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
+  text-decoration: none;
+  cursor: pointer;
   transition: all var(--transition-fast);
   background: transparent;
 }

@@ -125,6 +125,7 @@ const defaultCustomColors: CustomColors = {
 
 // Preset accent colors
 export const presetAccents = [
+    { name: 'Indigo', color: '#6C5CE7' },
     { name: 'Green', color: '#1DB954' },
     { name: 'Blue', color: '#1E90FF' },
     { name: 'Purple', color: '#9B59B6' },
@@ -140,7 +141,7 @@ const THEME_STORAGE_KEY = 'rlist_theme';
 // Default theme state — new users follow the OS appearance setting
 const defaultTheme: ThemeState = {
     mode: 'system',
-    accentColor: '#1DB954',
+    accentColor: '#6C5CE7',
     customAccentColors: [],
     customColors: defaultCustomColors,
     background: defaultBackground,
@@ -687,16 +688,16 @@ export function pickVibrantColor(palette: PaletteColor[]): string | null {
 
 /** Dark-mode defaults for each custom color slot */
 export const darkDefaults: Record<keyof CustomColors, string> = {
-    bgBase: '#121212',
-    bgElevated: '#181818',
-    bgSurface: '#282828',
-    bgHighlight: '#3e3e3e',
+    bgBase: '#141416',
+    bgElevated: '#1a1a1d',
+    bgSurface: '#1e1e22',
+    bgHighlight: '#2a2a30',
     textPrimary: '#ffffff',
     textSecondary: '#c8c8c8',
     textSubdued: '#8e8e8e',
-    borderColor: '#404040',
-    sidebarBg: '#121212',
-    playerBg: '#181818',
+    borderColor: '#27272c',
+    sidebarBg: '#0c0c0d',
+    playerBg: '#111113',
 };
 
 /** Light-mode defaults for each custom color slot */

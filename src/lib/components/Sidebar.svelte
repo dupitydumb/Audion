@@ -1138,7 +1138,7 @@
         background-color: var(--sidebar-bg, var(--bg-base));
         display: flex;
         flex-direction: column;
-        border-right: 1px solid var(--border-color);
+        border-right: 1px solid rgba(255, 255, 255, 0.06);
         position: relative;
         flex-shrink: 0;
         box-sizing: border-box;
@@ -1383,6 +1383,7 @@
 
     .sidebar-nav {
         flex: 1;
+        min-height: 0;
         overflow-y: auto;
         overscroll-behavior-y: contain;
         padding: var(--spacing-md);
@@ -1390,6 +1391,10 @@
 
     .nav-section {
         margin-bottom: var(--spacing-xl);
+    }
+
+    .nav-section:last-child {
+        margin-bottom: 0;
     }
 
     .nav-section-header {
@@ -1539,7 +1544,7 @@
 
     .sidebar-footer {
         padding: var(--spacing-md);
-        border-top: 1px solid var(--border-color);
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
     }
 
     .add-folder-btn {

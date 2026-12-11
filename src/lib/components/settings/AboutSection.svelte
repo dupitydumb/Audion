@@ -293,20 +293,20 @@
         <div class="divider"></div>
 
         <span class="setting-title" style="font-size: 0.875rem;">{$_('settings.communityLinks', { default: 'Community & Resources' })}</span>
-        <div class="button-group-row" style="margin-top: 8px; gap: 8px; flex-wrap: wrap;">
-          <a href="https://discord.gg/27XRVQsBd9" target="_blank" rel="noreferrer" class="btn-outline-compact" style="flex: 1 1 calc(50% - 8px); text-align: center; justify-content: center;">
+        <div class="support-links-row" style="margin-top: 8px; gap: 8px;">
+          <a href="https://discord.gg/27XRVQsBd9" target="_blank" rel="noreferrer" class="btn-outline-compact">
             <Icon name="message-circle" size={13} />
             <span>{$_('settings.openDiscord', { default: 'Discord Server' })}</span>
           </a>
-          <a href="https://resonate.audionplayer.com?ref=audion" target="_blank" rel="noreferrer" class="btn-outline-compact" style="flex: 1 1 calc(50% - 8px); text-align: center; justify-content: center;">
+          <a href="https://resonate.audionplayer.com?ref=audion" target="_blank" rel="noreferrer" class="btn-outline-compact">
             <Icon name="radio" size={13} />
             <span>{$_('settings.openResonate', { default: 'Resonate Playlists' })}</span>
           </a>
-          <a href="https://github.com/dupitydumb/Audion" target="_blank" rel="noreferrer" class="btn-outline-compact" style="flex: 1 1 calc(50% - 8px); text-align: center; justify-content: center;">
+          <a href="https://github.com/dupitydumb/Audion" target="_blank" rel="noreferrer" class="btn-outline-compact">
             <Icon name="github" size={13} />
             <span>{$_('settings.openGithub', { default: 'GitHub & Issues' })}</span>
           </a>
-          <a href="https://github.com/dupitydumb/audion-server-docker" target="_blank" rel="noreferrer" class="btn-outline-compact" style="flex: 1 1 calc(50% - 8px); text-align: center; justify-content: center;">
+          <a href="https://github.com/dupitydumb/audion-server-docker" target="_blank" rel="noreferrer" class="btn-outline-compact">
             <Icon name="server" size={13} />
             <span>{$_('settings.dockerSetupGuide', { default: 'Docker Server' })}</span>
           </a>
