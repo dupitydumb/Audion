@@ -994,6 +994,15 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         const cur = get(currentTrack)!;
         const firstRetry = await retryCurrentStreamTrackOnNative(cur, 'Failed to open HTTP stream: 403');
         expect(firstRetry).toBe(true);
+        expect(resolveStreamInfo).toHaveBeenLastCalledWith(
+            'youtube-music',
+            'vid604',
+            expect.objectContaining({
+                forceRefresh: true,
+                failedUrl: initialUrl,
+                excludeClient: 'ANDROID_VR',
+            }),
+        );
         expect(mocks.nativeAudioRegisterStreamHeaders).toHaveBeenLastCalledWith(retryUrl, retryHeaders);
         expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith(retryUrl, 604, null);
 
@@ -1002,5 +1011,39 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(secondRetry).toBe(false);
 
         vi.restoreAllMocks();
+    });
+
+    it('bounds consecutive error-triggered skips into async native streams and resets on stream readiness', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetPlaybackErrorSkipCount();
+        mocks.nativeAudioPlay.mockResolvedValue(undefined);
+
+        const t1 = makeTrack({ id: 701, path: 'https://cdn.example.com/1.m4a', source_type: 'youtube', external_id: 'v1' });
+        const t2 = makeTrack({ id: 702, path: 'https://cdn.example.com/2.m4a', source_type: 'youtube', external_id: 'v2' });
+        const t3 = makeTrack({ id: 703, path: 'https://cdn.example.com/3.m4a', source_type: 'youtube', external_id: 'v3' });
+        const t4 = makeTrack({ id: 704, path: 'https://cdn.example.com/4.m4a', source_type: 'youtube', external_id: 'v4' });
+        queue.set([t1, t2, t3, t4]);
+        queueIndex.set(0);
+
+        await playTrack(t1);
+        expect(isAwaitingNativeStreamReady()).toBe(true);
+
+        // Skip 1 (t1 -> t2): error-triggered playTrack must NOT reset _errorSkipCount while stream readiness is unconfirmed
+        expect(trySkipOnPlaybackError('HTTP 403 Forbidden')).toBe(true);
+        await playTrack(t2, false, 0, 'next');
+
+        // Skip 2 (t2 -> t3)
+        expect(trySkipOnPlaybackError('HTTP 403 Forbidden')).toBe(true);
+        await playTrack(t3, false, 0, 'next');
+
+        // Third consecutive error halts instead of skipping infinitely
+        expect(trySkipOnPlaybackError('HTTP 403 Forbidden')).toBe(false);
+        expect(get(isPlaying)).toBe(false);
+        expect(get(activeBackend)).toBe('none');
+
+        // Once native stream confirms readiness, counter resets so future errors can skip again
+        await playTrack(t4);
+        onNativeStreamReady(0);
+        expect(trySkipOnPlaybackError('HTTP 403 Forbidden')).toBe(true);
     });
 });

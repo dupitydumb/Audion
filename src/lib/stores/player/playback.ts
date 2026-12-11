@@ -79,6 +79,7 @@ let _awaitingNativeStreamReady = false;
 let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
+let _skippingFromError = false;
 
 const MAX_CONSECUTIVE_ERROR_SKIPS = 2;
 
@@ -718,6 +719,11 @@ export async function playTrack(
     direction?: 'next' | 'previous',
 ): Promise<void> {
     _ensureNumericId(track);
+    const fromErrorSkip = _skippingFromError;
+    _skippingFromError = false;
+    if (!fromErrorSkip) {
+        _errorSkipCount = 0;
+    }
     const previousTrackObj = get(currentTrack);
     const sessionId = ++_currentSessionId;
     _activeLoadAbort?.abort();
@@ -1255,7 +1261,9 @@ export async function playTrack(
         duration.set(track.duration || 0);
         isPlaying.set(true);
         _autoSkipCount = 0;
-        _errorSkipCount = 0;
+        if (!fromErrorSkip && !_awaitingNativeStreamReady && !isIosAvPlayerActive()) {
+            _errorSkipCount = 0;
+        }
 
         if (get(activeBackend) === 'native') {
             if (!_awaitingNativeStreamReady) {
@@ -2361,6 +2369,7 @@ export function clearNativeStreamAwaiting(): void { _awaitingNativeStreamReady =
 export function onNativeStreamReady(positionSecs: number): void {
     const wasAwaiting = _awaitingNativeStreamReady;
     _awaitingNativeStreamReady = false;
+    _errorSkipCount = 0;
     if (get(activeBackend) === 'native') {
         isTrackLoading.set(false);
         if (wasAwaiting) {
@@ -2384,28 +2393,38 @@ export function resetPlaybackErrorSkipCount(): void {
  * failures, single-track queues, or repeat-one mode.
  */
 export function trySkipOnPlaybackError(reason: string): boolean {
+    const haltPlayback = () => {
+        isPlaying.set(false);
+        isTrackLoading.set(false);
+        activeBackend.set('none');
+    };
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         _errorSkipCount = 0;
+        haltPlayback();
         addToast('Offline — playback stopped', 'error');
         return false;
     }
     if (/no internet|offline|dns|network error|connection refused|timed out|timeout/i.test(reason)) {
         _errorSkipCount = 0;
+        haltPlayback();
         addToast(`Playback stopped: ${reason}`, 'error');
         return false;
     }
     const q = get(queue);
     if (q.length <= 1 || get(repeat) === 'one') {
         _errorSkipCount = 0;
+        haltPlayback();
         addToast(`Audio error: ${reason}`, 'error');
         return false;
     }
     if (_errorSkipCount >= MAX_CONSECUTIVE_ERROR_SKIPS) {
         _errorSkipCount = 0;
+        haltPlayback();
         addToast('Playback stopped after multiple track errors', 'error');
         return false;
     }
     _errorSkipCount += 1;
+    _skippingFromError = true;
     addToast(`Skipping track: ${reason}`, 'warning');
     nextTrack();
     return true;
@@ -2449,16 +2468,27 @@ async function _refreshStreamForNativeRetry(
     if (track.local_src || !isStreaming(track)) return null;
     const { sourceType, externalId } = _extractCustomSchemeIdentity(track.path || '', track);
     const runtime = pluginStore.getRuntime();
+    let excludeClient: string | undefined;
+    if (currentUrl) {
+        try {
+            excludeClient = new URL(currentUrl).searchParams.get('c') || undefined;
+        } catch {
+            // ignore malformed URL
+        }
+    }
+    const retryOpts = {
+        track,
+        preferHttp: true,
+        forceRefresh: true,
+        failedUrl: currentUrl || undefined,
+        excludeClient,
+    };
 
     try {
         if (runtime && sourceType && externalId) {
             if (typeof (runtime as any).resolveStreamInfo === 'function') {
                 const info = await _withTimeout(
-                    (runtime as any).resolveStreamInfo(sourceType, externalId, {
-                        track,
-                        preferHttp: true,
-                        forceRefresh: true,
-                    }) as Promise<Partial<StreamSourceResult> | null>,
+                    (runtime as any).resolveStreamInfo(sourceType, externalId, retryOpts) as Promise<Partial<StreamSourceResult> | null>,
                     STREAM_RESOLVE_TIMEOUT_MS,
                     `Native retry stream resolver (${sourceType})`,
                 );
@@ -2470,11 +2500,7 @@ async function _refreshStreamForNativeRetry(
                 }
             } else if (typeof runtime.resolveStreamUrl === 'function') {
                 const url = await _withTimeout(
-                    runtime.resolveStreamUrl(sourceType, externalId, {
-                        track,
-                        preferHttp: true,
-                        forceRefresh: true,
-                    }),
+                    runtime.resolveStreamUrl(sourceType, externalId, retryOpts),
                     STREAM_RESOLVE_TIMEOUT_MS,
                     `Native retry stream resolver (${sourceType})`,
                 );
@@ -2490,11 +2516,7 @@ async function _refreshStreamForNativeRetry(
             const provider = globalProviders.getStreamProvider(sourceType);
             if (provider && typeof (provider as any).getStream === 'function') {
                 const res = await _withTimeout(
-                    (provider as any).getStream(externalId, undefined, {
-                        track,
-                        preferHttp: true,
-                        forceRefresh: true,
-                    }) as Promise<Partial<StreamSourceResult> | string | null>,
+                    (provider as any).getStream(externalId, undefined, retryOpts) as Promise<Partial<StreamSourceResult> | string | null>,
                     STREAM_RESOLVE_TIMEOUT_MS,
                     `Native retry provider (${sourceType})`,
                 );
