@@ -75,6 +75,24 @@ let expiring = false;
 let baseVolume: number | null = null;
 let endOfTrackTargetId: number | string | null = null;
 
+// WebView timers freeze in the background (iOS), so the expiry deadline is
+// mirrored in the native layer which pauses playback on its own thread.
+async function armNativeDeadline(delayMs: number | null): Promise<void> {
+    if (typeof window === 'undefined') return;
+    try {
+        const { isTauri } = await import('$lib/api/tauri');
+        if (!isTauri()) return;
+        const { invoke } = await import('@tauri-apps/api/core');
+        if (delayMs === null) {
+            await invoke('sleep_timer_cancel');
+        } else {
+            await invoke('sleep_timer_arm', { delayMs: Math.max(0, Math.round(delayMs)) });
+        }
+    } catch (error) {
+        console.warn('[SleepTimer] Native deadline sync failed:', error);
+    }
+}
+
 function persist(): void {
     saveState({
         endsAt: get(endsAt),
@@ -261,6 +279,7 @@ export function startSleepTimer(minutes: number): void {
     now.set(Date.now());
     startTicker();
     persist();
+    void armNativeDeadline(nextEndsAt - Date.now());
 }
 
 export function startSleepTimerEndOfTrack(): void {
@@ -275,6 +294,7 @@ export function startSleepTimerEndOfTrack(): void {
     mode.set('end_of_track');
     now.set(Date.now());
     startTicker();
+    void armNativeDeadline(null);
     persist();
     addToast('Sleep timer set: finish current track', 'info');
 }
@@ -294,6 +314,7 @@ export function stopSleepTimer(showToast = true): void {
     now.set(Date.now());
     stopTicker();
     persist();
+    void armNativeDeadline(null);
 
     if (showToast && wasActive) {
         addToast('Sleep timer cancelled', 'info');
@@ -310,8 +331,30 @@ export function restartSleepTimerWithLastDuration(): void {
 
 // Wire up hooks into playback engine
 registerSleepTimerHooks(shouldHaltForSleepTimer, expireTimer);
+// Catch up immediately when the WebView wakes from suspension.
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') return;
+        const end = get(endsAt);
+        if (get(mode) === 'duration' && end && Date.now() >= end) {
+            void expireTimer();
+        }
+        now.set(Date.now());
+    });
+}
+if (typeof window !== 'undefined') {
+    void import('@tauri-apps/api/event')
+        .then(({ listen }) =>
+            listen('sleep-timer-expired', () => {
+                if (get(mode) === 'duration') void expireTimer();
+            })
+        )
+        .catch(() => {});
+}
+
 if (initialState.mode === 'duration' && initialState.endsAt && initialState.endsAt > Date.now()) {
     startTicker();
+    void armNativeDeadline(initialState.endsAt - Date.now());
 } else if (initialState.mode === 'duration' && initialState.endsAt && initialState.endsAt <= Date.now()) {
     endsAt.set(null);
     mode.set(null);

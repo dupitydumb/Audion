@@ -271,7 +271,7 @@ fn redact_deep_link_url(url_str: &str) -> String {
     }
 }
 
-/// Handle a deep link URL — extract tokens, store them, fetch profile, trigger sync.
+/// Handle a deep link URL â€” extract tokens, store them, fetch profile, trigger sync.
 /// Called from both the deep-link event listener (macOS) and the single-instance
 /// callback (Windows/Linux).
 fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
@@ -567,7 +567,7 @@ fn init_panic_hook() {
         tracing::error!(
             location = %location,
             payload = %payload,
-            "PANIC — application crashed"
+            "PANIC â€” application crashed"
         );
 
         // Give the non-blocking writer time to flush before the process dies.
@@ -591,15 +591,15 @@ fn tray_update_playback(
     artist: Option<String>,
 ) {
     let state = app.state::<TrayState>();
-    let label = if is_playing { "⏸  Pause" } else { "▶  Play" };
+    let label = if is_playing { "â¸  Pause" } else { "â–¶  Play" };
     if let Err(e) = state.play_pause.set_text(label) {
         tracing::warn!("[Tray] Failed to update play/pause label: {}", e);
     }
     if let Some(t) = title {
-        let _ = state.now_playing_title.set_text(if t.is_empty() { "—".into() } else { t });
+        let _ = state.now_playing_title.set_text(if t.is_empty() { "â€”".into() } else { t });
     }
     if let Some(a) = artist {
-        let _ = state.now_playing_artist.set_text(if a.is_empty() { "—".into() } else { a.clone() });
+        let _ = state.now_playing_artist.set_text(if a.is_empty() { "â€”".into() } else { a.clone() });
         if let Ok(mut guard) = state.current_artist.lock() {
             *guard = a;
         }
@@ -621,9 +621,9 @@ fn tray_update_toggles(
         tracing::warn!("[Tray] Failed to update shuffle checkmark: {}", e);
     }
     let repeat_label = match repeat.as_str() {
-        "all" => "🔁  Repeat: All",
-        "one" => "🔁  Repeat: One",
-        _     => "🔁  Repeat: Off",
+        "all" => "ðŸ”  Repeat: All",
+        "one" => "ðŸ”  Repeat: One",
+        _     => "ðŸ”  Repeat: Off",
     };
     if let Err(e) = state.repeat.set_text(repeat_label) {
         tracing::warn!("[Tray] Failed to update repeat label: {}", e);
@@ -1320,7 +1320,7 @@ pub fn run() {
                                     );
                                     tracing::info!("WebKit hardware acceleration disabled (software rendering forced for VM/safe-mode)");
                                 } else {
-                                    tracing::warn!("WebKit settings unavailable — hardware acceleration NOT disabled");
+                                    tracing::warn!("WebKit settings unavailable â€” hardware acceleration NOT disabled");
                                 }
                             }) {
                                 Ok(()) => {}
@@ -1332,9 +1332,9 @@ pub fn run() {
 
                         // On X11, frameless windows (decorations=false) sometimes get an
                         // RGBA visual from the compositor, causing WebKit Cairo to render
-                        // with alpha=0 → blank screen. Fix: force depth-24 system visual.
+                        // with alpha=0 â†’ blank screen. Fix: force depth-24 system visual.
                         // wry calls show_all() before setup(), so the window is always
-                        // realized here. We must hide→unrealize→set_visual→realize→show.
+                        // realized here. We must hideâ†’unrealizeâ†’set_visualâ†’realizeâ†’show.
                         // The WebView widget survives because wry re-connects it after realize.
                         // ponytail: set_visual must only run before GTK window is realized.
                         // Calling unrealize() on an already-realized window with an active WebKitWebView
@@ -1406,12 +1406,12 @@ pub fn run() {
             //   <title>                        <= focuses window on click
             //   <artist>                       <= focuses window + navigates to artist
             //   __________________________________
-            //   ⏮ Previous
-            //   ⏸ Play / Pause
-            //   ⏭ Next
+            //   â® Previous
+            //   â¸ Play / Pause
+            //   â­ Next
             //   ____________________________________
-            //   🔀 Shuffle
-            //   🔁 Repeat: Off / All / One
+            //   ðŸ”€ Shuffle
+            //   ðŸ” Repeat: Off / All / One
             //   ____________________________________
             //   Quit
             // =============================================================================
@@ -1426,21 +1426,21 @@ pub fn run() {
                 )?;
 
                 // track info (dynamic) =====================================
-                let title_i  = MenuItem::with_id(app, "now_playing_title",  "—", true, None::<&str>)?;
-                let artist_i = MenuItem::with_id(app, "now_playing_artist", "—", true, None::<&str>)?;
+                let title_i  = MenuItem::with_id(app, "now_playing_title",  "â€”", true, None::<&str>)?;
+                let artist_i = MenuItem::with_id(app, "now_playing_artist", "â€”", true, None::<&str>)?;
 
                 let sep1 = PredefinedMenuItem::separator(app)?;
 
                 // transport =================================
-                let prev_i  = MenuItem::with_id(app, "previous",  "⏮  Previous", true, None::<&str>)?;
-                let pp_i    = MenuItem::with_id(app, "play_pause", "⏸  Pause",    true, None::<&str>)?;
-                let next_i  = MenuItem::with_id(app, "next",       "⏭  Next",     true, None::<&str>)?;
+                let prev_i  = MenuItem::with_id(app, "previous",  "â®  Previous", true, None::<&str>)?;
+                let pp_i    = MenuItem::with_id(app, "play_pause", "â¸  Pause",    true, None::<&str>)?;
+                let next_i  = MenuItem::with_id(app, "next",       "â­  Next",     true, None::<&str>)?;
 
                 let sep2 = PredefinedMenuItem::separator(app)?;
 
                 // toggles ==========================
-                let shuffle_i = CheckMenuItem::with_id(app, "shuffle", "🔀  Shuffle", true, false, None::<&str>)?;
-                let repeat_i  = MenuItem::with_id(app, "repeat", "🔁  Repeat: Off", true, None::<&str>)?;
+                let shuffle_i = CheckMenuItem::with_id(app, "shuffle", "ðŸ”€  Shuffle", true, false, None::<&str>)?;
+                let repeat_i  = MenuItem::with_id(app, "repeat", "ðŸ”  Repeat: Off", true, None::<&str>)?;
 
                 let sep3 = PredefinedMenuItem::separator(app)?;
 
@@ -1795,6 +1795,8 @@ pub fn run() {
                     audio::audio_register_stream_headers,
                     audio::audio_play,
                     audio::audio_pause,
+                    audio::sleep_timer_arm,
+                    audio::sleep_timer_cancel,
                     audio::audio_resume,
                     audio::audio_stop,
                     audio::audio_set_volume,
@@ -2084,6 +2086,8 @@ pub fn run() {
                     audio::audio_register_stream_headers,
                     audio::audio_play,
                     audio::audio_pause,
+                    audio::sleep_timer_arm,
+                    audio::sleep_timer_cancel,
                     audio::audio_resume,
                     audio::audio_stop,
                     audio::audio_preload,
