@@ -935,7 +935,7 @@
       <!-- Desktop layout (enhanced 2-column) -->
       <div class="desktop-container">
         <!-- Header action buttons (top right) -->
-        <div style="position: absolute; top: 20px; right: 20px; display: flex; gap: 10px; z-index: 10;">
+        <div style="position: absolute; top: 20px; right: 20px; display: flex; gap: 10px; z-index: 100;">
           <button
             class="desktop-close-btn"
             style="position: static;"
@@ -943,7 +943,7 @@
             aria-label="Stats for Nerds"
             title="Stats for Nerds (Ctrl+I)"
           >
-            <Icon name="info" size={20} />
+            <Icon name="activity" size={20} />
           </button>
           <button
             class="desktop-close-btn"

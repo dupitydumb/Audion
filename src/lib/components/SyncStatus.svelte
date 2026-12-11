@@ -219,44 +219,44 @@
         border-radius: var(--radius-full, 9999px);
     }
 
-    .icon {
+    .sync-status :global(.icon) {
         width: 15px; /* Slightly smaller for elegance */
         height: 15px;
         color: var(--text-subdued);
         transition: all var(--transition-fast);
     }
 
-    .sync-status.mobile .icon {
+    .sync-status.mobile :global(.icon) {
         width: 22px;
         height: 22px;
     }
 
-    .sync-status:hover .icon {
+    .sync-status:hover :global(.icon) {
         color: var(--text-secondary);
     }
 
-    .icon.synced {
+    .sync-status :global(.icon.synced) {
         color: var(--accent-primary);
     }
 
-    .icon.error {
+    .sync-status :global(.icon.error) {
         color: var(--error-color);
     }
 
-    .icon.pending {
+    .sync-status :global(.icon.pending) {
         color: var(--accent-warning, #ffae42);
     }
 
-    .icon.cloud-off {
+    .sync-status :global(.icon.cloud-off) {
         color: var(--text-subdued);
     }
 
-    .icon.offline {
+    .sync-status :global(.icon.offline) {
         color: var(--text-subdued);
         opacity: 0.6;
     }
 
-    .spinning {
+    .sync-status :global(.spinning) {
         animation: spin 1s linear infinite, glow-pulse 2s ease-in-out infinite;
         color: var(--accent-primary) !important;
     }
