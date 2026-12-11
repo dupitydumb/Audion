@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// true if path is folder itself or lives under it, matching on path separators
-fn path_is_within(path: &str, folder: &str) -> bool {
+pub(crate) fn path_is_within(path: &str, folder: &str) -> bool {
     let folder = folder.trim_end_matches(['/', '\\']);
     if path == folder {
         return true;

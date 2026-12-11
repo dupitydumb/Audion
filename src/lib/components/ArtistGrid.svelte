@@ -208,7 +208,7 @@
   });
 </script>
 
-{#if $isMobile && !externalScroll && artists.length > 0}
+{#if !externalScroll && artists.length > 0}
   <div class="mobile-grid-toolbar">
     <span class="mobile-grid-count">{artists.length} {$_("sidebar.artists")}</span>
     <button
@@ -294,7 +294,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: var(--spacing-xs) var(--spacing-md) 0;
+    padding: var(--spacing-sm) var(--spacing-md);
+    margin-bottom: var(--spacing-xs);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     min-height: 44px;
     flex-shrink: 0;
   }
@@ -309,15 +311,26 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 44px;
+    min-height: 32px;
     padding: 0 12px;
-    border-radius: var(--radius-full);
-    background: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
     color: var(--text-primary);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-semibold);
-    border: none;
+    border: 1px solid transparent;
     cursor: pointer;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  }
+
+  .mobile-grid-sort-btn:hover {
+    background: var(--bg-highlight);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  :global(html.layout-mobile) .mobile-grid-sort-btn {
+    min-height: 44px;
+    border-radius: var(--radius-full);
   }
 
   .mobile-grid-sort-btn.active {

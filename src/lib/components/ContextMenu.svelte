@@ -44,6 +44,8 @@
     let activeSubmenu: string | null = null;
     let adjustedX = 0;
     let adjustedY = 0;
+    let flipSubmenuLeft = false;
+    let flipSubmenuUp = false;
 
     let unregisterBack: (() => void) | null = null;
     $: if ($contextMenu.visible && !unregisterBack) {
@@ -80,6 +82,7 @@
   
       adjustedX = Math.max(8, newX);
       adjustedY = Math.max(8, newY);
+      flipSubmenuLeft = adjustedX + rect.width + 180 > innerWidth;
     }
 
     // Close on click outside
@@ -100,8 +103,15 @@
         activeSubmenu = null;
     }
 
-    function handleSubmenuHover(label: string | null) {
+    function handleSubmenuHover(label: string | null, itemEl?: HTMLElement | null) {
         activeSubmenu = label;
+        if (label && itemEl && !$isMobile) {
+            const rect = itemEl.getBoundingClientRect();
+            flipSubmenuLeft = rect.right + 180 > window.innerWidth;
+            flipSubmenuUp = rect.top + 220 > window.innerHeight && rect.bottom > 220;
+        } else if (!label) {
+            flipSubmenuUp = false;
+        }
     }
 
     function handleKeydown(e: KeyboardEvent) {
@@ -168,8 +178,8 @@
                 <div
                     class="menu-item has-submenu"
                     class:active={activeSubmenu === item.label}
-                    on:mouseenter={() =>
-                        !$isMobile && handleSubmenuHover(item.label)}
+                    on:mouseenter={(e) =>
+                        !$isMobile && handleSubmenuHover(item.label, e.currentTarget)}
                     on:mouseleave={() => !$isMobile && handleSubmenuHover(null)}    
                     on:click={() =>
                         $isMobile &&
@@ -200,6 +210,8 @@
                     {#if activeSubmenu === item.label}
                         <div
                             class="submenu"
+                            class:flip-left={flipSubmenuLeft}
+                            class:flip-up={flipSubmenuUp}
                             in:submenuIn
                             out:submenuOut
                         >
@@ -354,6 +366,16 @@
         box-shadow: var(--shadow-lg);
         display: flex;
         flex-direction: column;
+    }
+
+    .submenu.flip-left {
+        left: auto;
+        right: 100%;
+    }
+
+    .submenu.flip-up {
+        top: auto;
+        bottom: 0;
     }
 
     /* ── Mobile (uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css) ── */

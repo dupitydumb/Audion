@@ -939,6 +939,72 @@ export class PluginRuntime {
         if (typeof args[0] !== 'number') return false;
         return invoke('update_track_cover_url', { trackId: args[0], coverUrl: args[1] || null });
 
+      case 'library.updateTrackMetadata':
+        // args: [trackId, metadata, options?]
+        if (typeof args[0] !== 'number' || !args[1] || typeof args[1] !== 'object') {
+          throw new Error('Invalid trackId or metadata object');
+        }
+        return (async () => {
+          const trackId = args[0] as number;
+          const rawMeta = args[1] as Record<string, any>;
+          const options = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as {
+            writeToFile?: boolean;
+            mergeMetadataJson?: boolean;
+          };
+
+          const payload: Record<string, any> = {};
+          if ('title' in rawMeta && typeof rawMeta.title === 'string') payload.title = rawMeta.title;
+          if ('artist' in rawMeta && typeof rawMeta.artist === 'string') payload.artist = rawMeta.artist;
+          if ('album' in rawMeta) payload.album = rawMeta.album ?? null;
+          if ('track_number' in rawMeta) payload.track_number = rawMeta.track_number ?? null;
+          if ('disc_number' in rawMeta) payload.disc_number = rawMeta.disc_number ?? null;
+          if ('duration' in rawMeta) payload.duration = rawMeta.duration ?? null;
+          if ('cover_url' in rawMeta) payload.cover_url = rawMeta.cover_url ?? null;
+
+          if ('metadata_json' in rawMeta) {
+            if (rawMeta.metadata_json === null) {
+              payload.metadata_json = null;
+            } else if (typeof rawMeta.metadata_json === 'object') {
+              let nextJson: Record<string, any> = rawMeta.metadata_json;
+              if (options.mergeMetadataJson !== false) {
+                const existingTrack = get(tracks).find((t) => t.id === trackId);
+                if (existingTrack?.metadata_json) {
+                  try {
+                    const parsed = JSON.parse(existingTrack.metadata_json);
+                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                      nextJson = { ...parsed, ...rawMeta.metadata_json };
+                    }
+                  } catch {
+                    // Replace if existing metadata_json is malformed
+                  }
+                }
+              }
+              payload.metadata_json = JSON.stringify(nextJson);
+            } else if (typeof rawMeta.metadata_json === 'string') {
+              payload.metadata_json = rawMeta.metadata_json;
+            }
+          }
+
+          const updatedTrack = await invoke<any>('update_track_metadata', {
+            trackId,
+            metadata: payload,
+            writeToFile: Boolean(options.writeToFile),
+          });
+
+          try {
+            await refreshAll();
+          } catch (refreshErr) {
+            console.warn('[PluginRuntime] Failed to refresh library after metadata update:', refreshErr);
+          }
+
+          const playing = get(currentTrack);
+          if (playing && playing.id === trackId && updatedTrack) {
+            currentTrack.set({ ...playing, ...updatedTrack });
+          }
+
+          return updatedTrack;
+        })();
+
       case 'settings.setDownloadLocation':
         // args: [path]
         try {
@@ -1061,6 +1127,20 @@ export class PluginRuntime {
       api.library.addTrackToPlaylist = (playlistId: number, trackId: number) => this.callHost(pluginName, 'library.addTrackToPlaylist', playlistId, trackId);
       api.library.updatePlaylistCover = (playlistId: number, coverUrl: string | null) => this.callHost(pluginName, 'library.updatePlaylistCover', playlistId, coverUrl);
       api.library.updateTrackCoverUrl = (trackId: number, coverUrl: string | null) => this.callHost(pluginName, 'library.updateTrackCoverUrl', trackId, coverUrl);
+      api.library.updateTrackMetadata = (
+        trackId: number,
+        metadata: {
+          title?: string;
+          artist?: string;
+          album?: string | null;
+          track_number?: number | null;
+          disc_number?: number | null;
+          duration?: number | null;
+          cover_url?: string | null;
+          metadata_json?: Record<string, any> | string | null;
+        },
+        options?: { writeToFile?: boolean; mergeMetadataJson?: boolean }
+      ) => this.callHost(pluginName, 'library.updateTrackMetadata', trackId, metadata, options);
     }
 
     if (this.hasPermission(pluginName, 'library:read')) {
