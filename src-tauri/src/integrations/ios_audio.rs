@@ -62,10 +62,16 @@ unsafe extern "C" {
         cover_path: *const c_char,
     );
     fn audion_ios_now_playing_set_playback(is_playing: i32, position_secs: f64);
-    fn audion_ios_avplayer_play(url: *const c_char, volume: f64, start_secs: f64);
+    fn audion_ios_avplayer_play(
+        url: *const c_char,
+        headers_json: *const c_char,
+        volume: f64,
+        start_secs: f64,
+    );
     fn audion_ios_avplayer_set_next(
         track_id: i64,
         url: *const c_char,
+        headers_json: *const c_char,
         title: *const c_char,
         artist: *const c_char,
         album: *const c_char,
@@ -233,10 +239,25 @@ pub extern "C" fn audion_ios_avplayer_event(
     }
 }
 
+fn effective_headers_cstring(url: &str) -> Option<CString> {
+    let map = crate::audio::stream_source::resolve_effective_headers_map(url);
+    if map.is_empty() {
+        return None;
+    }
+    let json = serde_json::to_string(&map).ok()?;
+    CString::new(json).ok()
+}
+
 pub fn avplayer_play(url: &str, volume: f64, start_secs: f64) -> Result<(), String> {
     let c_url = CString::new(url).map_err(|_| "Stream URL contains invalid NUL byte".to_string())?;
+    let c_headers = effective_headers_cstring(url);
     unsafe {
-        audion_ios_avplayer_play(c_url.as_ptr(), volume, start_secs);
+        audion_ios_avplayer_play(
+            c_url.as_ptr(),
+            c_headers.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
+            volume,
+            start_secs,
+        );
     }
     Ok(())
 }
@@ -251,6 +272,7 @@ pub fn avplayer_set_next(
     cover_url: Option<&str>,
 ) -> Result<(), String> {
     let c_url = CString::new(url).map_err(|_| "Next stream URL contains invalid NUL byte".to_string())?;
+    let c_headers = effective_headers_cstring(url);
     let c_title = title.and_then(|s| CString::new(s).ok());
     let c_artist = artist.and_then(|s| CString::new(s).ok());
     let c_album = album.and_then(|s| CString::new(s).ok());
@@ -274,6 +296,7 @@ pub fn avplayer_set_next(
         audion_ios_avplayer_set_next(
             track_id,
             c_url.as_ptr(),
+            c_headers.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             c_title.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             c_artist.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),
             c_album.as_ref().map_or(std::ptr::null(), |s| s.as_ptr()),

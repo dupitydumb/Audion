@@ -427,7 +427,9 @@ function _isManifestOrBlobStream(audioPath: string, format?: string | null): boo
         cleanPath.endsWith('.m3u8') ||
         cleanPath.endsWith('.pls') ||
         cleanPath.endsWith('.mpd') ||
-        cleanPath.includes('.sndcdn.com/playlist/')
+        cleanPath.includes('.sndcdn.com/playlist/') ||
+        cleanPath.includes('/api/manifest/hls') ||
+        cleanPath.includes('/hls_playlist/')
     );
 }
 
@@ -1110,13 +1112,13 @@ export async function playTrack(
                     return true;
                 };
 
+                const initialHeaders =
+                    resolvedMeta?.headers ??
+                    (trackForPlugins as any).stream_headers ??
+                    (track as any).stream_headers;
                 let playedViaNative = false;
                 let recordedNativeThrowFallback = false;
                 if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
-                    const initialHeaders =
-                        resolvedMeta?.headers ??
-                        (trackForPlugins as any).stream_headers ??
-                        (track as any).stream_headers;
                     try {
                         html5Stop();
                         await _registerTrackStreamHeaders(audioPath, initialHeaders);
@@ -1177,6 +1179,12 @@ export async function playTrack(
                     console.log(
                         `[Player] Routing stream to HTML5: nativeUsed=${_nativeAudioUsed}, isHttpStream=${isHttpStream}, isRadio=${isRadio}, isManifestOrBlob=${isManifestOrBlob}, isNativeUnsupported=${isNativeUnsupported}`,
                     );
+                    if (isHttpStream) {
+                        await _registerTrackStreamHeaders(
+                            audioPath,
+                            (track as any).stream_headers ?? initialHeaders,
+                        );
+                    }
                     activeBackend.set('html5');
                     await html5Play(audioPath, sliderToAudioVolume(get(volume)), startTime, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                     if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
@@ -2599,6 +2607,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
 
     try {
         nativeAudioStop().catch(() => { });
+        await _registerTrackStreamHeaders(playUrl, (track as any).stream_headers);
         activeBackend.set('html5');
         await html5Play(playUrl, vol, 0, rgDb);
         if (get(currentTrack)?.id !== track.id) {
@@ -2637,8 +2646,12 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
                     const altUrl = (isIOS && isAltHttp) ? altInfo!.url! : (altInfo?.rawBlobUrl || altInfo?.url);
                     if (altUrl && altUrl !== playUrl && get(currentTrack)?.id === track.id) {
                         (track as any).stream_url = altUrl;
+                        if (altInfo?.headers) {
+                            (track as any).stream_headers = altInfo.headers;
+                        }
                         _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
                         _syncCurrentTrackStream(track.id, altUrl, track);
+                        await _registerTrackStreamHeaders(altUrl, altInfo?.headers);
                         await html5Play(altUrl, vol, 0, rgDb);
                         if (get(currentTrack)?.id !== track.id) {
                             html5Stop();

@@ -1155,6 +1155,10 @@ pub fn run() {
                 tracing::info!("Registering SMTC state");
                 app.manage(integrations::smtc::SmtcState::uninitialized());
             }
+            if let Ok(base_tmp_dir) = app.path().app_cache_dir().or_else(|_| app.path().app_data_dir()) {
+                audio::stream_source::set_stream_temp_dir(base_tmp_dir.join("stream_tmp"));
+            }
+
             #[cfg(target_os = "ios")]
             {
                 integrations::ios_audio::init(app.handle().clone());

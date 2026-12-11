@@ -422,10 +422,31 @@ static void audion_cleanup_avplayer_locked_main(void) {
     gAvLastCenterPlaying = -1;
 }
 
-void audion_ios_avplayer_play(const char *url_c, double volume, double start_secs) {
+static AVURLAsset *audion_make_avurl_asset(NSURL *nsUrl, const char *headers_json_c) {
+    if (headers_json_c && headers_json_c[0] != '\0') {
+        NSData *data = [NSData dataWithBytes:headers_json_c length:strlen(headers_json_c)];
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if ([parsed isKindOfClass:[NSDictionary class]] && [(NSDictionary *)parsed count] > 0) {
+            NSMutableDictionary<NSString *, NSString *> *cleanHeaders = [NSMutableDictionary dictionary];
+            [(NSDictionary *)parsed enumerateKeysAndObjectsUsingBlock:^(id key, id val, BOOL *stop) {
+                (void)stop;
+                if ([key isKindOfClass:[NSString class]] && [val isKindOfClass:[NSString class]]) {
+                    cleanHeaders[(NSString *)key] = (NSString *)val;
+                }
+            }];
+            if (cleanHeaders.count > 0) {
+                return [AVURLAsset URLAssetWithURL:nsUrl options:@{ @"AVURLAssetHTTPHeaderFieldsKey": cleanHeaders }];
+            }
+        }
+    }
+    return [AVURLAsset URLAssetWithURL:nsUrl options:nil];
+}
+
+void audion_ios_avplayer_play(const char *url_c, const char *headers_json_c, double volume, double start_secs) {
     if (!url_c) return;
     NSString *urlStr = [NSString stringWithUTF8String:url_c];
     if (!urlStr || urlStr.length == 0) return;
+    NSString *headersJson = headers_json_c ? [NSString stringWithUTF8String:headers_json_c] : nil;
 
     dispatch_async(dispatch_get_main_queue(), ^{
         audion_configure_and_activate_session();
@@ -440,7 +461,7 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
             return;
         }
 
-        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:nsUrl options:nil];
+        AVURLAsset *asset = audion_make_avurl_asset(nsUrl, headersJson ? headersJson.UTF8String : NULL);
         AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:asset];
 
         if (!gAvPlayer) {
@@ -518,6 +539,7 @@ void audion_ios_avplayer_play(const char *url_c, double volume, double start_sec
 void audion_ios_avplayer_set_next(
     int64_t track_id,
     const char *url_c,
+    const char *headers_json_c,
     const char *title_c,
     const char *artist_c,
     const char *album_c,
@@ -527,6 +549,7 @@ void audion_ios_avplayer_set_next(
     if (!url_c || track_id == 0) return;
     NSString *urlStr = [NSString stringWithUTF8String:url_c];
     if (!urlStr || urlStr.length == 0) return;
+    NSString *headersJson = headers_json_c ? [NSString stringWithUTF8String:headers_json_c] : nil;
 
     NSString *title = title_c ? [NSString stringWithUTF8String:title_c] : nil;
     NSString *artist = artist_c ? [NSString stringWithUTF8String:artist_c] : nil;
@@ -541,7 +564,7 @@ void audion_ios_avplayer_set_next(
         NSURL *nsUrl = [NSURL URLWithString:urlStr];
         if (!nsUrl) return;
 
-        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:nsUrl options:nil];
+        AVURLAsset *asset = audion_make_avurl_asset(nsUrl, headersJson ? headersJson.UTF8String : NULL);
         AVPlayerItem *nextItem = [AVPlayerItem playerItemWithAsset:asset];
         if (!nextItem) return;
 

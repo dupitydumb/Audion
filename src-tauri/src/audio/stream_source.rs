@@ -1,23 +1,25 @@
 //! Unified MediaSource opener for local files and progressive HTTP(S) streams.
 //!
-//! Uses `stream-download` (`reqwest-rustls` + `TempStorageProvider`) so `rodio` /
-//! `SymphoniaSource` / `OpusSource` can read and seek remote HTTP/HTTPS URLs
-//! (YouTube progressive streams, Subsonic, Audion Server) through the exact same
-//! native Rust audio pipeline and DSP chain as local files.
+//! Uses `stream-download` (`TempStorageProvider`) backed by Audion's `reqwest`
+//! (`rustls-tls`) client so `rodio` / `SymphoniaSource` / `OpusSource` can read
+//! and seek remote HTTP/HTTPS URLs (YouTube progressive streams, Subsonic,
+//! Audion Server) through the exact same native Rust audio pipeline and DSP
+//! chain as local files.
 
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam::channel::Sender;
-use stream_download::http::HttpStream;
-use stream_download::http::reqwest::Client as StreamReqwestClient;
-use stream_download::http::reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use stream_download::source::SourceStream;
+use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Client as ReqwestClient, Response as ReqwestResponse};
+use stream_download::http::{Client as StreamHttpClient, ClientResponse, HttpStream, ResponseHeaders};
+use stream_download::source::{DecodeError, SourceStream};
 use stream_download::storage::temp::TempStorageProvider;
 use stream_download::{Settings, StreamDownload, StreamPhase};
 use symphonia::core::io::MediaSource;
@@ -106,6 +108,174 @@ fn resolve_effective_headers(url_str: &str, parsed: &reqwest::Url) -> (Option<St
 
     let effective_ua = explicit_ua.or_else(|| infer_stream_user_agent(parsed).map(str::to_string));
     (effective_ua, header_map)
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn resolve_effective_headers_map(url_str: &str) -> HashMap<String, String> {
+    let Ok(parsed) = url_str.parse::<reqwest::Url>() else {
+        return HashMap::new();
+    };
+    let (ua, header_map) = resolve_effective_headers(url_str, &parsed);
+    let mut out = HashMap::new();
+    for (k, v) in header_map.iter() {
+        if let Ok(val) = v.to_str() {
+            out.insert(k.as_str().to_string(), val.to_string());
+        }
+    }
+    if let Some(user_agent) = ua {
+        out.insert("User-Agent".to_string(), user_agent);
+    }
+    out
+}
+
+static STREAM_TEMP_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_stream_temp_dir(dir: PathBuf) {
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let _ = STREAM_TEMP_DIR.set(dir);
+    }
+}
+
+fn stream_temp_storage() -> TempStorageProvider {
+    if let Some(dir) = STREAM_TEMP_DIR.get() {
+        if dir.exists() {
+            return TempStorageProvider::new_in(dir);
+        }
+    }
+    TempStorageProvider::new()
+}
+
+struct SyncByteStream(
+    Mutex<Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>>,
+);
+
+impl futures::Stream for SyncByteStream {
+    type Item = Result<bytes::Bytes, reqwest::Error>;
+
+    fn poll_next(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match self.0.lock() {
+            Ok(mut guard) => guard.as_mut().poll_next(cx),
+            Err(_) => std::task::Poll::Ready(None),
+        }
+    }
+}
+
+struct AudionHeaders(HeaderMap);
+
+impl ResponseHeaders for AudionHeaders {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.0.get(name).and_then(|v| v.to_str().ok())
+    }
+}
+
+#[derive(Debug)]
+struct AudionFetchError {
+    source: reqwest::Error,
+    response: ReqwestResponse,
+}
+
+impl std::fmt::Display for AudionFetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Failed to fetch: {}", self.source)
+    }
+}
+
+impl std::error::Error for AudionFetchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+impl DecodeError for AudionFetchError {
+    async fn decode_error(self) -> String {
+        match self.response.text().await {
+            Ok(text) => format!("{}: {}", self.source, text),
+            Err(e) => format!("{}. Error decoding response: {}", self.source, e),
+        }
+    }
+}
+
+struct AudionHttpResponse(ReqwestResponse);
+
+impl ClientResponse for AudionHttpResponse {
+    type ResponseError = AudionFetchError;
+    type StreamError = reqwest::Error;
+    type Headers = AudionHeaders;
+
+    fn content_length(&self) -> Option<u64> {
+        self.0
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+    }
+
+    fn content_type(&self) -> Option<&str> {
+        self.0
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+    }
+
+    fn headers(&self) -> Self::Headers {
+        AudionHeaders(self.0.headers().clone())
+    }
+
+    fn into_result(self) -> Result<Self, Self::ResponseError> {
+        match self.0.error_for_status_ref() {
+            Ok(_) => Ok(self),
+            Err(source) => Err(AudionFetchError {
+                source,
+                response: self.0,
+            }),
+        }
+    }
+
+    fn stream(
+        self,
+    ) -> Box<dyn futures::Stream<Item = Result<bytes::Bytes, Self::StreamError>> + Unpin + Send + Sync>
+    {
+        Box::new(SyncByteStream(Mutex::new(Box::pin(self.0.bytes_stream()))))
+    }
+}
+
+#[derive(Clone)]
+struct AudionHttpClient(ReqwestClient);
+
+impl StreamHttpClient for AudionHttpClient {
+    type Url = reqwest::Url;
+    type Headers = AudionHeaders;
+    type Response = AudionHttpResponse;
+    type Error = reqwest::Error;
+
+    fn create() -> Self {
+        Self(ReqwestClient::new())
+    }
+
+    async fn get(&self, url: &Self::Url) -> Result<Self::Response, Self::Error> {
+        self.0.get(url.clone()).send().await.map(AudionHttpResponse)
+    }
+
+    async fn get_range(
+        &self,
+        url: &Self::Url,
+        start: u64,
+        end: Option<u64>,
+    ) -> Result<Self::Response, Self::Error> {
+        let range = match end {
+            Some(end) => format!("bytes={}-{}", start, end),
+            None => format!("bytes={}-", start),
+        };
+        self.0
+            .get(url.clone())
+            .header(header::RANGE, range)
+            .send()
+            .await
+            .map(AudionHttpResponse)
+    }
 }
 
 static STREAM_RUNTIME: OnceLock<Result<tokio::runtime::Runtime, String>> = OnceLock::new();
@@ -380,7 +550,7 @@ fn open_media_source_ex(
     let progress_tx = event_tx.clone();
     let mut last_reported: f32 = -1.0;
     let settings = Settings::default().on_progress(
-        move |stream: &HttpStream<StreamReqwestClient>, state, _| {
+        move |stream: &HttpStream<AudionHttpClient>, state, _| {
             let is_complete = matches!(state.phase, StreamPhase::Complete);
             if is_complete {
                 complete_flag.store(true, Ordering::Release);
@@ -410,28 +580,31 @@ fn open_media_source_ex(
     let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
     let mut reader = rt
         .block_on(async move {
-            if ua.is_some() || !extra_headers.is_empty() {
-                let mut builder = StreamReqwestClient::builder();
-                if !extra_headers.is_empty() {
-                    builder = builder.default_headers(extra_headers);
-                }
-                if let Some(user_agent) = ua {
-                    builder = builder.user_agent(user_agent);
-                }
-                let client = builder
-                    .build()
-                    .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-                let stream = HttpStream::new(client, parsed)
-                    .await
-                    .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
-                StreamDownload::from_stream(stream, TempStorageProvider::new(), settings)
-                    .await
-                    .map_err(|e| format!("Failed to start stream download: {}", e))
-            } else {
-                StreamDownload::new_http(parsed, TempStorageProvider::new(), settings)
-                    .await
-                    .map_err(|e| format!("Failed to open HTTP stream: {}", e))
+            let mut default_headers = HeaderMap::new();
+            default_headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
+            default_headers.insert(
+                header::ACCEPT_LANGUAGE,
+                HeaderValue::from_static("en-US,en;q=0.9"),
+            );
+            for (k, v) in extra_headers.iter() {
+                default_headers.insert(k.clone(), v.clone());
             }
+
+            let mut builder = ReqwestClient::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .default_headers(default_headers);
+            if let Some(user_agent) = ua {
+                builder = builder.user_agent(user_agent);
+            }
+            let client = builder
+                .build()
+                .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+            let stream = HttpStream::new(AudionHttpClient(client), parsed)
+                .await
+                .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;
+            StreamDownload::from_stream(stream, stream_temp_storage(), settings)
+                .await
+                .map_err(|e| format!("Failed to start stream download: {}", e))
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
