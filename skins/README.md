@@ -5,6 +5,7 @@ This directory contains reference skins for Audion. Audion supports both **modul
 ## Reference Skins
 - `winamp-classic/` & `winamp-classic.audionskin` — Retro Hi-Fi deck with `skin.ini`, `user.css`, and an animated canvas spectrum analyzer (`effect.js`).
 - `apple-music/` & `apple-music.audionskin` — Cupertino-inspired light/dark/OLED/Classical schemes with `skin.ini` and `user.css`.
+- `braun-hifi/` & `braun-hifi.audionskin` — Tactile industrial Hi-Fi skin with a floating player deck, machined panels, calibrated faders, 4 light/dark schemes (`Light`, `Charcoal`, `Black`, `Olive`), and an accent-reactive acoustic matrix/reel overlay (`effect.js`).
 
 ## Installing Custom Skins
 Place your skin folder or `.audionskin` file in Audion's skins directory:

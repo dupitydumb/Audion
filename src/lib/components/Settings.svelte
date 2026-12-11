@@ -354,6 +354,22 @@
       ],
     },
     {
+      sectionId: "playback",
+      targetElementId: "setting-smart-shuffle",
+      tab: "playback",
+      tabLabel: "Playback",
+      title: "Smart Shuffle",
+      subtitle: "Weight shuffle order using your listening history",
+      keywords: [
+        "playback",
+        "shuffle",
+        "smart",
+        "random",
+        "history",
+        "weighted",
+      ],
+    },
+    {
       sectionId: "lyrics",
       targetElementId: "setting-lyrics-autofetch",
       tab: "playback",

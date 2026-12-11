@@ -161,6 +161,16 @@ pub struct StatsSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackAffinity {
+    pub track_id: i64,
+    pub play_count: i64,
+    /// average fraction of the track that was actually listened to (0..1); none when unknown
+    pub avg_completion: Option<f64>,
+    pub last_played_secs_ago: Option<i64>,
+    pub liked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DailyPlayCount {
     pub day: String,
     pub plays: i64,

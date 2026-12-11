@@ -1,0 +1,108 @@
+{
+  "version": 2,
+  "name": "Braun Hi-Fi",
+  "author": "Audion Community",
+  "description": "Tactile industrial Hi-Fi skin inspired by classic Braun audio hardware, with a floating player deck, machined panels, calibrated faders, and 4 light/dark color schemes.",
+  "accentColor": "#FF4F00",
+  "mode": "light",
+  "customColors": {
+    "bgBase": "#E9E7E1",
+    "bgElevated": "#F4F2EC",
+    "bgSurface": "#DFDDD6",
+    "bgHighlight": "#D4D1C7",
+    "textPrimary": "#161614",
+    "textSecondary": "#54534D",
+    "textSubdued": "#78766E",
+    "borderColor": "#C8C5BB",
+    "sidebarBg": "#E2E0D9",
+    "playerBg": "#F2F0EA"
+  },
+  "background": {
+    "type": "none",
+    "value": "",
+    "opacity": 1,
+    "blur": 0,
+    "fixed": false
+  },
+  "animation": {
+    "reducedMotion": false,
+    "pageTransition": "fade",
+    "playerVisualization": "bars",
+    "hoverScale": true,
+    "accentPulse": true,
+    "transitionSpeed": "fast"
+  },
+  "activeScheme": "Light",
+  "schemes": {
+    "Light": {
+      "name": "Light",
+      "mode": "light",
+      "accentColor": "#FF4F00",
+      "customColors": {
+        "bgBase": "#E9E7E1",
+        "bgElevated": "#F4F2EC",
+        "bgSurface": "#DFDDD6",
+        "bgHighlight": "#D4D1C7",
+        "textPrimary": "#161614",
+        "textSecondary": "#54534D",
+        "textSubdued": "#78766E",
+        "borderColor": "#C8C5BB",
+        "sidebarBg": "#E2E0D9",
+        "playerBg": "#F2F0EA"
+      }
+    },
+    "Charcoal": {
+      "name": "Charcoal",
+      "mode": "dark",
+      "accentColor": "#FF5714",
+      "customColors": {
+        "bgBase": "#17181A",
+        "bgElevated": "#202225",
+        "bgSurface": "#282B30",
+        "bgHighlight": "#33373E",
+        "textPrimary": "#F3F2EE",
+        "textSecondary": "#A5A8AE",
+        "textSubdued": "#757982",
+        "borderColor": "#32363D",
+        "sidebarBg": "#131416",
+        "playerBg": "#1E2024"
+      }
+    },
+    "Black": {
+      "name": "Black",
+      "mode": "dark",
+      "accentColor": "#00C2FF",
+      "customColors": {
+        "bgBase": "#08090B",
+        "bgElevated": "#111317",
+        "bgSurface": "#181B21",
+        "bgHighlight": "#222730",
+        "textPrimary": "#F4F7FA",
+        "textSecondary": "#97A1B0",
+        "textSubdued": "#636C7B",
+        "borderColor": "#242933",
+        "sidebarBg": "#060708",
+        "playerBg": "#0F1115"
+      }
+    },
+    "Olive": {
+      "name": "Olive",
+      "mode": "dark",
+      "accentColor": "#EAB308",
+      "customColors": {
+        "bgBase": "#181B16",
+        "bgElevated": "#21251E",
+        "bgSurface": "#2B3027",
+        "bgHighlight": "#363C31",
+        "textPrimary": "#EFF2E8",
+        "textSecondary": "#A8B09E",
+        "textSubdued": "#78816E",
+        "borderColor": "#394033",
+        "sidebarBg": "#141712",
+        "playerBg": "#1F231C"
+      }
+    }
+  },
+  "customCss": "/* ============================================================\n   Braun Hi-Fi Skin (Engine v2)\n   Tactile industrial audio console with Light / Charcoal / Black / Olive schemes\n   ============================================================ */\n\n:root {\n  font-family: \"Inter\", \"Helvetica Neue\", \"Segoe UI\", system-ui, sans-serif !important;\n  --radius-xs: 2px;\n  --radius-sm: 4px;\n  --radius-md: 8px;\n  --radius-lg: 12px;\n  --radius-full: 9999px;\n\n  --bh-font-mono: \"JetBrains Mono\", \"SF Mono\", \"Consolas\", ui-monospace, monospace;\n}\n\n:root[data-theme=\"dark\"] {\n  --bh-bevel-top: rgba(255, 255, 255, 0.06);\n  --bh-bevel-strong: rgba(255, 255, 255, 0.11);\n  --bh-groove: rgba(0, 0, 0, 0.38);\n  --bh-keycap-bg: linear-gradient(180deg, color-mix(in srgb, var(--skin-bg-surface) 92%, #ffffff 8%), var(--skin-bg-surface));\n  --bh-shadow-panel: 0 1px 0 var(--bh-bevel-top) inset, 0 8px 24px rgba(0, 0, 0, 0.35);\n  --bh-shadow-deck: 0 1px 0 var(--bh-bevel-strong) inset, 0 12px 32px rgba(0, 0, 0, 0.48);\n  --bh-shadow-btn: 0 1px 0 var(--bh-bevel-strong) inset, 0 2px 4px rgba(0, 0, 0, 0.35);\n}\n\n:root[data-theme=\"light\"] {\n  --bh-bevel-top: rgba(255, 255, 255, 0.75);\n  --bh-bevel-strong: rgba(255, 255, 255, 0.9);\n  --bh-groove: color-mix(in srgb, var(--skin-bg-base) 78%, #000000 10%);\n  --bh-keycap-bg: linear-gradient(180deg, #ffffff, color-mix(in srgb, var(--skin-bg-elevated) 92%, #000000 4%));\n  --bh-shadow-panel: 0 1px 0 var(--bh-bevel-top) inset, 0 4px 16px rgba(22, 22, 20, 0.06);\n  --bh-shadow-deck: 0 1px 0 var(--bh-bevel-strong) inset, 0 10px 28px rgba(22, 22, 20, 0.12);\n  --bh-shadow-btn: 0 1px 0 var(--bh-bevel-strong) inset, 0 1px 3px rgba(22, 22, 20, 0.12);\n}\n\n/* ============================================================\n   DESKTOP MODULAR HARDWARE CHASSIS\n   ============================================================ */\nhtml:not(.layout-mobile) .app-container {\n  background: var(--skin-bg-base) !important;\n}\n\nhtml:not(.layout-mobile) .app-layout {\n  padding: 10px 12px !important;\n  gap: 10px !important;\n  background: transparent !important;\n}\n\nhtml:not(.layout-mobile) .sidebar {\n  background: color-mix(in srgb, var(--skin-sidebar-bg) 92%, transparent) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 12px !important;\n  box-shadow: var(--bh-shadow-panel) !important;\n}\n\nhtml:not(.layout-mobile) .main-view {\n  background: color-mix(in srgb, var(--skin-bg-elevated) 94%, transparent) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 12px !important;\n  box-shadow: var(--bh-shadow-panel) !important;\n  overflow: hidden !important;\n}\n\n/* ============================================================\n   TITLEBAR & RECESSED SEARCH\n   ============================================================ */\n.titlebar {\n  background: var(--skin-bg-base) !important;\n  border-bottom: 1px solid var(--skin-border) !important;\n  box-shadow: none !important;\n}\n\n.nav-btn {\n  background: var(--bh-keycap-bg) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 50% !important;\n  color: var(--skin-text-secondary) !important;\n  box-shadow: var(--bh-shadow-btn) !important;\n  transition: border-color 140ms ease, color 140ms ease, transform 80ms ease !important;\n}\n\n.nav-btn:hover {\n  color: var(--skin-text-primary) !important;\n  border-color: var(--skin-text-subdued) !important;\n}\n\n.nav-btn:active {\n  transform: translateY(1px) !important;\n}\n\n.search-input-wrapper {\n  background: var(--bh-groove) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 6px !important;\n  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18) !important;\n  transition: border-color 140ms ease, box-shadow 140ms ease !important;\n}\n\n.search-wrapper-outer:focus-within .search-input-wrapper {\n  border-color: var(--accent-primary) !important;\n  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 24%, transparent) !important;\n}\n\n.search-input {\n  font-family: var(--bh-font-mono) !important;\n  font-size: 12.5px !important;\n  color: var(--skin-text-primary) !important;\n}\n\n.search-input::placeholder {\n  color: var(--skin-text-subdued) !important;\n}\n\n/* ============================================================\n   SIDEBAR NAVIGATION & LED INDICATORS\n   ============================================================ */\n.nav-section-title {\n  font-family: var(--bh-font-mono) !important;\n  font-size: 10px !important;\n  font-weight: 700 !important;\n  letter-spacing: 0.11em !important;\n  text-transform: uppercase !important;\n  color: var(--skin-text-subdued) !important;\n  padding: 12px 14px 5px 14px !important;\n}\n\n.nav-item {\n  position: relative !important;\n  border-radius: 6px !important;\n  margin: 2px 8px !important;\n  padding: 7px 10px 7px 14px !important;\n  font-size: 13px !important;\n  font-weight: 500 !important;\n  color: var(--skin-text-secondary) !important;\n  transition: background-color 120ms ease, color 120ms ease !important;\n}\n\n.nav-item:hover:not(.active) {\n  background: var(--skin-bg-highlight) !important;\n  color: var(--skin-text-primary) !important;\n}\n\n.nav-item.active {\n  background: color-mix(in srgb, var(--accent-primary) 13%, transparent) !important;\n  color: var(--skin-text-primary) !important;\n  font-weight: 600 !important;\n}\n\n.nav-item.active::before {\n  content: \"\" !important;\n  position: absolute !important;\n  left: 4px !important;\n  top: 22% !important;\n  bottom: 22% !important;\n  width: 3px !important;\n  border-radius: 99px !important;\n  background: var(--accent-primary) !important;\n}\n\n.nav-count {\n  font-family: var(--bh-font-mono) !important;\n  font-variant-numeric: tabular-nums !important;\n  font-size: 11px !important;\n  padding: 1px 6px !important;\n  border-radius: 4px !important;\n  background: var(--bh-groove) !important;\n  border: 1px solid var(--skin-border) !important;\n  color: var(--skin-text-secondary) !important;\n}\n\n/* ============================================================\n   FLOATING HARDWARE PLAYER DECK\n   ============================================================ */\nhtml:not(.layout-mobile) .player-bar {\n  margin: 0 12px 12px 12px !important;\n  width: calc(100% - 24px) !important;\n  height: calc(var(--player-height) - 8px) !important;\n  border-radius: 16px !important;\n  border: 1px solid var(--skin-border) !important;\n  background: color-mix(in srgb, var(--skin-player-bg) 94%, transparent) !important;\n  box-shadow: var(--bh-shadow-deck) !important;\n}\n\n/* Circular Tape-Reel Album Art Platter */\n.player-bar .album-art {\n  position: relative !important;\n  border-radius: 50% !important;\n  border: 2px solid var(--skin-border) !important;\n  padding: 2px !important;\n  background: var(--bh-groove) !important;\n  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25) !important;\n  overflow: hidden !important;\n}\n\n.player-bar .album-art .album-art-inner,\n.player-bar .album-art img {\n  border-radius: 50% !important;\n}\n\n.player-bar .album-art::after {\n  content: \"\" !important;\n  position: absolute !important;\n  inset: 50% auto auto 50% !important;\n  width: 10px !important;\n  height: 10px !important;\n  transform: translate(-50%, -50%) !important;\n  border-radius: 50% !important;\n  background: var(--skin-player-bg) !important;\n  border: 2px solid var(--skin-border) !important;\n  pointer-events: none !important;\n  z-index: 2 !important;\n}\n\n/* Tactile Keycap Transport Buttons */\n.controls-buttons .icon-btn {\n  background: var(--bh-keycap-bg) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 6px !important;\n  color: var(--skin-text-secondary) !important;\n  box-shadow: var(--bh-shadow-btn) !important;\n  transition: border-color 120ms ease, color 120ms ease, transform 70ms ease !important;\n}\n\n.controls-buttons .icon-btn:hover {\n  color: var(--skin-text-primary) !important;\n  border-color: var(--skin-text-subdued) !important;\n}\n\n.controls-buttons .icon-btn:active {\n  transform: translateY(1px) !important;\n  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25) !important;\n}\n\n.controls-buttons .icon-btn.active {\n  color: var(--accent-primary) !important;\n  border-color: var(--accent-primary) !important;\n  background: color-mix(in srgb, var(--accent-primary) 12%, var(--skin-bg-surface)) !important;\n}\n\n/* Primary Hardware Play Actuator */\n.player-bar .play-btn {\n  background: var(--accent-primary) !important;\n  color: var(--text-on-accent) !important;\n  border: 1px solid color-mix(in srgb, var(--accent-primary) 70%, #000000) !important;\n  border-radius: 50% !important;\n  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 3px 10px color-mix(in srgb, var(--accent-primary) 35%, transparent) !important;\n  transition: transform 90ms ease, filter 120ms ease !important;\n}\n\n.player-bar .play-btn:hover {\n  filter: brightness(1.08) !important;\n  transform: scale(1.04) !important;\n}\n\n.player-bar .play-btn:active {\n  transform: scale(0.96) translateY(1px) !important;\n}\n\n/* Recessed Fader Track & Precision Fader Cap */\n.progress-bar,\n.volume-bar {\n  height: 7px !important;\n  background: var(--bh-groove) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 4px !important;\n  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22) !important;\n}\n\n.progress-fill,\n.volume-fill {\n  background: var(--accent-primary) !important;\n  border-radius: 3px !important;\n}\n\n.progress-thumb,\n.volume-thumb {\n  width: 10px !important;\n  height: 16px !important;\n  border-radius: 3px !important;\n  background: var(--bh-keycap-bg) !important;\n  border: 1px solid var(--skin-text-subdued) !important;\n  box-shadow: var(--bh-shadow-btn) !important;\n  opacity: 1 !important;\n}\n\n/* Tabular Monospace LCD Time Pills */\n.player-bar .time {\n  font-family: var(--bh-font-mono) !important;\n  font-variant-numeric: tabular-nums !important;\n  font-size: 11px !important;\n  font-weight: 600 !important;\n  color: var(--skin-text-primary) !important;\n  background: var(--bh-groove) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 4px !important;\n  padding: 2px 6px !important;\n}\n\n/* ============================================================\n   MEDIA CARDS (SWISS GRID HARDWARE TILES)\n   ============================================================ */\n.media-card,\n.card {\n  background: var(--skin-bg-surface) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 10px !important;\n  box-shadow: 0 1px 0 var(--bh-bevel-top) inset !important;\n  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease !important;\n}\n\n.media-card:hover,\n.card:hover {\n  background: var(--skin-bg-highlight) !important;\n  border-color: var(--skin-text-subdued) !important;\n}\n\n.media-card .cover,\n.card .cover {\n  border-radius: 6px !important;\n  border: 1px solid var(--skin-border) !important;\n}\n\n.play-button {\n  background: var(--accent-primary) !important;\n  color: var(--text-on-accent) !important;\n  border: 1px solid rgba(0, 0, 0, 0.15) !important;\n  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;\n}\n\n/* ============================================================\n   TRACK ROWS (CALIBRATED TELEMETRY LIST)\n   ============================================================ */\n.track-row {\n  border-radius: 6px !important;\n  border-bottom: 1px solid color-mix(in srgb, var(--skin-border) 55%, transparent) !important;\n  transition: background-color 110ms ease !important;\n}\n\n.track-row:hover {\n  background: var(--skin-bg-highlight) !important;\n}\n\n.track-row.playing {\n  background: color-mix(in srgb, var(--accent-primary) 12%, var(--skin-bg-surface)) !important;\n  box-shadow: inset 3px 0 0 var(--accent-primary) !important;\n}\n\n.track-row.playing .track-name,\n.track-row .track-num,\n.track-row .track-duration {\n  font-variant-numeric: tabular-nums !important;\n}\n\n.track-row .track-duration,\n.track-row .track-num {\n  font-family: var(--bh-font-mono) !important;\n  font-size: 12px !important;\n}\n\n.track-row.playing .track-name {\n  color: var(--accent-primary) !important;\n  font-weight: 600 !important;\n}\n\n/* ============================================================\n   SETTINGS, CHIPS, TABS & BUTTONS\n   ============================================================ */\n.settings-card {\n  background: var(--skin-bg-surface) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 10px !important;\n  box-shadow: 0 1px 0 var(--bh-bevel-top) inset !important;\n}\n\n.category-chip,\n.plugin-view .tab {\n  border-radius: 6px !important;\n  border: 1px solid var(--skin-border) !important;\n  background: var(--skin-bg-surface) !important;\n  color: var(--skin-text-secondary) !important;\n  font-size: 12px !important;\n  font-weight: 500 !important;\n}\n\n.category-chip.active,\n.plugin-view .tab.active {\n  background: var(--accent-primary) !important;\n  border-color: var(--accent-primary) !important;\n  color: var(--text-on-accent) !important;\n  font-weight: 600 !important;\n}\n\n.toggle-btn {\n  border: 1px solid var(--skin-border) !important;\n  background: var(--bh-groove) !important;\n}\n\n.toggle-btn.active {\n  background: var(--accent-primary) !important;\n  border-color: var(--accent-primary) !important;\n}\n\n/* ============================================================\n   MOBILE HARDWARE CONTROLS\n   ============================================================ */\nhtml.layout-mobile .bottom-nav {\n  background: color-mix(in srgb, var(--skin-sidebar-bg) 94%, transparent) !important;\n  border-top: 1px solid var(--skin-border) !important;\n}\n\nhtml.layout-mobile .bottom-nav .nav-item.active {\n  color: var(--accent-primary) !important;\n}\n\nhtml.layout-mobile .mobile-mini-player {\n  background: var(--skin-player-bg) !important;\n  border: 1px solid var(--skin-border) !important;\n  border-radius: 14px !important;\n  box-shadow: var(--bh-shadow-deck) !important;\n}\n\nhtml.layout-mobile .mini-progress-fill {\n  background: var(--accent-primary) !important;\n}\n\n/* ============================================================\n   SCROLLBARS & MOTION\n   ============================================================ */\n::-webkit-scrollbar {\n  width: 7px !important;\n  height: 7px !important;\n}\n\n::-webkit-scrollbar-track {\n  background: transparent !important;\n}\n\n::-webkit-scrollbar-thumb {\n  background: var(--skin-border) !important;\n  border-radius: 4px !important;\n}\n\n::-webkit-scrollbar-thumb:hover {\n  background: var(--skin-text-subdued) !important;\n}\n",
+  "customJs": "// Braun Hi-Fi Acoustic Matrix & Tape Reel Telemetry Overlay\n// Adapts to active scheme accent color and light/dark data-theme attribute.\nlet rafId = null;\nlet angle = 0;\n\nfunction parseHexRgb(hex) {\n  if (typeof hex !== 'string') return { r: 255, g: 79, b: 0 };\n  const clean = hex.trim().replace(/^#/, '');\n  const full = clean.length === 3\n    ? clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2]\n    : clean.slice(0, 6);\n  const num = parseInt(full, 16);\n  if (Number.isNaN(num)) return { r: 255, g: 79, b: 0 };\n  return {\n    r: (num >> 16) & 255,\n    g: (num >> 8) & 255,\n    b: num & 255,\n  };\n}\n\nfunction drawSpeakerMatrix(w, h, isLight) {\n  const dotInk = isLight ? '22, 22, 20' : '243, 242, 238';\n  const spacing = 14;\n  const cols = 10;\n  const rows = 8;\n\n  // Top-right corner acoustic grille\n  for (let gx = 0; gx < cols; gx++) {\n    for (let gy = 0; gy < rows; gy++) {\n      const fade = Math.max(0, 1 - (gx + gy) / (cols + rows - 2));\n      if (fade <= 0.05) continue;\n      const x = w - 26 - gx * spacing;\n      const y = 76 + gy * spacing;\n      ctx.fillStyle = `rgba(${dotInk}, ${(fade * (isLight ? 0.075 : 0.06)).toFixed(3)})`;\n      ctx.beginPath();\n      ctx.arc(x, y, 1.35, 0, Math.PI * 2);\n      ctx.fill();\n    }\n  }\n}\n\nfunction drawCalibrationReel(cx, cy, radius, rotation, rgb, isLight) {\n  const neutralInk = isLight ? '22, 22, 20' : '243, 242, 238';\n\n  ctx.save();\n  ctx.translate(cx, cy);\n  ctx.rotate(rotation);\n\n  // Outer dashed precision calibration ring\n  ctx.strokeStyle = `rgba(${neutralInk}, ${isLight ? 0.07 : 0.055})`;\n  ctx.lineWidth = 1;\n  ctx.setLineDash([4, 8]);\n  ctx.beginPath();\n  ctx.arc(0, 0, radius, 0, Math.PI * 2);\n  ctx.stroke();\n\n  // Accent-tinted rotating tape-reel arc segments\n  ctx.setLineDash([]);\n  ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isLight ? 0.14 : 0.12})`;\n  ctx.lineWidth = 1.75;\n  for (let s = 0; s < 3; s++) {\n    const start = (s * Math.PI * 2) / 3;\n    ctx.beginPath();\n    ctx.arc(0, 0, radius * 0.72, start, start + 0.75);\n    ctx.stroke();\n  }\n\n  ctx.restore();\n}\n\nfunction render() {\n  const w = canvas.clientWidth || window.innerWidth;\n  const h = canvas.clientHeight || window.innerHeight;\n  ctx.clearRect(0, 0, w, h);\n\n  const isLight = document.documentElement.getAttribute('data-theme') === 'light';\n  const rgb = parseHexRgb(accent);\n\n  drawSpeakerMatrix(w, h, isLight);\n  drawCalibrationReel(w - 92, 128, 62, angle, rgb, isLight);\n  drawCalibrationReel(84, h - 134, 48, -angle * 0.7, rgb, isLight);\n\n  angle += 0.0022;\n  rafId = requestAnimationFrame(render);\n}\n\nrender();\nreturn () => {\n  if (rafId) cancelAnimationFrame(rafId);\n};\n"
+}

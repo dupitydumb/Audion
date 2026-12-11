@@ -26,6 +26,7 @@ import { recordTrackPlay, recordRecentPlayContext } from '$lib/stores/activity';
 import { submitListenbrainzListen, submitLastfmNowPlaying, submitLastfmScrobble } from '$lib/api/tauri';
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { pluginStore } from '$lib/stores/plugin-store';
+import { buildSmartOrder, type TrackAffinity } from './smartShuffle';
 import {
     nativeAudioPlay, nativeAudioPreload, nativeAudioPause, nativeAudioResume,
     nativeAudioStop, nativeAudioSetVolume, nativeAudioSeek, nativeAudioSetRepeatOne,
@@ -1374,6 +1375,9 @@ export function playTracks(
         console.log(`Regenerating shuffle with forced start: ${startIndex}`);
         shuffledIndices.set(newShuffledIndices);
         shuffledIndex.set(0);
+        void scheduleSmartShuffleUpgrade(tracks, startIndex);
+    } else {
+        smartShuffleGeneration++;
     }
 
     pluginEvents.emit('queueChange', { queue: tracks, index: startIndex });
@@ -1698,6 +1702,57 @@ export async function setVolume(sliderValue: number): Promise<void> {
     broadcastState(true);
 }
 
+let smartShuffleGeneration = 0;
+const SMART_SHUFFLE_TIMEOUT_MS = 300;
+
+async function scheduleSmartShuffleUpgrade(targetQueue: Track[], anchorIndex: number): Promise<void> {
+    const gen = ++smartShuffleGeneration;
+    if (!get(appSettings).smartShuffle || !isTauri() || targetQueue.length < 5) {
+        return;
+    }
+
+    const trackIds = targetQueue
+        .map(t => t.id)
+        .filter((id): id is number => typeof id === 'number' && Number.isFinite(id));
+
+    let affinities: TrackAffinity[] = [];
+    if (trackIds.length > 0) {
+        let timeoutId: ReturnType<typeof setTimeout> | undefined;
+        try {
+            affinities = await Promise.race([
+                invoke<TrackAffinity[]>('get_track_affinity', { trackIds }),
+                new Promise<TrackAffinity[]>((_, reject) => {
+                    timeoutId = setTimeout(
+                        () => reject(new Error('smart shuffle affinity timeout')),
+                        SMART_SHUFFLE_TIMEOUT_MS,
+                    );
+                }),
+            ]);
+        } catch {
+            return;
+        } finally {
+            if (timeoutId !== undefined) clearTimeout(timeoutId);
+        }
+    }
+
+    if (gen !== smartShuffleGeneration || !get(shuffle) || !get(appSettings).smartShuffle) {
+        return;
+    }
+    const currentQueue = get(queue);
+    if (currentQueue.length !== targetQueue.length || currentQueue[0]?.id !== targetQueue[0]?.id) {
+        return;
+    }
+
+    const currentAnchor = get(queueIndex);
+    const safeAnchor = currentAnchor >= 0 && currentAnchor < currentQueue.length ? currentAnchor : anchorIndex;
+    const smartOrder = buildSmartOrder(currentQueue, safeAnchor, affinities);
+    shuffledIndices.set(smartOrder);
+    const ptr = smartOrder.indexOf(safeAnchor);
+    shuffledIndex.set(ptr !== -1 ? ptr : 0);
+    syncPlayerQueue();
+    broadcastState(true);
+}
+
 export function toggleShuffle(): void {
     if (get(activeBackend) === 'remote') {
         const targetId = get(activeRemoteDevice);
@@ -1707,8 +1762,10 @@ export function toggleShuffle(): void {
         return;
     }
 
+    let enabledAfter = false;
     shuffle.update(s => {
         const newState = !s;
+        enabledAfter = newState;
 
         if (newState) {
             const q = get(queue);
@@ -1728,6 +1785,11 @@ export function toggleShuffle(): void {
     broadcastState(true);
     updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { shuffle: get(shuffle) });
     syncPlayerQueue();
+    if (enabledAfter) {
+        void scheduleSmartShuffleUpgrade(get(queue), get(queueIndex));
+    } else {
+        smartShuffleGeneration++;
+    }
 }
 
 export function cycleRepeat(): void {

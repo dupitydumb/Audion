@@ -206,6 +206,19 @@ pub async fn get_stats_summary(
 }
 
 #[tauri::command]
+pub async fn get_track_affinity(
+    track_ids: Vec<i64>,
+    db: State<'_, Database>,
+    sync_state: State<'_, crate::sync::SyncState>,
+) -> Result<Vec<queries::TrackAffinity>, String> {
+    if let crate::sync::provider::ProviderMode::Server = *sync_state.provider_mode.lock().unwrap() {
+        return Ok(vec![]);
+    }
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::get_track_affinity(&conn, &track_ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_listening_insights(
     range: String,
     db: State<'_, Database>,

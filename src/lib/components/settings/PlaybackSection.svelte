@@ -96,6 +96,18 @@
       />
     </SettingRow>
 
+    <SettingRow
+      id="setting-smart-shuffle"
+      label={$_('settings.smartShuffle', { default: 'Smart Shuffle' })}
+      description={$_('settings.smartShuffleDesc', { default: 'Favor tracks you like and finish, and avoid recent repeats or often-skipped songs.' })}
+    >
+      <SettingToggle
+        checked={$appSettings.smartShuffle}
+        label={$_('settings.toggleSmartShuffle', { default: 'Toggle Smart Shuffle' })}
+        on:change={(e) => appSettings.setSmartShuffle(e.detail)}
+      />
+    </SettingRow>
+
     {#if isNativeSelected}
       <SettingRow
         id="setting-pause-disconnect"

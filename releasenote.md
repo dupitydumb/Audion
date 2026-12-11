@@ -14,6 +14,17 @@
 - **Equalizer & Sound settings polish:** Styled the Sound **Save for Device** and **Configure** EQ buttons cleanly on desktop and mobile; added a scrollable band selector chip strip, full-height desktop graph layout, touch-friendly mobile filter pills/sliders, and **AutoEQ (`.txt`) export** alongside import.
 - **Depth, accent & PlayerBar polish:** Stepped dark surfaces across sidebar, content, and cards; aligned the default accent (`#6C5CE7`) with the Audion logo; unified search input corner radii; fixed **Community & Resources** button grid alignment; and added `12px` PlayerBar padding with `6px` album art corners.
 
+### 🔀 Smart Shuffle
+- **Listening-history-weighted shuffle:** Added an opt-in **Smart Shuffle** toggle under **Settings → Playback** (off by default) that weights shuffle order by listening history (play count, completion rate, recency, and liked status) while spacing consecutive tracks by the same artist across queues of 5+ tracks (`get_track_affinity` backend command + async 300ms upgrade).
+
+### 🎨 Skins & Themes Polish + Braun Hi-Fi Showcase Skin
+- **De-crowded Skins & Themes UI:** Reorganized **Settings → Skins & Themes** into a header bar (`Open Skins Folder`, `Import`, `Skin Studio`), a dedicated Active Skin card, **Installed / Community** segmented tabs with streamlined skin cards, and a collapsible **Advanced & Custom Styles** group.
+- **Braun Hi-Fi showcase skin (`braun-hifi`):** Added a third official bundled showcase skin featuring a floating hardware player deck, framed desktop panels, circular tape-reel album art, calibrated fader scrubbers, 4 light/dark hex schemes (`Light`, `Charcoal`, `Black`, `Olive`), an accent- and theme-reactive canvas effect, and deterministic `skin.ini` scheme ordering.
+
+### 📊 Listening Insights, Plugins & UI Fixes
+- **Redesigned Home Listening Insights widget:** Added time-range controls, period deltas, sparklines, a bento Top Artist card, hourly listening chart, and ranked Top Tracks (hidden by default on Home).
+- **Plugins, grid sorting & UI fixes:** Expanded the Plugin API to allow editing track metadata; added category counts and **Recently Updated / Newest** sorting (defaulting to Recently Updated) to the Plugin Marketplace; added desktop sorting controls to **Albums** and **Artists**; fixed overflowing context submenus by flipping inward; and fixed mobile fullscreen marquee looping and missing/unstyled icons.
+
 ---
 
 ## [v1.6.3-4] - 2026-12-11

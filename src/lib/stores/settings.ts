@@ -50,6 +50,7 @@ export interface AppSettings {
     limiterEnabled: boolean;
     skipSilence: boolean;
     automixEnabled: boolean;
+    smartShuffle: boolean;
     exclusiveMode: boolean;
     outputDevice: string | null;
     autoSwitchDac: boolean;
@@ -106,6 +107,7 @@ const defaultSettings: AppSettings = {
     limiterEnabled: true,
     skipSilence: false,
     automixEnabled: false,
+    smartShuffle: false,
     exclusiveMode: false,
     outputDevice: null,
     autoSwitchDac: false,
@@ -270,6 +272,14 @@ function createSettingsStore() {
             });
             import('$lib/services/native-audio').then(({ nativeAudioSetAutomix }) => {
                 nativeAudioSetAutomix(enabled).catch(() => {});
+            });
+        },
+
+        setSmartShuffle(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, smartShuffle: enabled };
+                saveSettings(newState);
+                return newState;
             });
         },
 

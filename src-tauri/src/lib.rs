@@ -1641,6 +1641,7 @@ pub fn run() {
                     commands::get_top_artists,
                     commands::get_stats_summary,
                     commands::get_listening_insights,
+                    commands::get_track_affinity,
                     // Lyrics commands
                     commands::save_source_lyrics_file,
                     commands::load_source_lyrics_file,
@@ -1949,6 +1950,7 @@ pub fn run() {
                     commands::get_top_artists,
                     commands::get_stats_summary,
                     commands::get_listening_insights,
+                    commands::get_track_affinity,
                     // Lyrics commands
                     commands::save_user_lyrics_file,
                     commands::save_source_lyrics_file,

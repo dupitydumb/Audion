@@ -1,0 +1,446 @@
+/* ============================================================
+   Braun Hi-Fi Skin (Engine v2)
+   Tactile industrial audio console with Light / Charcoal / Black / Olive schemes
+   ============================================================ */
+
+:root {
+  font-family: "Inter", "Helvetica Neue", "Segoe UI", system-ui, sans-serif !important;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  --bh-font-mono: "JetBrains Mono", "SF Mono", "Consolas", ui-monospace, monospace;
+}
+
+:root[data-theme="dark"] {
+  --bh-bevel-top: rgba(255, 255, 255, 0.06);
+  --bh-bevel-strong: rgba(255, 255, 255, 0.11);
+  --bh-groove: rgba(0, 0, 0, 0.38);
+  --bh-keycap-bg: linear-gradient(180deg, color-mix(in srgb, var(--skin-bg-surface) 92%, #ffffff 8%), var(--skin-bg-surface));
+  --bh-shadow-panel: 0 1px 0 var(--bh-bevel-top) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+  --bh-shadow-deck: 0 1px 0 var(--bh-bevel-strong) inset, 0 12px 32px rgba(0, 0, 0, 0.48);
+  --bh-shadow-btn: 0 1px 0 var(--bh-bevel-strong) inset, 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="light"] {
+  --bh-bevel-top: rgba(255, 255, 255, 0.75);
+  --bh-bevel-strong: rgba(255, 255, 255, 0.9);
+  --bh-groove: color-mix(in srgb, var(--skin-bg-base) 78%, #000000 10%);
+  --bh-keycap-bg: linear-gradient(180deg, #ffffff, color-mix(in srgb, var(--skin-bg-elevated) 92%, #000000 4%));
+  --bh-shadow-panel: 0 1px 0 var(--bh-bevel-top) inset, 0 4px 16px rgba(22, 22, 20, 0.06);
+  --bh-shadow-deck: 0 1px 0 var(--bh-bevel-strong) inset, 0 10px 28px rgba(22, 22, 20, 0.12);
+  --bh-shadow-btn: 0 1px 0 var(--bh-bevel-strong) inset, 0 1px 3px rgba(22, 22, 20, 0.12);
+}
+
+/* ============================================================
+   DESKTOP MODULAR HARDWARE CHASSIS
+   ============================================================ */
+html:not(.layout-mobile) .app-container {
+  background: var(--skin-bg-base) !important;
+}
+
+html:not(.layout-mobile) .app-layout {
+  padding: 10px 12px !important;
+  gap: 10px !important;
+  background: transparent !important;
+}
+
+html:not(.layout-mobile) .sidebar {
+  background: color-mix(in srgb, var(--skin-sidebar-bg) 92%, transparent) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--bh-shadow-panel) !important;
+}
+
+html:not(.layout-mobile) .main-view {
+  background: color-mix(in srgb, var(--skin-bg-elevated) 94%, transparent) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--bh-shadow-panel) !important;
+  overflow: hidden !important;
+}
+
+/* ============================================================
+   TITLEBAR & RECESSED SEARCH
+   ============================================================ */
+.titlebar {
+  background: var(--skin-bg-base) !important;
+  border-bottom: 1px solid var(--skin-border) !important;
+  box-shadow: none !important;
+}
+
+.nav-btn {
+  background: var(--bh-keycap-bg) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 50% !important;
+  color: var(--skin-text-secondary) !important;
+  box-shadow: var(--bh-shadow-btn) !important;
+  transition: border-color 140ms ease, color 140ms ease, transform 80ms ease !important;
+}
+
+.nav-btn:hover {
+  color: var(--skin-text-primary) !important;
+  border-color: var(--skin-text-subdued) !important;
+}
+
+.nav-btn:active {
+  transform: translateY(1px) !important;
+}
+
+.search-input-wrapper {
+  background: var(--bh-groove) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 6px !important;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.18) !important;
+  transition: border-color 140ms ease, box-shadow 140ms ease !important;
+}
+
+.search-wrapper-outer:focus-within .search-input-wrapper {
+  border-color: var(--accent-primary) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 24%, transparent) !important;
+}
+
+.search-input {
+  font-family: var(--bh-font-mono) !important;
+  font-size: 12.5px !important;
+  color: var(--skin-text-primary) !important;
+}
+
+.search-input::placeholder {
+  color: var(--skin-text-subdued) !important;
+}
+
+/* ============================================================
+   SIDEBAR NAVIGATION & LED INDICATORS
+   ============================================================ */
+.nav-section-title {
+  font-family: var(--bh-font-mono) !important;
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.11em !important;
+  text-transform: uppercase !important;
+  color: var(--skin-text-subdued) !important;
+  padding: 12px 14px 5px 14px !important;
+}
+
+.nav-item {
+  position: relative !important;
+  border-radius: 6px !important;
+  margin: 2px 8px !important;
+  padding: 7px 10px 7px 14px !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: var(--skin-text-secondary) !important;
+  transition: background-color 120ms ease, color 120ms ease !important;
+}
+
+.nav-item:hover:not(.active) {
+  background: var(--skin-bg-highlight) !important;
+  color: var(--skin-text-primary) !important;
+}
+
+.nav-item.active {
+  background: color-mix(in srgb, var(--accent-primary) 13%, transparent) !important;
+  color: var(--skin-text-primary) !important;
+  font-weight: 600 !important;
+}
+
+.nav-item.active::before {
+  content: "" !important;
+  position: absolute !important;
+  left: 4px !important;
+  top: 22% !important;
+  bottom: 22% !important;
+  width: 3px !important;
+  border-radius: 99px !important;
+  background: var(--accent-primary) !important;
+}
+
+.nav-count {
+  font-family: var(--bh-font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+  font-size: 11px !important;
+  padding: 1px 6px !important;
+  border-radius: 4px !important;
+  background: var(--bh-groove) !important;
+  border: 1px solid var(--skin-border) !important;
+  color: var(--skin-text-secondary) !important;
+}
+
+/* ============================================================
+   FLOATING HARDWARE PLAYER DECK
+   ============================================================ */
+html:not(.layout-mobile) .player-bar {
+  margin: 0 12px 12px 12px !important;
+  width: calc(100% - 24px) !important;
+  height: calc(var(--player-height) - 8px) !important;
+  border-radius: 16px !important;
+  border: 1px solid var(--skin-border) !important;
+  background: color-mix(in srgb, var(--skin-player-bg) 94%, transparent) !important;
+  box-shadow: var(--bh-shadow-deck) !important;
+}
+
+/* Circular Tape-Reel Album Art Platter */
+.player-bar .album-art {
+  position: relative !important;
+  border-radius: 50% !important;
+  border: 2px solid var(--skin-border) !important;
+  padding: 2px !important;
+  background: var(--bh-groove) !important;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25) !important;
+  overflow: hidden !important;
+}
+
+.player-bar .album-art .album-art-inner,
+.player-bar .album-art img {
+  border-radius: 50% !important;
+}
+
+.player-bar .album-art::after {
+  content: "" !important;
+  position: absolute !important;
+  inset: 50% auto auto 50% !important;
+  width: 10px !important;
+  height: 10px !important;
+  transform: translate(-50%, -50%) !important;
+  border-radius: 50% !important;
+  background: var(--skin-player-bg) !important;
+  border: 2px solid var(--skin-border) !important;
+  pointer-events: none !important;
+  z-index: 2 !important;
+}
+
+/* Tactile Keycap Transport Buttons */
+.controls-buttons .icon-btn {
+  background: var(--bh-keycap-bg) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 6px !important;
+  color: var(--skin-text-secondary) !important;
+  box-shadow: var(--bh-shadow-btn) !important;
+  transition: border-color 120ms ease, color 120ms ease, transform 70ms ease !important;
+}
+
+.controls-buttons .icon-btn:hover {
+  color: var(--skin-text-primary) !important;
+  border-color: var(--skin-text-subdued) !important;
+}
+
+.controls-buttons .icon-btn:active {
+  transform: translateY(1px) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25) !important;
+}
+
+.controls-buttons .icon-btn.active {
+  color: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--skin-bg-surface)) !important;
+}
+
+/* Primary Hardware Play Actuator */
+.player-bar .play-btn {
+  background: var(--accent-primary) !important;
+  color: var(--text-on-accent) !important;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 70%, #000000) !important;
+  border-radius: 50% !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 3px 10px color-mix(in srgb, var(--accent-primary) 35%, transparent) !important;
+  transition: transform 90ms ease, filter 120ms ease !important;
+}
+
+.player-bar .play-btn:hover {
+  filter: brightness(1.08) !important;
+  transform: scale(1.04) !important;
+}
+
+.player-bar .play-btn:active {
+  transform: scale(0.96) translateY(1px) !important;
+}
+
+/* Recessed Fader Track & Precision Fader Cap */
+.progress-bar,
+.volume-bar {
+  height: 7px !important;
+  background: var(--bh-groove) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 4px !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22) !important;
+}
+
+.progress-fill,
+.volume-fill {
+  background: var(--accent-primary) !important;
+  border-radius: 3px !important;
+}
+
+.progress-thumb,
+.volume-thumb {
+  width: 10px !important;
+  height: 16px !important;
+  border-radius: 3px !important;
+  background: var(--bh-keycap-bg) !important;
+  border: 1px solid var(--skin-text-subdued) !important;
+  box-shadow: var(--bh-shadow-btn) !important;
+  opacity: 1 !important;
+}
+
+/* Tabular Monospace LCD Time Pills */
+.player-bar .time {
+  font-family: var(--bh-font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: var(--skin-text-primary) !important;
+  background: var(--bh-groove) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 4px !important;
+  padding: 2px 6px !important;
+}
+
+/* ============================================================
+   MEDIA CARDS (SWISS GRID HARDWARE TILES)
+   ============================================================ */
+.media-card,
+.card {
+  background: var(--skin-bg-surface) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 0 var(--bh-bevel-top) inset !important;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 150ms ease !important;
+}
+
+.media-card:hover,
+.card:hover {
+  background: var(--skin-bg-highlight) !important;
+  border-color: var(--skin-text-subdued) !important;
+}
+
+.media-card .cover,
+.card .cover {
+  border-radius: 6px !important;
+  border: 1px solid var(--skin-border) !important;
+}
+
+.play-button {
+  background: var(--accent-primary) !important;
+  color: var(--text-on-accent) !important;
+  border: 1px solid rgba(0, 0, 0, 0.15) !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
+}
+
+/* ============================================================
+   TRACK ROWS (CALIBRATED TELEMETRY LIST)
+   ============================================================ */
+.track-row {
+  border-radius: 6px !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--skin-border) 55%, transparent) !important;
+  transition: background-color 110ms ease !important;
+}
+
+.track-row:hover {
+  background: var(--skin-bg-highlight) !important;
+}
+
+.track-row.playing {
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--skin-bg-surface)) !important;
+  box-shadow: inset 3px 0 0 var(--accent-primary) !important;
+}
+
+.track-row.playing .track-name,
+.track-row .track-num,
+.track-row .track-duration {
+  font-variant-numeric: tabular-nums !important;
+}
+
+.track-row .track-duration,
+.track-row .track-num {
+  font-family: var(--bh-font-mono) !important;
+  font-size: 12px !important;
+}
+
+.track-row.playing .track-name {
+  color: var(--accent-primary) !important;
+  font-weight: 600 !important;
+}
+
+/* ============================================================
+   SETTINGS, CHIPS, TABS & BUTTONS
+   ============================================================ */
+.settings-card {
+  background: var(--skin-bg-surface) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 0 var(--bh-bevel-top) inset !important;
+}
+
+.category-chip,
+.plugin-view .tab {
+  border-radius: 6px !important;
+  border: 1px solid var(--skin-border) !important;
+  background: var(--skin-bg-surface) !important;
+  color: var(--skin-text-secondary) !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+}
+
+.category-chip.active,
+.plugin-view .tab.active {
+  background: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+  color: var(--text-on-accent) !important;
+  font-weight: 600 !important;
+}
+
+.toggle-btn {
+  border: 1px solid var(--skin-border) !important;
+  background: var(--bh-groove) !important;
+}
+
+.toggle-btn.active {
+  background: var(--accent-primary) !important;
+  border-color: var(--accent-primary) !important;
+}
+
+/* ============================================================
+   MOBILE HARDWARE CONTROLS
+   ============================================================ */
+html.layout-mobile .bottom-nav {
+  background: color-mix(in srgb, var(--skin-sidebar-bg) 94%, transparent) !important;
+  border-top: 1px solid var(--skin-border) !important;
+}
+
+html.layout-mobile .bottom-nav .nav-item.active {
+  color: var(--accent-primary) !important;
+}
+
+html.layout-mobile .mobile-mini-player {
+  background: var(--skin-player-bg) !important;
+  border: 1px solid var(--skin-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--bh-shadow-deck) !important;
+}
+
+html.layout-mobile .mini-progress-fill {
+  background: var(--accent-primary) !important;
+}
+
+/* ============================================================
+   SCROLLBARS & MOTION
+   ============================================================ */
+::-webkit-scrollbar {
+  width: 7px !important;
+  height: 7px !important;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--skin-border) !important;
+  border-radius: 4px !important;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--skin-text-subdued) !important;
+}

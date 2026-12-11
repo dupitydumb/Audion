@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result};
 
 use super::models::{
     Album, AlbumWithCount, ArtistWithCount, DailyPlayCount, ListeningInsights, StatsSummary, Track,
-    TrackWithCount,
+    TrackAffinity, TrackWithCount,
 };
 use super::artists;
 
@@ -275,6 +275,45 @@ pub fn get_stats_summary(conn: &Connection) -> Result<StatsSummary> {
         top_artist,
         top_genre: None,
     })
+}
+
+/// Listening-history signals for a set of tracks, used by Smart Shuffle.
+/// Tracks with no history still get a row (play_count 0) so callers can treat
+/// every requested id uniformly.
+pub fn get_track_affinity(conn: &Connection, track_ids: &[i64]) -> Result<Vec<TrackAffinity>> {
+    let mut out = Vec::with_capacity(track_ids.len());
+
+    for chunk in track_ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT t.id,
+                    COUNT(ph.id),
+                    AVG(CASE WHEN t.duration IS NOT NULL AND t.duration > 0
+                             THEN MIN(1.0, ph.duration_played * 1.0 / t.duration) END),
+                    CAST(strftime('%s','now') - strftime('%s', MAX(ph.played_at)) AS INTEGER),
+                    EXISTS(SELECT 1 FROM liked_tracks lt WHERE lt.track_id = t.id)
+             FROM tracks t
+             LEFT JOIN play_history ph ON ph.track_id = t.id
+             WHERE t.id IN ({})
+             GROUP BY t.id",
+            placeholders
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok(TrackAffinity {
+                track_id: row.get(0)?,
+                play_count: row.get(1)?,
+                avg_completion: row.get(2)?,
+                last_played_secs_ago: row.get(3)?,
+                liked: row.get::<_, i64>(4)? != 0,
+            })
+        })?;
+        for r in rows {
+            out.push(r?);
+        }
+    }
+
+    Ok(out)
 }
 
 pub fn get_listening_insights(conn: &Connection, range: &str) -> Result<ListeningInsights> {
