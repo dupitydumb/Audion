@@ -28,6 +28,7 @@
     import {
         goToArtistDetail,
         goToAlbumDetail,
+        goToPlugins,
         currentView,
     } from "$lib/stores/view";
     import {
@@ -942,6 +943,7 @@
             </div>
 
             <!-- Provider Connection Status Bar -->
+            {#if !$isMobile || currentNav.type === "search"}
             <div class="provider-status-bar">
                 <div class="provider-badge stream-status">
                     {#if activeStreamProviders.length > 0}
@@ -963,6 +965,7 @@
                     {/if}
                 </div>
             </div>
+            {/if}
         </div>
 
         <!-- Search Bar with Provider Selector -->
@@ -1105,6 +1108,11 @@
                     <Icon name="globe" size={64} />
                     <p>{$_("discover.emptyTitle")}</p>
                     <span class="hint">{$_("discover.emptyHint")}</span>
+                    {#if activeStreamProviders.length === 0 && activeMetadataProviders.length === 0}
+                        <button type="button" class="discover-action-btn" on:click={goToPlugins}>
+                            {$_("sidebar.plugins")}
+                        </button>
+                    {/if}
                 </div>
             {:else if searchState === "loading"}
                 <div class="loading-state" in:fade={{ duration: 150 }}>
@@ -1116,6 +1124,9 @@
                     <Icon name="alert-circle" size={48} />
                     <p>{$_("discover.searchFailedTitle")}</p>
                     <span class="hint">{errorMsg}</span>
+                    <button type="button" class="discover-action-btn" on:click={executeSearch}>
+                        {$_("common.retry", { default: "Retry" })}
+                    </button>
                 </div>
             {:else if searchState === "done"}
                 <!-- Check if no results across any type -->
@@ -1759,6 +1770,9 @@
         cursor: pointer;
         padding: 2px;
         display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
         border-radius: var(--radius-full);
     }
 
@@ -2513,34 +2527,41 @@
 
     /* ── Mobile ── */
     :global(html.layout-mobile) .discover-header {
-        padding: var(--spacing-sm) var(--spacing-md) 0;
+        padding: var(--spacing-xs) var(--spacing-md) 0;
+    }
+
+    :global(html.layout-mobile) .header-title-group {
+        display: none;
     }
 
     :global(html.layout-mobile) .header-row {
         flex-direction: row;
         align-items: center;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: var(--spacing-sm);
+        justify-content: flex-start;
+        gap: 6px;
+        margin-bottom: var(--spacing-xs);
     }
 
-    :global(html.layout-mobile) .discover-header h1 {
-        font-size: var(--font-size-xl);
-    }
-
-    :global(html.layout-mobile) .header-subtitle {
-        display: none;
+    :global(html.layout-mobile) .provider-badge {
+        padding: 4px 10px;
+        font-size: var(--font-size-xs);
     }
 
     :global(html.layout-mobile) .search-composite {
-        flex-direction: column;
-        align-items: stretch;
-        gap: var(--spacing-sm);
+        flex-direction: row;
+        align-items: center;
+        gap: var(--spacing-xs);
     }
 
-    :global(html.layout-mobile) .search-bar,
+    :global(html.layout-mobile) .search-bar {
+        flex: 1;
+        min-width: 0;
+        min-height: 44px;
+    }
+
     :global(html.layout-mobile) .provider-select-wrapper {
+        flex: 0 0 auto;
+        max-width: 132px;
         min-height: 44px;
     }
 
@@ -2548,17 +2569,19 @@
     :global(html.layout-mobile) .provider-select {
         width: 100%;
         min-height: 44px;
+        text-overflow: ellipsis;
     }
 
     :global(html.layout-mobile) .discover-content {
-        padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-bottom, 0px));
+        padding: var(--spacing-md) var(--spacing-md) calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
     }
 
     :global(html.layout-mobile) .tab-bar {
         overflow-x: auto;
         white-space: nowrap;
         -webkit-overflow-scrolling: touch;
-        padding-bottom: 2px;
+        gap: 4px;
+        padding-bottom: 0;
         scrollbar-width: none;
     }
 
@@ -2567,15 +2590,38 @@
     }
 
     :global(html.layout-mobile) .tab {
+        position: relative;
         min-height: 44px;
-        padding: 10px var(--spacing-md);
+        height: 44px;
+        padding: 0 12px;
+        border-radius: 0;
+        border-bottom: none;
+        background: transparent;
+    }
+
+    :global(html.layout-mobile) .tab.active::after {
+        content: "";
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: 0;
+        height: 2px;
+        border-radius: 2px 2px 0 0;
+        background-color: var(--accent-primary);
+    }
+
+    :global(html.layout-mobile) .breadcrumb-item:not(:last-child),
+    :global(html.layout-mobile) .breadcrumb-sep {
+        display: none;
     }
 
     :global(html.layout-mobile) .back-nav-btn,
     :global(html.layout-mobile) .clear-btn {
         min-width: 44px;
         min-height: 44px;
+        align-items: center;
         justify-content: center;
+        margin-right: -10px;
     }
 
     :global(html.layout-mobile) .breadcrumb-item {
@@ -2616,29 +2662,48 @@
 
     :global(html.layout-mobile) .hero-header {
         flex-direction: column;
-        align-items: center;
-        text-align: center;
+        align-items: stretch;
+        text-align: left;
         padding: var(--spacing-md);
-        gap: 10px;
+        gap: 12px;
     }
 
-    :global(html.layout-mobile) .hero-cover,
+    :global(html.layout-mobile) .hero-cover {
+        width: 168px;
+        height: 168px;
+        align-self: center;
+    }
+
     :global(html.layout-mobile) .hero-avatar {
-        width: 128px;
-        height: 128px;
+        width: 112px;
+        height: 112px;
+        align-self: center;
     }
 
     :global(html.layout-mobile) .hero-eyebrow,
     :global(html.layout-mobile) .hero-meta-line,
     :global(html.layout-mobile) .hero-actions,
     :global(html.layout-mobile) .genre-pills {
-        justify-content: center;
+        justify-content: flex-start;
     }
 
     :global(html.layout-mobile) .hero-title {
-        font-size: var(--font-size-2xl);
+        font-size: 1.375rem;
         overflow-wrap: anywhere;
         word-break: break-word;
+    }
+
+    .discover-action-btn {
+        margin-top: var(--spacing-sm);
+        min-height: 44px;
+        padding: var(--spacing-sm) var(--spacing-lg);
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
+        font-weight: var(--font-weight-semibold);
+        font-size: var(--font-size-base);
+        border: none;
+        cursor: pointer;
     }
 
     :global(html.layout-mobile) .artist-pill-btn,
