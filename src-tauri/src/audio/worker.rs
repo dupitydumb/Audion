@@ -379,6 +379,32 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::Pause => engine.pause(),
                             AudioCommand::Resume => {
+                                #[cfg(target_os = "ios")]
+                                crate::integrations::ios_audio::ensure_session_active();
+
+                                if engine.output_needs_refresh() {
+                                    tracing::info!("[AUDIO] Resume: output stream stale or errored, reopening");
+                                    let device = engine.selected_device_id.clone();
+                                    match engine.set_output_device(device, &mut event_rx, &mut gated_open_result_rx) {
+                                        Ok(new_device_list) => {
+                                            if let Ok(mut cached) = device_list_clone.lock() {
+                                                *cached = new_device_list.clone();
+                                            }
+                                            // the rebuild re-dispatches the track with pending_paused
+                                            // set from the old paused state; this resume must win
+                                            engine.pending_paused = false;
+                                            publish_engine_telemetry(engine);
+                                            emit(AudioEvent::ActiveDeviceChanged {
+                                                device_id: engine.selected_device_id.clone(),
+                                                device_name: engine.output_label.clone(),
+                                            });
+                                        }
+                                        Err(e) => {
+                                            tracing::error!("[AUDIO] Resume: output reopen failed: {}", e);
+                                            emit(AudioEvent::Error { message: e });
+                                        }
+                                    }
+                                }
                                 if engine.exclusive_requested && engine.exclusive_suspended {
                                     if let Some(path) = engine.current_info.as_ref().map(|i| i.path.clone()) {
                                         ensure_exclusive_format(

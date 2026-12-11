@@ -5,6 +5,11 @@
 - **Prevented accidental deletion:** The confirmation dialog now shows the file path (or track count), defaults focus to **Cancel** (blocking Enter-to-confirm on destructive actions), and offers a **Remove from Library Only** option alongside **Move to Trash**.
 - **Playback cleanup:** Stops active playback and removes deleted tracks from the queue before trashing files so open file handles don't block deletion.
 
+### 🔊 Native Playback: No Sound After Long Pause
+- **Fixed silent resume after a long idle:** Resuming native playback after the app sat paused or in the background for a long time (sleep/wake, Bluetooth idle, device reset, iOS session deactivated) could run the progress timer with no audio. The output stream is now reopened on resume when it errored or has been paused for 60 seconds or more, keeping the track, position and settings.
+- **Output stream errors are tracked:** The audio backend's stream errors are now recorded instead of only logged, so a dead stream is detected on the next resume.
+- **iOS:** The audio session is re-activated on resume.
+
 ---
 
 ## [v1.6.3-2] - 2026-12-09

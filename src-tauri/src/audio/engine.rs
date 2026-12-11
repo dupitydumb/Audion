@@ -125,6 +125,11 @@ pub struct AudioEngine {
     /// 'none' when not currently paused
     pub paused_at: Option<u64>,
 
+    /// wall-clock moment of the last pause(), 'none' when not paused
+    /// paused_at above is a clock frame and a dead output stalls that clock,
+    /// so only wall time can tell how long the stream has really been idle
+    pub paused_since: Option<Instant>,
+
     /// what samples are rendered through
     pub output: OutputSink,
     /// human-readable name of the opened device, for telemetry
@@ -490,6 +495,7 @@ impl AudioEngine {
                 fading_out: None,
                 pending_fade_resume: None,
                 paused_at: None,
+            paused_since: None,
                 output,
                 output_label,
                 selected_device_id,
@@ -709,6 +715,9 @@ impl AudioEngine {
         }
         self.paused_flag.store(true, Ordering::Relaxed);
         self.paused_at = Some(self.gated_clock.now());
+        if self.paused_since.is_none() {
+            self.paused_since = Some(Instant::now());
+        }
         if self.exclusive_active {
             self.exclusive_idle_deadline = Some(Instant::now() + Duration::from_secs(5));
         }
@@ -732,6 +741,7 @@ impl AudioEngine {
     /// purely from wall-clock time passing, firing an auto-crossfade into the next track
     /// while the user still has the current one paused
     pub fn resume(&mut self) {
+        self.paused_since = None;
         if let Some(ref mut info) = self.current_info {
             info.started = Instant::now();
         }
@@ -764,6 +774,7 @@ impl AudioEngine {
     /// (see symphonia.rs's seek_rx.try_recv() handling), so CPU work actually stops
     /// (2) re-gates target_frame back to UNSCHEDULED as a defensive belt-and-suspenders measure
     pub fn stop(&mut self) {
+        self.paused_since = None;
         self.current_info = None;
         self.paused_flag.store(false, Ordering::Relaxed);
         self.paused_at = None;
@@ -792,6 +803,21 @@ impl AudioEngine {
         self.pending_paused = false;
 
         tracing::info!("[AUDIO] Stopped");
+    }
+
+    /// true when the shared output stream can't be trusted anymore: the backend reported
+    /// a stream error, or playback sat paused long enough for the OS to have reclaimed the
+    /// device (sleep/wake, Bluetooth idle, iOS session deactivation, WASAPI endpoint reset)
+    /// a stale stream accepts frames without erroring and just plays silence, so resume()
+    /// alone can't recover it, the stream has to be reopened
+    pub fn output_needs_refresh(&self) -> bool {
+        const STALE_AFTER: Duration = Duration::from_secs(60);
+        if self.exclusive_active {
+            // exclusive already releases itself after a pause and reacquires on resume
+            return false;
+        }
+        super::output::shared::stream_error_flagged()
+            || self.paused_since.is_some_and(|t| t.elapsed() >= STALE_AFTER)
     }
 
     pub fn set_volume(&mut self, v: f32) {
