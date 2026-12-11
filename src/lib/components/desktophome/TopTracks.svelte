@@ -14,6 +14,7 @@
     export let playing: boolean;
 
     $: topTrackList = topTracks.map(t => t.track);
+    $: maxPlayCount = Math.max(1, ...topTracks.slice(0, 10).map(t => t.play_count || 0));
 
     function playTopTrack(track: Track, index: number) {
         playTracks(topTrackList, index);
@@ -65,12 +66,14 @@
                 class="top-track-row"
                 class:now-playing={isNowPlaying}
                 class:paused={isPaused}
+                style="--play-ratio: {Math.max(4, Math.round((play_count / maxPlayCount) * 100))}%;"
                 role="button"
                 tabindex="0"
                 on:click={(e) => handleContainerClick(e, () => playTopTrack(track, i))}
                 on:keydown={(e) => handleKeyActivate(e, () => playTopTrack(track, i))}
                 on:contextmenu={(e) => trackContextMenu(track, i, topTrackList, e)}
             >
+                <span class="top-track-bar" aria-hidden="true"></span>
                 <span class="top-track-rank">
                     {#if isNowPlaying}
                         <span class="equalizer" aria-label="Now playing">
@@ -90,6 +93,9 @@
                         <Icon name="music" size={16} />
                         </div>
                     {/if}
+                    <span class="top-track-play-overlay" aria-hidden="true">
+                        <Icon name={isNowPlaying ? "pause" : "play"} size={14} />
+                    </span>
                 </div>
                 <div class="top-track-info">
                     <span class="top-track-title" class:accent={isNowPlaying || isPaused}>{track.title || $_('common.unknown')}</span>
@@ -121,6 +127,8 @@
     }
 
     .top-track-row {
+        position: relative;
+        overflow: hidden;
         display: flex;
         align-items: center;
         gap: 12px;
@@ -132,6 +140,24 @@
         transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
         text-align: left;
         width: 100%;
+    }
+
+    .top-track-bar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: var(--play-ratio, 0%);
+        background: linear-gradient(90deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.01));
+        pointer-events: none;
+        z-index: 0;
+        border-radius: 6px;
+        transition: width 0.3s ease;
+    }
+
+    .top-track-row > :not(.top-track-bar) {
+        position: relative;
+        z-index: 1;
     }
 
     .top-track-row:hover {
@@ -198,11 +224,30 @@
     }
 
     .top-track-art {
+        position: relative;
         width: 40px;
         height: 40px;
         border-radius: 4px;
         overflow: hidden;
         flex-shrink: 0;
+    }
+
+    .top-track-play-overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(0, 0, 0, 0.52);
+        color: #ffffff;
+        opacity: 0;
+        transition: opacity 0.15s ease;
+    }
+
+    .top-track-row:hover .top-track-play-overlay,
+    .top-track-row:focus-visible .top-track-play-overlay,
+    .top-track-row.now-playing .top-track-play-overlay {
+        opacity: 1;
     }
 
     .top-track-art img {

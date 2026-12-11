@@ -8,7 +8,7 @@ export interface HomeSection {
 }
 
 const defaultLayout: HomeSection[] = [
-    { id: 'stats', visible: true },
+    { id: 'stats', visible: false },
     { id: 'pinned', visible: true },
     { id: 'quickplay', visible: true },
     { id: 'recent', visible: true },

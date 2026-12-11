@@ -819,6 +819,29 @@ export interface StatsSummary {
     top_genre: string | null;
 }
 
+export type StatsRange = '7d' | '30d' | 'year' | 'all';
+
+export interface DailyPlayCount {
+    day: string;
+    plays: number;
+}
+
+export interface ListeningInsights {
+    range: StatsRange;
+    total_plays: number;
+    total_duration_seconds: number;
+    prev_plays: number;
+    prev_duration_seconds: number;
+    top_artist: string | null;
+    top_artist_plays: number;
+    top_artists: ArtistWithCount[];
+    daily_counts: DailyPlayCount[];
+    hourly_counts: number[];
+    streak_days: number;
+    unique_artists: number;
+    new_artists_count: number;
+}
+
 export async function likeTrack(trackId: number): Promise<void> {
     return await invoke('like_track', { trackId });
 }
@@ -861,6 +884,27 @@ export async function getTopArtists(limit: number): Promise<ArtistWithCount[]> {
 
 export async function getStatsSummary(): Promise<StatsSummary> {
     return await invoke('get_stats_summary');
+}
+
+export async function getListeningInsights(range: StatsRange = '30d'): Promise<ListeningInsights> {
+    if (!isTauri()) {
+        return {
+            range,
+            total_plays: 0,
+            total_duration_seconds: 0,
+            prev_plays: 0,
+            prev_duration_seconds: 0,
+            top_artist: null,
+            top_artist_plays: 0,
+            top_artists: [],
+            daily_counts: [],
+            hourly_counts: Array(24).fill(0),
+            streak_days: 0,
+            unique_artists: 0,
+            new_artists_count: 0,
+        };
+    }
+    return await invoke('get_listening_insights', { range });
 }
 
 export async function getContinueListening(limit: number): Promise<Track[]> {

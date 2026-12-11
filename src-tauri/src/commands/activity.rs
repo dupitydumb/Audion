@@ -206,6 +206,33 @@ pub async fn get_stats_summary(
 }
 
 #[tauri::command]
+pub async fn get_listening_insights(
+    range: String,
+    db: State<'_, Database>,
+    sync_state: State<'_, crate::sync::SyncState>,
+) -> Result<queries::ListeningInsights, String> {
+    if let crate::sync::provider::ProviderMode::Server = *sync_state.provider_mode.lock().unwrap() {
+        return Ok(queries::ListeningInsights {
+            range,
+            total_plays: 0,
+            total_duration_seconds: 0,
+            prev_plays: 0,
+            prev_duration_seconds: 0,
+            top_artist: None,
+            top_artist_plays: 0,
+            top_artists: vec![],
+            daily_counts: vec![],
+            hourly_counts: vec![0; 24],
+            streak_days: 0,
+            unique_artists: 0,
+            new_artists_count: 0,
+        });
+    }
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::get_listening_insights(&conn, &range).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn get_continue_listening(
     limit: i32,
     db: State<'_, Database>,

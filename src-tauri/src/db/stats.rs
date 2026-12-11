@@ -1,7 +1,10 @@
 // Play history, top tracks/albums/artists, stats summary
 use rusqlite::{params, Connection, OptionalExtension, Result};
 
-use super::models::{Album, AlbumWithCount, ArtistWithCount, StatsSummary, Track, TrackWithCount};
+use super::models::{
+    Album, AlbumWithCount, ArtistWithCount, DailyPlayCount, ListeningInsights, StatsSummary, Track,
+    TrackWithCount,
+};
 use super::artists;
 
 // ============================================================================
@@ -271,5 +274,180 @@ pub fn get_stats_summary(conn: &Connection) -> Result<StatsSummary> {
         total_duration_seconds: total_duration,
         top_artist,
         top_genre: None,
+    })
+}
+
+pub fn get_listening_insights(conn: &Connection, range: &str) -> Result<ListeningInsights> {
+    let (norm_range, days_opt): (&str, Option<i64>) = match range {
+        "7d" => ("7d", Some(7)),
+        "year" => ("year", Some(365)),
+        "all" => ("all", None),
+        _ => ("30d", Some(30)),
+    };
+
+    let (cur_where, prev_where) = match days_opt {
+        Some(days) => (
+            format!("ph.played_at >= datetime('now', '-{} days')", days),
+            Some(format!(
+                "ph.played_at >= datetime('now', '-{} days') AND ph.played_at < datetime('now', '-{} days')",
+                days * 2,
+                days
+            )),
+        ),
+        None => ("1=1".to_string(), None),
+    };
+
+    let (total_plays, total_duration_seconds): (i64, i64) = conn.query_row(
+        &format!(
+            "SELECT COUNT(*), COALESCE(SUM(ph.duration_played), 0) FROM play_history ph WHERE {}",
+            cur_where
+        ),
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+
+    let (prev_plays, prev_duration_seconds): (i64, i64) = if let Some(ref pw) = prev_where {
+        conn.query_row(
+            &format!(
+                "SELECT COUNT(*), COALESCE(SUM(ph.duration_played), 0) FROM play_history ph WHERE {}",
+                pw
+            ),
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+    } else {
+        (0, 0)
+    };
+
+    let mut artist_stmt = conn.prepare(&format!(
+        "SELECT ar.name, COUNT(ph.id) as play_count
+         FROM artists ar
+         INNER JOIN track_artists ta ON ta.artist_id = ar.id
+         INNER JOIN play_history ph ON ph.track_id = ta.track_id
+         WHERE {}
+         GROUP BY ar.id
+         ORDER BY play_count DESC
+         LIMIT 5",
+        cur_where
+    ))?;
+    let top_artists = artist_stmt
+        .query_map([], |row| {
+            Ok(ArtistWithCount {
+                artist: row.get(0)?,
+                play_count: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+
+    let top_artist = top_artists.first().map(|a| a.artist.clone());
+    let top_artist_plays = top_artists.first().map(|a| a.play_count).unwrap_or(0);
+
+    let mut daily_stmt = conn.prepare(&format!(
+        "SELECT date(ph.played_at, 'localtime') as d, COUNT(*) as c
+         FROM play_history ph
+         WHERE {} AND ph.played_at IS NOT NULL
+         GROUP BY d
+         ORDER BY d ASC",
+        cur_where
+    ))?;
+    let daily_counts = daily_stmt
+        .query_map([], |row| {
+            Ok(DailyPlayCount {
+                day: row.get(0)?,
+                plays: row.get(1)?,
+            })
+        })?
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut hourly_counts = vec![0i64; 24];
+    let mut hour_stmt = conn.prepare(&format!(
+        "SELECT CAST(strftime('%H', ph.played_at, 'localtime') AS INTEGER) as h, COUNT(*) as c
+         FROM play_history ph
+         WHERE {} AND ph.played_at IS NOT NULL
+         GROUP BY h",
+        cur_where
+    ))?;
+    let hour_rows = hour_stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+    for row in hour_rows.flatten() {
+        if row.0 >= 0 && row.0 < 24 {
+            hourly_counts[row.0 as usize] = row.1;
+        }
+    }
+
+    let unique_artists: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(DISTINCT ta.artist_id)
+             FROM track_artists ta
+             INNER JOIN play_history ph ON ph.track_id = ta.track_id
+             WHERE {}",
+            cur_where
+        ),
+        [],
+        |row| row.get(0),
+    )?;
+
+    let new_artists_count: i64 = match days_opt {
+        Some(days) => conn.query_row(
+            &format!(
+                "SELECT COUNT(*) FROM (
+                    SELECT ta.artist_id, MIN(ph.played_at) as first_play
+                    FROM track_artists ta
+                    INNER JOIN play_history ph ON ph.track_id = ta.track_id
+                    GROUP BY ta.artist_id
+                    HAVING first_play >= datetime('now', '-{} days')
+                )",
+                days
+            ),
+            [],
+            |row| row.get(0),
+        )?,
+        None => unique_artists,
+    };
+
+    // Compute consecutive listening streak up to today/yesterday (in localtime days)
+    let mut streak_stmt = conn.prepare(
+        "SELECT DISTINCT CAST(julianday(date(played_at, 'localtime')) AS INTEGER) as jd
+         FROM play_history
+         WHERE played_at IS NOT NULL
+         ORDER BY jd DESC
+         LIMIT 400",
+    )?;
+    let jds: Vec<i64> = streak_stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>>>()?;
+    let today_jd: i64 = conn.query_row(
+        "SELECT CAST(julianday(date('now', 'localtime')) AS INTEGER)",
+        [],
+        |row| row.get(0),
+    )?;
+    let mut streak_days: i64 = 0;
+    if let Some(&first_jd) = jds.first() {
+        if first_jd >= today_jd - 1 {
+            let mut expected = first_jd;
+            for &jd in &jds {
+                if jd == expected {
+                    streak_days += 1;
+                    expected -= 1;
+                } else if jd < expected {
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(ListeningInsights {
+        range: norm_range.to_string(),
+        total_plays,
+        total_duration_seconds,
+        prev_plays,
+        prev_duration_seconds,
+        top_artist,
+        top_artist_plays,
+        top_artists,
+        daily_counts,
+        hourly_counts,
+        streak_days,
+        unique_artists,
+        new_artists_count,
     })
 }
