@@ -13,7 +13,8 @@
     import { pinnedItems } from "$lib/stores/pinned";
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
-    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
+    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import EmptyState from "./EmptyState.svelte";
     import { goToPlaylists, goToTracksMultiSelect, activeHeroKey } from "$lib/stores/view";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
@@ -269,6 +270,17 @@
         } finally {
             loading = false;
         }
+    }
+
+    function handleShufflePlay() {
+        if (tracks.length === 0 || !playlist) return;
+        shuffle.set(true);
+        const randomIndex = Math.floor(Math.random() * tracks.length);
+        playTracks(tracks, randomIndex, {
+            type: "playlist",
+            playlistId,
+            displayName: playlist.name,
+        });
     }
 
     function handlePlayAll() {
@@ -638,49 +650,120 @@
                     <span>{formatDuration(totalDuration)}</span>
                 </div>
                 <div class="playlist-actions">
-                    <button
-                        class="btn-primary play-all-btn"
-                        on:click={handlePlayAll}
-                        disabled={tracks.length === 0}
-                    >
-                        <Icon name="play" size={24} />
-                        {$_("common.play")}
-                    </button>
-
-                    <button
-                        class="btn-primary add-songs-btn"
-                        on:click={handleAddSongs}
-                    >
-                        <Icon name="plus" size={24} />
-                        {$_("playlist.addSongs")}
-                    </button>
-
-                    {#if hasDownloadable || allDownloaded}
-                        <button
-                            class="btn-secondary download-btn"
-                            on:click={handleDownloadAll}
-                            disabled={isDownloading ||
-                                (!hasDownloadable && !allDownloaded) ||
-                                allDownloaded}
-                            class:downloaded={allDownloaded}
-                        >
-                            {#if isDownloading}
-                                <div class="spinner-sm"></div>
-                                <span>{downloadProgress}</span>
-                            {:else if allDownloaded}
-                                <Icon name="download" size={24} />
-                                <span
-                                    >{$_("album.downloaded")}</span
+                    {#if $isMobile}
+                        <div class="mobile-action-left">
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={handleShufflePlay}
+                                disabled={tracks.length === 0}
+                                aria-label={$_("liked.shuffle")}
+                                title={$_("liked.shuffle")}
+                            >
+                                <Icon name="shuffle" size={20} />
+                            </button>
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={handleAddSongs}
+                                aria-label={$_("playlist.addSongs")}
+                                title={$_("playlist.addSongs")}
+                            >
+                                <Icon name="plus" size={20} />
+                            </button>
+                            {#if tracks.length > 0}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    class:active={selectModeActive}
+                                    on:click={() => selectModeActive ? exitSelectMode() : enterSelectMode()}
+                                    aria-label={$_("trackList.select", { default: "Select" })}
+                                    title={$_("trackList.select", { default: "Select" })}
                                 >
-                            {:else}
-                                <Icon name="download" size={24} />
-                                <span
-                                    >{$_("album.download")}</span
-                                >
+                                    <Icon name="check-circle" size={20} />
+                                </button>
                             {/if}
+                            {#if hasDownloadable || allDownloaded}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    class:downloaded={allDownloaded}
+                                    on:click={handleDownloadAll}
+                                    disabled={isDownloading || allDownloaded}
+                                    aria-label={allDownloaded ? $_("album.downloaded") : $_("album.download")}
+                                    title={allDownloaded ? $_("album.downloaded") : $_("album.download")}
+                                >
+                                    {#if isDownloading}
+                                        <div class="spinner-sm"></div>
+                                    {:else}
+                                        <Icon name="download" size={20} />
+                                    {/if}
+                                </button>
+                            {/if}
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click|stopPropagation={toggleMenu}
+                                aria-label={$_("playlist.moreOptions")}
+                                title={$_("playlist.moreOptions")}
+                            >
+                                <Icon name="more-vertical" size={20} />
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            class="mobile-fab-play"
+                            on:click={handlePlayPause}
+                            disabled={tracks.length === 0}
+                            aria-label={isThisPlaylistPlaying ? $_("common.pause") : $_("common.play")}
+                            title={isThisPlaylistPlaying ? $_("common.pause") : $_("common.play")}
+                        >
+                            <Icon name={isThisPlaylistPlaying ? "pause" : "play"} size={24} />
                         </button>
-                    {/if}
+                    {:else}
+                        <button
+                            class="btn-primary play-all-btn"
+                            on:click={handlePlayAll}
+                            disabled={tracks.length === 0}
+                        >
+                            <Icon name="play" size={24} />
+                            {$_("common.play")}
+                        </button>
 
+                        <button
+                            class="btn-primary add-songs-btn"
+                            on:click={handleAddSongs}
+                        >
+                            <Icon name="plus" size={24} />
+                            {$_("playlist.addSongs")}
+                        </button>
+
+                        {#if hasDownloadable || allDownloaded}
+                            <button
+                                class="btn-secondary download-btn"
+                                on:click={handleDownloadAll}
+                                disabled={isDownloading ||
+                                    (!hasDownloadable && !allDownloaded) ||
+                                    allDownloaded}
+                                class:downloaded={allDownloaded}
+                            >
+                                {#if isDownloading}
+                                    <div class="spinner-sm"></div>
+                                    <span>{downloadProgress}</span>
+                                {:else if allDownloaded}
+                                    <Icon name="download" size={24} />
+                                    <span
+                                        >{$_("album.downloaded")}</span
+                                    >
+                                {:else}
+                                    <Icon name="download" size={24} />
+                                    <span
+                                        >{$_("album.download")}</span
+                                    >
+                                {/if}
+                            </button>
+                        {/if}
+                    {/if}
                 </div>
             </div>
         </header>
@@ -703,15 +786,13 @@
                     }}
                 />
             {:else}
-                <div class="empty-state">
-                    <Icon name="music" size={48} />
-                    <h3>
-                        {$_("playlist.emptyTitle")}
-                    </h3>
-                    <p>
-                        {$_("playlist.emptyDescription")}
-                    </p>
-                </div>
+                <EmptyState
+                    icon="music"
+                    title={$_("playlist.emptyTitle")}
+                    description={$_("playlist.emptyDescription")}
+                    actionLabel={$_("playlist.addSongs")}
+                    onAction={handleAddSongs}
+                />
             {/if}
         </div>
     {:else}
@@ -1178,59 +1259,126 @@
         -webkit-touch-callout: none;
     }
 
+    :global(html.layout-mobile) .sticky-top-bar {
+        padding-top: var(--safe-area-top, 0px);
+        height: calc(56px + var(--safe-area-top, 0px));
+    }
+
     :global(html.layout-mobile) .playlist-header {
         flex-direction: column;
-        align-items: center;
-        text-align: center;
-        padding: calc(56px + var(--spacing-sm)) var(--spacing-md) var(--spacing-md);
+        align-items: stretch;
+        text-align: left;
+        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
     }
 
     :global(html.layout-mobile) .playlist-cover {
-        width: 160px;
-        height: 160px;
+        width: 180px;
+        height: 180px;
+        align-self: center;
+        box-shadow: var(--shadow-lg);
     }
 
     :global(html.layout-mobile) .playlist-info {
-        align-items: center;
+        align-items: flex-start;
+        width: 100%;
+    }
+
+    :global(html.layout-mobile) .playlist-type {
+        display: none;
     }
 
     :global(html.layout-mobile) .playlist-title-row {
-        justify-content: center;
+        justify-content: flex-start;
+        width: 100%;
     }
 
     :global(html.layout-mobile) .playlist-title {
-        font-size: 1.5rem;
+        font-size: 1.375rem;
+        line-height: 1.2;
         word-break: break-word;
     }
 
     :global(html.layout-mobile) .edit-input {
-        font-size: 1.5rem;
-        text-align: center;
+        font-size: 1.375rem;
+        text-align: left;
     }
 
     :global(html.layout-mobile) .playlist-meta {
         flex-wrap: wrap;
-        justify-content: center;
-        margin-bottom: var(--spacing-md);
+        justify-content: flex-start;
+        margin-bottom: var(--spacing-sm);
     }
 
     :global(html.layout-mobile) .playlist-actions {
-        flex-wrap: wrap;
-        justify-content: center;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         gap: var(--spacing-sm);
         width: 100%;
     }
 
-    :global(html.layout-mobile) .play-all-btn,
-    :global(html.layout-mobile) .add-songs-btn,
-    :global(html.layout-mobile) .btn-secondary {
-        padding: var(--spacing-sm) var(--spacing-lg);
-        font-size: var(--font-size-base);
-        min-height: 44px;
-        flex: 1 1 auto;
+    .mobile-action-left {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .mobile-icon-action {
+        display: inline-flex;
+        align-items: center;
         justify-content: center;
-        max-width: 220px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .mobile-icon-action:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    .mobile-icon-action:active:not(:disabled) {
+        background: var(--surface-subtle-hover);
+        color: var(--text-primary);
+    }
+
+    .mobile-icon-action.active,
+    .mobile-icon-action.downloaded {
+        color: var(--accent-primary);
+    }
+
+    .mobile-fab-play {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        min-width: 48px;
+        min-height: 48px;
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
+        border: none;
+        cursor: pointer;
+        box-shadow: var(--shadow-md);
+        flex-shrink: 0;
+    }
+
+    .mobile-fab-play:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .mobile-fab-play:active:not(:disabled) {
+        transform: scale(0.95);
     }
 
     :global(html.layout-mobile) .playlist-tracks {

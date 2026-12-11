@@ -4,6 +4,7 @@ import { appSettings } from './settings';
 
 export type ViewType =
     | 'home'
+    | 'library-all'
     | 'tracks'
     | 'tracks-multiselect'
     | 'albums'
@@ -45,6 +46,7 @@ const LAST_VIEW_STORAGE_KEY = 'audion_last_view_cache';
 
 const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'home',
+    'library-all',
     'tracks',
     'tracks-multiselect',
     'albums',
@@ -191,6 +193,10 @@ export function navigateTo(type: ViewType, id?: number, name?: string): void {
 
 export function goToHome(): void {
     currentView.set({ type: 'home' });
+}
+
+export function goToLibraryAll(): void {
+    currentView.set({ type: 'library-all' });
 }
 
 export function goToTracks(): void {

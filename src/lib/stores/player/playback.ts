@@ -22,7 +22,7 @@ import {
 } from '$lib/services/stream-format';
 import type { StreamSourceResult } from '$lib/plugins/providers';
 import { fetchTrackCover } from '$lib/services/cover-fetcher';
-import { recordTrackPlay } from '$lib/stores/activity';
+import { recordTrackPlay, recordRecentPlayContext } from '$lib/stores/activity';
 import { submitListenbrainzListen, submitLastfmNowPlaying, submitLastfmScrobble } from '$lib/api/tauri';
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { pluginStore } from '$lib/stores/plugin-store';
@@ -1361,6 +1361,9 @@ export function playTracks(
     userQueueCount.set(0);
 
     playbackContext.set(context ?? null);
+    if (context) {
+        recordRecentPlayContext(context);
+    }
 
     if (get(shuffle)) {
         const allIndices = tracks.map((_, i) => i);

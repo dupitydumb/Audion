@@ -12,7 +12,7 @@
         convertFileSrc,
         type MbReleaseInfo,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
     import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
@@ -194,6 +194,17 @@
             isDownloading = false;
             downloadProgress = "";
         }
+    }
+
+    function handleShufflePlay() {
+        if (tracks.length === 0 || !album) return;
+        shuffle.set(true);
+        const randomIndex = Math.floor(Math.random() * tracks.length);
+        playTracks(tracks, randomIndex, {
+            type: "album",
+            albumId: album.id,
+            displayName: album.name,
+        });
     }
 
     function handlePlayAll() {
@@ -470,34 +481,93 @@
                     <span>{formatDuration(totalDuration)}</span>
                 </div>
                 <div class="album-actions">
-                    <button
-                        class="btn-primary play-all-btn"
-                        on:click={handlePlayAll}
-                    >
-                        <Icon name="play" size={24} />
-                        {$_("album.play")}
-                    </button>
-
-                    {#if hasDownloadable}
-                        <button
-                            class="btn-secondary download-btn"
-                            on:click={handleDownloadAll}
-                            disabled={isDownloading ||
-                                (!hasDownloadable && !allDownloaded) ||
-                                allDownloaded}
-                            class:downloaded={allDownloaded}
-                        >
-                            {#if isDownloading}
-                                <div class="spinner-sm"></div>
-                                <span>{downloadProgress}</span>
-                            {:else if allDownloaded}
-                                <Icon name="download" size={24} />
-                                <span>{$_("album.downloaded")}</span>
-                            {:else}
-                                <Icon name="download" size={24} />
-                                <span>{$_("album.download")}</span>
+                    {#if $isMobile}
+                        <div class="mobile-action-left">
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={handleShufflePlay}
+                                aria-label={$_("liked.shuffle")}
+                                title={$_("liked.shuffle")}
+                            >
+                                <Icon name="shuffle" size={20} />
+                            </button>
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                class:liked={isAlbumLiked}
+                                on:click={handleToggleLike}
+                                aria-label={isAlbumLiked ? $_("liked.unlike") : $_("liked.like")}
+                                title={isAlbumLiked ? $_("liked.unlike") : $_("liked.like")}
+                            >
+                                <Icon name={isAlbumLiked ? "heart-filled" : "heart"} size={20} />
+                            </button>
+                            {#if hasDownloadable}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    class:downloaded={allDownloaded}
+                                    on:click={handleDownloadAll}
+                                    disabled={isDownloading || allDownloaded}
+                                    aria-label={allDownloaded ? $_("album.downloaded") : $_("album.download")}
+                                    title={allDownloaded ? $_("album.downloaded") : $_("album.download")}
+                                >
+                                    {#if isDownloading}
+                                        <div class="spinner-sm"></div>
+                                    {:else}
+                                        <Icon name="download" size={20} />
+                                    {/if}
+                                </button>
                             {/if}
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click|stopPropagation={openHeaderMenu}
+                                aria-label={$_("common.more")}
+                                title={$_("common.more")}
+                            >
+                                <Icon name="more-vertical" size={20} />
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            class="mobile-fab-play"
+                            on:click={handlePlayPause}
+                            aria-label={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
+                            title={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
+                        >
+                            <Icon name={isThisAlbumPlaying ? "pause" : "play"} size={24} />
                         </button>
+                    {:else}
+                        <button
+                            class="btn-primary play-all-btn"
+                            on:click={handlePlayAll}
+                        >
+                            <Icon name="play" size={24} />
+                            {$_("album.play")}
+                        </button>
+
+                        {#if hasDownloadable}
+                            <button
+                                class="btn-secondary download-btn"
+                                on:click={handleDownloadAll}
+                                disabled={isDownloading ||
+                                    (!hasDownloadable && !allDownloaded) ||
+                                    allDownloaded}
+                                class:downloaded={allDownloaded}
+                            >
+                                {#if isDownloading}
+                                    <div class="spinner-sm"></div>
+                                    <span>{downloadProgress}</span>
+                                {:else if allDownloaded}
+                                    <Icon name="download" size={24} />
+                                    <span>{$_("album.downloaded")}</span>
+                                {:else}
+                                    <Icon name="download" size={24} />
+                                    <span>{$_("album.download")}</span>
+                                {/if}
+                            </button>
+                        {/if}
                     {/if}
                 </div>
             </div>
@@ -1228,11 +1298,16 @@
     }
 
     /* ── Mobile ── */
+    :global(html.layout-mobile) .sticky-action-bar {
+        padding-top: var(--safe-area-top, 0px);
+        height: calc(56px + var(--safe-area-top, 0px));
+    }
+
     :global(html.layout-mobile) .album-header {
         flex-direction: column;
-        align-items: center;
-        text-align: center;
-        padding: calc(56px + var(--spacing-sm)) var(--spacing-md) var(--spacing-md);
+        align-items: stretch;
+        text-align: left;
+        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
     }
 
@@ -1242,44 +1317,103 @@
     }
 
     :global(html.layout-mobile) .album-cover {
-        width: 160px;
-        height: 160px;
+        width: 180px;
+        height: 180px;
+        align-self: center;
+        box-shadow: var(--shadow-lg);
     }
 
     :global(html.layout-mobile) .album-info {
-        align-items: center;
+        align-items: flex-start;
+        width: 100%;
+    }
+
+    :global(html.layout-mobile) .album-type {
+        display: none;
     }
 
     :global(html.layout-mobile) .album-title {
-        font-size: 1.5rem;
+        font-size: 1.375rem;
+        line-height: 1.2;
         word-break: break-word;
     }
 
     :global(html.layout-mobile) .album-meta {
         flex-wrap: wrap;
-        justify-content: center;
-        margin-bottom: var(--spacing-md);
+        justify-content: flex-start;
+        margin-bottom: var(--spacing-sm);
     }
 
     :global(html.layout-mobile) .album-actions {
-        flex-wrap: wrap;
-        justify-content: center;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         gap: var(--spacing-sm);
         width: 100%;
     }
 
-    :global(html.layout-mobile) .play-all-btn,
-    :global(html.layout-mobile) .btn-secondary {
-        padding: var(--spacing-sm) var(--spacing-lg);
-        font-size: var(--font-size-base);
-        min-height: 44px;
-        flex: 1 1 auto;
+    .mobile-action-left {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .mobile-icon-action {
+        display: inline-flex;
+        align-items: center;
         justify-content: center;
-        max-width: 220px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .mobile-icon-action:active {
+        background: var(--surface-subtle-hover);
+        color: var(--text-primary);
+    }
+
+    .mobile-icon-action.liked,
+    .mobile-icon-action.downloaded {
+        color: var(--accent-primary);
+    }
+
+    .mobile-fab-play {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        min-width: 48px;
+        min-height: 48px;
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
+        border: none;
+        cursor: pointer;
+        box-shadow: var(--shadow-md);
+        flex-shrink: 0;
+    }
+
+    .mobile-fab-play:active {
+        transform: scale(0.95);
     }
 
     :global(html.layout-mobile) .mb-info-bar {
-        padding: var(--spacing-sm) var(--spacing-md);
+        padding: var(--spacing-xs) var(--spacing-md);
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    :global(html.layout-mobile) .mb-info-bar::-webkit-scrollbar {
+        display: none;
     }
 
     :global(html.layout-mobile) .disc-header {

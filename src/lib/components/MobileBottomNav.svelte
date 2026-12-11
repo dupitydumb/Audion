@@ -4,6 +4,7 @@
     import {
         currentView,
         goToHome,
+        goToLibraryAll,
         goToTracks,
         goToAlbums,
         goToArtists,
@@ -22,12 +23,13 @@
     let pluginSlot: HTMLDivElement;
 
     // Track which library sub-view was last active
-    let lastLibraryView: "tracks" | "albums" | "artists" | "playlists" =
-        "tracks";
+    let lastLibraryView: "library-all" | "tracks" | "albums" | "artists" | "playlists" =
+        "library-all";
 
     $: {
         const type = $currentView.type;
         if (
+            type === "library-all" ||
             type === "tracks" ||
             type === "albums" ||
             type === "artists" ||
@@ -47,6 +49,7 @@
         if (viewType === "plugins") return "plugins";
         if (viewType === "settings" || viewType === "listenbrainz") return null;
         if (
+            viewType === "library-all" ||
             viewType === "tracks" ||
             viewType === "tracks-multiselect" ||
             viewType === "albums" ||
@@ -77,6 +80,9 @@
             case "library":
                 // Return to last active library sub-view
                 switch (lastLibraryView) {
+                    case "library-all":
+                        goToLibraryAll();
+                        break;
                     case "albums":
                         goToAlbums();
                         break;

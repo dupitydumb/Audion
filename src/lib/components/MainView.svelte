@@ -2,6 +2,7 @@
     import { _ } from "svelte-i18n";
     import {
         currentView,
+        goToLibraryAll,
         goToTracks,
         goToAlbums,
         goToArtists,
@@ -32,6 +33,7 @@
     import { isMobile, useDesktopTitleBar, mobileSearchOpen } from "$lib/stores/mobile";
     import { nativeTransitionActive } from "$lib/stores/ui";
     import MobileHome from "./MobileHome.svelte";
+    import MobileLibraryAll from "./MobileLibraryAll.svelte";
     import DesktopHome from "./DesktopHome.svelte";
     import LikedSongs from "./LikedSongs.svelte";
     import EmptyState from "./EmptyState.svelte";
@@ -152,7 +154,7 @@
     import type { SectionKey } from "./SearchResults.svelte";
 
     $: isSearching = $searchQuery.length > 0;
-    $: isLibraryView = ["tracks", "albums", "artists", "playlists"].includes(
+    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists"].includes(
         $currentView.type,
     );
 
@@ -177,6 +179,7 @@
         switch ($currentView.type) {
             case "home":
                 return "Audion";
+            case "library-all":
             case "tracks":
             case "albums":
             case "artists":
@@ -925,10 +928,17 @@
             <div class="mobile-library-tabs">
                 <button
                     class="lib-tab"
+                    class:active={$currentView.type === "library-all"}
+                    on:click={goToLibraryAll}
+                >
+                    {$_("common.all", { default: "All" })}
+                </button>
+                <button
+                    class="lib-tab"
                     class:active={$currentView.type === "tracks"}
                     on:click={goToTracks}
                 >
-                    {$_("sidebar.allTracks")}
+                    {$_("common.tracks", { default: "Tracks" })}
                 </button>
                 <button
                     class="lib-tab"
@@ -956,7 +966,7 @@
                     class:active={$currentView.type === "liked-songs"}
                     on:click={goToLikedSongs}
                 >
-                    {$_("sidebar.likedSongs")}
+                    {$_("library.likedShort", { default: "Liked" })}
                 </button>
             </div>
         </div>
@@ -1035,6 +1045,10 @@
                         <div class="view-content">
                             <SearchResults {sectionOrder} {hiddenSections} />
                         </div>
+                    </div>
+                {:else if $currentView.type === "library-all"}
+                    <div class="view-container no-padding">
+                        <MobileLibraryAll />
                     </div>
                 {:else if $currentView.type === "tracks"}
                     <div class="view-container">
@@ -1648,7 +1662,7 @@
         min-height: 44px;
         display: flex;
         align-items: stretch;
-        padding: 0 calc(var(--spacing-md) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        padding: 0 calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-sm) + var(--safe-area-left, 0px));
         background-color: var(--bg-base);
         border-bottom: 1px solid var(--border-subtle);
     }
@@ -1656,7 +1670,8 @@
     .mobile-library-tabs {
         display: flex;
         align-items: stretch;
-        gap: 4px;
+        justify-content: space-between;
+        gap: 2px;
         width: 100%;
         overflow-x: auto;
         scrollbar-width: none;
@@ -1671,15 +1686,15 @@
 
     .lib-tab {
         position: relative;
-        flex-shrink: 0;
+        flex: 1 0 auto;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         height: 44px;
         min-height: 44px;
-        padding: 0 12px;
+        padding: 0 9px;
         border-radius: 0;
-        font-size: var(--font-size-sm);
+        font-size: var(--font-size-xs);
         font-weight: var(--font-weight-semibold);
         color: var(--text-secondary);
         background: transparent;
