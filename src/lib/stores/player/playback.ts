@@ -2534,7 +2534,7 @@ async function _refreshStreamForNativeRetry(
 
         if (globalProviders.getAllStreamProviders().length > 0) {
             const queryStream = await _withTimeout(
-                globalProviders.resolveTrackStream(track as any),
+                globalProviders.resolveTrackStream(track as any, undefined, retryOpts),
                 STREAM_RESOLVE_TIMEOUT_MS,
                 'Native retry query stream handoff',
             );

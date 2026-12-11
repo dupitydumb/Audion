@@ -1013,6 +1013,56 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         vi.restoreAllMocks();
     });
 
+    it('forwards forceRefresh, failedUrl, and excludeClient through resolveTrackStream for itunes query-handoff tracks', async () => {
+        setPlayerNativeAudioUsed(true);
+        resetStreamFallbackStats();
+        mocks.nativeAudioPlay.mockClear();
+        mocks.nativeAudioPlay.mockResolvedValue(undefined);
+        mocks.nativeAudioRegisterStreamHeaders.mockClear();
+
+        const initialUrl = 'https://rr3---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=ANDROID_VR';
+        const retryUrl = 'https://rr2---sn.googlevideo.com/videoplayback?itag=140&mime=audio%2Fmp4&c=TVHTML5';
+        const retryHeaders = { 'User-Agent': 'Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version' };
+
+        const resolveTrackStream = vi.fn()
+            .mockResolvedValueOnce({ url: initialUrl, isFullStream: true })
+            .mockResolvedValueOnce({ url: retryUrl, headers: retryHeaders, isFullStream: true });
+        vi.spyOn(globalProviders, 'getAllStreamProviders').mockReturnValue([{ id: 'youtube-music', name: 'YTM' } as any]);
+        vi.spyOn(globalProviders, 'resolveTrackStream').mockImplementation(resolveTrackStream as any);
+        vi.spyOn(pluginStore, 'getRuntime').mockReturnValue(null);
+
+        try {
+            const itunesTrack = makeTrack({
+                id: 605,
+                path: 'itunes://558',
+                source_type: 'itunes',
+                external_id: '558',
+                title: 'Notion',
+                artist: 'The Rare Occasions',
+            });
+
+            await playTrack(itunesTrack);
+            expect(get(activeBackend)).toBe('native');
+
+            const cur = get(currentTrack)!;
+            const retried = await retryCurrentStreamTrackOnNative(cur, 'Failed to probe stream');
+            expect(retried).toBe(true);
+            expect(resolveTrackStream).toHaveBeenLastCalledWith(
+                expect.objectContaining({ id: 605 }),
+                undefined,
+                expect.objectContaining({
+                    forceRefresh: true,
+                    failedUrl: initialUrl,
+                    excludeClient: 'ANDROID_VR',
+                }),
+            );
+            expect(mocks.nativeAudioRegisterStreamHeaders).toHaveBeenLastCalledWith(retryUrl, retryHeaders);
+            expect(mocks.nativeAudioPlay).toHaveBeenLastCalledWith(retryUrl, 605, null);
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
     it('bounds consecutive error-triggered skips into async native streams and resets on stream readiness', async () => {
         setPlayerNativeAudioUsed(true);
         resetPlaybackErrorSkipCount();
