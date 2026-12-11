@@ -515,6 +515,8 @@ export interface PlaylistMenuOptions {
     onDelete?: () => void;
     /** called to export the playlist as a ZIP archive (detail variant only) */
     onExportZip?: () => void;
+    /** called to remove a custom playlist cover (detail variant only) */
+    onRemoveCover?: () => void;
     /** pass a bound <input> element from the template (PlaylistDetail only) */
     coverInput?: HTMLInputElement | null;
     t: Tfn;
@@ -1089,6 +1091,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
         onRename,
         onDelete,
         onExportZip,
+        onRemoveCover,
         coverInput = null,
         t,
     } = opts;
@@ -1150,6 +1153,12 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
         SEP,
         { ...renameItem, icon: 'edit' },
         buildChangeCoverItem(t, playlist.id, coverInput),
+        ...(onRemoveCover ? [{
+            label: t('playlist.removeCoverTitle'),
+            icon: 'trash' as const,
+            danger: true,
+            action: onRemoveCover,
+        }] : []),
         SEP,
         {
             label: t('contextMenu.deletePlaylist'),

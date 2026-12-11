@@ -373,10 +373,15 @@
                 onRename: startEditing,
                 onDelete: handleDelete,
                 onExportZip: () => handleExportZip(selectedTracks),
+                onRemoveCover: hasCustomCover ? handleRemoveCover : undefined,
                 coverInput,
                 t: $_,
             }),
         });
+    }
+
+    function openHeaderMenu(e: MouseEvent) {
+        handleHeaderContextMenu(e);
     }
 
     onMount(() => {
@@ -495,7 +500,7 @@
                 <div class="menu-wrapper" role="presentation" on:keydown={handleMenuKeydown}>
                     <button
                         class="top-bar-btn"
-                        on:click|stopPropagation={toggleMenu}
+                        on:click|stopPropagation={(e) => ($isMobile ? openHeaderMenu(e) : toggleMenu())}
                         title={$_("playlist.moreOptions")}
                         bind:this={menuTriggerEl}
                         aria-haspopup="menu"
@@ -703,7 +708,7 @@
                             <button
                                 type="button"
                                 class="mobile-icon-action"
-                                on:click|stopPropagation={toggleMenu}
+                                on:click|stopPropagation={openHeaderMenu}
                                 aria-label={$_("playlist.moreOptions")}
                                 title={$_("playlist.moreOptions")}
                             >
