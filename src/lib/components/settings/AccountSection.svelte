@@ -83,6 +83,7 @@
       const res = await audioClearCache();
       addToast(
         $_('settings.audioCacheCleared', {
+          values: { count: res.removed_count, size: formatBytes(res.freed_bytes) },
           default: `Cleared ${res.removed_count} cached tracks (${formatBytes(res.freed_bytes)})`,
         }),
         'success',

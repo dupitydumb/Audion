@@ -1,3 +1,20 @@
+## [v1.6.3-5] - 2026-12-11
+
+### 📱 Mobile Library, Detail Pages & Discover Redesign
+- **New Library "All" tab & recent play contexts:** Mobile Library now includes an **All** tab alongside Tracks, Albums, Artists, Playlists, and Liked Songs, surfacing recently played tracks, albums, artists, and playlists, plus improved 44px tap targets, sorting, and fast-scroll.
+- **Redesigned mobile detail pages:** Unified the mobile hero header, action strip, and empty states across **Album**, **Artist**, **Playlist**, and **Liked Songs** pages.
+- **Redesigned mobile Discover:** Consolidated the search bar and provider selector onto a single row, hid duplicate headers, added 44px underline tabs, simplified breadcrumbs, and fixed search clear-button alignment.
+- **Mobile playlist options modal:** Tapping the more-options (`⋮`) button on Playlist detail pages on mobile now opens the bottom-sheet modal instead of an off-screen dropdown.
+
+### ⏱️ Background Sleep Timer Fix (iOS / Mobile)
+- **Reliable background expiry:** Duration sleep timers now arm a native Rust deadline (`sleep_timer_arm` / `sleep_timer_cancel`) that pauses native and iOS `AVPlayer` playback on schedule even when the WebView is frozen in the background, and syncs state on wake.
+
+### 🖥️ Desktop UI, Settings & Visual Polish
+- **Two-pane desktop Settings:** Combined grouped category cards in the left navigation pane with a left-aligned content pane, unified search input styling, lighter row dividers, and hover-only card borders.
+- **Depth, accent & PlayerBar polish:** Stepped dark surfaces across sidebar, content, and cards; aligned the default accent (`#6C5CE7`) with the Audion logo; unified search input corner radii; fixed **Community & Resources** button grid alignment; and added `12px` PlayerBar padding with `6px` album art corners.
+
+---
+
 ## [v1.6.3-4] - 2026-12-11
 
 ### 🔊 Native-First Plugin & YouTube Stream Playback

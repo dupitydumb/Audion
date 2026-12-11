@@ -30,7 +30,9 @@
       "track": "Track artwork updated",
       "album": "Album artwork updated",
       "artist": "Artist artwork updated"
-    }
+    },
+    "trackMoveFailed": "Failed to move track",
+    "trackMoved": "Track moved to playlist"
   },
   "trackList": {
     "title": "Title",
@@ -57,7 +59,13 @@
     "selectTracks": "Select tracks",
     "select": "Select",
     "sort": "Sort",
-    "sortDefault": "Default order"
+    "sortDefault": "Default order",
+    "alphabeticalScrubber": "Alphabetical fast scroll",
+    "artist": "Artist",
+    "defaultOrder": "Default",
+    "sortTitleAZ": "Name (A-Z)",
+    "sortTitleZA": "Name (Z-A)",
+    "streamFormat": "STREAM"
   },
   "album": {
     "loading": "Loading album...",
@@ -73,7 +81,8 @@
     "backToAlbums": "Back to Albums",
     "artworkUpdated": "Album artwork updated",
     "emptyHint": "Add a music folder to see your albums",
-    "noAlbumsFound": "No albums found"
+    "noAlbumsFound": "No albums found",
+    "loadError": "Failed to load album"
   },
   "artist": {
     "loading": "Loading artist...",
@@ -102,7 +111,9 @@
     "artworkUpdated": "Artist artwork updated",
     "emptyHint": "Add a music folder to see your artists",
     "noArtistsFound": "No artists found",
-    "goToArtist": "Go to Artist"
+    "goToArtist": "Go to Artist",
+    "loadError": "Failed to load artist",
+    "mostSongs": "Most Songs"
   },
   "home": {
     "goodMorning": "Good morning",
@@ -144,7 +155,8 @@
     "folderUriUnsupported": "Folder URI not supported yet. Please pick a local Music folder.",
     "scanCompleteNoTracks": "Scan complete — no new tracks found",
     "welcomeDescription": "Add a music folder to start listening",
-    "welcomeTitle": "Welcome to Audion"
+    "welcomeTitle": "Welcome to Audion",
+    "recentlyPlayed": "Recently Played"
   },
   "common": {
     "play": "Play",
@@ -182,7 +194,18 @@
     "moveUp": "Move up",
     "proceed": "Proceed",
     "actions": "Actions",
-    "more": "More"
+    "more": "More",
+    "copied": "Copied!",
+    "copiedToClipboard": "Path copied to clipboard",
+    "copy": "Copy path",
+    "copyFailed": "Failed to copy path",
+    "error": "Something went wrong",
+    "import": "Import",
+    "retry": "Retry",
+    "seeAll": "See all",
+    "showLess": "Show Less",
+    "song": "song",
+    "songs": "songs"
   },
   "player": {
     "nowPlaying": "Now Playing",
@@ -236,7 +259,9 @@
     "addedToPlaylist": "Added to {name}",
     "deleteTrackConfirm": "Are you sure you want to delete \"{title}\" from your library?",
     "minutesLeft": "{minutes}m left",
-    "statsForNerds": "Stats for Nerds"
+    "statsForNerds": "Stats for Nerds",
+    "clearUpcomingConfirm": "Clear all upcoming tracks from the queue?",
+    "unknownArtist": "Unknown Artist"
   },
   "sidebar": {
     "subsonic": "Subsonic",
@@ -802,7 +827,18 @@
     "togglePatreonButton": "Toggle Patreon Button",
     "toggleRemoteControl": "Toggle Remote Control",
     "toggleResonateButton": "Toggle Resonate Button",
-    "toggleStreamServerTracks": "Toggle Stream Server Tracks"
+    "toggleStreamServerTracks": "Toggle Stream Server Tracks",
+    "audioCacheCleared": "Cleared {count} cached tracks ({size})",
+    "compatibilityMode": "Compatibility mode (HTML5 fallback)",
+    "compatibilityModeDesc": "Force WebView HTML5 audio instead of the native engine. Disables exclusive DAC mode, output device selection, skip silence, automix, safety limiter, and stream caching.",
+    "copyVersion": "Copy version & build ID",
+    "developerLogs": "Developer Logs",
+    "developerLogsDesc": "Inspect console errors, playback diagnostics, and backend logs directly on-device.",
+    "logFileCleared": "App log file cleared",
+    "logsCleared": "Console logs cleared",
+    "logsCopied": "Logs copied to clipboard",
+    "logsNothingToCopy": "No logs to copy",
+    "serverScanStarted": "Server library scan started"
   },
   "updatePopup": {
     "restartToUpdate": "Restart to update",
@@ -1248,7 +1284,8 @@
     "yourSound": "Your Sound",
     "yourTop": "Your Top",
     "aboardAudion": "{month} aboard Audion",
-    "recapYear": "RECAP {year}"
+    "recapYear": "RECAP {year}",
+    "topArtist": "Top Artist"
   },
   "recs": {
     "checkAgain": "Check again",
@@ -1374,5 +1411,14 @@
     "reasonsLabel": "Signal path notes",
     "empty": "Play a track to inspect its live signal path.",
     "openButton": "Inspect Chain"
+  },
+  "albums": {
+    "emptyTitle": "No albums found"
+  },
+  "library": {
+    "likedShort": "Liked"
+  },
+  "tracks": {
+    "emptyTitle": "No tracks found"
   }
 }
