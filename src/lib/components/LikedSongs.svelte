@@ -6,11 +6,12 @@
     import { addToast } from "$lib/stores/toast";
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
-    import { goBack, goToHome, navigationHistory } from "$lib/stores/view";
+    import { goBack, goToHome, goToTracks, navigationHistory } from "$lib/stores/view";
     import { buildLikedSongsContextMenu } from "$lib/menus/contextMenus";
     import { _ } from "svelte-i18n";
     import TrackList from "./track-list/TrackList.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import EmptyState from "./EmptyState.svelte";
 
     let tracks: Track[] = [];
     let loading = true;
@@ -193,29 +194,75 @@
 
     <!-- Controls -->
     <div class="liked-controls">
-        <div class="controls-wrapper">
-            <button
-                class="play-all-btn"
-                on:click={handlePlayAll}
-                disabled={tracks.length === 0}
-                aria-label="Play All"
-            >
-                <div class="btn-icon">
-                    <Icon name="play" size={24} />
+        {#if $isMobile}
+            <div class="mobile-controls-strip">
+                <div class="mobile-action-left">
+                    <button
+                        type="button"
+                        class="mobile-icon-action"
+                        on:click={handleShufflePlay}
+                        disabled={tracks.length === 0}
+                        aria-label={$_("liked.shuffle")}
+                        title={$_("liked.shuffle")}
+                    >
+                        <Icon name="shuffle" size={20} />
+                    </button>
+                    <button
+                        type="button"
+                        class="mobile-icon-action"
+                        on:click={handleExportZip}
+                        disabled={tracks.length === 0}
+                        aria-label={$_("contextMenu.exportToZip")}
+                        title={$_("contextMenu.exportToZip")}
+                    >
+                        <Icon name="folder" size={20} />
+                    </button>
+                    <button
+                        type="button"
+                        class="mobile-icon-action"
+                        on:click|stopPropagation={openHeaderMenu}
+                        aria-label={$_("common.more")}
+                        title={$_("common.more")}
+                    >
+                        <Icon name="more-vertical" size={20} />
+                    </button>
                 </div>
-                <span>{$_("artist.playAll")}</span>
-            </button>
+                <button
+                    type="button"
+                    class="mobile-fab-play"
+                    on:click={handlePlayPause}
+                    disabled={tracks.length === 0}
+                    aria-label={isLikedPlaying ? $_("common.pause") : $_("artist.playAll")}
+                    title={isLikedPlaying ? $_("common.pause") : $_("artist.playAll")}
+                >
+                    <Icon name={isLikedPlaying ? "pause" : "play"} size={24} />
+                </button>
+            </div>
+        {:else}
+            <div class="controls-wrapper">
+                <button
+                    class="play-all-btn"
+                    on:click={handlePlayAll}
+                    disabled={tracks.length === 0}
+                    aria-label="Play All"
+                >
+                    <div class="btn-icon">
+                        <Icon name="play" size={24} />
+                    </div>
+                    <span>{$_("artist.playAll")}</span>
+                </button>
 
-            <button
-                class="shuffle-btn"
-                on:click={handleShufflePlay}
-                disabled={tracks.length === 0}
-                aria-label="Shuffle Play"
-            >
-                <Icon name="shuffle" size={20} />
-                <span>{$_("liked.shuffle")}</span>
-            </button>
-        </div>
+                <button
+                    class="shuffle-btn"
+                    on:click={handleShufflePlay}
+                    disabled={tracks.length === 0}
+                    aria-label="Shuffle Play"
+                >
+                    <Icon name="shuffle" size={20} />
+                    <span>{$_("liked.shuffle")}</span>
+                </button>
+            </div>
+        {/if}
     </div>
 
     <!-- Track List -->
@@ -225,15 +272,13 @@
                 {$_("liked.loading")}
             </div>
         {:else if tracks.length === 0}
-            <div class="empty-state">
-                <Icon name="heart" size={48} strokeWidth={1.5} />
-                <p>
-                    {$_("liked.emptyTitle")}
-                </p>
-                <span class="empty-hint"
-                    >{$_("liked.emptyHint")}</span
-                >
-            </div>
+            <EmptyState
+                icon="heart"
+                title={$_("liked.emptyTitle")}
+                description={$_("liked.emptyHint")}
+                actionLabel={$_("sidebar.allTracks")}
+                onAction={goToTracks}
+            />
         {:else}
             <TrackList
                 {tracks}
@@ -574,11 +619,17 @@
         color: var(--text-secondary);
     }
 
+    :global(html.layout-mobile) .sticky-top-bar {
+        padding-top: var(--safe-area-top, 0px);
+        height: calc(56px + var(--safe-area-top, 0px));
+    }
+
     :global(html.layout-mobile) .liked-header {
         flex-direction: column;
-        align-items: center;
-        text-align: center;
-        padding: calc(56px + var(--spacing-sm)) var(--spacing-md) var(--spacing-sm);
+        align-items: stretch;
+        text-align: left;
+        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        gap: var(--spacing-md);
         -webkit-touch-callout: none;
     }
 
@@ -594,34 +645,105 @@
     }
 
     :global(html.layout-mobile) .liked-gradient-bg {
-        width: 120px;
-        height: 120px;
+        width: 140px;
+        height: 140px;
+        align-self: center;
+    }
+
+    :global(html.layout-mobile) .liked-label {
+        display: none;
+    }
+
+    :global(html.layout-mobile) .liked-header-info {
+        align-items: flex-start;
+        width: 100%;
+    }
+
+    :global(html.layout-mobile) .liked-count-container {
+        justify-content: flex-start;
+    }
+
+    :global(html.layout-mobile) .liked-count {
+        margin-top: 2px;
+        color: var(--text-secondary);
+    }
+
+    :global(html.layout-mobile) .liked-count::before {
+        display: none;
     }
 
     :global(html.layout-mobile) .liked-title {
-        font-size: 2rem;
+        font-size: 1.5rem;
+        line-height: 1.2;
     }
 
     :global(html.layout-mobile) .liked-controls {
-        padding: var(--spacing-md);
+        padding: 0 var(--spacing-md) var(--spacing-sm);
     }
 
-    :global(html.layout-mobile) .controls-wrapper {
+    .mobile-controls-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
         gap: var(--spacing-sm);
+        width: 100%;
     }
 
-    :global(html.layout-mobile) .play-all-btn,
-    :global(html.layout-mobile) .shuffle-btn {
-        flex: 1 1 0;
-        min-width: 0;
-        max-width: 200px;
+    .mobile-action-left {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .mobile-icon-action {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .mobile-icon-action:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    .mobile-icon-action:active:not(:disabled) {
+        background: var(--surface-subtle-hover);
+        color: var(--text-primary);
+    }
+
+    .mobile-fab-play {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
         height: 48px;
-        padding: 0 var(--spacing-md);
-        font-size: var(--font-size-base);
+        min-width: 48px;
+        min-height: 48px;
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
+        border: none;
+        cursor: pointer;
+        box-shadow: var(--shadow-md);
+        flex-shrink: 0;
     }
 
-    :global(html.layout-mobile) .btn-icon {
-        width: 32px;
-        height: 32px;
+    .mobile-fab-play:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .mobile-fab-play:active:not(:disabled) {
+        transform: scale(0.95);
     }
 </style>
