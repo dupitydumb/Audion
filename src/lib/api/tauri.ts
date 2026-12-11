@@ -429,12 +429,12 @@ export async function updateTrackAudioInfo(
     });
 }
 
-export async function deleteTrack(trackId: number): Promise<boolean> {
-    return await invoke('delete_track', { trackId });
+export async function deleteTrack(trackId: number, deleteFile: boolean = true): Promise<boolean> {
+    return await invoke('delete_track', { trackId, deleteFile });
 }
 
-export async function deleteAlbum(albumId: number): Promise<boolean> {
-    return await invoke('delete_album', { albumId });
+export async function deleteAlbum(albumId: number, deleteFiles: boolean = true): Promise<boolean> {
+    return await invoke('delete_album', { albumId, deleteFiles });
 }
 
 export async function resetDatabase(): Promise<void> {

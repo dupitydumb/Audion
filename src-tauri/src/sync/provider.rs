@@ -169,8 +169,8 @@ pub trait LibraryProvider: Send + Sync {
     async fn get_album(&self, album_id: i64) -> Result<Option<queries::Album>, String>;
     async fn get_albums_by_artist(&self, artist: &str) -> Result<Vec<queries::Album>, String>;
     async fn get_library(&self) -> Result<Library, String>;
-    async fn delete_track(&self, track_id: i64) -> Result<bool, String>;
-    async fn delete_album(&self, album_id: i64) -> Result<bool, String>;
+    async fn delete_track(&self, track_id: i64, delete_file: bool) -> Result<bool, String>;
+    async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<bool, String>;
 
     // Playlists
     async fn create_playlist(&self, name: &str, cover_url: Option<&str>) -> Result<i64, String>;
@@ -367,14 +367,81 @@ impl LibraryProvider for LocalProvider {
         Ok(Library { tracks, albums, artists })
     }
 
-    async fn delete_track(&self, track_id: i64) -> Result<bool, String> {
-        let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
-        queries::delete_track(&conn, track_id).map_err(|e| e.to_string())
+    async fn delete_track(&self, track_id: i64, delete_file: bool) -> Result<bool, String> {
+        let (track, allowed_dirs) = {
+            let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
+            let Some(track) = queries::get_track_by_id(&conn, track_id).map_err(|e| e.to_string())? else {
+                return Ok(false);
+            };
+            let folders = queries::get_music_folders(&conn).map_err(|e| e.to_string())?;
+            let allowed_dirs: Vec<std::path::PathBuf> = folders.into_iter().map(std::path::PathBuf::from).collect();
+            (track, allowed_dirs)
+        };
+
+        if delete_file {
+            let is_local_file = (track.source_type.as_deref() == Some("local") || track.source_type.is_none())
+                && !track.path.starts_with("http://")
+                && !track.path.starts_with("https://");
+
+            if is_local_file {
+                crate::security::safe_delete_file_in_dirs(
+                    std::path::Path::new(&track.path),
+                    &allowed_dirs,
+                )?;
+            }
+        }
+
+        let deleted = {
+            let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
+            let deleted = queries::delete_track(&conn, track_id).map_err(|e| e.to_string())?;
+            let _ = queries::cleanup_empty_albums(&conn);
+            deleted
+        };
+
+        let _ = crate::scanner::cover_storage::delete_track_cover_file(
+            track.track_cover_path.as_deref(),
+        );
+
+        Ok(deleted)
     }
 
-    async fn delete_album(&self, album_id: i64) -> Result<bool, String> {
-        let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
-        queries::delete_album(&conn, album_id).map_err(|e| e.to_string())
+    async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<bool, String> {
+        let (tracks, art_path) = {
+            let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
+            let tracks = queries::get_tracks_by_album(&conn, album_id).map_err(|e| e.to_string())?;
+            let art_path = queries::get_album_art_path(&conn, album_id).ok().flatten();
+            (tracks, art_path)
+        };
+
+        let total = tracks.len();
+        let mut failed_count = 0usize;
+        let mut first_error: Option<String> = None;
+
+        for track in tracks {
+            if let Err(e) = self.delete_track(track.id, delete_files).await {
+                failed_count += 1;
+                if first_error.is_none() {
+                    first_error = Some(e);
+                }
+            }
+        }
+
+        if failed_count > 0 {
+            return Err(format!(
+                "Failed to delete {} of {} tracks: {}",
+                failed_count,
+                total,
+                first_error.unwrap_or_default()
+            ));
+        }
+
+        {
+            let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
+            let _ = queries::delete_album(&conn, album_id);
+        }
+        let _ = crate::scanner::cover_storage::delete_album_art_file(art_path.as_deref());
+
+        Ok(true)
     }
 
     async fn create_playlist(&self, name: &str, cover_url: Option<&str>) -> Result<i64, String> {
@@ -798,16 +865,16 @@ impl LibraryProvider for ServerProvider {
         })
     }
 
-    async fn delete_track(&self, track_id: i64) -> Result<bool, String> {
+    async fn delete_track(&self, track_id: i64, _delete_file: bool) -> Result<bool, String> {
         let path = format!("/api/tracks/{}", track_id);
         self.request_empty("DELETE", &path, None).await?;
         Ok(true)
     }
 
-    async fn delete_album(&self, album_id: i64) -> Result<bool, String> {
+    async fn delete_album(&self, album_id: i64, _delete_files: bool) -> Result<bool, String> {
         let tracks = self.get_tracks_by_album(album_id).await?;
         for track in tracks {
-            self.delete_track(track.id).await?;
+            self.delete_track(track.id, _delete_files).await?;
         }
         Ok(true)
     }
@@ -968,16 +1035,16 @@ impl ProviderEnum {
             Self::Server(p) => p.get_library().await,
         }
     }
-    pub async fn delete_track(&self, track_id: i64) -> Result<bool, String> {
+    pub async fn delete_track(&self, track_id: i64, delete_file: bool) -> Result<bool, String> {
         match self {
-            Self::Local(p) => p.delete_track(track_id).await,
-            Self::Server(p) => p.delete_track(track_id).await,
+            Self::Local(p) => p.delete_track(track_id, delete_file).await,
+            Self::Server(p) => p.delete_track(track_id, delete_file).await,
         }
     }
-    pub async fn delete_album(&self, album_id: i64) -> Result<bool, String> {
+    pub async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<bool, String> {
         match self {
-            Self::Local(p) => p.delete_album(album_id).await,
-            Self::Server(p) => p.delete_album(album_id).await,
+            Self::Local(p) => p.delete_album(album_id, delete_files).await,
+            Self::Server(p) => p.delete_album(album_id, delete_files).await,
         }
     }
     pub async fn create_playlist(&self, name: &str, cover_url: Option<&str>) -> Result<i64, String> {

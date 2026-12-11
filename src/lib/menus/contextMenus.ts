@@ -27,7 +27,7 @@ import {
     addExternalTrack,
     getTrackById,
 } from '$lib/api/tauri';
-import { playTracks, addToQueue } from '$lib/stores/player';
+import { playTracks, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
 import { playlists, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
 import { goToAlbumDetail, goToArtistDetail } from '$lib/stores/view';
@@ -35,12 +35,36 @@ import { pinItem, unpinItem, isPinned, pinnedItems } from '$lib/stores/pinned';
 import { setCustomArtwork } from '$lib/stores/customArtwork';
 import { setPlaylistCover } from '$lib/stores/playlistCovers';
 import { addToast } from '$lib/stores/toast';
-import { confirm, prompt } from '$lib/stores/dialogs';
+import { confirm, confirmDelete, prompt } from '$lib/stores/dialogs';
 import { canDownload, downloadTrack, needsDownloadLocation } from '$lib/services/downloadService';
 import { pluginStore } from '$lib/stores/plugin-store';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
 import { globalProviders } from '$lib/plugins/providers';
+
+async function prepareTracksForDeletion(trackIds: Set<number>): Promise<void> {
+    const playing = get(currentTrack);
+    if (playing && trackIds.has(playing.id)) {
+        await dismissPlayer();
+    }
+    const q = get(queue);
+    for (let i = q.length - 1; i >= 0; i--) {
+        if (trackIds.has(q[i].id)) {
+            removeFromQueue(i);
+        }
+    }
+}
+
+function formatTrackDeleteMessage(tracks: Track[]): string {
+    if (tracks.length === 1) {
+        const tr = tracks[0];
+        const pathLine = tr.path && !tr.path.startsWith('http://') && !tr.path.startsWith('https://')
+            ? `\n\nFile: ${tr.path}`
+            : '';
+        return `Move "${tr.title}" to Trash / Recycle Bin and remove it from your library?${pathLine}`;
+    }
+    return `Move ${tracks.length} tracks to Trash / Recycle Bin and remove them from your library?`;
+}
 
 // shared availability helper ===========================================================================
 
@@ -649,17 +673,29 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 disabled: !isDeletable,
                 action: async () => {
                     if (!isDeletable) return;
-                    const ok = await confirm(
-                        `Are you sure you want to delete "${track.title}" from your library?`,
-                        { title: 'Delete Track', confirmLabel: 'Delete', danger: true },
+                    const choice = await confirmDelete(
+                        formatTrackDeleteMessage([track]),
+                        { title: 'Delete Track', confirmLabel: 'Move to Trash' },
                     );
-                    if (!ok) return;
+                    if (choice === 'cancel') return;
+                    const deleteFile = choice === 'trash';
                     try {
-                        await deleteTrack(track.id);
+                        await prepareTracksForDeletion(new Set([track.id]));
+                        await deleteTrack(track.id, deleteFile);
                         await loadLibrary();
                         opts.onAfterDelete?.();
+                        addToast(
+                            deleteFile
+                                ? `Moved "${track.title}" to Trash`
+                                : `Removed "${track.title}" from library`,
+                            'success',
+                        );
                     } catch (err) {
                         console.error('[contextMenus] deleteTrack failed:', err);
+                        addToast(
+                            err instanceof Error ? err.message : String(err),
+                            'error',
+                        );
                     }
                 },
             },
@@ -819,15 +855,21 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     const deletableTracks = targetTracks.filter(isTrackDeletable);
                     if (deletableTracks.length === 0) return;
 
-                    const ok = await confirm(
-                        deletableTracks.length > 1
-                            ? `Are you sure you want to delete ${deletableTracks.length} tracks from your library? This will also remove the files from your computer.`
-                            : `Are you sure you want to delete "${deletableTracks[0].title}" from your library? This will also remove the file from your computer.`,
-                        { title: 'Delete Track', confirmLabel: 'Delete', danger: true },
+                    const choice = await confirmDelete(
+                        formatTrackDeleteMessage(deletableTracks),
+                        {
+                            title: deletableTracks.length > 1 ? 'Delete Tracks' : 'Delete Track',
+                            confirmLabel: 'Move to Trash',
+                        },
                     );
-                    if (!ok) return;
+                    if (choice === 'cancel') return;
+                    const deleteFile = choice === 'trash';
 
-                    const results = await Promise.allSettled(deletableTracks.map((tr) => deleteTrack(tr.id)));
+                    await prepareTracksForDeletion(new Set(deletableTracks.map((tr) => tr.id)));
+
+                    const results = await Promise.allSettled(
+                        deletableTracks.map((tr) => deleteTrack(tr.id, deleteFile)),
+                    );
                     const deletedIds = new Set(
                         deletableTracks.filter((_, i) => results[i].status === 'fulfilled').map((tr) => tr.id),
                     );
@@ -845,6 +887,21 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                         console.error(
                             `[contextMenus] deleteTrack: ${failed} of ${results.length} tracks failed to delete`,
                             results.filter((r) => r.status === 'rejected'),
+                        );
+                        addToast(
+                            `Failed to delete ${failed} of ${results.length} tracks`,
+                            'error',
+                        );
+                    } else if (deletedIds.size > 0) {
+                        addToast(
+                            deleteFile
+                                ? deletedIds.size === 1
+                                    ? `Moved "${deletableTracks[0].title}" to Trash`
+                                    : `Moved ${deletedIds.size} tracks to Trash`
+                                : deletedIds.size === 1
+                                    ? `Removed "${deletableTracks[0].title}" from library`
+                                    : `Removed ${deletedIds.size} tracks from library`,
+                            'success',
                         );
                     }
                 },
@@ -914,17 +971,32 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
                 icon: 'trash',
                 danger: true,
                 action: async () => {
-                    const ok = await confirm(
-                        `Are you sure you want to delete the album "${album.name}"? This will delete all songs in this album from your computer.`,
-                        { title: 'Delete Album', confirmLabel: 'Delete', danger: true },
+                    const choice = await confirmDelete(
+                        `Move all songs in the album "${album.name}" to Trash / Recycle Bin and remove the album from your library?`,
+                        { title: 'Delete Album', confirmLabel: 'Move to Trash' },
                     );
-                    if (!ok) return;
+                    if (choice === 'cancel') return;
+                    const deleteFiles = choice === 'trash';
                     try {
-                        await deleteAlbum(album.id);
+                        const albumTracks = opts.getTracks
+                            ? await opts.getTracks(album)
+                            : await getTracksByAlbum(album.id);
+                        await prepareTracksForDeletion(new Set(albumTracks.map((tr) => tr.id)));
+                        await deleteAlbum(album.id, deleteFiles);
                         await loadLibrary();
                         opts.onAfterDelete?.();
+                        addToast(
+                            deleteFiles
+                                ? `Moved album "${album.name}" to Trash`
+                                : `Removed album "${album.name}" from library`,
+                            'success',
+                        );
                     } catch (err) {
                         console.error('[contextMenus] deleteAlbum failed:', err);
+                        addToast(
+                            err instanceof Error ? err.message : String(err),
+                            'error',
+                        );
                     }
                 },
             },

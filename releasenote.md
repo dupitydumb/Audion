@@ -1,3 +1,12 @@
+## [v1.6.3-3] - 2026-12-11
+
+### 🗑️ Safe Track & Album File Deletion
+- **Moved deleted files to Trash / Recycle Bin:** Deleting a local track or album now moves the audio file(s) to the system Trash / Recycle Bin after validating that the path is inside a configured music folder, and cleans up cover files and empty albums.
+- **Prevented accidental deletion:** The confirmation dialog now shows the file path (or track count), defaults focus to **Cancel** (blocking Enter-to-confirm on destructive actions), and offers a **Remove from Library Only** option alongside **Move to Trash**.
+- **Playback cleanup:** Stops active playback and removes deleted tracks from the queue before trashing files so open file handles don't block deletion.
+
+---
+
 ## [v1.6.3-2] - 2026-12-09
 
 ### ☁️ Sync Fixes
