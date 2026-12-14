@@ -27,6 +27,7 @@ import { submitListenbrainzListen, submitLastfmNowPlaying, submitLastfmScrobble 
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { pluginStore } from '$lib/stores/plugin-store';
 import { buildSmartOrder, type TrackAffinity } from './smartShuffle';
+import { streamFallbackManager } from './streamFallbackManager';
 import {
     nativeAudioPlay, nativeAudioPreload, nativeAudioPause, nativeAudioResume,
     nativeAudioStop, nativeAudioSetVolume, nativeAudioSeek, nativeAudioSetRepeatOne,
@@ -67,6 +68,7 @@ import { globalProviders } from '$lib/plugins/providers';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
+    playerSetRepeatMode, playerSetShuffleMode, playerSetShuffleIndices, playerSetCurrent,
     type PlayerDirective, type PlayerTrackRef,
 } from './player';
 
@@ -1125,47 +1127,33 @@ export async function playTrack(
                 let playedViaNative = false;
                 let recordedNativeThrowFallback = false;
                 if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
+                    // Use StreamFallbackManager for unified retry/fallback with exponential backoff
                     try {
-                        html5Stop();
-                        await _registerTrackStreamHeaders(audioPath, initialHeaders);
-                        await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                        if (!(await configureNativePlaybackAfterStart())) return;
-                        playedViaNative = true;
-                        console.log('[Player] Unified native stream playback started:', track.title);
-                    } catch (nativeStreamErr) {
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        console.warn('[Player] Native stream playback failed on first attempt, refreshing stream once:', nativeStreamErr);
-                        const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-
-                        if (refreshed?.url) {
-                            audioPath = refreshed.url;
-                            (track as any).stream_url = refreshed.url;
-                            if (refreshed.headers) {
-                                (track as any).stream_headers = refreshed.headers;
-                            }
-                            isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
-                            isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
-                            isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
-                        }
-
-                        if (refreshed?.url && isHttpStream && !isManifestOrBlob && !isNativeUnsupported) {
-                            try {
-                                await _registerTrackStreamHeaders(audioPath, refreshed.headers);
+                        await streamFallbackManager.tryWithFallback(
+                            track.id,
+                            audioPath,
+                            async () => {
+                                html5Stop();
+                                await _registerTrackStreamHeaders(audioPath, initialHeaders);
                                 await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                                if (!(await configureNativePlaybackAfterStart())) return;
+                                if (!(await configureNativePlaybackAfterStart())) {
+                                    throw new Error('configureNativePlaybackAfterStart returned false');
+                                }
                                 playedViaNative = true;
-                                console.log('[Player] Unified native stream playback recovered on retry:', track.title);
-                            } catch (retryErr) {
-                                console.warn('[Player] Native stream retry also failed, falling back to HTML5:', retryErr);
-                                recordStreamFallback('native-throw', trackForPlugins, audioPath, String(retryErr));
-                                recordedNativeThrowFallback = true;
-                            }
-                        } else {
-                            recordStreamFallback('native-throw', trackForPlugins, audioPath, String(nativeStreamErr));
-                            recordedNativeThrowFallback = true;
-                        }
-                    }
+                                console.log('[Player] Unified native stream playback started:', track.title);
+                            },
+                            async () => {
+                                // Fallback: refresh stream and try native once more
+                                console.warn('[Player] Native stream playback failed, refreshing stream for fallback');                                const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted during fallback');                                }
+                                if (!refreshed?.url) {
+                                    throw new Error('Stream refresh returned no URL');                                }
+                                audioPath = refreshed.url;                                (track as any).stream_url = refreshed.url;                                if (refreshed.headers) {                                    (track as any).stream_headers = refreshed.headers;                                }                                isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');                                isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);                                isNativeUnsupported = _isNativeUnsupportedStream(audioPath);                                                                if (!isHttpStream || isManifestOrBlob || isNativeUnsupported) {                                    throw new Error('Refreshed stream not suitable for native playback');                                }
+                                await _registerTrackStreamHeaders(audioPath, refreshed.headers);                                await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));                                if (!(await configureNativePlaybackAfterStart())) {                                    throw new Error('configureNativePlaybackAfterStart returned false on fallback');                                }                                playedViaNative = true;                                console.log('[Player] Unified native stream playback recovered on fallback:', track.title);                            }                        );                    } catch (err) {
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        console.warn('[Player] Native stream playback failed after all fallbacks, falling back to HTML5:', err);
+                        recordStreamFallback('native-throw', trackForPlugins, audioPath, String(err));
+                        recordedNativeThrowFallback = true;                    }
                     if (playedViaNative && get(activeBackend) !== 'native') return;
                 }
 
@@ -1383,15 +1371,22 @@ export function playTracks(
     }
 
     if (get(shuffle)) {
-        const allIndices = tracks.map((_, i) => i);
-        const otherIndices = allIndices.filter(i => i !== startIndex);
-        const shuffledOthers = shuffleArray(otherIndices);
-        const newShuffledIndices = [startIndex, ...shuffledOthers];
+        if (!isTauri()) {
+            // Non-Tauri: generate shuffle locally
+            const allIndices = tracks.map((_, i) => i);
+            const otherIndices = allIndices.filter(i => i !== startIndex);
+            const shuffledOthers = shuffleArray(otherIndices);
+            const newShuffledIndices = [startIndex, ...shuffledOthers];
 
-        console.log(`Regenerating shuffle with forced start: ${startIndex}`);
-        shuffledIndices.set(newShuffledIndices);
-        shuffledIndex.set(0);
-        void scheduleSmartShuffleUpgrade(tracks, startIndex);
+            console.log(`Regenerating shuffle with forced start: ${startIndex}`);
+            shuffledIndices.set(newShuffledIndices);
+            shuffledIndex.set(0);
+            void scheduleSmartShuffleUpgrade(tracks, startIndex);
+        } else {
+            // Tauri: Rust will regenerate shuffle on SetShuffleMode or SyncQueue
+            // Just sync the queue state; Rust handles shuffle order
+            smartShuffleGeneration++;
+        }
     } else {
         smartShuffleGeneration++;
     }
@@ -1553,12 +1548,10 @@ export function nextTrack(): void {
         return;
     }
 
-    // the actual queue index decision happens in player.rs
-    // see registerPlayerDirectiveHandler below
-    // it owns the current generation and is the only thing allowed to move queueIndex
-    // => so a stale in-flight native/HTML5 auto advance can never stomp a manual skip or vice versa
-    // falling through to still needs to happen locally since player.rs has no library access
-    // it reports QueueExhausted and the directive handler below falls back to it
+    // Tauri: ALWAYS delegate to Rust for queue navigation.
+    // Rust's player.rs owns the generation counter and is the single source of truth
+    // for queue position. JS must not manipulate queueIndex/shuffledIndex locally
+    // for Tauri paths - the directive handler will apply the authoritative state.
     playerAdvance('next').catch(console.error);
 }
 
@@ -1638,6 +1631,10 @@ export async function previousTrack(): Promise<void> {
         return;
     }
 
+    // Tauri: ALWAYS delegate to Rust for queue navigation.
+    // Rust's player.rs owns the generation counter and is the single source of truth
+    // for queue position. JS must not manipulate queueIndex/shuffledIndex locally
+    // for Tauri paths - the directive handler will apply the authoritative state.
     playerAdvance('previous').catch(console.error);
 }
 
@@ -1723,7 +1720,7 @@ const SMART_SHUFFLE_TIMEOUT_MS = 300;
 
 async function scheduleSmartShuffleUpgrade(targetQueue: Track[], anchorIndex: number): Promise<void> {
     const gen = ++smartShuffleGeneration;
-    if (!get(appSettings).smartShuffle || !isTauri() || targetQueue.length < 5) {
+    if (!get(appSettings).smartShuffle || targetQueue.length < 5) {
         return;
     }
 
@@ -1735,15 +1732,22 @@ async function scheduleSmartShuffleUpgrade(targetQueue: Track[], anchorIndex: nu
     if (trackIds.length > 0) {
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
         try {
-            affinities = await Promise.race([
-                invoke<TrackAffinity[]>('get_track_affinity', { trackIds }),
-                new Promise<TrackAffinity[]>((_, reject) => {
-                    timeoutId = setTimeout(
-                        () => reject(new Error('smart shuffle affinity timeout')),
-                        SMART_SHUFFLE_TIMEOUT_MS,
-                    );
-                }),
-            ]);
+            if (isTauri()) {
+                // Tauri: use native affinity database
+                affinities = await Promise.race([
+                    invoke<TrackAffinity[]>('get_track_affinity', { trackIds }),
+                    new Promise<TrackAffinity[]>((_, reject) => {
+                        timeoutId = setTimeout(
+                            () => reject(new Error('smart shuffle affinity timeout')),
+                            SMART_SHUFFLE_TIMEOUT_MS,
+                        );
+                    }),
+                ]);
+            } else {
+                // Non-Tauri (web, iOS, Android): use local heuristic or uniform
+                // For now, return empty affinities to fall back to weighted shuffle with default weights
+                affinities = [];
+            }
         } catch {
             return;
         } finally {
@@ -1800,6 +1804,19 @@ export function toggleShuffle(): void {
     });
     broadcastState(true);
     updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { shuffle: get(shuffle) });
+    
+    // Tauri: delegate shuffle mode to Rust, including shuffle order
+    if (isTauri()) {
+        const newShuffle = get(shuffle);
+        invoke('player_set_shuffle_mode', { enabled: newShuffle }).catch(console.error);
+        if (newShuffle) {
+            invoke('player_set_shuffle_indices', { 
+                indices: get(shuffledIndices), 
+                current_index: get(shuffledIndex) 
+            }).catch(console.error);
+        }
+    }
+    
     syncPlayerQueue();
     if (enabledAfter) {
         void scheduleSmartShuffleUpgrade(get(queue), get(queueIndex));
@@ -1827,6 +1844,13 @@ export function cycleRepeat(): void {
         return next;
     });
     broadcastState(true);
+    
+    // Tauri: delegate repeat mode to Rust
+    if (isTauri()) {
+        const rustRepeat = get(repeat) === 'none' ? 'off' : get(repeat);
+        invoke('player_set_repeat_mode', { mode: rustRepeat }).catch(console.error);
+    }
+    
     syncPlayerQueue();
     const currentRepeat = get(repeat);
     const repeatMode = currentRepeat === 'none' ? 'off' : currentRepeat;
@@ -1854,17 +1878,25 @@ export function playFromQueue(index: number): void {
             userQueueCount.set(0);
         }
 
-        queueIndex.set(index);
-        playTrack(q[index]);
+        if (!isTauri()) {
+            queueIndex.set(index);
+            playTrack(q[index]);
 
-        if (get(shuffle)) {
-            const ptr = get(shuffledIndices).indexOf(index);
-            if (ptr !== -1) {
-                shuffledIndex.set(ptr);
+            if (get(shuffle)) {
+                const ptr = get(shuffledIndices).indexOf(index);
+                if (ptr !== -1) {
+                    shuffledIndex.set(ptr);
+                }
             }
-        }
 
-        syncPlayerQueue();
+            syncPlayerQueue();
+        } else {
+            // Tauri: delegate to Rust for queue position change
+            // player.rs will emit an Advance directive with the new index
+            // The directive handler will update queueIndex/shuffledIndex authoritatively
+            playerSetCurrent(index).catch(console.error);
+            playTrack(q[index]);
+        }
     }
 }
 

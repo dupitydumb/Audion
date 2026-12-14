@@ -55,8 +55,43 @@ export const queueIndex = writable(0);
 export const userQueueCount = writable(0);
 
 // Shuffled queue
-export const shuffledIndices = writable<number[]>([]);
-export const shuffledIndex = writable<number>(0);
+const SHUFFLE_STORAGE_KEY = 'audion_shuffle_state';
+
+function loadShuffleState(): { shuffledIndices: number[]; shuffledIndex: number } {
+    if (typeof window === 'undefined') return { shuffledIndices: [], shuffledIndex: 0 };
+    try {
+        const stored = localStorage.getItem(SHUFFLE_STORAGE_KEY);
+        if (stored) {
+            return JSON.parse(stored);
+        }
+    } catch (error) {
+        console.error('[Player] Failed to load shuffle state:', error);
+    }
+    return { shuffledIndices: [], shuffledIndex: 0 };
+}
+
+function saveShuffleState(shuffledIndices: number[], shuffledIndex: number): void {
+    if (typeof window === 'undefined') return;
+    try {
+        localStorage.setItem(SHUFFLE_STORAGE_KEY, JSON.stringify({ shuffledIndices, shuffledIndex }));
+    } catch (error) {
+        console.error('[Player] Failed to save shuffle state:', error);
+    }
+}
+
+const initialShuffleState = loadShuffleState();
+
+// Shuffled queue
+export const shuffledIndices = writable<number[]>(initialShuffleState.shuffledIndices);
+export const shuffledIndex = writable<number>(initialShuffleState.shuffledIndex);
+
+// Persist shuffle state changes
+shuffledIndices.subscribe((indices) => {
+    saveShuffleState(indices, get(shuffledIndex));
+});
+shuffledIndex.subscribe((index) => {
+    saveShuffleState(get(shuffledIndices), index);
+});
 
 // Volume (0-1) - this is the SLIDER value (linear)
 export const volume = writable(0.7);

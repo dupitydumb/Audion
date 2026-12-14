@@ -177,11 +177,14 @@ mod tests {
 
         let (_gated_a, slot_a) = open_slot(&path_a, 1, sample_rate, &clock);
         let (_gated_b, slot_b) = open_slot(&path_b, 2, sample_rate, &clock);
+        let b_generation = slot_b.handle.generation;
+        let b_path = slot_b.handle.path.clone();
+        let b_duration = slot_b.handle.duration;
 
         let mut dt = DecisionThread::new(Arc::clone(&clock), sample_rate, 5);
         slot_a.handle.schedule_at(0);
         dt.load_current(slot_a);
-        dt.load_next(slot_b);
+        dt.load_next(slot_b, b_generation);
 
         assert!(
             poll_completed_transition(&mut dt).is_none(),
@@ -209,7 +212,7 @@ mod tests {
         let mut dt = DecisionThread::new(Arc::clone(&clock), sample_rate, 5);
         slot_a.handle.schedule_at(0);
         dt.load_current(slot_a);
-        dt.load_next(slot_b);
+        dt.load_next(slot_b, b_generation);
 
         dt.trigger_manual();
 
@@ -242,11 +245,14 @@ mod tests {
 
         let (_gated_a, slot_a) = open_slot(&path_a, 1, sample_rate, &clock);
         let (_gated_b, slot_b) = open_slot(&path_b, 2, sample_rate, &clock);
+        let b_generation = slot_b.handle.generation;
+        let b_path = slot_b.handle.path.clone();
+        let b_duration = slot_b.handle.duration;
 
         let mut dt = DecisionThread::new(Arc::clone(&clock), sample_rate, 5);
         slot_a.handle.schedule_at(0);
         dt.load_current(slot_a);
-        dt.load_next(slot_b);
+        dt.load_next(slot_b, b_generation);
 
         dt.trigger_manual();
         assert!(poll_completed_transition(&mut dt).is_some());
@@ -279,7 +285,7 @@ mod tests {
         let mut dt = DecisionThread::new(Arc::clone(&clock), sample_rate, 1);
         slot_a.handle.schedule_at(0);
         dt.load_current(slot_a);
-        dt.load_next(slot_b);
+        dt.load_next(slot_b, b_generation);
 
         // well outside the 1s window => must not fire or emit
         clock.advance(sample_rate as u64 / 2); // 0.5s in, 1.5s remaining
@@ -325,7 +331,7 @@ mod tests {
         let mut dt = DecisionThread::new(Arc::clone(&clock), sample_rate, 5);
         slot_a.handle.schedule_at(0);
         dt.load_current(slot_a);
-        dt.load_next(slot_b);
+        dt.load_next(slot_b, b_generation);
 
         // hop 1: A => B
         assert!(dt.trigger_manual());
@@ -339,7 +345,8 @@ mod tests {
 
         // preload C behind B => mirrors the real sequence
         // (preload dispatched for whatever's next in queue right after an advance)
-        dt.load_next(slot_c);
+        let c_generation = slot_c.handle.generation;
+        dt.load_next(slot_c, c_generation);
 
         // hop 2: B => C
         assert!(dt.trigger_manual());
@@ -423,6 +430,7 @@ mod tests {
         let clock = SharedClock::new();
         let (_gated_a, slot_a) = open_slot(&path_a, 1, sample_rate, &clock);
         let (_gated_b, slot_b) = open_slot(&path_b, 2, sample_rate, &clock);
+        let b_generation = slot_b.handle.generation;
 
         // crossfade_secs = 0: tick() never fires
         // (see decision.rs's bail-out),
@@ -431,7 +439,7 @@ mod tests {
         let mut dt = DecisionThread::new(Arc::clone(&clock), sample_rate, 0);
         slot_a.handle.schedule_at(0);
         dt.load_current(slot_a);
-        dt.load_next(slot_b);
+        dt.load_next(slot_b, b_generation);
 
         clock.advance(sample_rate as u64); // run past the current track's own natural end
         dt.tick();

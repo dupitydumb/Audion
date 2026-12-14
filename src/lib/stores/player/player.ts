@@ -85,6 +85,21 @@ export async function playerHtml5Ended(): Promise<void> {
     await invoke('player_html5_ended');
 }
 
+export async function playerSetRepeatMode(mode: RepeatMode): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('player_set_repeat_mode', { mode });
+}
+
+export async function playerSetShuffleMode(enabled: boolean): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('player_set_shuffle_mode', { enabled });
+}
+
+export async function playerSetShuffleIndices(indices: number[], currentIndex: number): Promise<void> {
+    if (!isTauri()) return;
+    await invoke('player_set_shuffle_indices', { indices, current_index: currentIndex });
+}
+
 // =============================================================================
 // inbound directives
 // =============================================================================
