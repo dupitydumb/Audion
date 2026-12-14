@@ -1375,6 +1375,11 @@ impl AudioEngine {
         tracing::info!("[AUDIO] Crossfade set to {}s", secs);
     }
 
+    pub fn set_crossfade_curve(&mut self, curve: String) {
+        self.decision.set_crossfade_curve(&curve);
+        tracing::info!("[AUDIO] Crossfade curve set to {}", curve);
+    }
+
     /// manual "skip to next" / user-triggered crossfade, routed through the gated pipeline's DecisionThread
     /// this function's only job is: should the next track start playing right now
     /// promoting 'next' to 'current' and emitting TrackAdvanced is

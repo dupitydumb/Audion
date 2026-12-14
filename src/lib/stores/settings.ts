@@ -3,6 +3,7 @@ import { writable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import type { ShortcutBinding } from '$lib/stores/shortcuts';
 import type { ViewType } from '$lib/stores/view';
+import { addToast } from '$lib/stores/toast';
 
 /**
  * which page to show when the app starts
@@ -69,6 +70,8 @@ export interface AppSettings {
      */
     alphabeticalJump: boolean;
     crossfadeSeconds: number;
+    /** Crossfade curve type: 'linear' | 'log' | 's-curve' */
+    crossfadeCurve: 'linear' | 'log' | 's-curve';
     /** which page to show on app launch; see StartupPage for details */
     startupPage: StartupPage;
     /** when false, never auto-fetch lyrics on track change */
@@ -107,6 +110,7 @@ const defaultSettings: AppSettings = {
     limiterEnabled: true,
     skipSilence: false,
     automixEnabled: false,
+    automixIntensity: 50, // 0-100%, default 50%
     smartShuffle: false,
     exclusiveMode: false,
     outputDevice: null,
@@ -118,6 +122,7 @@ const defaultSettings: AppSettings = {
     shortcutsEnabled: true,
     alphabeticalJump: false,
     crossfadeSeconds: 0,
+    crossfadeCurve: 'linear',
     startupPage: 'home',
     lyricsAutoFetch: true,
     coverAutoFetch: true,
@@ -275,6 +280,15 @@ function createSettingsStore() {
             });
         },
 
+        setAutomixIntensity(intensity: number) {
+            const clamped = Math.max(0, Math.min(100, intensity));
+            update(state => {
+                const newState = { ...state, automixIntensity: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
         setSmartShuffle(enabled: boolean) {
             update(state => {
                 const newState = { ...state, smartShuffle: enabled };
@@ -411,6 +425,29 @@ function createSettingsStore() {
         },
 
         setCrossfadeSeconds(seconds: number) {
+            // iOS: crossfade only works for local files via HTML5 backend
+            // For streams, iOS uses AVQueuePlayer which doesn't support crossfade
+            import('$lib/api/tauri').then(({ detectIsIOS, isTauri }) => {
+                if (isTauri()) {
+                    detectIsIOS().then(isIOS => {
+                        if (isIOS && seconds > 0) {
+                            // Check if we're currently playing a stream
+                            import('$lib/stores/player/stores').then(({ activeBackend, currentTrack }) => {
+                                const backend = activeBackend ? require('svelte/store').get(activeBackend) : 'none';
+                                const track = currentTrack ? require('svelte/store').get(currentTrack) : null;
+                                const isStream = track && (track.source_type === 'server' || track.source_type === 'radio' || track.path?.startsWith('http'));
+                                
+                                if (isStream) {
+                                    import('$lib/stores/toast').then(({ addToast }) => {
+                                        addToast('Crossfade not supported for streams on iOS (uses native AVPlayer)', 'warning');
+                                    });
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+            
             update(state => {
                 const newState = { ...state, crossfadeSeconds: seconds };
                 saveSettings(newState);
@@ -420,6 +457,18 @@ function createSettingsStore() {
                 nativeAudioSetCrossfadeSeconds(seconds).catch(() => {});
             });
         },
+
+        setCrossfadeCurve(curve: 'linear' | 'log' | 's-curve') {
+            update(state => {
+                const newState = { ...state, crossfadeCurve: curve };
+                saveSettings(newState);
+                return newState;
+            });
+            import('$lib/services/native-audio').then(({ nativeAudioSetCrossfadeCurve }) => {
+                nativeAudioSetCrossfadeCurve(curve).catch(() => {});
+            });
+        },
+
         setStartupPage(page: StartupPage) {
             update(state => {
                 const newState = { ...state, startupPage: page };

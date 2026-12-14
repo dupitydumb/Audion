@@ -229,6 +229,10 @@ export async function nativeAudioSetCrossfadeSeconds(seconds: number): Promise<v
     await invoke('audio_set_crossfade_seconds', { seconds });
 }
 
+export async function nativeAudioSetCrossfadeCurve(curve: 'linear' | 'log' | 's-curve'): Promise<void> {
+    await invoke('audio_set_crossfade_curve', { curve });
+}
+
 export async function nativeAudioTriggerCrossfade(): Promise<void> {
     await invoke('audio_trigger_crossfade');
 }

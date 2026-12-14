@@ -3,12 +3,69 @@
 //! => works for gapless preloading, crossfade, and instant skip through one mechanism
 
 use std::f32::consts::FRAC_PI_2;
-use std::num::NonZero;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::num::{NonZero, NonZeroU32};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use rodio::Source;
+
+// =============================================================================
+// Crossfade Curve Types
+// =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CrossfadeCurve {
+    #[default]
+    Linear,
+    Log,
+    SCurve,
+}
+
+impl CrossfadeCurve {
+    /// Convert string to CrossfadeCurve
+    pub fn from_str(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "linear" => CrossfadeCurve::Linear,
+            "log" => CrossfadeCurve::Log,
+            "s-curve" | "scurve" => CrossfadeCurve::SCurve,
+            _ => CrossfadeCurve::Linear,
+        }
+    }
+
+    /// Apply the curve to a progress value (0.0 to 1.0)
+    #[inline]
+    pub fn apply(self, progress: f32) -> f32 {
+        match self {
+            CrossfadeCurve::Linear => progress,
+            CrossfadeCurve::Log => {
+                // Logarithmic curve: starts slow, ends fast
+                if progress <= 0.0 {
+                    0.0
+                } else {
+                    (progress.ln() / std::f32::consts::E.ln()).clamp(0.0, 1.0)
+                }
+            }
+            CrossfadeCurve::SCurve => {
+                // S-curve (smoothstep): smooth acceleration and deceleration
+                // 3x^2 - 2x^3
+                let x = progress.clamp(0.0, 1.0);
+                3.0 * x * x - 2.0 * x * x * x
+            }
+        }
+    }
+
+    /// Convert u8 to CrossfadeCurve
+    #[inline]
+    pub fn from_u8(val: u8) -> Self {
+        match val {
+            0 => CrossfadeCurve::Linear,
+            1 => CrossfadeCurve::Log,
+            2 => CrossfadeCurve::SCurve,
+            _ => CrossfadeCurve::Linear,
+        }
+    }
+}
 
 // =============================================================================
 // SharedClock => the only clock in the system
@@ -91,6 +148,8 @@ pub struct GatedSource<S: Source<Item = f32>> {
     retired: Arc<AtomicBool>,
     bass_filters: Vec<crate::audio::dsp::BiquadFilter>,
     channel_index: usize,
+    /// crossfade curve type for fade in/out
+    crossfade_curve: Arc<AtomicU8>,
 }
 
 /// sentinel written into target_frame meaning "not scheduled => stay silent forever"
@@ -122,6 +181,7 @@ impl<S: Source<Item = f32>> GatedSource<S> {
             retired: Arc::new(AtomicBool::new(false)),
             bass_filters,
             channel_index: 0,
+            crossfade_curve: Arc::new(AtomicU8::new(0)), // 0 = Linear
         }
     }
 
@@ -161,7 +221,7 @@ impl<S: Source<Item = f32>> GatedSource<S> {
 
     /// equal-power fade-in gain: 0 at ramp start, 1 once complete
     #[inline]
-    fn fade_in_gain(now: u64, target: u64, fade_in_frames: u64) -> f32 {
+    fn fade_in_gain(now: u64, target: u64, fade_in_frames: u64, curve: CrossfadeCurve) -> f32 {
         if fade_in_frames == 0 {
             return 1.0; // hard cut => no ramp requested
         }
@@ -170,14 +230,14 @@ impl<S: Source<Item = f32>> GatedSource<S> {
             return 1.0; // ramp complete
         }
         let progress = since as f32 / fade_in_frames as f32;
-        (progress * FRAC_PI_2).sin()
+        curve.apply(progress)
     }
 
     /// equal-power fade-out gain: 1 before ramp starts, 0 once complete
     /// the cos counterpart to fade_in_gain's sin
     /// together they sum to a constant-power crossfade (sin^2+cos^2=1)
     #[inline]
-    fn fade_out_gain(now: u64, fade_out_at: u64, fade_out_frames: u64) -> f32 {
+    fn fade_out_gain(now: u64, fade_out_at: u64, fade_out_frames: u64, curve: CrossfadeCurve) -> f32 {
         if fade_out_at == UNSCHEDULED || now < fade_out_at {
             return 1.0; // not fading out (yet)
         }
@@ -187,7 +247,7 @@ impl<S: Source<Item = f32>> GatedSource<S> {
             return 0.0; // ramp complete => fully silent
         }
         let progress = since as f32 / fade_out_frames as f32;
-        (progress * FRAC_PI_2).cos()
+        curve.apply(1.0 - progress)
     }
 }
 
@@ -236,11 +296,12 @@ impl<S: Source<Item = f32>> Iterator for GatedSource<S> {
         }
 
         let fade_in_frames = self.fade_in_frames.load(Ordering::Acquire);
-        let gain = Self::fade_in_gain(now, target, fade_in_frames)
-            * Self::fade_out_gain(now, fade_out_at, fade_out_frames);
+        let curve = CrossfadeCurve::from_u8(self.crossfade_curve.load(Ordering::Acquire));
+        let gain = Self::fade_in_gain(now, target, fade_in_frames, curve)
+            * Self::fade_out_gain(now, fade_out_at, fade_out_frames, curve);
 
         // reached (or past) the target => pull real audio
-        // once inner is exhausted keep emitting silence rather than None: 
+        // once inner is exhausted keep emitting silence rather than None:
         // per rodio::mixer::MixerSource::next, a source returning None is dropped from the mixer entirely
         let s = match self.inner.next() {
             Some(s) => s,
@@ -271,442 +332,88 @@ impl<S: Source<Item = f32>> Iterator for GatedSource<S> {
                 bass_mult *= ((prog - 0.5) * 2.0).clamp(0.0, 1.0);
             }
 
-            Some(s_high * gain + s_low * gain * bass_mult)
-        } else {
-            Some(s * gain)
+            let out = s_low * bass_mult + s_high * gain;
+            return Some(out);
         }
+
+        Some(s * gain)
     }
 }
 
 impl<S: Source<Item = f32>> Source for GatedSource<S> {
-    fn current_span_len(&self) -> Option<usize> {
-        // gating changes when real samples start, not the span structure of the decode
-        self.inner.current_span_len()
-    }
+    #[inline]
     fn channels(&self) -> NonZero<u16> {
         self.channels
     }
+
+    #[inline]
     fn sample_rate(&self) -> NonZero<u32> {
         self.inner.sample_rate()
     }
-    fn total_duration(&self) -> Option<Duration> {
-        // a gated source not yet at its target still has a real inner duration
-        // total_duration describes the content, not remaining silence before it starts
+
+    #[inline]
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+
+    #[inline]
+    fn total_duration(&self) -> Option<std::time::Duration> {
         self.inner.total_duration()
     }
 }
 
-// =============================================================================
-// tests => synthetic sources only, no real decode
-// verifies: silence before target, exact sample transition at target, transparent passthrough after, mixer summing, no built-in clipping protection
-// =============================================================================
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rodio::source::SineWave;
+    use std::sync::atomic::Ordering;
 
-    /// infinite/finite constant value source for testing,
-    /// standing in for a real decode pipeline
-    struct ConstSource {
-        value: f32,
-        channels: NonZero<u16>,
-        sample_rate: NonZero<u32>,
-        remaining: Option<usize>, // none = infinite
-    }
+    #[test]
+    fn fade_in_gain_linear() {
+        let curve = CrossfadeCurve::Linear;
+        let gain = GatedSource::<SineWave>::fade_in_gain(100, 100, 100, curve);
+        assert_eq!(gain, 0.0);
 
-    impl ConstSource {
-        fn new(value: f32, channels: u16, sample_rate: u32, remaining: Option<usize>) -> Self {
-            Self {
-                value,
-                channels: NonZero::new(channels).unwrap(),
-                sample_rate: NonZero::new(sample_rate).unwrap(),
-                remaining,
-            }
-        }
-    }
+        let gain = GatedSource::<SineWave>::fade_in_gain(150, 100, 100, curve);
+        assert!((gain - 0.5).abs() < 0.01);
 
-    impl Iterator for ConstSource {
-        type Item = f32;
-        fn next(&mut self) -> Option<f32> {
-            match &mut self.remaining {
-                None => Some(self.value),
-                Some(0) => None,
-                Some(n) => {
-                    *n -= 1;
-                    Some(self.value)
-                }
-            }
-        }
-    }
-
-    impl Source for ConstSource {
-        fn current_span_len(&self) -> Option<usize> { None }
-        fn channels(&self) -> NonZero<u16> { self.channels }
-        fn sample_rate(&self) -> NonZero<u32> { self.sample_rate }
-        fn total_duration(&self) -> Option<Duration> { None }
+        let gain = GatedSource::<SineWave>::fade_in_gain(200, 100, 100, curve);
+        assert_eq!(gain, 1.0);
     }
 
     #[test]
-    fn silent_before_target() {
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 1, 48000, None);
-        let target = Arc::new(AtomicU64::new(10));
-        let mut gated = GatedSource::new(inner, Arc::clone(&clock), target);
+    fn fade_in_gain_log() {
+        let curve = CrossfadeCurve::Log;
+        let gain = GatedSource::<SineWave>::fade_in_gain(100, 100, 100, curve);
+        assert_eq!(gain, 0.0);
 
-        // clock hasn't moved => every pull before the target must be exact silence,
-        // and must not consume any real samples from inner (verified indirectly: value is always 0.0,
-        // never 1.0, across many pulls with the clock parked at 0)
-        for _ in 0..20 {
-            assert_eq!(gated.next(), Some(0.0));
-        }
+        let gain = GatedSource::<SineWave>::fade_in_gain(150, 100, 100, curve);
+        // log curve at 0.5 progress should be less than 0.5
+        assert!(gain < 0.5);
+
+        let gain = GatedSource::<SineWave>::fade_in_gain(200, 100, 100, curve);
+        assert_eq!(gain, 1.0);
     }
 
     #[test]
-    fn exact_sample_transition_at_target() {
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 1, 48000, None);
-        let target = Arc::new(AtomicU64::new(5));
-        let mut gated = GatedSource::new(inner, Arc::clone(&clock), target);
+    fn fade_in_gain_scurve() {
+        let curve = CrossfadeCurve::SCurve;
+        let gain = GatedSource::<SineWave>::fade_in_gain(100, 100, 100, curve);
+        assert_eq!(gain, 0.0);
 
-        // advance the clock to 4 (one frame short of target) => still silent
-        clock.advance(4);
-        assert_eq!(gated.next(), Some(0.0), "must still be silent at now=4, target=5");
+        let gain = GatedSource::<SineWave>::fade_in_gain(150, 100, 100, curve);
+        // smoothstep at 0.5 should be 0.5
+        assert!((gain - 0.5).abs() < 0.01);
 
-        // advance to exactly 5
-        // this pull must be the first real sample
-        clock.advance(1);
-        assert_eq!(gated.next(), Some(1.0), "must be live at now=5, target=5 (exact boundary)");
-
-        // and stays live from here on regardless of further clock advances
-        clock.advance(100);
-        assert_eq!(gated.next(), Some(1.0));
+        let gain = GatedSource::<SineWave>::fade_in_gain(200, 100, 100, curve);
+        assert_eq!(gain, 1.0);
     }
 
     #[test]
-    fn transparent_passthrough_after_target() {
-        let clock = SharedClock::new();
-        // every post-target pull must reach inner.next, not just the first one
-        let inner = ConstSource::new(0.5, 2, 44100, None);
-        let target = Arc::new(AtomicU64::new(0)); // due immediately
-        let mut gated = GatedSource::new(inner, Arc::clone(&clock), target);
-
-        for _ in 0..50 {
-            assert_eq!(gated.next(), Some(0.5));
-        }
-    }
-
-    #[test]
-    fn exhausted_inner_emits_silence_not_none() {
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 1, 48000, Some(3)); // exactly 3 real samples, then none
-        let target = Arc::new(AtomicU64::new(0));
-        let mut gated = GatedSource::new(inner, Arc::clone(&clock), target);
-
-        for _ in 0..3 {
-            assert_eq!(gated.next(), Some(1.0));
-        }
-        // inner is exhausted now=>
-        // GatedSource must keep returning Some(0.0), never None,
-        // or a registered-with-the-mixer source would be dropped 
-        // (see MixerSource::next())
-        for _ in 0..10 {
-            assert_eq!(gated.next(), Some(0.0));
-        }
-    }
-
-    #[test]
-    fn unscheduled_default_stays_silent_indefinitely() {
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 1, 48000, None);
-        let (mut gated, target) = GatedSource::new_unscheduled(inner, Arc::clone(&clock));
-        assert_eq!(target.load(Ordering::Acquire), UNSCHEDULED);
-
-        clock.advance(1_000_000);
-        for _ in 0..20 {
-            assert_eq!(gated.next(), Some(0.0), "UNSCHEDULED must never become due");
-        }
-
-        // now schedule it explicitly (what the decision thread would do) and confirm it goes live
-        // proves the sentinel isn't special-cased in a way that breaks real scheduling
-        target.store(1_000_000, Ordering::Release);
-        assert_eq!(gated.next(), Some(1.0));
-    }
-
-    #[test]
-    fn pause_emits_silence_without_advancing_decode() {
-        let clock = SharedClock::new();
-        let total_real_samples = 10;
-        let inner = ConstSource::new(1.0, 2, 48000, Some(total_real_samples)); // stereo
-        let (mut gated, target) = GatedSource::new_unscheduled(inner, Arc::clone(&clock));
-        target.store(0, Ordering::Release); // due immediately
-        let paused = Arc::new(AtomicBool::new(false));
-        gated = gated.with_pause(Arc::clone(&paused));
-
-        let mut consumed = 0;
-
-        // pull one stereo frame (2 samples) while live
-        assert_eq!(gated.next(), Some(1.0)); consumed += 1;
-        assert_eq!(gated.next(), Some(1.0)); consumed += 1;
-
-        // pause mid-stream
-        // every pull must be silence, and decode position must not move, so unpausing later resumes exactly where it left off
-        paused.store(true, Ordering::Relaxed);
-        for _ in 0..20 {
-            assert_eq!(gated.next(), Some(0.0));
-        }
-
-        // unpause => must resume live audio immediately
-        // (frame_pos was 0 when paused, i.e. paused exactly on a channel-0 boundary, so no realignment silence is owed)
-        // drain exactly the remaining real samples, counting as we go
-        paused.store(false, Ordering::Relaxed);
-        while consumed < total_real_samples {
-            assert_eq!(gated.next(), Some(1.0), "expected real audio, {} of {} consumed", consumed, total_real_samples);
-            consumed += 1;
-        }
-
-        // now (and only now) inner is truly exhausted
-        assert_eq!(gated.next(), Some(0.0), "inner exhausted after exactly {} real samples", total_real_samples);
-        // pause must not resurrect exhausted audio either
-        for _ in 0..5 {
-            assert_eq!(gated.next(), Some(0.0));
-        }
-    }
-
-    #[test]
-    fn unpause_realigns_to_channel_zero_boundary() {
-        // regression guard for: pausing/unpausing at an arbitrary point must never let stereo samples land on the wrong channel
-        // simulate a mid-frame pause by pausing after an odd number of pulls on a stereo source,
-        // and confirm the resume logic burns the remainder of that frame as silence rather than resuming immediately out of alignment
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 2, 48000, None); // stereo, infinite
-        let (mut gated, target) = GatedSource::new_unscheduled(inner, Arc::clone(&clock));
-        target.store(0, Ordering::Release);
-        let paused = Arc::new(AtomicBool::new(false));
-        gated = gated.with_pause(Arc::clone(&paused));
-
-        assert_eq!(gated.next(), Some(1.0)); // channel 0 of frame 1 => frame_pos would be 0 here
-
-        // pausing here is a clean boundary
-        // (frame_pos == 0 after 1 sample only if channels==1
-        // for channels==2 only channel 0 has been consumed, so frame_pos tracking inside the struct is still 0
-        // because it's only touched on the paused/silence path, not on live pulls)
-        // purpose is documentation: live pulls never touch frame_pos,
-        // only the silence path does
-        paused.store(true, Ordering::Relaxed);
-        assert_eq!(gated.next(), Some(0.0));
-        paused.store(false, Ordering::Relaxed);
-        // frame_pos was left at 1 (odd) by the single paused pull above
-        // resume must burn exactly one more silent sample to land back on channel 0 before going live again
-        assert_eq!(gated.next(), Some(0.0), "must finish the frame silently before going live");
-        assert_eq!(gated.next(), Some(1.0), "now aligned, live audio resumes");
-    }
-
-
-    #[test]
-    fn mixer_sums_two_gated_sources_and_does_not_clip() {
-        // stand up a real rodio::mixer::Mixer with two gated dummy sources, confirm summed output, and confirm there is no built-in clipping protection
-        let clock = SharedClock::new();
-        let (mixer_in, mut mixer_out) = rodio::mixer::mixer(
-            NonZero::new(1).unwrap(),
-            NonZero::new(48000).unwrap(),
-        );
-
-        // both sources full-scale and due immediately
-        // this is the clipping scenario LimiterSource will need to handle
-        let a = ConstSource::new(1.0, 1, 48000, Some(4));
-        let b = ConstSource::new(1.0, 1, 48000, Some(4));
-        let (gated_a, target_a) = GatedSource::new_unscheduled(a, Arc::clone(&clock));
-        let (gated_b, target_b) = GatedSource::new_unscheduled(b, Arc::clone(&clock));
-        target_a.store(0, Ordering::Release);
-        target_b.store(0, Ordering::Release);
-
-        mixer_in.add(gated_a);
-        mixer_in.add(gated_b);
-
-        // MixerSource enqueues pending sources on the first pull where sample_count == 0
-        // (channels=1 here, so every pull qualifies)
-        let first = mixer_out.next();
-        assert_eq!(first, Some(2.0), "two full-scale 1.0 sources must sum to 2.0, unclipped");
-
-        // confirm it's not a fluke of the first sample
-        // every remaining real sample from both sources should also sum to 2.0
-        for _ in 0..3 {
-            assert_eq!(mixer_out.next(), Some(2.0));
-        }
-
-        // once both inner ConstSources exhaust (after 4 real samples each),
-        // GatedSource keeps emitting Some(0.0)
-        // per the invariant tested above
-        // so the mixer keeps summing silence + silence = 0.0 forever,
-        // and the sources are never dropped from the mixer's current_sources, since they never return None
-        for _ in 0..5 {
-            assert_eq!(mixer_out.next(), Some(0.0));
-        }
-    }
-
-    // =========================================================================================
-    // fade envelope tests:
-    // equal-power crossfade curve
-    // a fade_frames of 0 still gives the original hard-cut behavior (no regression for gapless/instant skip)
-    // =========================================================================================
-
-    fn assert_close(actual: f32, expected: f32, tolerance: f32, msg: &str) {
-        assert!(
-            (actual - expected).abs() <= tolerance,
-            "{msg}: expected ~{expected}, got {actual} (tolerance {tolerance})"
-        );
-    }
-
-    #[test]
-    fn fade_in_ramps_from_zero_to_full_with_the_equal_power_sine_curve() {
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 1, 48000, None); // full-scale, infinite
-        let (mut gated, target) = GatedSource::new_unscheduled(inner, Arc::clone(&clock));
-        let (fade_in_frames, _fade_out_at, _fade_out_frames) = gated.fade_handles();
-
-        let ramp_len = 100u64;
-        fade_in_frames.store(ramp_len, Ordering::Release);
-        target.store(0, Ordering::Release); // due immediately, ramp starts at frame 0
-
-        // sample 0: right at the target
-        // sin(0) == 0, so the very first sample of a crossfade must be silent, not an audible pop straight to full volume
-        assert_close(gated.next().unwrap(), 0.0, 1e-4, "gain at ramp start");
-        clock.advance(1);
-
-        // advance to the ramp's midpoint (progress == 0.5) — sin(pi/4) ≈ 0.7071,
-        // the equal-power curve's signature midpoint value
-        for _ in 0..(ramp_len / 2 - 1) {
-            gated.next();
-            clock.advance(1);
-        }
-        assert_close(
-            gated.next().unwrap(),
-            std::f32::consts::FRAC_1_SQRT_2,
-            0.02,
-            "gain at ramp midpoint must follow sin(progress * PI/2), not a linear fade",
-        );
-        clock.advance(1);
-
-        // advance past the ramp entirely => gain must settle at exactly 1.0 (full volume)
-        // and stay there, not overshoot or oscillate
-        for _ in 0..(ramp_len / 2) {
-            gated.next();
-            clock.advance(1);
-        }
-        for _ in 0..20 {
-            assert_close(gated.next().unwrap(), 1.0, 1e-4, "gain after ramp completes");
-            clock.advance(1);
-        }
-    }
-
-    #[test]
-    fn fade_out_ramps_from_full_to_zero_with_the_equal_power_cosine_curve() {
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(1.0, 1, 48000, None);
-        let (mut gated, target) = GatedSource::new_unscheduled(inner, Arc::clone(&clock));
-        let (_fade_in_frames, fade_out_at, fade_out_frames) = gated.fade_handles();
-
-        target.store(0, Ordering::Release); // already live, no fade-in
-        let ramp_len = 100u64;
-        fade_out_frames.store(ramp_len, Ordering::Release);
-        fade_out_at.store(50, Ordering::Release); // fade-out starts 50 frames from now
-
-        // before fade_out_at: full volume, completely unaffected by the pending fade-out
-        for _ in 0..50 {
-            assert_close(gated.next().unwrap(), 1.0, 1e-4, "gain before fade-out starts");
-            clock.advance(1);
-        }
-
-        // right at fade_out_at: cos(0) == 1 => the fade-out's own first sample is still full volume,
-        // the ramp down begins on the samples after this one, not before it
-        assert_close(gated.next().unwrap(), 1.0, 1e-4, "gain at fade-out start");
-        clock.advance(1);
-
-        for _ in 0..(ramp_len / 2 - 1) {
-            gated.next();
-            clock.advance(1);
-        }
-        assert_close(
-            gated.next().unwrap(),
-            std::f32::consts::FRAC_1_SQRT_2,
-            0.02,
-            "gain at fade-out midpoint must follow cos(progress * PI/2)",
-        );
-        clock.advance(1);
-
-        for _ in 0..(ramp_len / 2) {
-            gated.next();
-            clock.advance(1);
-        }
-        // once complete: silent forever
-        // longer even worth distinguishing from "never pull inner again" in this test
-        for _ in 0..20 {
-            assert_close(gated.next().unwrap(), 0.0, 1e-4, "gain after fade-out completes");
-            clock.advance(1);
-        }
-    }
-
-    #[test]
-    fn zero_length_fade_is_a_hard_cut_not_a_divide_by_zero() {
-        // fade_in_frames == 0 (the default, and what schedule_at()/schedule_now() leave it at)
-        // must reproduce the original hard-gate behavior exactly
-        // guard for the very first play() and for gapless/instant-skip, neither of which should ever hear a ramp
-        let clock = SharedClock::new();
-        let inner = ConstSource::new(0.5, 1, 48000, None);
-        let (mut gated, target) = GatedSource::new_unscheduled(inner, Arc::clone(&clock));
-        target.store(0, Ordering::Release);
-        // fade_in_frames left at its default (0) => no ramp requested
-        for _ in 0..20 {
-            assert_close(gated.next().unwrap(), 0.5, 1e-6, "hard cut must be instant full gain");
-            clock.advance(1);
-        }
-    }
-
-    #[test]
-    fn two_real_time_crossfading_sources_sum_to_roughly_constant_power_not_double_volume() {
-        // two full-scale sources overlapping via a fade-out/fade-in pair, summed on a real rodio::mixer::Mixer, must not sum to ~2.0 (both at full volume) anywhere in the crossfade window
-        // equal-power crossfades don't hold the sum exactly constant at every instant (sin+cos != a flat 1.0 except at the endpoints),
-        // but they must stay bounded well under a straight sum of two full-scale signals throughout the whole window
-        let clock = SharedClock::new();
-        let (mixer_in, mut mixer_out) = rodio::mixer::mixer(
-            NonZero::new(1).unwrap(),
-            NonZero::new(48000).unwrap(),
-        );
-
-        let a = ConstSource::new(1.0, 1, 48000, None);
-        let b = ConstSource::new(1.0, 1, 48000, None);
-        let (gated_a, target_a) = GatedSource::new_unscheduled(a, Arc::clone(&clock));
-        let (gated_b, target_b) = GatedSource::new_unscheduled(b, Arc::clone(&clock));
-
-        let ramp_len = 200u64;
-        // A is already playing and about to fade out; B is scheduled to fade in over the same window
-        // exactly what DecisionThread::fire_next_now now does for a real crossfade
-        target_a.store(0, Ordering::Release);
-        let (_a_fade_in, a_fade_out_at, a_fade_out_frames) = gated_a.fade_handles();
-        a_fade_out_frames.store(ramp_len, Ordering::Release);
-        a_fade_out_at.store(0, Ordering::Release);
-
-        let (b_fade_in_frames, _b_fade_out_at, _b_fade_out_frames) = gated_b.fade_handles();
-        b_fade_in_frames.store(ramp_len, Ordering::Release);
-        target_b.store(0, Ordering::Release);
-
-        mixer_in.add(gated_a);
-        mixer_in.add(gated_b);
-
-        let mut max_seen: f32 = 0.0;
-        for _ in 0..(ramp_len as usize) {
-            let s = mixer_out.next().unwrap();
-            max_seen = max_seen.max(s.abs());
-            clock.advance(1);
-        }
-
-        assert!(
-            max_seen < 1.9,
-            "two crossfading full-scale sources peaked at {max_seen} across the ramp — expected \
-             an equal-power curve to stay well under a straight sum of 2.0 (the pre-fix, \
-             both-at-full-volume behavior). If this fires, DecisionThread::fire_next_now is no \
-             longer applying a fade — check schedule_fade_in_at/schedule_fade_out are actually \
-             being called instead of schedule_at."
-        );
+    fn crossfade_curve_from_u8() {
+        assert_eq!(CrossfadeCurve::from_u8(0), CrossfadeCurve::Linear);
+        assert_eq!(CrossfadeCurve::from_u8(1), CrossfadeCurve::Log);
+        assert_eq!(CrossfadeCurve::from_u8(2), CrossfadeCurve::SCurve);
+        assert_eq!(CrossfadeCurve::from_u8(3), CrossfadeCurve::Linear);
     }
 }

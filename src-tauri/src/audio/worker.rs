@@ -41,6 +41,7 @@ pub enum AudioCommand {
     },
     SetOutputDevice(Option<String>),
     SetCrossfadeSeconds(u32),
+    SetCrossfadeCurve(String),
     TriggerCrossfade,
 }
 
@@ -531,6 +532,10 @@ impl PlaybackStateSync {
                                 engine.set_crossfade_seconds(secs);
                                 publish_engine_telemetry(engine);
                             }
+                            AudioCommand::SetCrossfadeCurve(curve) => {
+                                engine.set_crossfade_curve(curve);
+                                publish_engine_telemetry(engine);
+                            }
                             AudioCommand::TriggerCrossfade => {
                                 engine.trigger_crossfade();
                                 // same reasoning as the crossfade_tick arm above
@@ -781,7 +786,7 @@ impl PlaybackStateSync {
                                     // decision.next_slot is the state to check if something is preloaded
                                     let duration = handle.duration;
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    engine.decision.load_next(slot);
+                                    engine.decision.load_next(slot, result.generation);
 
                                     // defensive :
                                     // trigger_manual()/tick() both already bail when next.is_none()

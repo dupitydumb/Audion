@@ -652,6 +652,14 @@ pub fn audio_set_crossfade_seconds(
 }
 
 #[tauri::command]
+pub fn audio_set_crossfade_curve(
+    curve: String,
+    state: State<'_, PlaybackStateSync>,
+) -> Result<(), String> {
+    state.send(AudioCommand::SetCrossfadeCurve(curve))
+}
+
+#[tauri::command]
 pub fn audio_trigger_crossfade(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
     state.send(AudioCommand::TriggerCrossfade)
 }

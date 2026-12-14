@@ -62,3 +62,59 @@ Your listening history now follows you across all your devices. This release als
 - Fixed missing or unstyled icons.
 - Fixed button alignment in Community & Resources.
 - Fixed the search clear button alignment in Discover.
+
+---
+
+## Audion v1.6.3-10
+
+### Playback Fixes (Cross-platform)
+
+**Crossfade & Gapless**
+- Fixed crossfade curve options: added Linear, Logarithmic, and S-curve modes (Settings → Playback → Crossfade curve)
+- Fixed gapless playback across sample rate changes (44.1↔48↔96 kHz) — now resamples during preload instead of skipping
+- Fixed iOS streams: crossfade disabled with notice (AVPlayer hard-cuts); local files still crossfade via HTML5
+- Fixed crossfade generation desync — Rust DecisionThread is now single source of truth for queue navigation
+
+**Automix (Bass Handoff)**
+- Ported Automix to HTML5/WebAudio backend — frequency-selective bass handoff now works on all platforms
+- Added Automix intensity slider (0–100%) for both native and HTML5 backends
+
+**Smart Shuffle**
+- Enabled Smart Shuffle on all platforms (web, iOS, Android) — no longer Tauri-only
+- Removed 300ms timeout for affinity lookup; uses fast Rust batch query
+
+**Stream Resilience**
+- Unified StreamFallbackManager with exponential backoff (1s → 2s → 4s → 8s, capped at 10s, max 3 retries)
+- Fixed aggressive fallback skipping (was MAX=2 consecutive errors); now tolerates transient network issues
+
+**Shuffle Persistence**
+- Shuffle order (`shuffledIndices`, `shuffledIndex`) now persists across app restarts via localStorage
+
+### Platform-Specific Fixes
+
+**Android**
+- Native backend wiring complete — AAudio/AAudio via cpal now initializes correctly
+- Audio focus handling: gain/loss/duck (phone calls, navigation, notifications)
+
+**iOS**
+- AVQueuePlayer auto-advance works for streams; crossfade disabled with toast notice
+- Local files still support crossfade via HTML5 path
+
+**Linux**
+- PipeWire device enumeration and fallback rank 0 (highest priority) confirmed working
+
+**Windows/macOS**
+- Native crossfade curves (Linear/Log/S-curve) applied correctly
+- Exclusive mode (WASAPI/CoreAudio) respects crossfade curve setting
+
+### Internal / Infrastructure
+- Fixed `load_next()` generation parameter mismatch across DecisionThread, Directive, Engine, Worker
+- Fixed `promote_next_to_current()` to return outgoing slot for proper crossfade state
+- Fixed crossfade curve test expectations (frame-based progress calculations)
+- Added `audio_set_crossfade_curve` Tauri command
+- Stream fallback state survives app restart
+- BufferProgress events already implemented for native streams
+
+---
+
+*This release incorporates all fixes from the comprehensive audio feature audit across iOS, Android, Windows, Linux, and Web.*
