@@ -78,6 +78,19 @@ export interface AppSettings {
     lyricsAutoFetch: boolean;
     /** when false, never look up cover art online for tracks without one */
     coverAutoFetch: boolean;
+
+    /** Cascade configuration for provider failover and retries */
+    cascadeEnabled: boolean;
+    /** Maximum retries per provider before cascading to next (1-10) */
+    cascadeMaxRetriesPerProvider: number;
+    /** Skip providers marked as degraded (high error rate) */
+    cascadeSkipDegradedProviders: boolean;
+    /** Skip providers marked as offline (consecutive failures) */
+    cascadeSkipOfflineProviders: boolean;
+    /** Error rate threshold (0.0-1.0) above which providers are skipped */
+    cascadeErrorRateThreshold: number;
+    /** Continue metadata cascade even after finding results (merge from multiple providers) */
+    cascadeContinueMetadataOnSuccess: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = 'audion_settings';
@@ -126,6 +139,14 @@ const defaultSettings: AppSettings = {
     startupPage: 'home',
     lyricsAutoFetch: true,
     coverAutoFetch: true,
+
+    // Cascade settings
+    cascadeEnabled: true,
+    cascadeMaxRetriesPerProvider: 3,
+    cascadeSkipDegradedProviders: true,
+    cascadeSkipOfflineProviders: true,
+    cascadeErrorRateThreshold: 0.4,
+    cascadeContinueMetadataOnSuccess: false,
 };
 
 // Load settings from localStorage
@@ -488,6 +509,56 @@ function createSettingsStore() {
         setCoverAutoFetch(enabled: boolean) {
             update(state => {
                 const newState = { ...state, coverAutoFetch: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeEnabled(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeEnabled: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeMaxRetriesPerProvider(retries: number) {
+            const clamped = Math.max(1, Math.min(10, retries));
+            update(state => {
+                const newState = { ...state, cascadeMaxRetriesPerProvider: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeSkipDegradedProviders(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeSkipDegradedProviders: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeSkipOfflineProviders(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeSkipOfflineProviders: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeErrorRateThreshold(threshold: number) {
+            const clamped = Math.max(0, Math.min(1, threshold));
+            update(state => {
+                const newState = { ...state, cascadeErrorRateThreshold: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeContinueMetadataOnSuccess(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeContinueMetadataOnSuccess: enabled };
                 saveSettings(newState);
                 return newState;
             });

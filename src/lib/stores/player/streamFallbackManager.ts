@@ -7,6 +7,16 @@ interface StreamFallbackState {
     lastAttempt: Map<string, number>;
 }
 
+interface ProviderCascadeOptions {
+    maxRetriesPerProvider?: number;
+    baseDelayMs?: number;
+    maxDelayMs?: number;
+    backoffMultiplier?: number;
+    onProviderAttempt?: (providerIndex: number, attempt: number, error?: Error) => void;
+    onProviderExhausted?: (providerIndex: number, error: Error | null) => void;
+    onCascadeStep?: (fromProvider: number, toProvider: number | null) => void;
+}
+
 const FALLBACK_CONFIG = {
     maxRetries: 3,
     baseDelayMs: 1000,
@@ -142,6 +152,69 @@ class StreamFallbackManager {
                 }
             }
         }
+    }
+
+    async tryWithProviderCascade<T>(
+        trackId: number,
+        url: string,
+        providers: Array<() => Promise<T>>,
+        cascadeOptions?: ProviderCascadeOptions
+    ): Promise<T> {
+        const maxRetries = cascadeOptions?.maxRetriesPerProvider ?? FALLBACK_CONFIG.maxRetries;
+        const baseDelayMs = cascadeOptions?.baseDelayMs ?? FALLBACK_CONFIG.baseDelayMs;
+        const maxDelayMs = cascadeOptions?.maxDelayMs ?? FALLBACK_CONFIG.maxDelayMs;
+        const backoffMultiplier = cascadeOptions?.backoffMultiplier ?? FALLBACK_CONFIG.backoffMultiplier;
+
+        const getDelay = (attempt: number): number => {
+            const delay = baseDelayMs * Math.pow(backoffMultiplier, attempt);
+            return Math.min(delay, maxDelayMs);
+        };
+
+        for (let providerIndex = 0; providerIndex < providers.length; providerIndex++) {
+            const primaryFn = providers[providerIndex];
+            const key = `${trackId}:${url}:provider${providerIndex}`;
+
+            for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                const attemptCount = this.state.attempts.get(key) || 0;
+
+                // Backoff logic
+                const lastAttempt = this.state.lastAttempt.get(key) || 0;
+                const requiredDelay = getDelay(attemptCount);
+                if (Date.now() - lastAttempt < requiredDelay) {
+                    await new Promise(r => setTimeout(r, requiredDelay - (Date.now() - lastAttempt)));
+                }
+
+                this.state.lastAttempt.set(key, Date.now());
+
+                cascadeOptions?.onProviderAttempt?.(providerIndex, attempt);
+
+                try {
+                    const result = await primaryFn();
+                    this.state.attempts.delete(key);
+                    this.state.lastAttempt.delete(key);
+                    cascadeOptions?.onCascadeStep?.(providerIndex, null);
+                    return result;
+                } catch (err) {
+                    const errMsg = err instanceof Error ? err.message : String(err);
+                    const error = err instanceof Error ? err : new Error(String(err));
+
+                    if (attemptCount >= maxRetries || !this.isRetryableError(errMsg)) {
+                        this.state.attempts.delete(key);
+                        this.state.lastAttempt.delete(key);
+                        cascadeOptions?.onProviderExhausted?.(providerIndex, error);
+                        break; // Move to next provider
+                    }
+
+                    this.state.attempts.set(key, attemptCount + 1);
+                    await new Promise(r => setTimeout(r, getDelay(attemptCount)));
+                }
+            }
+
+            // Provider exhausted, cascade to next
+            cascadeOptions?.onCascadeStep?.(providerIndex, providerIndex + 1 < providers.length ? providerIndex + 1 : null);
+        }
+
+        throw new Error('All providers exhausted in cascade');
     }
 
     reset(trackId: number, url: string): void {

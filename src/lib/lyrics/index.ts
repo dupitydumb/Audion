@@ -8,6 +8,7 @@
 import { Genius } from './genius';
 import { LRCLib } from './lrclib';
 import { FILTER_WORDS } from './constants';
+import { globalProviders, type CascadeOptions, type LyricsProvider, withTimeout } from '$lib/plugins/providers';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -20,11 +21,11 @@ export interface WordTiming {
     /** True when this word was assembled from multiple API syllables */
      is_split?: boolean;
 
-     /**
-      * Per-syllable timing for split words (is_split = true).
-      * Absent on whole words to keep payload lean.
-      * When present, always has >= 2 entries.
-      */
+    /**
+     * Per-syllable timing for split words (is_split = true).
+     * Absent on whole words to keep payload lean.
+     * When present, always has >= 2 entries.
+     */
      syllables?: SyllableTiming[];
 }
 
@@ -53,9 +54,9 @@ export interface LyricLine {
       */
     structure?: string;
     /**
-     * True = this line belongs to the featured / secondary vocalist.
-     * Rendered right-aligned, italic.
-     */
+      * True = this line belongs to the featured / secondary vocalist.
+      * Rendered right-aligned, italic.
+      */
     opposite_turn?: boolean;
     /**
       * True = this line is itself a background vocal line.
@@ -90,8 +91,8 @@ export interface LyricsResult {
      */
     synced?: boolean;
     /*
-    * Only set by the Apple JSON parser.
-    */
+     * Only set by the Apple JSON parser.
+     */
     hasSyllableSync?: boolean;
 }
 
@@ -608,6 +609,122 @@ class LyricsManager {
                 // log errors so fetch failures are distinguishable from "not found"
                 console.warn(`[LyricsManager] fetchLyrics error (${source.id}):`, err);
             }
+        }
+
+        return null;
+    }
+
+    /**
+     * Fetch lyrics using cascade/failover with retries per provider.
+     * Uses getCascadeProviders('lyrics') with telemetry filtering.
+     * Returns first successful result with lyrics.
+     * Supports CascadeOptions callbacks for attempt/exhausted/cascade-step events.
+     */
+    async fetchLyricsCascade(
+        title:    string | null,
+        artist:   string | null,
+        album?:   string | null,
+        duration?: number | null,
+        cascadeOptions?: CascadeOptions
+    ): Promise<LyricsResult | null> {
+        const cleanedTitle  = this.cleanTitle(title ?? '');
+        const cleanedArtist = (artist ?? 'Unknown Artist').toLowerCase();
+        if (!cleanedTitle) return null;
+
+        const maxRetries = cascadeOptions?.maxRetries ?? 3;
+        const baseDelayMs = cascadeOptions?.baseDelayMs ?? 1000;
+        const maxDelayMs = cascadeOptions?.maxDelayMs ?? 10000;
+        const backoffMultiplier = cascadeOptions?.backoffMultiplier ?? 2;
+
+        const delay = (attempt: number) => Math.min(baseDelayMs * Math.pow(backoffMultiplier, attempt), maxDelayMs);
+
+        const providers = globalProviders.getCascadeProviders<LyricsProvider>('lyrics');
+
+        if (providers.length === 0) {
+            console.warn('[LyricsManager] No lyrics providers available for cascade');
+            return null;
+        }
+
+        let lastError: Error | null = null;
+
+        for (let i = 0; i < providers.length; i++) {
+            const provider = providers[i];
+            const providerId = provider.id;
+
+            if (i > 0) {
+                cascadeOptions?.onCascadeStep?.(providers[i - 1].id, providerId);
+            }
+
+            let attempt = 0;
+            let providerExhausted = false;
+
+            while (attempt <= maxRetries && !providerExhausted) {
+                cascadeOptions?.onAttempt?.(providerId, attempt, maxRetries);
+
+                const t0 = performance.now();
+                try {
+                    const track = {
+                        title: cleanedTitle,
+                        artist: cleanedArtist,
+                        album: album ?? undefined,
+                        duration: duration ?? undefined,
+                    };
+
+                    const res = await withTimeout(
+                        Promise.resolve(provider.getLyrics(track)),
+                        6000,
+                        `LyricsProvider ${providerId} getLyrics (cascade attempt ${attempt + 1})`
+                    );
+
+                    const hasLyrics = !!(res && res.lines && res.lines.length > 0);
+                    globalProviders.recordTelemetry(providerId, Math.round(performance.now() - t0), hasLyrics);
+
+                    if (hasLyrics) {
+                        const result: LyricsResult = {
+                            lines: res.lines.map(l => ({
+                                time: l.time,
+                                endTime: l.endTime,
+                                text: l.text,
+                                words: l.words,
+                                background_text: l.background_text,
+                                background_words: l.background_words,
+                                opposite_turn: l.opposite_turn,
+                                is_background: l.is_background,
+                                structure: l.structure,
+                            })),
+                            source: res.source || providerId,
+                            format: (res.format as LyricsFormat) || 'lrc',
+                            hasWordSync: res.hasWordSync ?? false,
+                            hasSyllableSync: res.hasSyllableSync ?? false,
+                            raw: res.raw || '',
+                        };
+
+                        cascadeOptions?.onCascadeStep?.(providerId, null);
+                        return result;
+                    }
+
+                    providerExhausted = true;
+                    lastError = new Error(`Provider ${providerId} returned no lyrics`);
+
+                } catch (err) {
+                    const error = err instanceof Error ? err : new Error(String(err));
+                    globalProviders.recordTelemetry(providerId, Math.round(performance.now() - t0), false);
+                    lastError = error;
+
+                    console.warn(`[LyricsManager] LyricsProvider '${providerId}' cascade attempt ${attempt + 1} failed:`, error);
+
+                    attempt++;
+
+                    if (attempt <= maxRetries) {
+                        const waitMs = delay(attempt - 1);
+                        await new Promise(resolve => setTimeout(resolve, waitMs));
+                    } else {
+                        providerExhausted = true;
+                    }
+                }
+            }
+
+            cascadeOptions?.onExhausted?.(providerId, lastError);
         }
 
         return null;

@@ -17,6 +17,7 @@
   import EqualizerEditor from "./settings/EqualizerEditor.svelte";
   import PlaybackSection from "./settings/PlaybackSection.svelte";
   import ProvidersSection from "./settings/ProvidersSection.svelte";
+  import CascadeSettingsSection from "./settings/CascadeSettingsSection.svelte";
   import LyricsSection from "./settings/LyricsSection.svelte";
   import StorageSection from "./settings/StorageSection.svelte";
   import ArtistsSection from "./settings/ArtistsSection.svelte";
@@ -55,7 +56,7 @@
 
   const TAB_GROUPS: { id: string; label: string; tabIds: string[] }[] = [
     { id: "app-audio", label: "App & Audio", tabIds: ["general", "sound", "playback"] },
-    { id: "content", label: "Content & Services", tabIds: ["extensions", "library"] },
+    { id: "content", label: "Content & Services", tabIds: ["extensions", "cascade", "library"] },
     { id: "personalization", label: "Personalization", tabIds: ["appearance", "skins"] },
     { id: "system", label: "Account & System", tabIds: ["account", "privacy", "about", "logs"] },
   ];
@@ -107,6 +108,12 @@
       icon: "plugin",
       label: "Extensions",
       subtitle: "Stream providers, metadata & lyrics services",
+    },
+    {
+      id: "cascade",
+      icon: "git-branch",
+      label: "Cascade",
+      subtitle: "Provider failover, retries & health-based filtering",
     },
     {
       id: "library",
@@ -469,6 +476,99 @@
         "catalog",
         "provider",
         "plugin",
+      ],
+    },
+
+    // Cascade Tab
+    {
+      sectionId: "cascade",
+      targetElementId: "setting-cascade-enabled",
+      tab: "cascade",
+      tabLabel: "Cascade",
+      title: "Enable Provider Cascade",
+      subtitle: "Automatically retry failed providers and cascade to the next available provider",
+      keywords: [
+        "cascade",
+        "failover",
+        "retry",
+        "provider",
+        "fallback",
+        "automatic",
+      ],
+    },
+    {
+      sectionId: "cascade",
+      targetElementId: "setting-cascade-max-retries",
+      tab: "cascade",
+      tabLabel: "Cascade",
+      title: "Max Retries Per Provider",
+      subtitle: "Number of retry attempts per provider before cascading to the next provider (1-10)",
+      keywords: [
+        "retries",
+        "retry",
+        "attempts",
+        "max retries",
+        "cascade",
+      ],
+    },
+    {
+      sectionId: "cascade",
+      targetElementId: "setting-cascade-skip-degraded",
+      tab: "cascade",
+      tabLabel: "Cascade",
+      title: "Skip Degraded Providers",
+      subtitle: "Skip providers with high error rates during cascade",
+      keywords: [
+        "degraded",
+        "skip degraded",
+        "error rate",
+        "unhealthy",
+        "cascade",
+      ],
+    },
+    {
+      sectionId: "cascade",
+      targetElementId: "setting-cascade-skip-offline",
+      tab: "cascade",
+      tabLabel: "Cascade",
+      title: "Skip Offline Providers",
+      subtitle: "Skip providers that are completely offline during cascade",
+      keywords: [
+        "offline",
+        "skip offline",
+        "unavailable",
+        "down",
+        "cascade",
+      ],
+    },
+    {
+      sectionId: "cascade",
+      targetElementId: "setting-cascade-error-rate",
+      tab: "cascade",
+      tabLabel: "Cascade",
+      title: "Error Rate Threshold",
+      subtitle: "Providers with error rate above this threshold are considered degraded",
+      keywords: [
+        "error rate",
+        "threshold",
+        "degraded",
+        "percentage",
+        "cascade",
+      ],
+    },
+    {
+      sectionId: "cascade",
+      targetElementId: "setting-cascade-continue-metadata",
+      tab: "cascade",
+      tabLabel: "Cascade",
+      title: "Continue Metadata Cascade on Success",
+      subtitle: "Continue querying additional metadata providers after finding results",
+      keywords: [
+        "metadata",
+        "continue",
+        "merge",
+        "multiple providers",
+        "cascade",
       ],
     },
 
@@ -1404,6 +1504,8 @@
                 </div>
               {:else if activeTab === "extensions"}
                 <ProvidersSection />
+              {:else if activeTab === "cascade"}
+                <CascadeSettingsSection open={true} />
               {:else if activeTab === "library"}
                 <StorageSection open={true} />
                 <div style="margin-top: var(--spacing-lg);">
@@ -1641,6 +1743,8 @@
                 </div>
               {:else if mobileDetailTab === "extensions"}
                 <ProvidersSection />
+              {:else if mobileDetailTab === "cascade"}
+                <CascadeSettingsSection open={true} />
               {:else if mobileDetailTab === "library"}
                 <StorageSection open={true} />
                 <div style="margin-top: var(--spacing-md);">
