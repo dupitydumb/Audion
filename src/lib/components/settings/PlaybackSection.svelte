@@ -108,8 +108,6 @@
       />
     </SettingRow>
 
-    {#if isNativeSelected && $appSettings.crossfadeSeconds > 0}      <SettingRow        id="setting-crossfade-curve"        label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}        description={$_('settings.crossfadeCurveDesc', { default: 'Shape of the volume envelope during crossfades' })}        disabled={dspBypassedByExclusive}        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"      >        <select          class="setting-select"          value={$appSettings.crossfadeCurve}          on:change={(e) => {            appSettings.setCrossfadeCurve(e.currentTarget.value);          }}          disabled={dspBypassedByExclusive}          aria-label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}        >          <option value="linear">{$_('settings.crossfadeCurveLinear', { default: 'Linear' })}</option>          <option value="log">{$_('settings.crossfadeCurveLog', { default: 'Logarithmic' })}</option>          <option value="s-curve">{$_('settings.crossfadeCurveSCurve', { default: 'S-Curve' })}</option>        </select>      </SettingRow>    {/if}
-
     {#if isNativeSelected}
       <SettingRow
         id="setting-pause-disconnect"
@@ -153,7 +151,29 @@
       </div>
     </SettingRow>
 
-    {#if isNativeSelected && $appSettings.crossfadeSeconds > 0}      <SettingRow        id="setting-crossfade-curve"        label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}        description={$_('settings.crossfadeCurveDesc', { default: 'Shape of the volume envelope during crossfades' })}        disabled={dspBypassedByExclusive}        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"      >        <select          class="setting-select"          value={$appSettings.crossfadeCurve}          on:change={(e) => {            appSettings.setCrossfadeCurve(e.currentTarget.value);          }}          disabled={dspBypassedByExclusive}          aria-label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}        >          <option value="linear">{$_('settings.crossfadeCurveLinear', { default: 'Linear' })}</option>          <option value="log">{$_('settings.crossfadeCurveLog', { default: 'Logarithmic' })}</option>          <option value="s-curve">{$_('settings.crossfadeCurveSCurve', { default: 'S-Curve' })}</option>        </select>      </SettingRow>    {/if}
+    {#if isNativeSelected && $appSettings.crossfadeSeconds > 0}
+      <SettingRow
+        id="setting-crossfade-curve"
+        label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}
+        description={$_('settings.crossfadeCurveDesc', { default: 'Shape of the volume envelope during crossfades' })}
+        disabled={dspBypassedByExclusive}
+        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+      >
+        <select
+          class="setting-select"
+          value={$appSettings.crossfadeCurve}
+          on:change={(e) => {
+            appSettings.setCrossfadeCurve(e.currentTarget.value);
+          }}
+          disabled={dspBypassedByExclusive}
+          aria-label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}
+        >
+          <option value="linear">{$_('settings.crossfadeCurveLinear', { default: 'Linear' })}</option>
+          <option value="log">{$_('settings.crossfadeCurveLog', { default: 'Logarithmic' })}</option>
+          <option value="s-curve">{$_('settings.crossfadeCurveSCurve', { default: 'S-Curve' })}</option>
+        </select>
+      </SettingRow>
+    {/if}
 
     {#if isNativeSelected}
       <SettingRow

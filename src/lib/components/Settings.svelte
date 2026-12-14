@@ -1922,7 +1922,6 @@
   .content-column {
     grid-area: 1 / 1;
     width: 100%;
-    max-width: 760px;
     height: 100%;
     min-height: 0;
     overflow-y: auto;
