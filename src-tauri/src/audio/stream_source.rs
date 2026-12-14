@@ -1814,8 +1814,9 @@ pub fn open_media_source_with_progress(
 pub fn open_media_source_with_diagnostics(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
 ) -> Result<(Box<dyn MediaSource>, Option<StreamDiagnosticsHandle>), String> {
-    let opened = open_media_source_ex(path_or_url, event_tx, 0, StreamOpenMode::EagerSeekable)?;
+    let opened = open_media_source_ex(path_or_url, event_tx, generation, StreamOpenMode::EagerSeekable)?;
     Ok((opened.source, opened.diagnostics))
 }
 
@@ -1839,7 +1840,7 @@ fn open_media_source_ex(
         let file = File::open(path_or_url)
             .map_err(|e| format!("Failed to open {}: {}", path_or_url, e))?;
         if let Some(ref tx) = event_tx {
-            let _ = tx.try_send(AudioEvent::BufferProgress { ratio: 1.0 });
+            let _ = tx.try_send(AudioEvent::BufferProgress { generation, ratio: 1.0 });
         }
         return Ok(OpenedMediaSource {
             source: Box::new(file),
@@ -1867,7 +1868,7 @@ fn open_media_source_ex(
     let rt = stream_runtime()?;
 
     if let Some(ref tx) = event_tx {
-        let _ = tx.try_send(AudioEvent::BufferProgress { ratio: 0.0 });
+        let _ = tx.try_send(AudioEvent::BufferProgress { generation, ratio: 0.0 });
     }
 
     let diagnostics = StreamDiagnosticsHandle::new();
@@ -1899,7 +1900,7 @@ fn open_media_source_ex(
 
             if (ratio >= 1.0 && last_reported < 1.0) || (ratio - last_reported >= 0.01) {
                 last_reported = ratio;
-                let _ = tx.try_send(AudioEvent::BufferProgress { ratio });
+                let _ = tx.try_send(AudioEvent::BufferProgress { generation, ratio });
             }
         },
     );

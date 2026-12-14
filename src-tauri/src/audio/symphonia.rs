@@ -435,8 +435,9 @@ pub(crate) fn probe_with_fallback(
     mss: MediaSourceStream<'static>,
     hint: &Hint,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
-    probe_with_fallback_diagnostics(path, mss, hint, event_tx, None)
+    probe_with_fallback_diagnostics(path, mss, hint, event_tx, None, generation)
 }
 
 fn probe_with_fallback_diagnostics(
@@ -445,6 +446,7 @@ fn probe_with_fallback_diagnostics(
     hint: &Hint,
     event_tx: Option<Sender<AudioEvent>>,
     diagnostics_out: Option<&mut Option<super::stream_source::StreamDiagnosticsHandle>>,
+    generation: u64,
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
     use symphonia::core::errors::Error as SymphoniaError;
 
@@ -465,7 +467,7 @@ fn probe_with_fallback_diagnostics(
             // Reopen eagerly: formats that need the stream length or an
             // end-of-file moov atom (non-faststart MP4) require a seekable source.
             let (media_src, retry_diag) =
-                super::stream_source::open_media_source_with_diagnostics(path, event_tx).map_err(
+                super::stream_source::open_media_source_with_diagnostics(path, event_tx, generation).map_err(
                     |e| {
                         SymphoniaError::IoError(std::io::Error::new(
                             std::io::ErrorKind::NotFound,
@@ -544,7 +546,7 @@ impl SymphoniaSource {
         let opened = super::stream_source::open_media_source_for_playback(
             path,
             Some(event_tx.clone()),
-            0, // generation
+            generation,
         )?;
         let super::stream_source::OpenedMediaSource {
             source,
@@ -566,6 +568,7 @@ impl SymphoniaSource {
             &hint,
             Some(event_tx.clone()),
             Some(&mut diagnostics),
+            generation,
         )
         .map_err(|e| {
             if let Some(summary) = diagnostics.as_ref().and_then(|d| d.summary()) {

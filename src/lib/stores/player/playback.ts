@@ -1116,7 +1116,6 @@ export async function playTrack(
 
                     _schedulePreload();
                     _nativeErrCount = 0;
-                    _awaitingNativeStreamReady = true;
                     return true;
                 };
 

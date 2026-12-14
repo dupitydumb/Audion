@@ -189,7 +189,7 @@ export type AudioEventType =
     | { type: 'DacDisconnected'; data: { device_id: string; name: string } }
     | { type: 'ActiveDeviceChanged'; data: { device_id: string | null; device_name: string } }
     | { type: 'ExclusiveStateChanged'; data: ExclusiveStatus }
-    | { type: 'BufferProgress'; data: { ratio: number } }
+    | { type: 'BufferProgress'; data: { generation: number; ratio: number } }
     | { type: 'Error'; data: { message: string } };
 
 /**
