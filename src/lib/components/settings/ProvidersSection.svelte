@@ -2,7 +2,7 @@
   import { _ } from "svelte-i18n";
   import Icon from "$lib/components/Icon.svelte";
   import SettingToggle from "./SettingToggle.svelte";
-  import { providersStore, globalProviders, providerTelemetryStore, type ProviderItemEntry, type CascadeConfig, type CascadeOptions } from "$lib/plugins/providers";
+  import { providersStore, globalProviders, providerTelemetryStore, type ProviderItemEntry, type CascadeConfig, type CascadeOptions, type ProviderTelemetryEntry } from "$lib/plugins/providers";
   import { addToast } from "$lib/stores/toast";
   import { goToPlugins } from "$lib/stores/view";
   import { pluginStore } from "$lib/stores/plugin-store";
@@ -136,6 +136,12 @@
   }
 
   // Count provider statuses for summary
+  // Get telemetry entry for a specific provider
+  function getProviderTelemetry(id: string): ProviderTelemetryEntry | undefined {
+    return telemetry.find((t) => t.id === id);
+  }
+
+  // Count provider statuses for summary
   $: statusCounts = (() => {
     const counts = { healthy: 0, degraded: 0, offline: 0, idle: 0 };
     for (const entry of telemetry) {
@@ -207,6 +213,18 @@
                   <span class="provider-id-tag" title={prov.id}
                     >{getCapabilityLabel(section.type, tr)}</span
                   >
+                  <div class="provider-status-badges">
+                    {#if getProviderTelemetry(prov.id) as tel}
+                      <span class="status-badge {tel.status}" title={`${tel.status} (${tel.totalRequests} requests, ${Math.round((tel.errorCount / (tel.successCount + tel.errorCount || 1)) * 100)}% errors)`}>
+                        {tel.status === 'healthy' ? '🟢' : tel.status === 'degraded' ? '🟡' : tel.status === 'offline' ? '🔴' : '⚪'}
+                        {tel.status}
+                      </span>
+                    {:else}
+                      <span class="status-badge idle" title="No telemetry data">
+                        ⚪ Idle
+                      </span>
+                    {/if}
+                  </div>
                   <div class="priority-reorder-btns">
                     <button
                       class="icon-btn-sm"
@@ -534,6 +552,19 @@
     background: var(--surface-subtle, rgba(255, 255, 255, 0.04));
     padding: 1px 6px;
     border-radius: var(--radius-sm);
+  }
+
+  .provider-status-badges {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: var(--spacing-sm);
+  }
+
+  .provider-status-badges .status-badge {
+    font-size: 10px;
+    padding: 2px 8px;
+    min-width: auto;
   }
 
   .priority-reorder-btns {

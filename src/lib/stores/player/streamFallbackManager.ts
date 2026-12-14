@@ -17,31 +17,96 @@ interface ProviderCascadeOptions {
     onCascadeStep?: (fromProvider: number, toProvider: number | null) => void;
 }
 
+// Typed error classification for better retry decisions
+enum ErrorCode {
+    NETWORK = 'NETWORK',
+    TIMEOUT = 'TIMEOUT',
+    CONNECTION_REFUSED = 'CONNECTION_REFUSED',
+    DNS = 'DNS',
+    SERVER_ERROR = 'SERVER_ERROR',      // 5xx
+    UNAUTHORIZED = 'UNAUTHORIZED',      // 401
+    FORBIDDEN = 'FORBIDDEN',            // 403
+    NOT_FOUND = 'NOT_FOUND',            // 404
+    UNSUPPORTED = 'UNSUPPORTED',        // codec/format/decoder
+    RATE_LIMITED = 'RATE_LIMITED',      // 429
+    UNKNOWN = 'UNKNOWN',
+}
+
 const FALLBACK_CONFIG = {
     maxRetries: 3,
     baseDelayMs: 1000,
     maxDelayMs: 10000,
     backoffMultiplier: 2,
-    retryableErrors: [
-        'timeout',
-        'network',
-        'connection refused',
-        'dns',
-        'timed out',
-        'econnreset',
-        'econnaborted',
-        'etimedout',
-    ],
-    nonRetryableErrors: [
-        '401',
-        '403',
-        '404',
-        'unsupported',
-        'codec',
-        'format',
-        'decoder',
-    ],
 };
+
+function classifyError(error: string): ErrorCode {
+    const lower = error.toLowerCase();
+
+    // HTTP status codes
+    if (/\b5\d\d\b/.test(lower)) return ErrorCode.SERVER_ERROR;
+    if (/\b401\b/.test(lower)) return ErrorCode.UNAUTHORIZED;
+    if (/\b403\b/.test(lower)) return ErrorCode.FORBIDDEN;
+    if (/\b404\b/.test(lower)) return ErrorCode.NOT_FOUND;
+    if (/\b429\b/.test(lower)) return ErrorCode.RATE_LIMITED;
+
+    // Network/connection errors
+    if (lower.includes('network') ||
+        lower.includes('connection refused') ||
+        lower.includes('econnrefused') ||
+        lower.includes('econnreset') ||
+        lower.includes('econnaborted')) {
+        return ErrorCode.CONNECTION_REFUSED;
+    }
+
+    // Timeout errors
+    if (lower.includes('timeout') ||
+        lower.includes('timed out') ||
+        lower.includes('etimedout')) {
+        return ErrorCode.TIMEOUT;
+    }
+
+    // DNS errors
+    if (lower.includes('dns') ||
+        lower.includes('enotfound') ||
+        lower.includes('eai_again')) {
+        return ErrorCode.DNS;
+    }
+
+    // Unsupported format/codec
+    if (lower.includes('unsupported') ||
+        lower.includes('codec') ||
+        lower.includes('format') ||
+        lower.includes('decoder') ||
+        lower.includes('media source') ||
+        lower.includes('mime') ||
+        lower.includes('demux')) {
+        return ErrorCode.UNSUPPORTED;
+    }
+
+    return ErrorCode.UNKNOWN;
+}
+
+function isRetryableErrorCode(code: ErrorCode): boolean {
+    // Always retry on network/timeout/DNS issues
+    switch (code) {
+        case ErrorCode.NETWORK:
+        case ErrorCode.TIMEOUT:
+        case ErrorCode.CONNECTION_REFUSED:
+        case ErrorCode.DNS:
+        case ErrorCode.SERVER_ERROR:
+        case ErrorCode.RATE_LIMITED:
+            return true;
+        // Never retry on auth/forbidden/not found/unsupported
+        case ErrorCode.UNAUTHORIZED:
+        case ErrorCode.FORBIDDEN:
+        case ErrorCode.NOT_FOUND:
+        case ErrorCode.UNSUPPORTED:
+            return false;
+        // Default: retry on unknown errors (conservative)
+        default:
+            return true;
+    }
+}
 
 class StreamFallbackManager {
     private state: StreamFallbackState = {
@@ -54,20 +119,8 @@ class StreamFallbackManager {
     }
 
     isRetryableError(error: string): boolean {
-        const lower = error.toLowerCase();
-
-        // Check non-retryable first
-        for (const nr of FALLBACK_CONFIG.nonRetryableErrors) {
-            if (lower.includes(nr)) return false;
-        }
-
-        // Check retryable
-        for (const r of FALLBACK_CONFIG.retryableErrors) {
-            if (lower.includes(r)) return true;
-        }
-
-        // Default: retry on unknown errors
-        return true;
+        const code = classifyError(error);
+        return isRetryableErrorCode(code);
     }
 
     private getDelay(attempt: number): number {
