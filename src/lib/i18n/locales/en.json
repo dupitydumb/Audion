@@ -607,8 +607,6 @@
     "moveDownShort": "Move down",
     "toggleSource": "Enable {name}",
     "startup": "Startup",
-
-    // Cascade Provider Settings
     "cascade": "Provider Cascade",
     "cascadeSubtitle": "Configure automatic failover and retry behavior across stream, metadata, and lyrics providers",
     "cascadeEnabledTitle": "Enable Provider Cascade",
