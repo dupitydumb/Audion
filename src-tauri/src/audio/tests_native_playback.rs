@@ -243,7 +243,7 @@ fn apply_gated_open_result(engine: &mut AudioEngine, result: GatedOpenResult, is
         }
         engine.decision.load_current(slot);
     } else {
-        engine.decision.load_next(slot);
+        engine.decision.load_next(slot, result.generation);
     }
 }
 
