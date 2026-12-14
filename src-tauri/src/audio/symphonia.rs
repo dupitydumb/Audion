@@ -544,11 +544,13 @@ impl SymphoniaSource {
         let opened = super::stream_source::open_media_source_for_playback(
             path,
             Some(event_tx.clone()),
+            0, // generation
         )?;
         let super::stream_source::OpenedMediaSource {
             source,
             seek_gate,
             mut diagnostics,
+            content_type_ext: _,
         } = opened;
 
         let mss = MediaSourceStream::new(source, Default::default());

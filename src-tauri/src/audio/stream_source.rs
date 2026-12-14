@@ -27,6 +27,7 @@ use stream_download::{Settings, StreamDownload, StreamPhase};
 use symphonia::core::io::MediaSource;
 
 use super::mod_types::AudioEvent;
+mod infer_content_type;
 
 pub struct CachePersistTarget {
     pub dest_path: PathBuf,
@@ -1621,11 +1622,14 @@ pub fn is_muxed_video_stream(path_or_url: &str) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamOpenMode {
-    /// Historical behavior: byte length via seek-to-end, seekable immediately.
+    /// Historical behavior: seekable immediately using Content-Length.
     EagerSeekable,
     /// Non-seekable while probing/opening; seeking is allowed later via `SeekGate`
     /// or once the background download completes.
     Progressive,
+    /// Automatically choose `Progressive` for IsoMP4 containers (which probe
+    /// `SeekFrom::End(0)` if seekable) and `EagerSeekable` for all other streams.
+    AutoForPlayback,
 }
 
 /// Lets the decoder enable real seeking on a progressive stream the first time
@@ -1645,6 +1649,7 @@ pub struct OpenedMediaSource {
     pub source: Box<dyn MediaSource>,
     pub seek_gate: Option<SeekGate>,
     pub diagnostics: Option<StreamDiagnosticsHandle>,
+    pub content_type_ext: Option<String>,
 }
 
 pub struct HttpMediaSource {
@@ -1659,6 +1664,7 @@ pub struct HttpMediaSource {
     /// Progressive sources defer taking the cache target until the download
     /// completes, so a failed probe's eager reopen can still claim it.
     cache_url: Option<String>,
+    content_type_ext: Option<String>,
 }
 
 impl Read for HttpMediaSource {
@@ -1800,7 +1806,7 @@ pub fn open_media_source_with_progress(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
 ) -> Result<Box<dyn MediaSource>, String> {
-    open_media_source_ex(path_or_url, event_tx, StreamOpenMode::EagerSeekable)
+    open_media_source_ex(path_or_url, event_tx, 0, StreamOpenMode::EagerSeekable)
         .map(|opened| opened.source)
 }
 
@@ -1809,28 +1815,24 @@ pub fn open_media_source_with_diagnostics(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
 ) -> Result<(Box<dyn MediaSource>, Option<StreamDiagnosticsHandle>), String> {
-    let opened = open_media_source_ex(path_or_url, event_tx, StreamOpenMode::EagerSeekable)?;
+    let opened = open_media_source_ex(path_or_url, event_tx, 0, StreamOpenMode::EagerSeekable)?;
     Ok((opened.source, opened.diagnostics))
 }
 
-/// Opener used by the Symphonia playback path. Muxed video streams and YouTube
-/// `googlevideo.com` streams open in progressive mode so `isomp4` parses
-/// `ftyp`/`moov`/`sidx` without seeking to EOF before playback begins.
+/// Opener used by the Symphonia playback path. IsoMP4 streams open in progressive mode so
+/// audio can start before the whole file is downloaded.
 pub fn open_media_source_for_playback(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
 ) -> Result<OpenedMediaSource, String> {
-    let mode = if is_muxed_video_stream(path_or_url) || is_googlevideo_url_str(path_or_url) {
-        StreamOpenMode::Progressive
-    } else {
-        StreamOpenMode::EagerSeekable
-    };
-    open_media_source_ex(path_or_url, event_tx, mode)
+    open_media_source_ex(path_or_url, event_tx, generation, StreamOpenMode::AutoForPlayback)
 }
 
 fn open_media_source_ex(
     path_or_url: &str,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
     mode: StreamOpenMode,
 ) -> Result<OpenedMediaSource, String> {
     if !is_http_url(path_or_url) {
@@ -1843,8 +1845,21 @@ fn open_media_source_ex(
             source: Box::new(file),
             seek_gate: None,
             diagnostics: None,
+            content_type_ext: None,
         });
     }
+
+    // Resolve AutoForPlayback to the appropriate mode based on stream type
+    let resolved_mode = match mode {
+        StreamOpenMode::AutoForPlayback => {
+            if is_muxed_video_stream(path_or_url) {
+                StreamOpenMode::Progressive
+            } else {
+                StreamOpenMode::EagerSeekable
+            }
+        }
+        _ => mode,
+    };
 
     let parsed: reqwest::Url = path_or_url
         .parse()
@@ -1964,7 +1979,7 @@ fn open_media_source_ex(
         })
         .map_err(|e| format!("Failed to open HTTP stream '{}': {}", path_or_url, e))?;
 
-    let progressive = mode == StreamOpenMode::Progressive;
+    let progressive = resolved_mode == StreamOpenMode::Progressive;
     let byte_len = reader.content_length();
     let (seekable, seek_gate, cache_target, cache_url) = if progressive {
         let seekable = Arc::new(AtomicBool::new(false));
@@ -1988,9 +2003,11 @@ fn open_media_source_ex(
             pending_eof: false,
             cache_target,
             cache_url,
+            content_type_ext: None,
         }),
         seek_gate,
         diagnostics: Some(diagnostics),
+        content_type_ext: None,
     })
 }
 
@@ -2131,7 +2148,7 @@ mod tests {
         let url = spawn_delayed_http_server(1_000_000, std::time::Duration::from_secs(3), 1024);
 
         let started = std::time::Instant::now();
-        let opened = open_media_source_for_playback(&url, None).expect("open progressive stream");
+        let opened = open_media_source_for_playback(&url, None, 0).expect("open progressive stream");
         let elapsed = started.elapsed();
 
         assert!(
