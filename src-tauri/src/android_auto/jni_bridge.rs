@@ -6,6 +6,7 @@
 // only compiled on android
 use std::path::{Path, PathBuf};
 use std::sync::{Once, OnceLock};
+use std::sync::Mutex;
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::jstring;
@@ -15,6 +16,92 @@ use crate::audio::player::{AdvanceDirection, PlayerCommand, PlayerStateSync, Rep
 use crate::audio::worker::{AudioCommand, PlaybackStateSync};
 use crate::db::Database;
 use super::{resolve_children, resolve_leaf, resolve_playback_context, search_scoped, SearchScope};
+
+/// Audio focus state tracking for Android
+static AUDIO_FOCUS_STATE: Mutex<Option<i32>> = Mutex::new(None);
+
+/// Request audio focus for playback
+fn request_audio_focus() -> bool {
+    let (Some(jvm), Some(callback)) = (JVM.get(), NOTIFICATION_CALLBACK.get()) else {
+        return false;
+    };
+
+    let mut env = match jvm.attach_current_thread() {
+        Ok(env) => env,
+        Err(e) => {
+            tracing::warn!("[android_audio_focus] failed to attach jvm thread: {e}");
+            return false;
+        }
+    };
+
+    let result = env.call_method(
+        callback,
+        "requestAudioFocus",
+        "()Z",
+        &[],
+    );
+
+    match result {
+        Ok(v) => {
+            let focus_granted = v.z().unwrap_or(false);
+            if focus_granted {
+                let mut state = AUDIO_FOCUS_STATE.lock().unwrap();
+                *state = Some(1); // AUDIOFOCUS_REQUEST_GRANTED
+            }
+            focus_granted
+        }
+        Err(e) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            tracing::warn!("[android_audio_focus] requestAudioFocus call failed: {e}");
+            false
+        }
+    }
+}
+
+/// Abandon audio focus
+fn abandon_audio_focus() -> bool {
+    let (Some(jvm), Some(callback)) = (JVM.get(), NOTIFICATION_CALLBACK.get()) else {
+        return false;
+    };
+
+    let mut env = match jvm.attach_current_thread() {
+        Ok(env) => env,
+        Err(e) => {
+            tracing::warn!("[android_audio_focus] failed to attach jvm thread: {e}");
+            return false;
+        }
+    };
+
+    let result = env.call_method(
+        callback,
+        "abandonAudioFocus",
+        "()Z",
+        &[],
+    );
+
+    match result {
+        Ok(v) => {
+            let result = v.z().unwrap_or(false);
+            let mut state = AUDIO_FOCUS_STATE.lock().unwrap();
+            *state = None;
+            result
+        }
+        Err(e) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            tracing::warn!("[android_audio_focus] abandonAudioFocus call failed: {e}");
+            false
+        }
+    }
+}
+
+/// Get current audio focus state
+fn get_audio_focus_state() -> Option<i32> {
+    AUDIO_FOCUS_STATE.lock().unwrap().clone()
+}
 
 /// set once from the tauri setup hook (see lib.rs), read from every jni call below
 /// a plain OnceLock rather than tauri's own state system because
@@ -474,6 +561,10 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_initData
     _class: JClass<'local>,
     app_data_dir: JString<'local>,
 ) {
+    // Initialize ndk_context for cpal/AAudio BEFORE cold-starting the audio engine
+    // This must happen before any thread tries to create AudioEngine
+    let _ = crate::android_audio_context::init_once(&env, env.get_class("android/app/Application").unwrap().into());
+    
     let path = read_jstring(&mut env, &app_data_dir);
     init_database_cold_start(&path);
 }
