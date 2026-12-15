@@ -51,6 +51,7 @@ export interface AppSettings {
     limiterEnabled: boolean;
     skipSilence: boolean;
     automixEnabled: boolean;
+    automixIntensity: number;
     smartShuffle: boolean;
     exclusiveMode: boolean;
     outputDevice: string | null;
@@ -307,6 +308,14 @@ function createSettingsStore() {
                 const newState = { ...state, automixIntensity: clamped };
                 saveSettings(newState);
                 return newState;
+            });
+            // Propagate to HTML5 backend
+            import('$lib/services/html5-audio').then(({ html5SetAutomixIntensity }) => {
+                html5SetAutomixIntensity(clamped);
+            });
+            // Propagate to native backend
+            import('$lib/services/native-audio').then(({ nativeAudioSetAutomixIntensity }) => {
+                nativeAudioSetAutomixIntensity(clamped).catch(() => {});
             });
         },
 

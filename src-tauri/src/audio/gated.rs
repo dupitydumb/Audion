@@ -4,7 +4,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 use std::num::{NonZero, NonZeroU32};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -145,6 +145,7 @@ pub struct GatedSource<S: Source<Item = f32>> {
     /// only meaningful once fade_out_at != UNSCHEDULED
     fade_out_frames: Arc<AtomicU64>,
     automix_enabled: Arc<AtomicBool>,
+    automix_intensity: Arc<AtomicU32>, // 0-100%
     retired: Arc<AtomicBool>,
     bass_filters: Vec<crate::audio::dsp::BiquadFilter>,
     channel_index: usize,
@@ -178,6 +179,7 @@ impl<S: Source<Item = f32>> GatedSource<S> {
             fade_out_at: Arc::new(AtomicU64::new(UNSCHEDULED)),
             fade_out_frames: Arc::new(AtomicU64::new(0)),
             automix_enabled: Arc::new(AtomicBool::new(false)),
+            automix_intensity: Arc::new(AtomicU32::new(50)), // 0-100%, default 50%
             retired: Arc::new(AtomicBool::new(false)),
             bass_filters,
             channel_index: 0,
@@ -191,6 +193,11 @@ impl<S: Source<Item = f32>> GatedSource<S> {
 
     pub fn with_automix(mut self, automix: Arc<AtomicBool>) -> Self {
         self.automix_enabled = automix;
+        self
+    }
+
+    pub fn with_automix_intensity(mut self, intensity: Arc<AtomicU32>) -> Self {
+        self.automix_intensity = intensity;
         self
     }
 
@@ -322,6 +329,10 @@ impl<S: Source<Item = f32>> Iterator for GatedSource<S> {
             };
             let s_high = s - s_low;
 
+            let intensity = (self.automix_intensity.load(Ordering::Relaxed) as f32 / 100.0).clamp(0.0, 1.0);
+            let max_bass_cut_db = -24.0 * intensity; // -24dB max bass cut at 100% intensity
+            let max_bass_mult = 10.0f32.powf(max_bass_cut_db / 20.0); // Convert dB to linear multiplier
+
             let mut bass_mult = 1.0f32;
             if is_fading_out {
                 let prog = (now - fade_out_at) as f32 / fade_out_frames.max(1) as f32;
@@ -331,6 +342,9 @@ impl<S: Source<Item = f32>> Iterator for GatedSource<S> {
                 let prog = (now - target) as f32 / fade_in_frames as f32;
                 bass_mult *= ((prog - 0.5) * 2.0).clamp(0.0, 1.0);
             }
+
+            // Apply intensity scaling: bass_mult goes from 1.0 down to max_bass_mult
+            bass_mult = 1.0 - (1.0 - bass_mult) * (1.0 - max_bass_mult);
 
             let out = s_low * bass_mult + s_high * gain;
             return Some(out);

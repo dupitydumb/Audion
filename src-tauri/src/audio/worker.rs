@@ -33,6 +33,7 @@ pub enum AudioCommand {
     SetLimiterEnabled(bool),
     SetSkipSilence(bool),
     SetAutomix(bool),
+    SetAutomixIntensity(u32),
     /// verified result goes back on the reply channel; a rejected enable
     /// leaves the engine on shared output
     SetExclusiveMode {
@@ -465,6 +466,10 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::SetAutomix(v) => {
                                 engine.set_automix_enabled(v);
+                                publish_engine_telemetry(engine);
+                            }
+                            AudioCommand::SetAutomixIntensity(v) => {
+                                engine.set_automix_intensity(v);
                                 publish_engine_telemetry(engine);
                             }
                             AudioCommand::SetExclusiveMode { enabled, reply } => {

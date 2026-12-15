@@ -1908,28 +1908,28 @@ async function setupAutomixCrossfade(fadeoutAudio: HTMLAudioElement | null, fade
         automixFadeinAudioContext = new AudioContextCtor();
 
         // Create bass filter for fadeout track (low-pass at 150Hz)
-        automixFadeoutFilter = automixFadeoutAudioContext.createBiquadFilter();
+        automixFadeoutFilter = automixFadeoutAudioContext!.createBiquadFilter();
         automixFadeoutFilter.type = 'lowpass';
         automixFadeoutFilter.frequency.value = 150;
         automixFadeoutFilter.Q.value = 0.707;
         automixFadeoutFilter.gain.value = 0;
 
         // Create bass filter for fadein track (low-pass at 150Hz)
-        automixFadeinFilter = automixFadeinAudioContext.createBiquadFilter();
+        automixFadeinFilter = automixFadeinAudioContext!.createBiquadFilter();
         automixFadeinFilter.type = 'lowpass';
         automixFadeinFilter.frequency.value = 150;
         automixFadeinFilter.Q.value = 0.707;
         automixFadeinFilter.gain.value = 0;
 
         // Connect fadeout audio element to its filter chain
-        const fadeoutSource = automixFadeoutAudioContext.createMediaElementSource(fadeoutAudio);
+        const fadeoutSource = automixFadeoutAudioContext!.createMediaElementSource(fadeoutAudio);
         fadeoutSource.connect(automixFadeoutFilter);
-        automixFadeoutFilter.connect(automixFadeoutAudioContext.destination);
+        automixFadeoutFilter.connect(automixFadeoutAudioContext!.destination);
 
         // Connect fadein audio element to its filter chain
-        const fadeinSource = automixFadeinAudioContext.createMediaElementSource(fadeinAudio);
+        const fadeinSource = automixFadeinAudioContext!.createMediaElementSource(fadeinAudio);
         fadeinSource.connect(automixFadeinFilter);
-        automixFadeinFilter.connect(automixFadeinAudioContext.destination);
+        automixFadeinFilter.connect(automixFadeinAudioContext!.destination);
 
         console.log('[Html5Audio] Automix crossfade setup complete');
     } catch (err) {

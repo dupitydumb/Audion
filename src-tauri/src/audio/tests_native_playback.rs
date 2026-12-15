@@ -104,12 +104,13 @@ fn native_backend_actually_produces_audio() {
         1, // generation => arbitrary, unused by this test
         volume,
         replay_gain_enabled,
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
-        false,
-        device_sample_rate,
-        device_channels,
-        None,
+        Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+        Arc::new(AtomicBool::new(false)), // automix_enabled
+        Arc::new(AtomicU32::new(50)),     // automix_intensity
+        false,                             // exclusive
+        device_sample_rate,                // device_sample_rate
+        device_channels,                   // device_channels
+        None,                              // initial_seek
         event_tx,
         Arc::clone(&engine.gated_clock),
     )

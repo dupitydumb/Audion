@@ -3,6 +3,10 @@
 
 use super::decision::{DecisionThread, TrackSlot};
 use super::mod_types::AudioEvent;
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::Arc;
+use std::num::NonZero;
+use crossbeam::channel::unbounded;
 
 /// call after every tick() / trigger_manual() (or on its own short poll cadence)
 ///
@@ -154,12 +158,13 @@ mod tests {
             generation,
             volume,
             rg,
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-            false,
-            NonZero::new(sample_rate).unwrap(),
-            NonZero::new(1).unwrap(),
-            None,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            false,                             // exclusive
+            NonZero::new(sample_rate).unwrap(), // device_sample_rate
+            NonZero::new(1).unwrap(),          // device_channels
+            None,                              // initial_seek
             event_tx,
             Arc::clone(clock),
         )

@@ -759,6 +759,11 @@ pub fn audio_set_automix(enabled: bool, state: State<'_, PlaybackStateSync>) -> 
     state.send(AudioCommand::SetAutomix(enabled))
 }
 
+#[tauri::command]
+pub fn audio_set_automix_intensity(intensity: u32, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
+    state.send(AudioCommand::SetAutomixIntensity(intensity))
+}
+
 /// returns the verified state; a rejected enable leaves output on shared
 #[tauri::command]
 pub async fn audio_set_exclusive_mode(

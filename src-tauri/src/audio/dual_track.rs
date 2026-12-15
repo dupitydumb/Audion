@@ -9,7 +9,7 @@
 
 use std::num::NonZero;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use crossbeam::channel::{Receiver, Sender};
@@ -180,6 +180,7 @@ pub fn open_gated_track(
     replay_gain_enabled: Arc<AtomicBool>,
     skip_silence_enabled: Arc<AtomicBool>,
     automix_enabled: Arc<AtomicBool>,
+    automix_intensity: Arc<AtomicU32>, // 0-100%
     exclusive: bool,
     device_sample_rate: NonZero<u32>,
     device_channels: NonZero<u16>,
@@ -250,7 +251,8 @@ pub fn open_gated_track(
 
     let gated = GatedSource::new(ready, clock, Arc::clone(&target_frame))
         .with_pause(Arc::clone(&paused))
-        .with_automix(automix_enabled);
+        .with_automix(automix_enabled)
+        .with_automix_intensity(automix_intensity);
     let retired = gated.retired_handle();
     let (fade_in_frames, fade_out_at, fade_out_frames) = gated.fade_handles();
 
@@ -437,9 +439,10 @@ mod tests {
             1,
             volume,
             rg,
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-            true,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            true,                              // exclusive
             NonZero::new(48000).unwrap(),
             NonZero::new(1).unwrap(),
             None,
@@ -466,9 +469,10 @@ mod tests {
             1,
             volume,
             rg,
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-            false,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            false,                             // exclusive
             NonZero::new(44100).unwrap(), // matches file rate => no resample needed
             NonZero::new(1).unwrap(),
             None,
@@ -500,9 +504,10 @@ mod tests {
             1,
             volume,
             rg,
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-            false,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            false,                             // exclusive
             NonZero::new(44100).unwrap(),
             NonZero::new(1).unwrap(),
             None,
@@ -537,7 +542,10 @@ mod tests {
         let (volume_a, rg_a, event_tx_a) = dummy_deps();
         let (gated_a, handle_a) = open_gated_track(
             path_a.to_str().unwrap(), None, 1, volume_a, rg_a,
-            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), false,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            false,                             // exclusive
             NonZero::new(44100).unwrap(), NonZero::new(1).unwrap(), None, event_tx_a,
             Arc::clone(&clock),
         )
@@ -546,7 +554,10 @@ mod tests {
         let (volume_b, rg_b, event_tx_b) = dummy_deps();
         let (gated_b, handle_b) = open_gated_track(
             path_b.to_str().unwrap(), None, 2, volume_b, rg_b,
-            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), false,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            false,                             // exclusive
             NonZero::new(44100).unwrap(), NonZero::new(1).unwrap(), None, event_tx_b,
             Arc::clone(&clock),
         )
@@ -602,9 +613,10 @@ mod tests {
             1,
             volume,
             rg,
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-            false,
+            Arc::new(AtomicBool::new(false)), // skip_silence_enabled
+            Arc::new(AtomicBool::new(false)), // automix_enabled
+            Arc::new(AtomicU32::new(50)),     // automix_intensity
+            false,                             // exclusive
             NonZero::new(sample_rate).unwrap(),
             NonZero::new(1).unwrap(),
             None,

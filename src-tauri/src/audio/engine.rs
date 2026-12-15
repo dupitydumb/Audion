@@ -73,6 +73,7 @@ pub struct AudioEngine {
     pub limiter_enabled: Arc<AtomicBool>,
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub automix_enabled: Arc<AtomicBool>,
+    pub automix_intensity: Arc<AtomicU32>, // 0-100%
     /// user preference; `exclusive_active` is the verified state
     pub exclusive_requested: bool,
     pub exclusive_active: bool,
@@ -407,6 +408,7 @@ impl AudioEngine {
         let limiter_enabled = Arc::new(AtomicBool::new(LIMITER_ENABLED_DEFAULT));
         let skip_silence_enabled = Arc::new(AtomicBool::new(false));
         let automix_enabled = Arc::new(AtomicBool::new(false));
+        let automix_intensity = Arc::new(AtomicU32::new(50)); // 0-100%, default 50%
 
         let (eq_tx, eq_rx) = unbounded::<EqSettings>();
         let (event_tx, event_rx) = unbounded::<AudioEvent>();
@@ -469,6 +471,7 @@ impl AudioEngine {
                 limiter_enabled,
                 skip_silence_enabled,
                 automix_enabled,
+                automix_intensity,
                 exclusive_requested,
                 exclusive_active,
                 exclusive_suspended: false,
@@ -540,6 +543,11 @@ impl AudioEngine {
         } else {
             Arc::clone(&self.automix_enabled)
         };
+        let automix_intensity = if exclusive {
+            Arc::new(AtomicU32::new(0))
+        } else {
+            Arc::clone(&self.automix_intensity)
+        };
 
         let _ = self.gated_worker_tx.send(GatedOpenTask {
             path: path.to_string(),
@@ -549,6 +557,7 @@ impl AudioEngine {
             replay_gain_enabled,
             skip_silence_enabled: Arc::clone(&self.skip_silence_enabled),
             automix_enabled,
+            automix_intensity,
             exclusive,
             device_sample_rate: self.device_sample_rate,
             device_channels: self.device_channels,
@@ -851,6 +860,12 @@ impl AudioEngine {
         tracing::info!("[AUDIO] Automix enabled: {}", enabled);
     }
 
+    pub fn set_automix_intensity(&mut self, intensity: u32) {
+        let clamped = intensity.min(100);
+        self.automix_intensity.store(clamped, Ordering::Relaxed);
+        tracing::info!("[AUDIO] Automix intensity set to {}%", clamped);
+    }
+
     pub fn exclusive_status(&self) -> ExclusiveStatus {
         ExclusiveStatus {
             requested: self.exclusive_requested,
@@ -896,6 +911,8 @@ impl AudioEngine {
             self.skip_silence_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
         t.automix_enabled =
             self.automix_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
+        t.automix_intensity =
+            self.automix_intensity.load(Ordering::Relaxed);
         t.crossfade_seconds = if self.exclusive_active {
             0
         } else {
@@ -1221,6 +1238,7 @@ impl AudioEngine {
         new_engine.limiter_enabled.store(limiter_enabled, Ordering::Relaxed);
         new_engine.skip_silence_enabled.store(self.skip_silence_enabled.load(Ordering::Relaxed), Ordering::Relaxed);
         new_engine.automix_enabled.store(self.automix_enabled.load(Ordering::Relaxed), Ordering::Relaxed);
+        new_engine.automix_intensity.store(self.automix_intensity.load(Ordering::Relaxed), Ordering::Relaxed);
         new_engine.repeat_one = repeat_one;
         new_engine.user_crossfade_seconds = crossfade_seconds;
         if new_engine.exclusive_active {

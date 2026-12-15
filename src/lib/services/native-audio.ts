@@ -295,6 +295,13 @@ export async function nativeAudioSetAutomix(enabled: boolean): Promise<void> {
 }
 
 /**
+ * set automix intensity (0-100%)
+ */
+export async function nativeAudioSetAutomixIntensity(intensity: number): Promise<void> {
+    await invoke('audio_set_automix_intensity', { intensity });
+}
+
+/**
  * toggle exclusive device access (WASAPI exclusive / ALSA hw).
  * resolves with the verified state; rejects when the device refuses.
  */
