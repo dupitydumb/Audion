@@ -83,6 +83,9 @@ pub struct AudioEngine {
     pub exclusive_error: Option<String>,
     /// set on pause/stop while exclusive; the worker releases the DAC when due
     pub exclusive_idle_deadline: Option<Instant>,
+    /// set on pause/stop while in shared mode; the worker parks the shared output stream when due
+    /// so the OS audio callback (AAudio/CoreAudio/WASAPI) stops pulling silent frames
+    pub shared_idle_deadline: Option<Instant>,
     pub user_crossfade_seconds: u32,
     pub repeat_one: bool,
     pub current_info: Option<TrackInfo>,
@@ -479,6 +482,7 @@ impl AudioEngine {
                 exclusive_format,
                 exclusive_error,
                 exclusive_idle_deadline: None,
+                shared_idle_deadline: None,
                 user_crossfade_seconds: 0,
                 repeat_one: false,
                 current_info: None,
@@ -589,6 +593,7 @@ impl AudioEngine {
         });
         self.paused_flag.store(false, Ordering::Relaxed);
         self.paused_at = None;
+        self.shared_idle_deadline = None;
         self.pending_track_advanced = false;
         self.pending_seek = None;
         self.pending_seek_fraction = None;
@@ -729,6 +734,8 @@ impl AudioEngine {
         }
         if self.exclusive_active {
             self.exclusive_idle_deadline = Some(Instant::now() + Duration::from_secs(5));
+        } else {
+            self.shared_idle_deadline = Some(Instant::now() + Duration::from_secs(10));
         }
 
         if let Some(slot) = self.decision.current() {
@@ -756,6 +763,7 @@ impl AudioEngine {
         }
         self.paused_flag.store(false, Ordering::Relaxed);
         self.exclusive_idle_deadline = None;
+        self.shared_idle_deadline = None;
 
         if let Some(paused_at) = self.paused_at.take() {
             let elapsed = self.gated_clock.now().saturating_sub(paused_at);
@@ -789,6 +797,8 @@ impl AudioEngine {
         self.paused_at = None;
         if self.exclusive_active {
             self.exclusive_idle_deadline = Some(Instant::now());
+        } else {
+            self.shared_idle_deadline = Some(Instant::now() + Duration::from_secs(2));
         }
 
         let (old_current, old_next) = self.decision.clear();
@@ -825,7 +835,8 @@ impl AudioEngine {
             // exclusive already releases itself after a pause and reacquires on resume
             return false;
         }
-        super::output::shared::stream_error_flagged()
+        matches!(self.output, OutputSink::Closed)
+            || super::output::shared::stream_error_flagged()
             || self.paused_since.is_some_and(|t| t.elapsed() >= STALE_AFTER)
     }
 
@@ -922,10 +933,33 @@ impl AudioEngine {
         t.volume = self.volume;
     }
 
-    /// nothing is playing; schedule the exclusive stream for release
+    /// nothing is playing; schedule the active stream for release
     pub fn mark_idle(&mut self) {
         if self.exclusive_active {
             self.exclusive_idle_deadline = Some(Instant::now());
+        } else {
+            self.shared_idle_deadline = Some(Instant::now() + Duration::from_secs(2));
+        }
+    }
+
+    /// true when the shared output stream has been idle long enough to park
+    pub fn shared_release_due(&self) -> bool {
+        !self.exclusive_active
+            && !matches!(self.output, OutputSink::Closed)
+            && self
+                .shared_idle_deadline
+                .is_some_and(|d| Instant::now() >= d)
+    }
+
+    /// parks the shared output stream to stop OS audio render callbacks while paused/idle.
+    /// `Resume` / `Play` will reopen it via `output_needs_refresh()`.
+    pub fn suspend_shared(&mut self) {
+        self.shared_idle_deadline = None;
+        if !self.exclusive_active && !matches!(self.output, OutputSink::Closed) {
+            self.output = OutputSink::Closed;
+            #[cfg(target_os = "ios")]
+            crate::integrations::ios_audio::deactivate_session();
+            tracing::info!("[AUDIO] Parked shared output stream after idle timeout");
         }
     }
 

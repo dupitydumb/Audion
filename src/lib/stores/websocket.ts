@@ -178,9 +178,34 @@ function createWebsocketStore() {
         return () => messageHandlers.delete(handler);
     }
 
+    let deferredReconnectListener: (() => void) | null = null;
+
+    function clearDeferredReconnect() {
+        if (deferredReconnectListener && typeof window !== 'undefined') {
+            document.removeEventListener('visibilitychange', deferredReconnectListener);
+            window.removeEventListener('online', deferredReconnectListener);
+            deferredReconnectListener = null;
+        }
+    }
+
     function scheduleReconnect() {
         if (reconnectTimeout) clearTimeout(reconnectTimeout);
+        clearDeferredReconnect();
         if (!get(isLoggedIn)) return;
+
+        // Defer reconnects while the app is hidden/backgrounded or offline
+        if (typeof document !== 'undefined' && (document.hidden || !navigator.onLine)) {
+            deferredReconnectListener = () => {
+                if (!document.hidden && navigator.onLine) {
+                    clearDeferredReconnect();
+                    scheduleReconnect();
+                }
+            };
+            document.addEventListener('visibilitychange', deferredReconnectListener);
+            window.addEventListener('online', deferredReconnectListener);
+            update(s => ({ ...s, statusText: 'Paused in background' }));
+            return;
+        }
 
         reconnectTimeout = setTimeout(() => {
             console.log(`[WS] Attempting reconnect in ${reconnectDelay}ms...`);
@@ -198,6 +223,7 @@ function createWebsocketStore() {
 
     function disconnect() {
         if (reconnectTimeout) clearTimeout(reconnectTimeout);
+        clearDeferredReconnect();
         if (socket) {
             socket.close();
             socket = null;

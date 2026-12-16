@@ -13,6 +13,7 @@ import { addToast } from '$lib/stores/toast';
 import { isWindows } from '$lib/api/tauri';
 import { wsStore } from '$lib/stores/websocket';
 import { activeRemoteDevice } from '$lib/stores/websocket';
+import { isWindowHidden } from '$lib/stores/offstage';
 import {
     shouldUseNativeAudio, nativeAudioStop, nativeAudioSetVolume,
     nativeAudioSetEq, nativeAudioSetRepeatOne, nativeAudioSetReplayGainEnabled, nativeAudioSetLimiterEnabled,
@@ -467,9 +468,29 @@ export async function initAudioBackend(): Promise<void> {
     });
     audioBackendUnsubscribers.push(unsubWs);
 
-    // Periodically broadcast playback state (every 2s) while playing locally so remote controllers stay in sync
+    // Tell Android's MainActivity whether WebView must stay awake in the background
+    // (only needed for HTML5 <audio> or JS-resolved streaming tracks; local native audio advances in Rust)
+    const syncAndroidBackgroundWebView = () => {
+        if (typeof window === 'undefined') return;
+        const bridge = (window as any).AndroidMediaNotification;
+        if (bridge?.setRequiresWebViewInBackground) {
+            const track = get(currentTrack);
+            const required = get(activeBackend) === 'html5' || (track ? isStreaming(track) : false);
+            bridge.setRequiresWebViewInBackground(required);
+        }
+    };
+    syncAndroidBackgroundWebView();
+    audioBackendUnsubscribers.push(activeBackend.subscribe(syncAndroidBackgroundWebView));
+    audioBackendUnsubscribers.push(currentTrack.subscribe(syncAndroidBackgroundWebView));
+
+    // Periodically broadcast playback state (every 2s) while playing locally, visible, and connected
     const broadcastInterval = setInterval(() => {
-        if (get(isPlaying) && get(activeBackend) !== 'remote') {
+        if (
+            get(isPlaying) &&
+            get(activeBackend) !== 'remote' &&
+            !get(isWindowHidden) &&
+            get(wsStore).connected
+        ) {
             broadcastState(false);
         }
     }, 2000);

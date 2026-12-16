@@ -509,7 +509,7 @@
     transition:fade={{ duration: ($nativeTransitionActive || isLinux || isReducedMotion()) ? 0 : (isAndroid ? 180 : 300) }}
   >
     <!-- Animated blurred background -->
-    <MeshGradientBg lite={isAndroid && $isMobile} />
+    <MeshGradientBg lite={$isMobile} />
     <div class="backdrop-layer"></div>
 
     {#if !$isMobile}

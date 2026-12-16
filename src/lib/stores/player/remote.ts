@@ -9,6 +9,7 @@ import { getTrackCoverSrc } from '$lib/api/tauri';
 import { tracks as libraryTracks, getTrackByIdSync, resolveTrackCover } from '$lib/stores/library';
 import type { Track } from '$lib/api/tauri';
 import { addToast } from '$lib/stores/toast';
+import { isWindowHidden } from '$lib/stores/offstage';
 
 // Forward declarations — filled by backend.ts
 let _onResume: () => Promise<void> = async () => {};
@@ -149,8 +150,19 @@ function stopRemoteTicker() {
     }
 }
 
+let remoteVisibilityUnsub: (() => void) | null = null;
+
 export function syncRemoteTicker() {
-    const isRemoteActive = get(activeBackend) === 'remote' && get(isPlaying);
+    if (!remoteVisibilityUnsub) {
+        remoteVisibilityUnsub = isWindowHidden.subscribe((hidden) => {
+            if (hidden) {
+                stopRemoteTicker();
+            } else if (get(activeBackend) === 'remote' && get(isPlaying)) {
+                syncRemoteTicker();
+            }
+        });
+    }
+    const isRemoteActive = get(activeBackend) === 'remote' && get(isPlaying) && !get(isWindowHidden);
     if (!isRemoteActive) {
         stopRemoteTicker();
         return;
@@ -159,7 +171,7 @@ export function syncRemoteTicker() {
 
     lastRemoteTickAt = Date.now();
     remoteTickerTimer = setInterval(() => {
-        if (get(activeBackend) !== 'remote' || !get(isPlaying)) {
+        if (get(activeBackend) !== 'remote' || !get(isPlaying) || get(isWindowHidden)) {
             stopRemoteTicker();
             return;
         }

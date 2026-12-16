@@ -86,8 +86,9 @@ class MainActivity : TauriActivity() {
   override fun onPause() {
     super.onPause()
     // WryActivity.onPause() calls mWebView.onPause(), which suspends HTML5 <audio>
-    // and JS track-advance timers when minimized. Keep WebView active while playing.
-    if (MediaNotificationService.lastKnownIsPlaying) {
+    // and JS track-advance timers when minimized. Only keep WebView active while playing
+    // if HTML5 audio or JS-resolved streaming requires it; local native playback advances natively.
+    if (MediaNotificationService.lastKnownIsPlaying && MediaNotificationService.requiresWebViewInBackground) {
       webViewRef?.onResume()
       webViewRef?.resumeTimers()
     }
@@ -487,6 +488,11 @@ class MainActivity : TauriActivity() {
     fun stopNotification() {
         val intent = Intent(context, MediaNotificationService::class.java)
         context.stopService(intent)
+    }
+
+    @JavascriptInterface
+    fun setRequiresWebViewInBackground(required: Boolean) {
+        MediaNotificationService.requiresWebViewInBackground = required
     }
   }
 }

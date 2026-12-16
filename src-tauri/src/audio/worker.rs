@@ -125,15 +125,22 @@ impl PlaybackStateSync {
             // the is_play / is_preload cases
             let mut gated_open_result_rx: Receiver<GatedOpenResult> = crossbeam::channel::never();
 
+            #[cfg(target_os = "android")]
+            let last_notified_pos_sec = std::cell::Cell::new(u64::MAX);
+
             let emit = |evt: AudioEvent| {
                 use tauri::Emitter;
                 let _ = player_event_tx.send(evt.clone());
 
                 // keeps auto/the notification's seek bar moving without a webview
-                // see notify_position's doc comment
+                // see notify_position's doc comment; throttle to integer-second changes
                 #[cfg(target_os = "android")]
                 if let AudioEvent::StateChanged { position } = &evt {
-                    crate::android_auto::jni_bridge::notify_position(*position);
+                    let sec = (*position).max(0.0) as u64;
+                    if sec != last_notified_pos_sec.get() {
+                        last_notified_pos_sec.set(sec);
+                        crate::android_auto::jni_bridge::notify_position(*position);
+                    }
                 }
 
                 let Some(app_handle) = event_bridge::get_app_handle() else { return };
@@ -205,14 +212,24 @@ impl PlaybackStateSync {
 
             // Offload periodic CPAL output device enumeration from the audio command thread
             // so slow OS driver queries never stall transport commands or auto-crossfades.
+            let device_watch_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (device_watch_tx, device_watch_rx) = crossbeam::channel::bounded::<DeviceList>(1);
             {
                 let device_list_bg = Arc::clone(&device_list_clone);
+                let watch_active_bg = Arc::clone(&device_watch_active);
                 let _ = std::thread::Builder::new()
                     .name("audion-device-watch".to_string())
                     .spawn(move || {
                         loop {
                             std::thread::sleep(std::time::Duration::from_millis(2500));
+                            // On mobile, OS route-change callbacks (AudioDeviceCallback / AVAudioSession)
+                            // already handle device changes; skip polling when idle/paused to save battery.
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            if !watch_active_bg.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            let _ = &watch_active_bg;
                             if let Ok(new_list) = crate::audio::audio_list_output_devices() {
                                 let changed = {
                                     if let Ok(guard) = device_list_bg.lock() {
@@ -233,11 +250,25 @@ impl PlaybackStateSync {
                     });
             }
 
-            // drives AudioEngine::maybe_auto_crossfade
-            // 100ms is cheap enough to run unconditionally even when nothing is playing
+            // drives AudioEngine::maybe_auto_crossfade and idle output-stream parking;
+            // dynamically disabled via `never_tick` when the engine is idle/parked
             let crossfade_tick = crossbeam::channel::tick(std::time::Duration::from_millis(100));
+            let never_tick = crossbeam::channel::never::<std::time::Instant>();
 
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { loop {
+                let needs_tick = engine_opt.as_ref().is_some_and(|e| {
+                    let is_playing = e.current_info.is_some()
+                        && !e.paused_flag.load(Ordering::Relaxed);
+                    is_playing
+                        || e.exclusive_idle_deadline.is_some()
+                        || e.shared_idle_deadline.is_some()
+                });
+                let is_actively_playing = engine_opt.as_ref().is_some_and(|e| {
+                    e.current_info.is_some() && !e.paused_flag.load(Ordering::Relaxed)
+                });
+                device_watch_active.store(is_actively_playing, Ordering::Relaxed);
+                let tick_rx = if needs_tick { &crossfade_tick } else { &never_tick };
+
                 crossbeam::select! {
                     recv(device_watch_rx) -> msg => {
                         if let Ok(new_list) = msg {
@@ -282,7 +313,7 @@ impl PlaybackStateSync {
                         }
                     }
 
-                    recv(crossfade_tick) -> _ => {
+                    recv(tick_rx) -> _ => {
 
                         if let Some(engine) = engine_opt.as_mut() {
                             engine.maybe_auto_crossfade();
@@ -291,6 +322,10 @@ impl PlaybackStateSync {
                             // has_fired() alone isn't enough (see directive.rs's doc comment)
                             // if so, promote next=>current and emit TrackAdvanced
                             poll_and_apply(engine, &emit, &mut buffer_ratios);
+
+                            if engine.shared_release_due() {
+                                engine.suspend_shared();
+                            }
 
                             if engine.exclusive_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
@@ -359,6 +394,23 @@ impl PlaybackStateSync {
 
                         match cmd {
                             AudioCommand::Play(path, rg) => {
+                                // Reopen shared output stream if it was parked while idle
+                                if !engine.exclusive_requested
+                                    && matches!(engine.output, super::output::OutputSink::Closed)
+                                {
+                                    #[cfg(target_os = "ios")]
+                                    crate::integrations::ios_audio::ensure_session_active();
+                                    let device = engine.selected_device_id.clone();
+                                    if let Err(e) = engine.set_output_device(
+                                        device,
+                                        &mut event_rx,
+                                        &mut gated_open_result_rx,
+                                    ) {
+                                        tracing::error!("[AUDIO] Play: failed to reopen parked output: {}", e);
+                                    } else {
+                                        publish_engine_telemetry(engine);
+                                    }
+                                }
                                 // exclusive streams at the track's own rate: rebuild first
                                 ensure_exclusive_format(
                                     engine,

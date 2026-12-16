@@ -3,8 +3,9 @@ import { get } from 'svelte/store';
 import {
     volume, currentTrack, queue, queueIndex, userQueueCount,
     shuffle, repeat, shuffledIndices, shuffledIndex,
-    playbackContext, currentTime, duration, type PlaybackContext
+    playbackContext, currentTime, duration, isPlaying, type PlaybackContext
 } from './player';
+import { isWindowHidden } from './offstage';
 import { lyricsVisible } from './lyrics';
 import { updateSmtcMetadata, updateSmtcPlaybackState } from './player';
 import type { Track } from '$lib/api/tauri';
@@ -215,12 +216,18 @@ export function setupAutoSave(): void {
     // If user just closes app while playing, we might lose last X seconds of progress.
     // We can add a periodic save if playing?
 
-    // Optional: Periodic save while playing
+    // Save immediately when pausing or when the window/app is hidden/backgrounded
+    isPlaying.subscribe((playing) => {
+        if (!playing) scheduleStateSave();
+    });
+    isWindowHidden.subscribe((hidden) => {
+        if (hidden) savePersistedState();
+    });
+
+    // Periodic progress save only while actively playing and visible
     setInterval(() => {
-        // Only save if playing (we can check simple flag or just save)
-        // We can't easily check 'isPlaying' store here without importing it,
-        // imports are fine.
-        // But let's keep it simple. Schedule save every 10s?
-        scheduleStateSave();
+        if (get(isPlaying) && !get(isWindowHidden)) {
+            scheduleStateSave();
+        }
     }, 5000);
 }

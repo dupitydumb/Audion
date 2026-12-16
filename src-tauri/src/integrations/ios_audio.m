@@ -164,6 +164,8 @@ static void audion_reset_cached_state(void) {
     [gAvStateLock unlock];
 }
 
+static BOOL gPlaybackActive = NO;
+
 static void audion_configure_and_activate_session(void) {
     AVAudioSession *session = [AVAudioSession sharedInstance];
     NSError *error = nil;
@@ -181,8 +183,21 @@ static void audion_configure_and_activate_session(void) {
     }
 }
 
+static void audion_deactivate_session(void) {
+    NSError *error = nil;
+    if (![[AVAudioSession sharedInstance] setActive:NO
+                                       withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                                             error:&error]) {
+        NSLog(@"[Audion iOS] Failed to deactivate AVAudioSession: %@", error);
+    }
+}
+
 void audion_ios_audio_activate(void) {
     audion_configure_and_activate_session();
+}
+
+void audion_ios_audio_deactivate(void) {
+    audion_deactivate_session();
 }
 
 void audion_ios_audio_init(void) {
@@ -229,19 +244,22 @@ void audion_ios_audio_init(void) {
             }
         }];
 
-        // Re-assert AVAudioSession when entering background so WKWebView resignation
-        // cannot deactivate the shared playback session, and keep AVPlayer playing
-        // if the user did not pause it.
+        // Re-assert AVAudioSession when entering background only if playback is active;
+        // when idle/paused, deactivate the session so iOS can suspend and reclaim audio resources.
         [center addObserverForName:UIApplicationDidEnterBackgroundNotification
                             object:nil
                              queue:[NSOperationQueue mainQueue]
                         usingBlock:^(NSNotification * _Nonnull note) {
             (void)note;
-            audion_configure_and_activate_session();
-            if (gAvPlayer && gAvShouldBePlaying && gAvPlayer.currentItem && gAvPlayer.rate <= 0.01f) {
-                [gAvPlayer play];
-                audion_update_cached_state(gAvCachedPos, gAvCachedDur, 1);
-                audion_ios_avplayer_event(3, gAvCachedPos, gAvCachedDur, "playing");
+            if (gPlaybackActive || gAvShouldBePlaying) {
+                audion_configure_and_activate_session();
+                if (gAvPlayer && gAvShouldBePlaying && gAvPlayer.currentItem && gAvPlayer.rate <= 0.01f) {
+                    [gAvPlayer play];
+                    audion_update_cached_state(gAvCachedPos, gAvCachedDur, 1);
+                    audion_ios_avplayer_event(3, gAvCachedPos, gAvCachedDur, "playing");
+                }
+            } else {
+                audion_deactivate_session();
             }
         }];
 
@@ -250,7 +268,9 @@ void audion_ios_audio_init(void) {
                              queue:nil
                         usingBlock:^(NSNotification * _Nonnull note) {
             (void)note;
-            audion_configure_and_activate_session();
+            if (gPlaybackActive || gAvShouldBePlaying) {
+                audion_configure_and_activate_session();
+            }
         }];
 
         [center addObserverForName:AVAudioSessionMediaServicesWereResetNotification
@@ -730,6 +750,7 @@ void audion_ios_now_playing_set_metadata(
 }
 
 void audion_ios_now_playing_set_playback(int32_t is_playing, double position_secs) {
+    gPlaybackActive = (is_playing != 0);
     dispatch_async(dispatch_get_main_queue(), ^{
         MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
         NSMutableDictionary *info = center.nowPlayingInfo

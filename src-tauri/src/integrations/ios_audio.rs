@@ -52,6 +52,7 @@ pub struct IosAvPlayerState {
 unsafe extern "C" {
     fn audion_ios_audio_init();
     fn audion_ios_audio_activate();
+    fn audion_ios_audio_deactivate();
     fn audion_ios_begin_bg_task();
     fn audion_ios_end_bg_task();
     fn audion_ios_now_playing_set_metadata(
@@ -485,6 +486,12 @@ async fn download_remote_cover(url: &str) -> Option<String> {
     }
     std::fs::write(&dest, &bytes).ok()?;
     Some(dest.to_string_lossy().into_owned())
+}
+
+pub fn deactivate_session() {
+    unsafe {
+        audion_ios_audio_deactivate();
+    }
 }
 
 pub fn set_playback(status: &str, position_secs: Option<f64>) {
