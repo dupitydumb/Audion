@@ -53,6 +53,103 @@ pub fn is_safe_path(path: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
+/// Validate that a path is within a given list of allowed directories.
+/// Returns true if the path is safe to operate on.
+pub fn is_safe_path_in_dirs(path: &Path, allowed_dirs: &[PathBuf]) -> Result<bool, String> {
+    if allowed_dirs.is_empty() {
+        log::warn!("[SECURITY] No music folders configured; refusing path {:?}", path);
+        return Ok(false);
+    }
+
+    let canonical = path.canonicalize().map_err(|e| {
+        format!("Failed to canonicalize path {:?}: {}", path, e)
+    })?;
+
+    for allowed_dir in allowed_dirs {
+        if let Ok(allowed_canonical) = allowed_dir.canonicalize() {
+            if canonical.starts_with(&allowed_canonical) {
+                return Ok(true);
+            }
+        }
+    }
+
+    log::warn!(
+        "[SECURITY] Path validation failed: {:?} is not within allowed directories",
+        path
+    );
+    Ok(false)
+}
+
+/// Safely delete a file by moving it to trash, validating against `allowed_dirs`.
+/// Returns Ok(true) if successfully trashed, Ok(false) if file didn't exist.
+pub fn safe_delete_file_in_dirs(path: &Path, allowed_dirs: &[PathBuf]) -> Result<bool, String> {
+    if !path.exists() {
+        log::debug!("[SECURITY] File does not exist, skipping deletion: {:?}", path);
+        return Ok(false);
+    }
+
+    if !is_safe_path_in_dirs(path, allowed_dirs)? {
+        return Err(format!(
+            "Security: Cannot delete file outside configured music folders: {:?}",
+            path
+        ));
+    }
+
+    move_to_trash_or_delete(path)
+}
+
+fn move_to_trash_or_delete(path: &Path) -> Result<bool, String> {
+    // Log the deletion attempt
+    log::info!(
+        "[AUDIT] File deletion requested: {:?} (moving to trash)",
+        path
+    );
+
+    // On desktop, move to trash (never silently permanently delete if trash fails)
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    {
+        trash::delete(path).map_err(|e| {
+            log::error!("[AUDIT] Failed to move file to trash: {:?} - {}", path, e);
+            format!("Failed to move file to trash {:?}: {}", path, e)
+        })?;
+        log::info!("[AUDIT] File successfully moved to trash: {:?}", path);
+        Ok(true)
+    }
+
+    // On Android, try SAF-scoped delete first, then fall back to std::fs::remove_file
+    #[cfg(target_os = "android")]
+    {
+        match crate::android_auto::jni_bridge::delete_via_saf(path) {
+            Some(true) => {
+                log::info!("[AUDIT] File deleted via Android SAF: {:?}", path);
+                return Ok(true);
+            }
+            Some(false) => {
+                return Err(format!(
+                    "Failed to delete file via Android SAF (not under a granted tree or permission denied): {:?}",
+                    path
+                ));
+            }
+            None => {}
+        }
+        std::fs::remove_file(path).map_err(|e| {
+            format!("Failed to delete file {:?}: {}", path, e)
+        })?;
+        log::info!("[AUDIT] File permanently deleted: {:?}", path);
+        Ok(true)
+    }
+
+    // On iOS (and other non-desktop, non-Android targets), delete directly - no trash API
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android")))]
+    {
+        std::fs::remove_file(path).map_err(|e| {
+            format!("Failed to delete file {:?}: {}", path, e)
+        })?;
+        log::info!("[AUDIT] File permanently deleted: {:?}", path);
+        Ok(true)
+    }
+}
+
 /// Safely delete a file by moving it to trash instead of permanent deletion
 /// Returns Ok(true) if successfully trashed, Ok(false) if file didn't exist
 pub fn safe_delete_file(path: &Path) -> Result<bool, String> {
@@ -69,42 +166,7 @@ pub fn safe_delete_file(path: &Path) -> Result<bool, String> {
         ));
     }
 
-    // Log the deletion attempt
-    log::info!(
-        "[AUDIT] File deletion requested: {:?} (moving to trash)",
-        path
-    );
-
-    // On desktop, move to trash; on mobile, delete directly
-    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-    {
-        match trash::delete(path) {
-            Ok(()) => {
-                log::info!("[AUDIT] File successfully moved to trash: {:?}", path);
-                Ok(true)
-            }
-            Err(e) => {
-                log::error!("[AUDIT] Failed to move file to trash: {:?} - {}", path, e);
-                // Fallback: try permanent deletion if trash fails (e.g., network drives)
-                log::warn!("[AUDIT] Attempting permanent deletion as fallback: {:?}", path);
-                std::fs::remove_file(path).map_err(|e| {
-                    format!("Failed to delete file {:?}: {}", path, e)
-                })?;
-                log::info!("[AUDIT] File permanently deleted (trash unavailable): {:?}", path);
-                Ok(true)
-            }
-        }
-    }
-
-    // On mobile (Android/iOS), just delete directly - no trash API
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    {
-        std::fs::remove_file(path).map_err(|e| {
-            format!("Failed to delete file {:?}: {}", path, e)
-        })?;
-        log::info!("[AUDIT] File permanently deleted: {:?}", path);
-        Ok(true)
-    }
+    move_to_trash_or_delete(path)
 }
 
 /// Batch validate multiple paths

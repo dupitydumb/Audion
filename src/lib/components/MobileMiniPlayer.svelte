@@ -1,15 +1,27 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
+  import { onDestroy, tick } from "svelte";
   import { get } from "svelte/store";
-  import { fly } from "svelte/transition";
-  import { artCrossfadeIn, artCrossfadeOut, isReducedMotion } from "$lib/motion";
+  import { cubicOut } from "svelte/easing";
+  import { fly, type TransitionConfig } from "svelte/transition";
+  import { isReducedMotion } from "$lib/motion";
+  import { appleSpring } from "$lib/stores/mobile";
+  import {
+    computeTouchVelocity,
+    evaluateHorizontalSwipe,
+    evaluateVerticalGesture,
+    applyRubberBandDrag,
+    type TouchVelocitySample,
+  } from "$lib/components/mini-player-gestures";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
   import { goToArtistDetail } from "$lib/stores/view";
   import {
     currentTrack,
+    queueIndex,
     isPlaying,
     isTrackLoading,
     togglePlay,
+    dismissPlayer,
     nextTrack,
     previousTrack,
     progress,
@@ -86,11 +98,13 @@
 
   function handlePrevious(e: Event) {
     e.stopPropagation();
+    setPendingSlideDir(1, 0);
     previousTrack();
   }
 
   function handleNext(e: Event) {
     e.stopPropagation();
+    setPendingSlideDir(-1, 0);
     nextTrack();
   }
 
@@ -230,39 +244,230 @@
     }
   }
 
-  // Touch gesture tracking (Swipe up to expand, swipe left/right to skip)
+  // Touch gesture tracking & carousel / spring-dismiss physics
+  let miniPlayerEl: HTMLDivElement | undefined;
   let touchStartX = 0;
   let touchStartY = 0;
-  let touchStartTime = 0;
   let dragX = 0;
   let dragY = 0;
   let rawDx = 0;
   let rawDy = 0;
   let isDragging = false;
+  let isAnimatingGesture = false;
+  let dismissedByDrag = false;
   let swipeAxis: "x" | "y" | null = null;
-
-  function handleTouchStart(e: TouchEvent) {
-    if (e.touches.length !== 1) return;
-    touchStartX = e.touches[0].clientX;
-    touchStartY = e.touches[0].clientY;
-    touchStartTime = Date.now();
-    dragX = 0;
-    dragY = 0;
-    rawDx = 0;
-    rawDy = 0;
-    swipeAxis = null;
-    isDragging = true;
-  }
-
+  let xSamples: TouchVelocitySample[] = [];
+  let ySamples: TouchVelocitySample[] = [];
   let dragRafId: number | null = null;
+  let springRafId: number | null = null;
   let pendingDragX = 0;
   let pendingDragY = 0;
+
+  // Track transition state: -1 = next (slide left), +1 = prev (slide right), 0 = none
+  let slideDir: -1 | 0 | 1 = 0;
+  let outgoingStartX = 0;
+  let slideDirResetTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastTrackId: number | null = $currentTrack?.id ?? null;
+  let lastQueueIdx = $queueIndex;
+  let hasMountedTrack = Boolean($currentTrack);
+
+  function setPendingSlideDir(dir: -1 | 1, startX = 0) {
+    slideDir = dir;
+    outgoingStartX = startX;
+    if (slideDirResetTimer) clearTimeout(slideDirResetTimer);
+    slideDirResetTimer = setTimeout(() => {
+      slideDir = 0;
+      outgoingStartX = 0;
+      slideDirResetTimer = null;
+    }, 400);
+  }
+
+  $: canDismissBySwipe = Boolean(!$isWideMobile && !$isTV && !$isPlaying && !$isTrackLoading);
+
+  $: {
+    const curId = $currentTrack?.id ?? null;
+    const curIdx = $queueIndex;
+    if (curId !== lastTrackId) {
+      if (hasMountedTrack && curId !== null && slideDir === 0) {
+        if (curIdx > lastQueueIdx) slideDir = -1;
+        else if (curIdx < lastQueueIdx) slideDir = 1;
+      }
+      hasMountedTrack = curId !== null;
+      lastTrackId = curId;
+      lastQueueIdx = curIdx;
+      if (slideDir !== 0) {
+        if (slideDirResetTimer) {
+          clearTimeout(slideDirResetTimer);
+          slideDirResetTimer = null;
+        }
+        tick().then(() => {
+          slideDir = 0;
+          outgoingStartX = 0;
+        });
+      }
+    } else if (curIdx !== lastQueueIdx) {
+      lastQueueIdx = curIdx;
+    }
+  }
+
+  function trackSlideIn(node: Element): TransitionConfig {
+    if (isReducedMotion() || slideDir === 0) return { duration: 0 };
+    const width = miniPlayerEl?.clientWidth ? Math.min(220, miniPlayerEl.clientWidth * 0.45) : 140;
+    const startX = slideDir < 0 ? width : -width;
+    return {
+      duration: 280,
+      easing: appleSpring,
+      css: (t) => {
+        const x = (1 - t) * startX;
+        const opacity = Math.min(1, t * 1.45);
+        return `transform: translate3d(${x}px, 0, 0); opacity: ${opacity};`;
+      },
+    };
+  }
+
+  function trackSlideOut(node: Element): TransitionConfig {
+    if (isReducedMotion() || slideDir === 0) return { duration: 0 };
+    const startX = outgoingStartX;
+    const width = miniPlayerEl?.clientWidth ? Math.min(220, miniPlayerEl.clientWidth * 0.45) : 140;
+    const endX = slideDir < 0 ? -width : width;
+    if (node instanceof HTMLElement) {
+      node.style.position = "absolute";
+      node.style.inset = "0";
+      node.style.transform = "";
+    }
+    return {
+      duration: 185,
+      easing: cubicOut,
+      css: (t) => {
+        const progress = 1 - t;
+        const x = startX + (endX - startX) * progress;
+        return `transform: translate3d(${x}px, 0, 0); opacity: ${Math.max(0, t)};`;
+      },
+    };
+  }
 
   function cancelDragRaf() {
     if (dragRafId !== null) {
       cancelAnimationFrame(dragRafId);
       dragRafId = null;
     }
+  }
+
+  function cancelSpringRaf() {
+    if (springRafId !== null) {
+      cancelAnimationFrame(springRafId);
+      springRafId = null;
+    }
+    isAnimatingGesture = false;
+  }
+
+  function runSpringSnapBack(initX: number, initY: number, velX = 0, velY = 0) {
+    cancelSpringRaf();
+    if (isReducedMotion() || (Math.abs(initX) < 0.5 && Math.abs(initY) < 0.5)) {
+      dragX = 0;
+      dragY = 0;
+      swipeAxis = null;
+      return;
+    }
+    isAnimatingGesture = true;
+    let posX = initX;
+    let posY = initY;
+    let vx = velX * 1000;
+    let vy = velY * 1000;
+    const stiffness = 320;
+    const damping = 28;
+    let lastTime = performance.now();
+
+    function step(now: number) {
+      const dt = Math.min((now - lastTime) / 1000, 0.032);
+      lastTime = now;
+
+      const ax = -stiffness * posX - damping * vx;
+      const ay = -stiffness * posY - damping * vy;
+      vx += ax * dt;
+      vy += ay * dt;
+      posX += vx * dt;
+      posY += vy * dt;
+
+      if (Math.abs(posX) < 0.5 && Math.abs(vx) < 8 && Math.abs(posY) < 0.5 && Math.abs(vy) < 8) {
+        dragX = 0;
+        dragY = 0;
+        swipeAxis = null;
+        isAnimatingGesture = false;
+        springRafId = null;
+        return;
+      }
+
+      dragX = posX;
+      dragY = posY;
+      springRafId = requestAnimationFrame(step);
+    }
+
+    springRafId = requestAnimationFrame(step);
+  }
+
+  function animateDismissDown(initY: number, velY: number) {
+    cancelSpringRaf();
+    if (isReducedMotion()) {
+      dismissedByDrag = true;
+      dragX = 0;
+      dragY = 0;
+      swipeAxis = null;
+      dismissPlayer();
+      return;
+    }
+    isAnimatingGesture = true;
+    swipeAxis = "y";
+    let posY = initY;
+    let speed = Math.max(460, Math.min(1800, velY * 1000));
+    const accel = 2400;
+    const targetY = 76;
+    let lastTime = performance.now();
+
+    function step(now: number) {
+      const dt = Math.min((now - lastTime) / 1000, 0.032);
+      lastTime = now;
+      speed += accel * dt;
+      posY += speed * dt;
+      dragY = posY;
+
+      if (posY >= targetY) {
+        isAnimatingGesture = false;
+        springRafId = null;
+        dismissedByDrag = true;
+        dragX = 0;
+        dragY = 0;
+        swipeAxis = null;
+        dismissPlayer();
+        return;
+      }
+
+      springRafId = requestAnimationFrame(step);
+    }
+
+    springRafId = requestAnimationFrame(step);
+  }
+
+  function handleTouchStart(e: TouchEvent) {
+    if (e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('.mini-controls, .wide-player-right, [role="slider"]')) {
+      return;
+    }
+    cancelSpringRaf();
+    cancelDragRaf();
+    dismissedByDrag = false;
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+    const now = performance.now();
+    xSamples = [{ pos: touchStartX, time: now }];
+    ySamples = [{ pos: touchStartY, time: now }];
+    dragX = 0;
+    dragY = 0;
+    rawDx = 0;
+    rawDy = 0;
+    swipeAxis = null;
+    isDragging = true;
   }
 
   function scheduleDragUpdate(nextX: number, nextY: number) {
@@ -291,61 +496,150 @@
 
     rawDx = dx;
     rawDy = dy;
+    const now = performance.now();
 
     if (swipeAxis === "x") {
-      // Visual horizontal drag feedback with soft damping
-      scheduleDragUpdate(Math.max(-120, Math.min(120, dx * 0.55)), 0);
+      xSamples.push({ pos: currentX, time: now });
+      if (xSamples.length > 8) xSamples.shift();
+      const maxPull = miniPlayerEl?.clientWidth ? Math.min(130, miniPlayerEl.clientWidth * 0.42) : 110;
+      scheduleDragUpdate(Math.max(-maxPull, Math.min(maxPull, dx * 0.85)), 0);
     } else {
-      // Upwards pull only
-      scheduleDragUpdate(0, Math.min(0, dy * 0.35));
+      ySamples.push({ pos: currentY, time: now });
+      if (ySamples.length > 8) ySamples.shift();
+      if (dy < 0) {
+        scheduleDragUpdate(0, Math.max(-28, dy * 0.35));
+      } else if (canDismissBySwipe) {
+        scheduleDragUpdate(0, Math.min(84, dy * 0.85));
+      } else {
+        scheduleDragUpdate(0, applyRubberBandDrag(dy));
+      }
     }
   }
 
   function handleTouchEnd() {
     if (!isDragging) return;
     cancelDragRaf();
+    dragX = pendingDragX;
+    dragY = pendingDragY;
     isDragging = false;
-    const elapsed = Date.now() - touchStartTime;
+
+    const now = performance.now();
     const finalDx = rawDx;
     const finalDy = rawDy;
+    const curDragX = dragX;
+    const curDragY = dragY;
     const axis = swipeAxis;
-    dragX = 0;
-    dragY = 0;
+    const vx = computeTouchVelocity(xSamples, now);
+    const vy = computeTouchVelocity(ySamples, now);
     rawDx = 0;
     rawDy = 0;
-    swipeAxis = null;
+    xSamples = [];
+    ySamples = [];
 
-    // Swipe Up => Expand full player
-    if (axis === "y" && (finalDy < -40 || (finalDy < -25 && elapsed < 250))) {
-      handleOpenPlayer();
+    if (axis === "y") {
+      const action = evaluateVerticalGesture(finalDy, vy, canDismissBySwipe);
+      if (action === "expand") {
+        dragX = 0;
+        dragY = 0;
+        swipeAxis = null;
+        handleOpenPlayer();
+        return;
+      }
+      if (action === "dismiss") {
+        animateDismissDown(curDragY, vy);
+        return;
+      }
+      runSpringSnapBack(0, curDragY, 0, vy);
       return;
     }
 
-    // Horizontal Swipe => Next / Previous track
-    if (axis === "x" && Math.abs(finalDx) > 50 && Math.abs(finalDx) > Math.abs(finalDy)) {
-      if (finalDx < 0) {
+    if (axis === "x") {
+      const containerWidth = miniPlayerEl?.clientWidth || 320;
+      const skip = evaluateHorizontalSwipe(finalDx, vx, containerWidth);
+      if (skip === "next") {
+        setPendingSlideDir(-1, curDragX);
+        dragX = 0;
+        dragY = 0;
+        swipeAxis = null;
         nextTrack();
-      } else {
-        previousTrack();
+        return;
       }
+      if (skip === "prev") {
+        setPendingSlideDir(1, curDragX);
+        dragX = 0;
+        dragY = 0;
+        swipeAxis = null;
+        previousTrack();
+        return;
+      }
+      runSpringSnapBack(curDragX, 0, vx, 0);
+      return;
     }
+
+    dragX = 0;
+    dragY = 0;
+    swipeAxis = null;
   }
 
   function handleTouchCancel() {
     cancelDragRaf();
     isDragging = false;
-    dragX = 0;
-    dragY = 0;
     rawDx = 0;
     rawDy = 0;
-    swipeAxis = null;
+    pendingDragX = 0;
+    pendingDragY = 0;
+    xSamples = [];
+    ySamples = [];
+    if (dragX !== 0 || dragY !== 0) {
+      runSpringSnapBack(dragX, dragY);
+    } else {
+      swipeAxis = null;
+    }
   }
+
+  onDestroy(() => {
+    cancelDragRaf();
+    cancelSpringRaf();
+    if (slideDirResetTimer) {
+      clearTimeout(slideDirResetTimer);
+      slideDirResetTimer = null;
+    }
+  });
+
+  $: outerBarStyle = (() => {
+    if (swipeAxis === "y" && dragY > 0) {
+      if (canDismissBySwipe) {
+        const opacity = Math.max(0.12, 1 - dragY / 88);
+        const scale = 1 - Math.min(0.05, dragY / 1500);
+        return `transform: translate3d(0, ${dragY}px, 0) scale(${scale}); opacity: ${opacity};`;
+      }
+      return `transform: translate3d(0, ${dragY}px, 0);`;
+    }
+    if (swipeAxis === "y" && dragY < 0) {
+      return `transform: translate3d(0, ${dragY}px, 0);`;
+    }
+    if (swipeAxis === "x" && dragX !== 0) {
+      const edgeNudge = Math.max(-5, Math.min(5, dragX * 0.06));
+      return `transform: translate3d(${edgeNudge}px, 0, 0);`;
+    }
+    return "";
+  })();
+
+  $: trackDragStyle =
+    swipeAxis === "x" && dragX !== 0
+      ? `transform: translate3d(${dragX}px, 0, 0); opacity: ${Math.max(0.55, 1 - Math.abs(dragX) / 200)};`
+      : "";
+
+  $: horizontalSwipeReady =
+    swipeAxis === "x" &&
+    Math.abs(rawDx) >= Math.max(48, (miniPlayerEl?.clientWidth || 320) * 0.18);
 </script>
 
 {#if $currentTrack}
   <div
     class="mobile-mini-player"
-    class:dragging={isDragging}
+    class:dragging={isDragging || isAnimatingGesture}
+    bind:this={miniPlayerEl}
     on:click={handleOpenPlayer}
     on:touchstart={handleTouchStart}
     on:touchmove={handleTouchMove}
@@ -358,11 +652,12 @@
         handleOpenPlayer();
       }
     }}
-    style={dragX !== 0 || dragY !== 0 ? `transform: translate3d(${dragX}px, ${dragY}px, 0);${swipeAxis === 'x' ? ` opacity: ${Math.max(0.55, 1 - Math.abs(dragX) / 220)};` : ''}` : ""}
+    style={outerBarStyle}
     role="button"
     tabindex="0"
     aria-label={$_('player.openFullPlayer')}
-    transition:fly={{ y: 50, duration: isReducedMotion() ? 0 : 250 }}
+    in:fly={{ y: 50, duration: isReducedMotion() ? 0 : 250 }}
+    out:fly={{ y: dismissedByDrag ? 0 : 50, duration: (dismissedByDrag || isReducedMotion()) ? 0 : 200 }}
   >
     <!-- Display-only 2px hairline progress indicator at the top -->
     <div class="mini-progress-bar" class:loading={$isTrackLoading} aria-hidden="true">
@@ -380,44 +675,63 @@
     </div>
 
     <div class="mini-player-content">
-      <div class="track-info-group">
-        <div class="mini-cover">
-          {#key $currentTrack?.id}
-            <div class="mini-cover-inner" in:artCrossfadeIn out:artCrossfadeOut>
-              {#if albumArt && !imageLoadFailed}
-                <img
-                  src={albumArt}
-                  alt="Cover art"
-                  on:error={() => (imageLoadFailed = true)}
+      <div class="track-carousel">
+        {#if swipeAxis === "x" && Math.abs(dragX) > 12}
+          <div
+            class="swipe-direction-hint"
+            class:left={dragX > 0}
+            class:right={dragX < 0}
+            class:ready={horizontalSwipeReady}
+            style="opacity: {Math.min(1, Math.abs(dragX) / 56)}"
+            aria-hidden="true"
+          >
+            <Icon name={dragX < 0 ? "skip-forward" : "skip-back"} size={18} />
+          </div>
+        {/if}
+        {#key $currentTrack?.id}
+          <div
+            class="track-info-group"
+            style={trackDragStyle}
+            in:trackSlideIn
+            out:trackSlideOut
+          >
+            <div class="mini-cover">
+              <div class="mini-cover-inner">
+                {#if albumArt && !imageLoadFailed}
+                  <img
+                    src={albumArt}
+                    alt="Cover art"
+                    on:error={() => (imageLoadFailed = true)}
+                  />
+                {:else}
+                  <div class="cover-placeholder">
+                    <Icon name="music" size={16} />
+                  </div>
+                {/if}
+              </div>
+            </div>
+            <div class="track-text">
+              <div class="track-title-row">
+                <span class="track-title truncate">{$currentTrack.title || $_('player.unknownTitle')}</span>
+                {#if isLive}
+                  <span class="live-badge">{$_('player.live')}</span>
+                {/if}
+              </div>
+              {#if $isWideMobile || $isTV}
+                <ArtistLinks
+                  artist={$currentTrack.artist}
+                  artists={$currentTrack.artists}
+                  compact
+                  tapMenu
+                  chipClass="track-artist truncate"
+                  on:select={(e) => goToArtistDetail(e.detail)}
                 />
               {:else}
-                <div class="cover-placeholder">
-                  <Icon name="music" size={16} />
-                </div>
+                <span class="track-artist truncate">{$currentTrack.artist || $_('player.unknownArtist')}</span>
               {/if}
             </div>
-          {/key}
-        </div>
-        <div class="track-text">
-          <div class="track-title-row">
-            <span class="track-title truncate">{$currentTrack.title || $_('player.unknownTitle')}</span>
-            {#if isLive}
-              <span class="live-badge">{$_('player.live')}</span>
-            {/if}
           </div>
-          {#if $isWideMobile || $isTV}
-            <ArtistLinks
-              artist={$currentTrack.artist}
-              artists={$currentTrack.artists}
-              compact
-              tapMenu
-              chipClass="track-artist truncate"
-              on:select={(e) => goToArtistDetail(e.detail)}
-            />
-          {:else}
-            <span class="track-artist truncate">{$currentTrack.artist || $_('player.unknownArtist')}</span>
-          {/if}
-        </div>
+        {/key}
       </div>
 
       <div class="mini-controls">
@@ -706,12 +1020,55 @@
     gap: var(--spacing-xs);
   }
 
+  .track-carousel {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+    height: 100%;
+    overflow: hidden;
+  }
+
   .track-info-group {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
     min-width: 0;
-    flex: 1;
+    width: 100%;
+    will-change: transform, opacity;
+  }
+
+  .swipe-direction-hint {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%) scale(0.86);
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    background: color-mix(in srgb, var(--player-text, var(--text-primary)) 10%, transparent);
+    pointer-events: none;
+    transition: transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)),
+                color 0.16s ease,
+                background-color 0.16s ease;
+  }
+
+  .swipe-direction-hint.left {
+    left: 2px;
+  }
+
+  .swipe-direction-hint.right {
+    right: 4px;
+  }
+
+  .swipe-direction-hint.ready {
+    transform: translateY(-50%) scale(1.04);
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
   }
 
   .mini-cover {
@@ -1056,7 +1413,9 @@
 
   @media (prefers-reduced-motion: reduce) {
     .mobile-mini-player,
-    .control-btn {
+    .control-btn,
+    .swipe-direction-hint,
+    .track-info-group {
       transition: none;
     }
     .control-btn.like-btn.liked {

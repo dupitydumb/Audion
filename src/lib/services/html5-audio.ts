@@ -10,12 +10,15 @@ import {
     detectIsIOS,
     isIOSSync,
     iosAudioPlayUrl,
+    iosAudioPreloadNext,
+    iosAudioClearNext,
     iosAudioPause,
     iosAudioResume,
     iosAudioStop,
     iosAudioSeek,
     iosAudioSetVolume,
     iosAudioGetState,
+    type IosPreloadTrackMeta,
 } from '$lib/services/ios-audio';
 
 // =============================================================================
@@ -36,6 +39,17 @@ let iosAvPlayerActive = false;
 let iosAvPlayerPlaying = false;
 let stallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 const STALL_TIMEOUT_MS = 20000;
+let hlsMseCleanup: (() => void) | null = null;
+let hlsMseAudioElement: HTMLAudioElement | null = null;
+
+function cleanupHlsMseSession(): void {
+    if (hlsMseCleanup) {
+        const fn = hlsMseCleanup;
+        hlsMseCleanup = null;
+        hlsMseAudioElement = null;
+        try { fn(); } catch (_) { }
+    }
+}
 
 function clearStallWatchdog(): void {
     if (stallWatchdogTimer) {
@@ -64,6 +78,7 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
     const seq = ++html5PlaySeq;
     html5ClearPreload();
     cleanupFadeout();
+    cleanupHlsMseSession();
     activeTargetVolume = volume;
     let audio = getHtml5Audio();
 
@@ -93,8 +108,8 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         iosAvPlayerActive = true;
         iosAvPlayerPlaying = true;
         await iosAudioPlayUrl(resolvedPath, volume, startTime, {
-            onEnded: () => {
-                iosAvPlayerPlaying = false;
+            onEnded: (autoAdvancedTrackId) => {
+                iosAvPlayerPlaying = autoAdvancedTrackId != null;
                 registeredCallbacks?.onEnded();
             },
             onError: (msg) => {
@@ -132,11 +147,25 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         await playWithDash(path, audio, startTime);
     } else {
         // Resolve playlist-format URLs (.m3u, .pls, .m3u8) to direct stream URLs
-        const resolvedPath = await resolvePlaylistUrl(path);
+        const { resolvedUrl: resolvedPath, hlsManifestText } = await resolvePlaylistInternal(path);
         if (seq !== html5PlaySeq) return;
         if (!resolvedPath) {
             throw new Error('Cannot play stream: resolved stream URL is empty');
         }
+
+        if (hlsManifestText && !supportsNativeHls(audio) && typeof MediaSource !== 'undefined') {
+            const playedViaMse = await playWithHlsMse(
+                resolvedPath,
+                hlsManifestText,
+                audio,
+                volume,
+                startTime,
+                seq,
+            );
+            if (seq !== html5PlaySeq) return;
+            if (playedViaMse) return;
+        }
+
         audio = await prepareHtml5AudioForPath(audio, resolvedPath);
         if (seq !== html5PlaySeq) return;
 
@@ -144,6 +173,9 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         if (prevSrc && prevSrc !== resolvedPath) {
             revokeRawBlobUrlIfTracked(prevSrc);
         }
+
+        activeStreamSourceUrl = finalKind === 'stream' ? resolvedPath : null;
+        hasAudibleStreamPlayback = false;
 
         audio.src = resolvedPath;
         audio.volume = volume;
@@ -153,31 +185,79 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
             audio.currentTime = startTime;
         }
 
-        // Wrap play in a handler to catch AbortError (common with rapid skipping)
+        // Wrap play in a handler to catch AbortError (common with rapid skipping) and CORS rejections on crossOrigin="anonymous" streams
+        const attemptedCors = audio.crossOrigin === 'anonymous' && finalKind === 'stream';
+        if (attemptedCors) {
+            corsRetryInFlightSeq = seq;
+        }
         try {
             await audio.play();
         } catch (err) {
             if (err instanceof DOMException && err.name === 'AbortError') {
                 console.warn('[Html5Audio] Playback aborted (likely replaced by new track)', err);
+            } else if (attemptedCors && seq === html5PlaySeq) {
+                corsRetryInFlightSeq = null;
+                console.warn('[Html5Audio] Stream play rejected with crossOrigin=anonymous; retrying direct playback without EQ:', err);
+                const directAudio = switchStreamToDirectNoCors(audio, resolvedPath, volume, startTime);
+                if (seq !== html5PlaySeq) return;
+                try {
+                    await directAudio.play();
+                } catch (directErr) {
+                    if (directErr instanceof DOMException && directErr.name === 'AbortError') {
+                        console.warn('[Html5Audio] Direct retry aborted (likely replaced by new track)', directErr);
+                    } else {
+                        throw directErr;
+                    }
+                }
             } else {
                 throw err;
+            }
+        } finally {
+            if (corsRetryInFlightSeq === seq) {
+                corsRetryInFlightSeq = null;
             }
         }
     }
 }
 
-export async function html5Preload(path: string, trackId: string | number | null = null, replayGainDb: number | null = null): Promise<void> {
+export async function html5Preload(
+    path: string,
+    trackId: string | number | null = null,
+    replayGainDb: number | null = null,
+    iosMeta?: IosPreloadTrackMeta,
+): Promise<void> {
     html5ClearPreload();
+
+    if (typeof window === 'undefined') return;
+
+    const finalKind = classifyAudioPath(path);
+
+    if (finalKind === 'custom-scheme') {
+        console.warn('[Html5Audio] Refusing to preload unresolved custom-scheme URL:', path);
+        return;
+    }
+
+    if (isTauri() && (await detectIsIOS())) {
+        // iOS streams play via native AVQueuePlayer (never WKWebView <audio> or blob: URLs)
+        if (finalKind === 'stream' && typeof trackId === 'number' && !isNaN(trackId)) {
+            const resolvedPath = await resolvePlaylistUrl(path);
+            if (resolvedPath) {
+                iosAudioPreloadNext(trackId, resolvedPath, iosMeta);
+                return;
+            }
+        }
+        iosAudioClearNext();
+        return;
+    }
 
     preloadPath = path;
     preloadTrackId = trackId;
     preloadReady = false;
     preloadReplayGainDb = replayGainDb;
 
-    if (typeof window === 'undefined') return;
-
     preloadAudio = new Audio();
-    
+    const preloadElement = preloadAudio;
+
     // Wire up events on the preload element
     preloadAudio.addEventListener('canplaythrough', () => {
         if (preloadPath === path) {
@@ -202,12 +282,31 @@ export async function html5Preload(path: string, trackId: string | number | null
     });
 
     preloadAudio.addEventListener('error', (e) => {
-        const err = (e.target as HTMLAudioElement)?.error;
+        const el = e.target as HTMLAudioElement | null;
+        // Ignore stale errors from an element that has already been replaced.
+        if (!el || preloadAudio !== el) return;
+
+        const err = el.error;
+        const attemptedUrl = el.currentSrc || el.src || path;
+        const attemptedCors =
+            el.crossOrigin === 'anonymous' && classifyAudioPath(attemptedUrl) === 'stream';
+
+        if (attemptedCors) {
+            // The host refused the CORS request (e.g. a YouTube CDN). Remember it
+            // so playback skips the WebAudio graph, then retry the preload without CORS.
+            console.warn(
+                '[Html5Audio] Preload blocked by CORS; bypassing EQ for this stream:',
+                attemptedUrl,
+            );
+            notifyCorsEqBypass(attemptedUrl);
+            html5ClearPreload();
+            void html5Preload(path, trackId, replayGainDb);
+            return;
+        }
+
         console.error('[Html5Audio] Preload error for:', path, 'code:', err?.code, 'message:', err?.message);
         html5ClearPreload();
     });
-
-    const finalKind = classifyAudioPath(path);
 
     if (finalKind === 'blob' && (await isDashManifest(path))) {
         isPreloadDash = true;
@@ -226,8 +325,12 @@ export async function html5Preload(path: string, trackId: string | number | null
         }
     } else {
         isPreloadDash = false;
-        const resolvedPath = await resolvePlaylistUrl(path);
+        const { resolvedUrl: resolvedPath, hlsManifestText } = await resolvePlaylistInternal(path);
         if (!resolvedPath || !preloadAudio) {
+            html5ClearPreload();
+            return;
+        }
+        if (hlsManifestText && !supportsNativeHls(preloadAudio)) {
             html5ClearPreload();
             return;
         }
@@ -243,6 +346,10 @@ export async function html5Preload(path: string, trackId: string | number | null
         preloadAudio.load();
     }
 
+    // The error handler may have replaced this preload synchronously
+    // (CORS retry); the replacement owns the timeout/state now.
+    if (preloadAudio !== preloadElement) return;
+
     preloadTimeoutId = setTimeout(() => {
         if (preloadPath === path && preloadAudio) {
             if (preloadAudio.readyState >= 2) {
@@ -257,6 +364,15 @@ export async function html5Preload(path: string, trackId: string | number | null
 }
 
 export async function html5SwapPreload(trackId: string | number | null, volume: number): Promise<boolean> {
+    if (isTauri() && (await detectIsIOS())) {
+        html5ClearPreload();
+        return false;
+    }
+    if (iosAvPlayerActive) {
+        iosAvPlayerActive = false;
+        iosAvPlayerPlaying = false;
+        iosAudioStop();
+    }
     if (!preloadReady || !preloadAudio || preloadTrackId === null || String(preloadTrackId) !== String(trackId)) {
         console.log('[Html5Audio] Swap called but preload is not ready/matching trackId. preloadTrackId:', preloadTrackId, 'requested:', trackId);
         return false;
@@ -264,6 +380,7 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
 
     const prevAudio = html5Audio;
     html5Audio = null;
+    cleanupHlsMseSession();
     if (prevAudio) {
         clearAudioElementSource(prevAudio);
     }
@@ -388,6 +505,7 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
 
     // Clean up any existing fadeout first
     cleanupFadeout();
+    cleanupHlsMseSession();
 
     // 1. Move current primary audio to fadeout
     fadeoutAudio = html5Audio;
@@ -465,11 +583,11 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
         crossfadeProgress = progress;
 
         if (fadeoutAudio) {
-            fadeoutAudio.volume = startVolume * (1.0 - progress);
+            fadeoutAudio.volume = startVolume * Math.cos(progress * Math.PI * 0.5);
         }
 
         if (html5Audio) {
-            html5Audio.volume = activeTargetVolume * progress;
+            html5Audio.volume = activeTargetVolume * Math.sin(progress * Math.PI * 0.5);
         }
 
         if (progress >= 1.0) {
@@ -510,6 +628,7 @@ export async function html5Resume(): Promise<void> {
 export function html5Stop(): void {
     html5ClearPreload();
     cleanupFadeout();
+    cleanupHlsMseSession();
     if (iosAvPlayerActive) {
         iosAvPlayerActive = false;
         iosAvPlayerPlaying = false;
@@ -569,6 +688,10 @@ export function html5SetTrackReplayGain(replayGainDb: number | null): void {
     applyHtml5ReplayGain();
 }
 
+export function isIosAvPlayerActive(): boolean {
+    return iosAvPlayerActive;
+}
+
 export function html5GetState(): { position: number; duration: number; isPlaying: boolean } {
     if (iosAvPlayerActive) {
         const st = iosAudioGetState();
@@ -589,8 +712,15 @@ export function html5GetState(): { position: number; duration: number; isPlaying
 
 export function html5Cleanup(): void {
     cleanupFadeout();
+    cleanupHlsMseSession();
+    if (iosAvPlayerActive) {
+        iosAvPlayerActive = false;
+        iosAvPlayerPlaying = false;
+        iosAudioStop();
+    }
     const prevAudio = html5Audio;
     html5Audio = null;
+    cleanupHlsMseSession();
     if (prevAudio) {
         clearAudioElementSource(prevAudio);
     }
@@ -620,6 +750,10 @@ let html5EqGainNode: GainNode | null = null;
 let html5ReplayGainNode: GainNode | null = null;
 let html5AnalyserNode: AnalyserNode | null = null;
 let lastEqBypassWarningHost: string | null = null;
+const corsBypassedHosts = new Set<string>();
+let activeStreamSourceUrl: string | null = null;
+let hasAudibleStreamPlayback = false;
+let corsRetryInFlightSeq: number | null = null;
 
 // replay gain state
 let html5ReplayGainEnabled = true;
@@ -799,6 +933,9 @@ function cleanupHtml5EqGraph(): void {
 /** Pause and detach media source without triggering an empty-src MEDIA_ELEMENT_ERROR. */
 function clearAudioElementSource(audio: HTMLAudioElement): void {
     clearStallWatchdog();
+    if (audio === hlsMseAudioElement) {
+        cleanupHlsMseSession();
+    }
     const prevSrc = audio.getAttribute('src') || audio.src;
     audio.pause();
     audio.removeAttribute('src');
@@ -809,6 +946,7 @@ function clearAudioElementSource(audio: HTMLAudioElement): void {
 function recreateHtml5AudioElement(): HTMLAudioElement {
     const prevAudio = html5Audio;
     html5Audio = null;
+    cleanupHlsMseSession();
     if (prevAudio) {
         clearAudioElementSource(prevAudio);
     }
@@ -834,6 +972,29 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
         clearStallWatchdog();
         // Ignore spurious error events fired when source was intentionally detached.
         if (!audio.getAttribute('src')) return;
+        if (corsRetryInFlightSeq === html5PlaySeq && audio.crossOrigin === 'anonymous') {
+            return;
+        }
+        const streamUrl = activeStreamSourceUrl;
+        if (
+            audio.crossOrigin === 'anonymous' &&
+            streamUrl &&
+            !hasAudibleStreamPlayback &&
+            classifyAudioPath(streamUrl) === 'stream'
+        ) {
+            const seqAtErr = html5PlaySeq;
+            const volAtErr = audio.volume;
+            const posAtErr = audio.currentTime || 0;
+            console.warn('[Html5Audio] Stream errored with crossOrigin=anonymous; retrying direct playback without EQ:', streamUrl);
+            const directAudio = switchStreamToDirectNoCors(audio, streamUrl, volAtErr, posAtErr);
+            directAudio.play().catch((retryErr) => {
+                if (seqAtErr !== html5PlaySeq) return;
+                if (retryErr instanceof DOMException && retryErr.name === 'AbortError') return;
+                registeredCallbacks?.onBufferingChange?.(false);
+                registeredCallbacks?.onError(retryErr?.message || audio.error?.message || 'Playback error');
+            });
+            return;
+        }
         console.error('[Html5Audio] Audio error:', audio.error);
         registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onError(audio.error?.message || 'Unknown error');
@@ -846,6 +1007,7 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
 
     audio.addEventListener('playing', () => {
         if (audio !== html5Audio) return;
+        hasAudibleStreamPlayback = true;
         clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
     });
@@ -891,6 +1053,63 @@ function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
 // INTERNAL: EQ GRAPH
 // =============================================================================
 
+function getStreamHost(path: string): string | null {
+    try {
+        return new URL(path).host || null;
+    } catch {
+        return null;
+    }
+}
+
+// Hosts that never send CORS headers on media responses. A crossOrigin request
+// fails before playback starts, so EQ/replay-gain must be bypassed up front
+// instead of attempting the graph once per CDN node.
+const KNOWN_CORS_HOSTILE_SUFFIXES = ['googlevideo.com'];
+
+function isKnownCorsHostileHost(host: string | null): boolean {
+    if (!host) return false;
+    const lower = host.toLowerCase();
+    return KNOWN_CORS_HOSTILE_SUFFIXES.some(
+        (suffix) => lower === suffix || lower.endsWith(`.${suffix}`),
+    );
+}
+
+function notifyCorsEqBypass(path: string): void {
+    const host = getStreamHost(path);
+    const warningKey = isKnownCorsHostileHost(host) ? 'known-cors-hostile-host' : host;
+    if (host) {
+        corsBypassedHosts.add(host);
+    }
+    if (warningKey) {
+        if (lastEqBypassWarningHost === warningKey) return;
+        lastEqBypassWarningHost = warningKey;
+    }
+    addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
+}
+
+function switchStreamToDirectNoCors(
+    audio: HTMLAudioElement,
+    resolvedPath: string,
+    volume: number,
+    startTime: number,
+): HTMLAudioElement {
+    notifyCorsEqBypass(resolvedPath);
+    const directAudio = html5AudioSourceNode ? recreateHtml5AudioElement() : audio;
+    directAudio.removeAttribute('crossorigin');
+    if (directAudio !== audio) {
+        directAudio.src = resolvedPath;
+    } else {
+        // Re-assign src after removing crossOrigin so Chromium clears tainted/CORS state
+        directAudio.src = '';
+        directAudio.src = resolvedPath;
+    }
+    directAudio.volume = volume;
+    if (startTime > 0) {
+        directAudio.currentTime = startTime;
+    }
+    return directAudio;
+}
+
 function canUseHtml5EqForPath(path: string): boolean {
     if (typeof window === 'undefined') return false;
 
@@ -898,10 +1117,9 @@ function canUseHtml5EqForPath(path: string): boolean {
     if (kind === 'local' || kind === 'blob') return true;
     if (kind !== 'stream') return true;
 
-    // Cross-origin streams: try them. If the server sends CORS headers
-    // (Access-Control-Allow-Origin), WebAudio will work.
-    // If not, ensureHtml5EqGraph will throw when creating the
-    // MediaElementSourceNode and we fall back to direct playback.
+    const host = getStreamHost(path);
+    if (host && (corsBypassedHosts.has(host) || isKnownCorsHostileHost(host))) return false;
+
     return true;
 }
 
@@ -912,22 +1130,42 @@ function replayGainNeedsGraph(path: string): boolean {
     return kind === 'local' || kind === 'blob';
 }
 
+async function ensureHtml5AudioContextRunning(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    if (!html5AudioContext) {
+        const AudioContextCtor = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!AudioContextCtor) {
+            console.warn('[Html5Audio] WebAudio AudioContext is not available');
+            return false;
+        }
+        html5AudioContext = new AudioContextCtor();
+    }
+    const ctx = html5AudioContext;
+    if (!ctx) return false;
+    if (ctx.state === 'suspended') {
+        await Promise.race([
+            resumeHtml5AudioContext(),
+            new Promise<void>((resolve) => setTimeout(resolve, 250)),
+        ]);
+    }
+    return ctx.state === 'running';
+}
+
 async function prepareHtml5AudioForPath(audio: HTMLAudioElement, path: string): Promise<HTMLAudioElement> {
     const eqEnabled = get(equalizer).enabled;
     const canUseEq = canUseHtml5EqForPath(path);
-    const useGraph = (eqEnabled && canUseEq) || replayGainNeedsGraph(path);
+    const wantsGraph = (eqEnabled && canUseEq) || replayGainNeedsGraph(path);
+    const useGraph = wantsGraph ? await ensureHtml5AudioContextRunning() : false;
 
-    // Only set crossOrigin when attaching to WebAudio graph; forcing it on all streams breaks non-CORS servers
+    // Only set crossOrigin and bind WebAudio when AudioContext is actually running;
+    // routing an element into a suspended AudioContext (e.g. async fallback without gesture) mutes audio completely.
     if (useGraph) {
         audio.crossOrigin = 'anonymous';
-    } else {
-        audio.removeAttribute('crossorigin');
-    }
-
-    if (useGraph) {
         ensureHtml5EqGraph(audio);
         await resumeHtml5AudioContext();
         return audio;
+    } else {
+        audio.removeAttribute('crossorigin');
     }
 
     // If this element is already attached to a WebAudio source node, it will stay routed
@@ -939,15 +1177,7 @@ async function prepareHtml5AudioForPath(audio: HTMLAudioElement, path: string): 
     }
 
     if (eqEnabled && !canUseEq && classifyAudioPath(path) === 'stream') {
-        try {
-            const host = new URL(path).host;
-            if (lastEqBypassWarningHost !== host) {
-                lastEqBypassWarningHost = host;
-                addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
-            }
-        } catch {
-            addToast('EQ is bypassed for this stream due to CORS restrictions', 'warning');
-        }
+        notifyCorsEqBypass(path);
     }
 
     return audio;
@@ -1194,18 +1424,356 @@ equalizer.subscribe((state) => {
 });
 
 // =============================================================================
-// INTERNAL: PLAYLIST URL RESOLUTION
+// INTERNAL: PLAYLIST URL RESOLUTION & HLS VOD MSE FALLBACK
 // =============================================================================
 
 const PLAYLIST_EXTENSIONS = ['.m3u', '.m3u8', '.pls'];
 
 function isPlaylistUrl(url: string): boolean {
+    const lower = url.toLowerCase().split('?')[0].split('#')[0];
+    if (PLAYLIST_EXTENSIONS.some(ext => lower.endsWith(ext))) return true;
+    return lower.includes('.sndcdn.com/playlist/') || lower.includes('media-streaming.soundcloud.cloud/');
+}
+
+function supportsNativeHls(audio: HTMLAudioElement): boolean {
+    if (typeof audio.canPlayType !== 'function') return false;
+    return Boolean(
+        audio.canPlayType('application/vnd.apple.mpegurl') ||
+        audio.canPlayType('application/x-mpegURL')
+    );
+}
+
+async function fetchHlsText(url: string, signal?: AbortSignal): Promise<string> {
     try {
-        const pathname = new URL(url).pathname.toLowerCase();
-        return PLAYLIST_EXTENSIONS.some(ext => pathname.endsWith(ext));
-    } catch {
-        const lower = url.toLowerCase().split('?')[0].split('#')[0];
-        return PLAYLIST_EXTENSIONS.some(ext => lower.endsWith(ext));
+        const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(8000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.text();
+    } catch (err) {
+        if (signal?.aborted || !isTauri()) throw err;
+        const { invoke } = await import('@tauri-apps/api/core');
+        const b64 = await invoke<string>('proxy_fetch_bytes', { url });
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return new TextDecoder().decode(bytes);
+    }
+}
+
+async function fetchHlsBytes(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+    try {
+        const res = await fetch(url, { signal: signal ?? AbortSignal.timeout(15000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return await res.arrayBuffer();
+    } catch (err) {
+        if (signal?.aborted || !isTauri()) throw err;
+        const { invoke } = await import('@tauri-apps/api/core');
+        const b64 = await invoke<string>('proxy_fetch_bytes', { url });
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+    }
+}
+
+function parseHlsMasterBestVariant(text: string, baseUrl: string): string | null {
+    const lines = text.split(/\r?\n/);
+    let bestBw = -1;
+    let bestUrl: string | null = null;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line.startsWith('#EXT-X-STREAM-INF:')) continue;
+        const bwMatch = line.match(/BANDWIDTH=(\d+)/i);
+        const bw = bwMatch ? Number(bwMatch[1]) : 0;
+        let nextUri = '';
+        for (let j = i + 1; j < lines.length; j++) {
+            const candidate = lines[j].trim();
+            if (!candidate) continue;
+            if (!candidate.startsWith('#')) {
+                nextUri = candidate;
+                break;
+            }
+        }
+        if (nextUri && bw >= bestBw) {
+            bestBw = bw;
+            try {
+                bestUrl = new URL(nextUri, baseUrl).toString();
+            } catch {
+                bestUrl = nextUri;
+            }
+        }
+    }
+    return bestUrl;
+}
+
+interface HlsSegmentEntry {
+    url: string;
+    startTime: number;
+    duration: number;
+}
+
+function parseHlsMediaPlaylist(text: string, baseUrl: string): {
+    initUrl: string | null;
+    segments: HlsSegmentEntry[];
+    totalDuration: number;
+} {
+    const lines = text.split(/\r?\n/);
+    let initUrl: string | null = null;
+    const segments: HlsSegmentEntry[] = [];
+    let pendingDuration = 0;
+    let runningTime = 0;
+
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith('#EXT-X-MAP:')) {
+            const uriMatch = line.match(/URI="([^"]+)"/i) || line.match(/URI=([^,\s]+)/i);
+            if (uriMatch && !initUrl) {
+                try {
+                    initUrl = new URL(uriMatch[1], baseUrl).toString();
+                } catch {
+                    initUrl = uriMatch[1];
+                }
+            }
+        } else if (line.startsWith('#EXTINF:')) {
+            const durStr = line.slice('#EXTINF:'.length).split(',')[0].trim();
+            const parsed = Number.parseFloat(durStr);
+            pendingDuration = Number.isFinite(parsed) && parsed > 0 ? parsed : 10;
+        } else if (!line.startsWith('#')) {
+            let segUrl = line;
+            try {
+                segUrl = new URL(line, baseUrl).toString();
+            } catch {
+                // keep literal
+            }
+            const segDur = pendingDuration > 0 ? pendingDuration : 10;
+            segments.push({ url: segUrl, startTime: runningTime, duration: segDur });
+            runningTime += segDur;
+            pendingDuration = 0;
+        }
+    }
+
+    return { initUrl, segments, totalDuration: runningTime };
+}
+
+function selectHlsMseMime(initUrl: string | null, firstSegUrl: string | undefined): string | null {
+    if (initUrl) {
+        const candidates = ['audio/mp4; codecs="mp4a.40.2"', 'audio/mp4'];
+        return candidates.find(m => MediaSource.isTypeSupported(m)) ?? null;
+    }
+    if (firstSegUrl) {
+        const clean = firstSegUrl.toLowerCase().split('?')[0].split('#')[0];
+        if (clean.endsWith('.aac') && MediaSource.isTypeSupported('audio/aac')) {
+            return 'audio/aac';
+        }
+    }
+    return null;
+}
+
+async function playWithHlsMse(
+    playlistUrl: string,
+    initialText: string,
+    audio: HTMLAudioElement,
+    volume: number,
+    startTime: number,
+    seq: number,
+): Promise<boolean> {
+    let mediaText = initialText;
+    let mediaUrl = playlistUrl;
+
+    for (let depth = 0; depth < 2; depth++) {
+        if (!mediaText.includes('#EXT-X-STREAM-INF')) break;
+        const variantUrl = parseHlsMasterBestVariant(mediaText, mediaUrl);
+        if (!variantUrl) return false;
+        mediaText = await fetchHlsText(variantUrl);
+        mediaUrl = variantUrl;
+        if (seq !== html5PlaySeq) return true;
+    }
+
+    const parsed = parseHlsMediaPlaylist(mediaText, mediaUrl);
+    if (parsed.segments.length === 0) return false;
+
+    const mime = selectHlsMseMime(parsed.initUrl, parsed.segments[0]?.url);
+    if (!mime) return false;
+
+    const controller = new AbortController();
+    const mediaSource = new MediaSource();
+    const msUrl = URL.createObjectURL(mediaSource);
+
+    const prevSrc = audio.getAttribute('src') || audio.src;
+    if (prevSrc && prevSrc !== msUrl) {
+        revokeRawBlobUrlIfTracked(prevSrc);
+    }
+
+    audio = await prepareHtml5AudioForPath(audio, msUrl);
+    if (seq !== html5PlaySeq) {
+        URL.revokeObjectURL(msUrl);
+        return true;
+    }
+
+    let sourceBuffer: SourceBuffer | null = null;
+    const appended = new Set<number>();
+    let pumping = false;
+    let pumpRequested = false;
+    let cleaned = false;
+
+    const onTimeOrSeek = () => {
+        if (cleaned || seq !== html5PlaySeq) return;
+        void pumpAround(audio.currentTime);
+    };
+
+    const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        controller.abort();
+        audio.removeEventListener('timeupdate', onTimeOrSeek);
+        audio.removeEventListener('seeking', onTimeOrSeek);
+        if (sourceBuffer && mediaSource.readyState === 'open' && !sourceBuffer.updating) {
+            try { mediaSource.endOfStream(); } catch (_) { }
+        }
+        try { URL.revokeObjectURL(msUrl); } catch (_) { }
+    };
+
+    hlsMseCleanup = cleanup;
+    hlsMseAudioElement = audio;
+
+    const appendBytes = (buf: ArrayBuffer): Promise<void> =>
+        new Promise((resolve, reject) => {
+            if (!sourceBuffer || cleaned || mediaSource.readyState !== 'open') {
+                reject(new DOMException('Aborted', 'AbortError'));
+                return;
+            }
+            const sb = sourceBuffer;
+            const onEnd = () => {
+                sb.removeEventListener('updateend', onEnd);
+                sb.removeEventListener('error', onErr);
+                resolve();
+            };
+            const onErr = () => {
+                sb.removeEventListener('updateend', onEnd);
+                sb.removeEventListener('error', onErr);
+                reject(new Error('SourceBuffer append failed'));
+            };
+            sb.addEventListener('updateend', onEnd);
+            sb.addEventListener('error', onErr);
+            try {
+                sb.appendBuffer(buf);
+            } catch (err) {
+                sb.removeEventListener('updateend', onEnd);
+                sb.removeEventListener('error', onErr);
+                reject(err);
+            }
+        });
+
+    const findStartIdx = (t: number): number => {
+        for (let i = 0; i < parsed.segments.length; i++) {
+            const seg = parsed.segments[i];
+            if (t < seg.startTime + seg.duration) return i;
+        }
+        return 0;
+    };
+
+    const pumpAround = async (cursorTime: number): Promise<void> => {
+        if (cleaned || !sourceBuffer || seq !== html5PlaySeq) return;
+        if (pumping) {
+            pumpRequested = true;
+            return;
+        }
+        pumping = true;
+        try {
+            do {
+                pumpRequested = false;
+                const cursorIdx = findStartIdx(Math.max(0, cursorTime));
+                const lookAheadEnd = cursorTime + 45;
+                for (let i = cursorIdx; i < parsed.segments.length; i++) {
+                    if (cleaned || seq !== html5PlaySeq) return;
+                    if (appended.has(i)) continue;
+                    const seg = parsed.segments[i];
+                    if (i > cursorIdx && seg.startTime > lookAheadEnd) break;
+                    const segBytes = await fetchHlsBytes(seg.url, controller.signal);
+                    if (cleaned || seq !== html5PlaySeq) return;
+                    if (!parsed.initUrl && sourceBuffer.mode !== 'sequence') {
+                        sourceBuffer.timestampOffset = seg.startTime;
+                    }
+                    await appendBytes(segBytes);
+                    appended.add(i);
+                    if (pumpRequested) break;
+                }
+
+                if (
+                    !cleaned &&
+                    seq === html5PlaySeq &&
+                    appended.size === parsed.segments.length &&
+                    mediaSource.readyState === 'open' &&
+                    !sourceBuffer.updating
+                ) {
+                    try { mediaSource.endOfStream(); } catch (_) { }
+                }
+            } while (pumpRequested && !cleaned && seq === html5PlaySeq);
+        } catch (err) {
+            if (!(err instanceof DOMException && err.name === 'AbortError') && !cleaned) {
+                console.warn('[Html5Audio] HLS MSE segment load warning:', err);
+            }
+        } finally {
+            pumping = false;
+        }
+    };
+
+    try {
+        await new Promise<void>((resolve, reject) => {
+            const onOpen = () => {
+                mediaSource.removeEventListener('sourceopen', onOpen);
+                resolve();
+            };
+            mediaSource.addEventListener('sourceopen', onOpen);
+            audio.addEventListener('timeupdate', onTimeOrSeek);
+            audio.addEventListener('seeking', onTimeOrSeek);
+            audio.src = msUrl;
+            audio.volume = volume;
+            if (controller.signal.aborted) {
+                mediaSource.removeEventListener('sourceopen', onOpen);
+                reject(new DOMException('Aborted', 'AbortError'));
+            }
+        });
+
+        if (cleaned || seq !== html5PlaySeq) return true;
+
+        if (parsed.totalDuration > 0 && Number.isFinite(parsed.totalDuration)) {
+            try { mediaSource.duration = parsed.totalDuration; } catch (_) { }
+        }
+        sourceBuffer = mediaSource.addSourceBuffer(mime);
+        if (!parsed.initUrl) {
+            sourceBuffer.mode = 'sequence';
+        }
+
+        if (parsed.initUrl) {
+            const initBytes = await fetchHlsBytes(parsed.initUrl, controller.signal);
+            if (cleaned || seq !== html5PlaySeq) return true;
+            await appendBytes(initBytes);
+        }
+
+        const firstIdx = findStartIdx(startTime);
+        const firstBytes = await fetchHlsBytes(parsed.segments[firstIdx].url, controller.signal);
+        if (cleaned || seq !== html5PlaySeq) return true;
+        await appendBytes(firstBytes);
+        appended.add(firstIdx);
+
+        if (startTime > 0) {
+            audio.currentTime = startTime;
+        }
+
+        try {
+            await audio.play();
+        } catch (err) {
+            if (!(err instanceof DOMException && err.name === 'AbortError')) {
+                throw err;
+            }
+        }
+
+        void pumpAround(startTime);
+        return true;
+    } catch (err) {
+        cleanupHlsMseSession();
+        throw err;
     }
 }
 
@@ -1235,41 +1803,43 @@ function parseM3uPlaylist(text: string): string | null {
     return null;
 }
 
-async function resolvePlaylistUrl(url: string): Promise<string> {
-    if (!isPlaylistUrl(url)) return url;
+async function resolvePlaylistInternal(url: string): Promise<{ resolvedUrl: string; hlsManifestText?: string }> {
+    if (!isPlaylistUrl(url)) return { resolvedUrl: url };
 
     console.log(`[Html5Audio] Resolving playlist URL: ${url}`);
 
     try {
-        const response = await fetch(url, {
-            signal: AbortSignal.timeout(8000),
-        });
-
-        if (!response.ok) {
-            console.warn(`[Html5Audio] Playlist fetch failed (${response.status}), using original URL`);
-            return url;
-        }
-
-        const text = await response.text();
+        const text = await fetchHlsText(url);
         const lower = url.toLowerCase().split('?')[0].split('#')[0];
-        let resolved: string | null = null;
 
         if (lower.endsWith('.pls')) {
-            resolved = parsePlsPlaylist(text);
-        } else {
-            resolved = parseM3uPlaylist(text);
+            const resolved = parsePlsPlaylist(text);
+            if (resolved) {
+                console.log(`[Html5Audio] Resolved playlist URL: ${url} → ${resolved}`);
+                return { resolvedUrl: resolved };
+            }
+            return { resolvedUrl: url };
         }
 
+        const isHls = text.split(/\r?\n/).some(l => l.trim().startsWith('#EXT-X-'));
+        if (isHls) {
+            return { resolvedUrl: url, hlsManifestText: text };
+        }
+
+        const resolved = parseM3uPlaylist(text);
         if (resolved) {
             console.log(`[Html5Audio] Resolved playlist URL: ${url} → ${resolved}`);
-            return resolved;
+            return { resolvedUrl: resolved };
         }
 
-        console.log(`[Html5Audio] Playlist did not yield a direct URL (may be HLS), using original`);
-        return url;
-
+        return { resolvedUrl: url };
     } catch (err) {
         console.warn(`[Html5Audio] Playlist resolution failed, using original URL:`, err);
-        return url;
+        return { resolvedUrl: url };
     }
+}
+
+async function resolvePlaylistUrl(url: string): Promise<string> {
+    const res = await resolvePlaylistInternal(url);
+    return res.resolvedUrl;
 }

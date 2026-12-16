@@ -5,7 +5,10 @@ export interface ConfirmOptions {
     confirmLabel?: string;
     cancelLabel?: string;
     danger?: boolean;
+    secondaryLabel?: string;
 }
+
+export type DeleteConfirmChoice = 'cancel' | 'library-only' | 'trash';
 
 export interface ConfirmDialogState {
     visible: boolean;
@@ -13,8 +16,10 @@ export interface ConfirmDialogState {
     title: string;
     confirmLabel: string;
     cancelLabel: string;
+    secondaryLabel: string | null;
     danger: boolean;
     resolve: ((value: boolean) => void) | null;
+    resolveChoice: ((value: DeleteConfirmChoice) => void) | null;
 }
 
 const initialConfirmState: ConfirmDialogState = {
@@ -23,8 +28,10 @@ const initialConfirmState: ConfirmDialogState = {
     title: 'Confirm Action',
     confirmLabel: 'Confirm',
     cancelLabel: 'Cancel',
+    secondaryLabel: null,
     danger: false,
-    resolve: null
+    resolve: null,
+    resolveChoice: null
 };
 
 export const confirmDialogStore = writable<ConfirmDialogState>(initialConfirmState);
@@ -37,16 +44,41 @@ export function confirm(message: string, options: ConfirmOptions = {}): Promise<
             title: options.title || 'Confirm Action',
             confirmLabel: options.confirmLabel || 'Confirm',
             cancelLabel: options.cancelLabel || 'Cancel',
+            secondaryLabel: options.secondaryLabel ?? null,
             danger: options.danger || false,
-            resolve
+            resolve,
+            resolveChoice: null
         });
     });
 }
 
-export function closeConfirmDialog(result: boolean) {
+export function confirmDelete(
+    message: string,
+    options: Omit<ConfirmOptions, 'danger'> & { allowLibraryOnly?: boolean } = {}
+): Promise<DeleteConfirmChoice> {
+    return new Promise((resolveChoice) => {
+        confirmDialogStore.set({
+            visible: true,
+            message,
+            title: options.title || 'Move to Trash',
+            confirmLabel: options.confirmLabel || 'Move to Trash',
+            cancelLabel: options.cancelLabel || 'Cancel',
+            secondaryLabel: options.allowLibraryOnly === false ? null : (options.secondaryLabel || 'Remove from Library Only'),
+            danger: true,
+            resolve: null,
+            resolveChoice
+        });
+    });
+}
+
+export function closeConfirmDialog(result: boolean | DeleteConfirmChoice) {
     confirmDialogStore.update(state => {
-        if (state.resolve) {
-            state.resolve(result);
+        if (state.resolveChoice) {
+            const choice: DeleteConfirmChoice =
+                typeof result === 'string' ? result : result ? 'trash' : 'cancel';
+            state.resolveChoice(choice);
+        } else if (state.resolve) {
+            state.resolve(result === true || result === 'trash');
         }
         return {
             ...initialConfirmState,

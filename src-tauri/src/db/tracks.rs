@@ -921,3 +921,179 @@ pub fn update_local_src(conn: &Connection, track_id: i64, local_src: Option<&str
     )?;
     Ok(())
 }
+
+#[derive(Debug, Default, Clone)]
+pub struct TrackMetadataPatch {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<Option<String>>,
+    pub track_number: Option<Option<i32>>,
+    pub disc_number: Option<Option<i32>>,
+    pub duration: Option<Option<i32>>,
+    pub cover_url: Option<Option<String>>,
+    pub metadata_json: Option<Option<String>>,
+}
+
+/// Update editable metadata fields on a track, keeping album linkage and
+/// `track_artists` relational rows in sync.
+pub fn update_track_metadata(
+    conn: &Connection,
+    track_id: i64,
+    patch: &TrackMetadataPatch,
+) -> Result<Option<Track>> {
+    let Some(existing) = get_track_by_id(conn, track_id)? else {
+        return Ok(None);
+    };
+
+    let next_title = patch.title.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(existing.title.clone());
+    let next_artist = patch.artist.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(existing.artist.clone());
+    let next_album = match &patch.album {
+        Some(Some(a)) => {
+            let trimmed = a.trim();
+            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+        }
+        Some(None) => None,
+        None => existing.album.clone(),
+    };
+    let next_track_number = patch.track_number.unwrap_or(existing.track_number);
+    let next_disc_number = patch.disc_number.unwrap_or(existing.disc_number);
+    let next_duration = patch.duration.unwrap_or(existing.duration);
+    let next_cover_url = match &patch.cover_url {
+        Some(Some(u)) => {
+            let trimmed = u.trim();
+            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+        }
+        Some(None) => None,
+        None => existing.cover_url.clone(),
+    };
+    let next_metadata_json = match &patch.metadata_json {
+        Some(v) => v.clone(),
+        None => existing.metadata_json.clone(),
+    };
+
+    let next_album_id = if patch.album.is_some() || patch.artist.is_some() {
+        match next_album.as_deref() {
+            Some(album_name) => Some(get_or_create_album(
+                conn,
+                album_name,
+                next_artist.as_deref(),
+                None,
+                None,
+            )?),
+            None => None,
+        }
+    } else {
+        existing.album_id
+    };
+
+    conn.execute(
+        "UPDATE tracks
+         SET title = ?1,
+             artist = ?2,
+             album = ?3,
+             album_id = ?4,
+             track_number = ?5,
+             disc_number = ?6,
+             duration = ?7,
+             cover_url = ?8,
+             metadata_json = ?9
+         WHERE id = ?10",
+        params![
+            next_title,
+            next_artist,
+            next_album,
+            next_album_id,
+            next_track_number,
+            next_disc_number,
+            next_duration,
+            next_cover_url,
+            next_metadata_json,
+            track_id
+        ],
+    )?;
+
+    if patch.artist.is_some() {
+        super::artists::sync_track_artists_for_track(conn, track_id, next_artist.as_deref())?;
+    }
+
+    if existing.album_id != next_album_id {
+        if let Some(old_album_id) = existing.album_id {
+            let _ = conn.execute(
+                "DELETE FROM albums WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM tracks WHERE album_id = ?1)",
+                params![old_album_id],
+            );
+        }
+    }
+
+    get_track_by_id(conn, track_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema::init_schema;
+
+    #[test]
+    fn update_track_metadata_updates_fields_album_and_artists() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+
+        let (track_id, _) = insert_or_update_track(
+            &conn,
+            &TrackInsert {
+                path: "/music/song.mp3".to_string(),
+                title: Some("Old Title".to_string()),
+                artist: Some("Old Artist".to_string()),
+                album: Some("Old Album".to_string()),
+                album_artist: None,
+                track_number: Some(1),
+                duration: Some(180),
+                album_art: None,
+                track_cover: None,
+                format: Some("mp3".to_string()),
+                bitrate: Some(320),
+                source_type: Some("local".to_string()),
+                cover_url: None,
+                external_id: None,
+                content_hash: None,
+                local_src: None,
+                musicbrainz_recording_id: None,
+                disc_number: Some(1),
+                metadata_json: None,
+                file_id: None,
+                mtime: None,
+                size: None,
+            },
+        )
+        .unwrap();
+
+        let updated = update_track_metadata(
+            &conn,
+            track_id,
+            &TrackMetadataPatch {
+                title: Some("New Title".to_string()),
+                artist: Some("Artist A & Artist B".to_string()),
+                album: Some(Some("New Album".to_string())),
+                track_number: Some(Some(3)),
+                disc_number: Some(Some(2)),
+                metadata_json: Some(Some("{\"bpm\":128}".to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .expect("track should exist");
+
+        assert_eq!(updated.title.as_deref(), Some("New Title"));
+        assert_eq!(updated.artist.as_deref(), Some("Artist A & Artist B"));
+        assert_eq!(updated.album.as_deref(), Some("New Album"));
+        assert_eq!(updated.track_number, Some(3));
+        assert_eq!(updated.disc_number, Some(2));
+        assert_eq!(updated.metadata_json.as_deref(), Some("{\"bpm\":128}"));
+        assert!(updated.album_id.is_some());
+        assert_eq!(updated.artists.len(), 2);
+    }
+}

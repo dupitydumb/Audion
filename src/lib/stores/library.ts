@@ -4,6 +4,7 @@ import type { Track, Album, Artist, Playlist, ScanBatchEvent } from '$lib/api/ta
 import { getLibrary, getLibrarySummary, getPlaylists, getPlaylistTracks, getPlaylistTrackCounts, getAlbumCoverSrc, getAlbumArtSrc, getTracksPaginated, getAlbumsPaginated, searchLibrary, convertFileSrc } from '$lib/api/tauri';
 import { customArtworks, getCustomArtworkSync, notifyCoverChange } from './customArtwork';
 import { playlistCovers, getPlaylistCoverSync } from './playlistCovers';
+import { resolveSubsonicCoverUri } from './subsonic';
 
 // BLOB URL CONVERSION
 /**
@@ -778,8 +779,15 @@ export function resolveTrackCover(track: CoverTrackLike | null | undefined, albu
     const cachedTrackCover = trackCoverCache.get(track.id);
     if (cachedTrackCover) return cachedTrackCover;
 
-    // 4. external / fetched cover URL
-    if (track.cover_url) return track.cover_url;
+    // 4. external / fetched cover URL (resolve `subsonic-cover://` safely without tokens in DB)
+    if (track.cover_url) {
+        if (track.cover_url.startsWith('subsonic-cover://')) {
+            const subCov = resolveSubsonicCoverUri(track.cover_url, track.album_id);
+            if (subCov) return subCov;
+        } else {
+            return track.cover_url;
+        }
+    }
 
     // 5. album art
     if (track.album_id) {

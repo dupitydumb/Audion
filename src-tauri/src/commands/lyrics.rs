@@ -31,54 +31,78 @@ fn remove_lyrics_file(path: &Path) -> std::io::Result<()> {
     fs::remove_file(path)
 }
 
-/// Path for user-imported lyrics.
-/// `format` determines the extension: "lrc" → song.lrc, "ttml" → song.ttml.
-/// The user-import slot always lives beside the music file (or hash.<fmt> in
-/// the app cache dir for stream URLs).  Never overwritten by auto-fetchers.
-fn resolve_user_lyrics_path(app: &AppHandle, music_path: &str, format: &str) -> PathBuf {
+fn resolve_lyrics_storage_path(
+    app: &AppHandle,
+    music_path: &str,
+    source_id: Option<&str>,
+    format: &str,
+) -> PathBuf {
     let ext = sanitise_format(format);
-    match fs::metadata(music_path) {
-        Ok(metadata) if metadata.is_file() => {
-            return PathBuf::from(music_path).with_extension(ext);
-        }
-        Ok(metadata) => {
-            tracing::warn!(
-                "[LYRICS] resolve_user_lyrics_path: music_path exists but is not a file (is_dir={} is_symlink={:?}), falling back to hash cache: {}",
-                metadata.is_dir(), fs::symlink_metadata(music_path).map(|m| m.is_symlink()), music_path
-            );
-        }
-        Err(e) => {
-            tracing::warn!(
-                "[LYRICS] resolve_user_lyrics_path: music_path invalid/unreachable ({}), falling back to hash cache: {}",
-                e, music_path
-            );
+    let is_uri = music_path.contains("://");
+    if !is_uri {
+        match fs::metadata(music_path) {
+            Ok(metadata) if metadata.is_file() => {
+                let path = PathBuf::from(music_path);
+                if let Some(sid) = source_id {
+                    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+                    return parent.join(format!("{}.{}.{}", stem, sid, ext));
+                }
+                return path.with_extension(ext);
+            }
+            Ok(metadata) => {
+                tracing::debug!(
+                    "[LYRICS] resolve_lyrics_storage_path: music_path not a file (is_dir={} is_symlink={:?}), falling back to hash cache: {}",
+                    metadata.is_dir(), fs::symlink_metadata(music_path).map(|m| m.is_symlink()), music_path
+                );
+            }
+            Err(e) => {
+                tracing::debug!(
+                    "[LYRICS] resolve_lyrics_storage_path: music_path unreachable ({}), falling back to hash cache: {}",
+                    e, music_path
+                );
+            }
         }
     }
+
     let hash = hash_path(music_path);
     let dir = app_lyrics_dir(app);
-    tracing::info!(
-        "[LYRICS] resolve_user_lyrics_path: hash={} format={} cache_dir={}",
-        hash, ext, dir.display()
-    );
-    if let Err(e) = fs::create_dir_all(&dir) {
-        tracing::warn!("[LYRICS] resolve_user_lyrics_path: failed to create cache dir {}: {}", dir.display(), e);
+    if !dir.exists() {
+        if let Err(e) = fs::create_dir_all(&dir) {
+            tracing::warn!("[LYRICS] resolve_lyrics_storage_path: failed to create cache dir {}: {}", dir.display(), e);
+        }
     }
-    let path = dir.join(format!("{}.{}", hash, ext));
+    let filename = match source_id {
+        Some(sid) => format!("{}.{}.{}", hash, sid, ext),
+        None => format!("{}.{}", hash, ext),
+    };
+    let path = dir.join(filename);
     if !path.exists() {
         let legacy_hash = legacy_hash_path(music_path);
-        let legacy_path = dir.join(format!("{}.{}", legacy_hash, ext));
+        let legacy_filename = match source_id {
+            Some(sid) => format!("{}.{}.{}", legacy_hash, sid, ext),
+            None => format!("{}.{}", legacy_hash, ext),
+        };
+        let legacy_path = dir.join(legacy_filename);
         if legacy_path.exists() {
             let _ = fs::rename(&legacy_path, &path);
         }
     }
-    tracing::info!("[LYRICS] resolve_user_lyrics_path: resolved fallback path={}", path.display());
     path
+}
+
+/// Path for user-imported lyrics.
+/// `format` determines the extension: "lrc" → song.lrc, "ttml" → song.ttml.
+/// The user-import slot always lives beside the music file (or hash.<fmt> in
+/// the app cache dir for stream URLs). Never overwritten by auto-fetchers.
+fn resolve_user_lyrics_path(app: &AppHandle, music_path: &str, format: &str) -> PathBuf {
+    resolve_lyrics_storage_path(app, music_path, None, format)
 }
 
 /// Path for a source-fetched lyrics file: song.<source_id>.<format>.
 ///
-/// `source_id` lowercase  "lrclib", "applettml".
-/// `format` file format  "lrc", "ttml".
+/// `source_id` lowercase "lrclib", "applettml".
+/// `format` file format "lrc", "ttml".
 ///
 /// Adding a new provider requires a call with a new id/format.
 fn resolve_source_lyrics_path(
@@ -87,46 +111,7 @@ fn resolve_source_lyrics_path(
     source_id: &str,
     format: &str,
 ) -> PathBuf {
-    let ext = sanitise_format(format);
-    match fs::metadata(music_path) {
-        Ok(metadata) if metadata.is_file() => {
-            let path = PathBuf::from(music_path);
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let parent = path.parent().unwrap_or_else(|| Path::new("."));
-            return parent.join(format!("{}.{}.{}", stem, source_id, ext));
-        }
-        Ok(metadata) => {
-            tracing::warn!(
-                "[LYRICS] resolve_source_lyrics_path: music_path exists but is not a file (is_dir={} is_symlink={:?}), source_id={} falling back to hash cache: {}",
-                metadata.is_dir(), fs::symlink_metadata(music_path).map(|m| m.is_symlink()), source_id, music_path
-            );
-        }
-        Err(e) => {
-            tracing::warn!(
-                "[LYRICS] resolve_source_lyrics_path: music_path invalid/unreachable ({}), source_id={} falling back to hash cache: {}",
-                e, source_id, music_path
-            );
-        }
-    }
-    let hash = hash_path(music_path);
-    let dir  = app_lyrics_dir(app);
-    tracing::info!(
-        "[LYRICS] resolve_source_lyrics_path: hash={} source_id={} format={} cache_dir={}",
-        hash, source_id, ext, dir.display()
-    );
-    if let Err(e) = fs::create_dir_all(&dir) {
-        tracing::warn!("[LYRICS] resolve_source_lyrics_path: failed to create cache dir {}: {}", dir.display(), e);
-    }
-    let path = dir.join(format!("{}.{}.{}", hash, source_id, ext));
-    if !path.exists() {
-        let legacy_hash = legacy_hash_path(music_path);
-        let legacy_path = dir.join(format!("{}.{}.{}", legacy_hash, source_id, ext));
-        if legacy_path.exists() {
-            let _ = fs::rename(&legacy_path, &path);
-        }
-    }
-    tracing::info!("[LYRICS] resolve_source_lyrics_path: resolved fallback path={}", path.display());
-    path
+    resolve_lyrics_storage_path(app, music_path, Some(source_id), format)
 }
 
 /// Restrict format strings to known, safe extensions. Falls back to "lrc".

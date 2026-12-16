@@ -47,7 +47,7 @@ export function canDownload(track: Track): boolean {
         return false;
     }
 
-    if (track.source_type === 'server') {
+    if (track.source_type === 'server' || track.source_type === 'subsonic') {
         return true;
     }
 
@@ -169,8 +169,22 @@ export async function downloadTrack(
 
     let streamUrl: string | null = null;
     let streamHeaders: Record<string, string> | undefined = undefined;
+    let resolvedCoverUrl: string | null = track.cover_url || null;
     if (track.source_type === 'server') {
         streamUrl = await audioGetStreamUrl(track.path, track.id);
+    } else if (track.source_type === 'subsonic') {
+        const { resolveSubsonicStreamUrl, subsonicGetCoverUrl } = await import('$lib/stores/subsonic');
+        streamUrl = await resolveSubsonicStreamUrl(track);
+        if (resolvedCoverUrl?.startsWith('subsonic-cover://')) {
+            try {
+                resolvedCoverUrl = await subsonicGetCoverUrl(
+                    resolvedCoverUrl.slice('subsonic-cover://'.length),
+                    500,
+                );
+            } catch {
+                resolvedCoverUrl = null;
+            }
+        }
     } else {
         const runtime = pluginStore.getRuntime();
         if (!runtime) {
@@ -217,7 +231,7 @@ export async function downloadTrack(
                 album: track.album || null,
                 track_number: track.track_number || null,
                 disc_number: track.disc_number || null,
-                cover_url: track.cover_url || null,
+                cover_url: resolvedCoverUrl,
                 headers: streamHeaders || null
             }
         });

@@ -2,7 +2,9 @@
   import { _ } from "svelte-i18n";
   import { appSettings } from "$lib/stores/settings";
   import { audioChain } from "$lib/stores/audioChain";
+  import { onMount } from "svelte";
   import { getPlayerNativeAudioUsed } from "$lib/stores/player/playback";
+  import { isNativeAudioAvailable } from "$lib/services/native-audio";
   import {
     audioGetCacheStats,
     audioClearCache,
@@ -18,6 +20,11 @@
 
   let cacheStats: AudioCacheStats | null = null;
   let clearingCache = false;
+  let nativeAvailable = getPlayerNativeAudioUsed();
+
+  onMount(async () => {
+    nativeAvailable = await isNativeAudioAvailable();
+  });
 
   $: if (open) {
     refreshCacheStats();
@@ -68,7 +75,7 @@
 
   $: isNativeSelected =
     $appSettings.audioBackend === "native" ||
-    ($appSettings.audioBackend === "auto" && getPlayerNativeAudioUsed());
+    ($appSettings.audioBackend === "auto" && nativeAvailable);
   $: dspBypassedByExclusive =
     isNativeSelected &&
     $appSettings.exclusiveMode &&
@@ -86,6 +93,18 @@
         checked={$appSettings.autoplay}
         label={$_('settings.toggleAutoplay', { default: 'Toggle Autoplay' })}
         on:change={(e) => appSettings.setAutoplay(e.detail)}
+      />
+    </SettingRow>
+
+    <SettingRow
+      id="setting-smart-shuffle"
+      label={$_('settings.smartShuffle', { default: 'Smart Shuffle' })}
+      description={$_('settings.smartShuffleDesc', { default: 'Favor tracks you like and finish, and avoid recent repeats or often-skipped songs.' })}
+    >
+      <SettingToggle
+        checked={$appSettings.smartShuffle}
+        label={$_('settings.toggleSmartShuffle', { default: 'Toggle Smart Shuffle' })}
+        on:change={(e) => appSettings.setSmartShuffle(e.detail)}
       />
     </SettingRow>
 
@@ -109,8 +128,9 @@
       description={$_('settings.crossfadeDesc', { default: 'Fade out smoothly as the next track begins.' })}
       disabled={dspBypassedByExclusive}
       disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+      controlLayout="stack"
     >
-      <div class="crossfade-control">
+      <div class="setting-slider-row">
         <input
           type="range"
           min="0"
@@ -171,6 +191,7 @@
       description={cacheStats
         ? `Using ${formatCacheBytes(cacheStats.total_bytes)} (${cacheStats.entry_count} cached track${cacheStats.entry_count === 1 ? '' : 's'})`
         : 'Maximum disk space for cached streams before oldest unpinned tracks are evicted.'}
+      controlLayout="stack"
     >
       <div class="cache-controls">
         <select
@@ -205,18 +226,12 @@
 
   .settings-card {
     background-color: var(--bg-surface);
-    border-radius: var(--radius-md, 8px);
+    border-radius: var(--radius-lg, 12px);
     border: 1px solid var(--border-color);
     padding: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
-  }
-
-  .crossfade-control {
-    display: flex;
-    align-items: center;
-    gap: 12px;
+    overflow: visible;
   }
 
   .cache-controls {
@@ -225,31 +240,20 @@
     gap: 8px;
   }
 
-  .setting-slider {
-    width: 140px;
-    height: 6px;
-    border-radius: 3px;
-    appearance: none;
-    background: var(--bg-highlight);
-    outline: none;
-    cursor: pointer;
+  :global(html.layout-mobile) .cache-controls {
+    width: 100%;
+    flex-wrap: nowrap;
   }
 
-  .setting-slider::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--accent-primary);
-    cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+  :global(html.layout-mobile) .cache-controls .setting-select {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
   }
 
-  .slider-value-display {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-primary);
-    min-width: 32px;
-    text-align: right;
+  :global(html.layout-mobile) .cache-controls .btn-secondary {
+    min-height: 44px;
+    padding: 0 18px;
+    flex-shrink: 0;
   }
 </style>

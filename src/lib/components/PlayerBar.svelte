@@ -1109,18 +1109,20 @@
     .player-bar {
         position: relative;
         z-index: 100;
+        flex-shrink: 0;
+        box-sizing: border-box;
         height: var(--player-height);
         background-color: var(--player-bg, var(--bg-elevated));
-        background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 85%, transparent);
+        background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 90%, transparent);
         backdrop-filter: blur(24px) saturate(180%);
         -webkit-backdrop-filter: blur(24px) saturate(180%);
         transition: background-color var(--transition-slow, 400ms ease), color var(--transition-slow, 400ms ease);
-        border-top: 1px solid var(--border-color);
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
         box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.25);
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.7fr) minmax(0, 1.15fr);
         align-items: center;
-        padding: 0 calc(var(--spacing-md) + 2px);
+        padding: 12px;
         gap: 16px;
         container-type: inline-size;
         color: var(--text-on-player, var(--text-primary));
@@ -1182,7 +1184,7 @@
         position: relative;
         width: 54px;
         height: 54px;
-        border-radius: 14px;
+        border-radius: 6px;
         overflow: hidden;
         flex-shrink: 0;
         background-color: var(--bg-surface);

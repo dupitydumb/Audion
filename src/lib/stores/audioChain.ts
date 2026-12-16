@@ -2,7 +2,9 @@ import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
+import { normalizeStreamBitrateKbps, normalizeStreamFormat } from '$lib/services/stream-format';
 import { activeBackend, currentTrack, volume } from '$lib/stores/player';
+import type { Track } from '$lib/api/tauri';
 import { equalizer } from '$lib/stores/equalizer';
 import { appSettings } from '$lib/stores/settings';
 
@@ -85,7 +87,8 @@ function buildHtml5Chain(): AudionChain {
     const eq = get(equalizer);
     const settings = get(appSettings);
     const vol = get(volume);
-    const fmt = track.format ? track.format.toUpperCase() : 'Stream';
+    const fmt = normalizeStreamFormat(track.format) || (track.format ? track.format.toUpperCase() : 'Stream');
+    const bitrate = normalizeStreamBitrateKbps(track.bitrate, fmt);
     const isUnity = Math.abs(vol - 1.0) <= 0.001;
 
     const reasons: string[] = ['HTML5 / WebView audio pipeline (OS mixer active)'];
@@ -104,11 +107,11 @@ function buildHtml5Chain(): AudionChain {
             {
                 id: 'source',
                 title: 'Source',
-                subtitle: `${fmt}${track.bitrate ? ` • ${track.bitrate} kbps` : ' • Unknown bitrate'}`,
+                subtitle: `${fmt}${bitrate ? ` • ${bitrate} kbps` : ' • Unknown bitrate'}`,
                 status: 'unknown',
                 details: [
                     { label: 'Format', value: fmt },
-                    { label: 'Bitrate', value: track.bitrate ? `${track.bitrate} kbps` : 'Unknown' },
+                    { label: 'Bitrate', value: bitrate ? `${bitrate} kbps` : 'Unknown' },
                     { label: 'Bit Depth', value: 'Unknown' },
                 ],
             },
@@ -157,11 +160,48 @@ function buildHtml5Chain(): AudionChain {
     };
 }
 
+export function enrichNativeChainWithTrack(native: AudionChain, track?: Track | null): AudionChain {
+    if (!native.active || !track) return native;
+    const bitrate = normalizeStreamBitrateKbps(track.bitrate, track.format);
+    if (!bitrate) return native;
+
+    let changed = false;
+    const stages = native.stages.map((stage) => {
+        if (stage.id !== 'source') return stage;
+        changed = true;
+        const bitrateLabel = `${bitrate} kbps`;
+        const subtitle = stage.subtitle.includes(' • Unknown • ')
+            ? stage.subtitle.replace(' • Unknown • ', ` • ${bitrateLabel} • `)
+            : stage.subtitle.includes('kbps')
+              ? stage.subtitle
+              : `${stage.subtitle} • ${bitrateLabel}`;
+
+        const hasBitrateDetail = stage.details.some((d) => d.label === 'Bitrate');
+        const details = hasBitrateDetail
+            ? stage.details
+            : (() => {
+                  const next = [...stage.details];
+                  const qualityIdx = next.findIndex((d) => d.label === 'Quality');
+                  const insertAt = qualityIdx >= 0 ? qualityIdx + 1 : next.length;
+                  next.splice(insertAt, 0, { label: 'Bitrate', value: bitrateLabel });
+                  return next;
+              })();
+
+        return {
+            ...stage,
+            subtitle,
+            details,
+        };
+    });
+
+    return changed ? { ...native, stages } : native;
+}
+
 export const audioChain = derived(
     [nativeChain, activeBackend, currentTrack, equalizer, appSettings, volume],
     ([$native, $backend, $track]) => {
         if (!$track) return EMPTY_CHAIN;
         if ($backend === 'html5') return buildHtml5Chain();
-        return $native;
+        return enrichNativeChainWithTrack($native, $track);
     }
 );

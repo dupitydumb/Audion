@@ -97,7 +97,9 @@
     Bookmark,
     BookmarkCheck,
     BookmarkPlus,
-    Save
+    Save,
+    File,
+    Activity
   } from 'lucide-svelte';
   import Github from './icons/Github.svelte';
   import Notch from './icons/Notch.svelte';
@@ -210,7 +212,9 @@
     | 'arrow-up-down'
     | 'clock'
     | 'share'
+    | 'file'
     | 'file-text'
+    | 'activity'
     | 'monitor'
     | 'smartphone'
     | string;
@@ -272,7 +276,7 @@
     sync: RefreshCw,
     refresh: RefreshCw,
     'refresh-cw': RefreshCw,
-    'sync-error': RefreshCw,
+    'sync-error': AlertCircle,
     'cloud-off': CloudOff,
     cloud: Cloud,
     server: Server,
@@ -329,7 +333,9 @@
     'arrow-up-down': ArrowUpDown,
     clock: Clock,
     share: Share2,
+    file: File,
     'file-text': FileText,
+    activity: Activity,
     monitor: Monitor,
     smartphone: Smartphone,
     'bar-chart': BarChart2,

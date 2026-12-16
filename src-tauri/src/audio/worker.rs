@@ -379,6 +379,32 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::Pause => engine.pause(),
                             AudioCommand::Resume => {
+                                #[cfg(target_os = "ios")]
+                                crate::integrations::ios_audio::ensure_session_active();
+
+                                if engine.output_needs_refresh() {
+                                    tracing::info!("[AUDIO] Resume: output stream stale or errored, reopening");
+                                    let device = engine.selected_device_id.clone();
+                                    match engine.set_output_device(device, &mut event_rx, &mut gated_open_result_rx) {
+                                        Ok(new_device_list) => {
+                                            if let Ok(mut cached) = device_list_clone.lock() {
+                                                *cached = new_device_list.clone();
+                                            }
+                                            // the rebuild re-dispatches the track with pending_paused
+                                            // set from the old paused state; this resume must win
+                                            engine.pending_paused = false;
+                                            publish_engine_telemetry(engine);
+                                            emit(AudioEvent::ActiveDeviceChanged {
+                                                device_id: engine.selected_device_id.clone(),
+                                                device_name: engine.output_label.clone(),
+                                            });
+                                        }
+                                        Err(e) => {
+                                            tracing::error!("[AUDIO] Resume: output reopen failed: {}", e);
+                                            emit(AudioEvent::Error { message: e });
+                                        }
+                                    }
+                                }
                                 if engine.exclusive_requested && engine.exclusive_suspended {
                                     if let Some(path) = engine.current_info.as_ref().map(|i| i.path.clone()) {
                                         ensure_exclusive_format(
@@ -649,16 +675,25 @@ impl PlaybackStateSync {
                             continue;
                         }
 
+                        if is_preload {
+                            engine.gated_preload_generation = 0;
+                        }
+
                         match result.result {
                             Err(e) => {
-                                tracing::error!("[AUDIO] gated open error: {}", e);
-                                emit(AudioEvent::Error { message: e });
                                 if is_play {
+                                    tracing::error!("[AUDIO] gated open error (gen {}): {}", result.generation, e);
                                     engine.current_info = None;
+                                    engine.pending_track_advanced = false;
+                                    emit(AudioEvent::Error { message: e });
+                                } else {
+                                    // Preload failure must never abort or restart the currently playing track;
+                                    // clearing gated_preload_generation above lets natural-end transition via PlainFinish.
+                                    tracing::warn!(
+                                        "[AUDIO] gated preload open failed cleanly (gen {}): {}",
+                                        result.generation, e
+                                    );
                                 }
-                                // is_preload: nothing was registered on decision/gated_mixer for this generation
-                                // so there's nothing to unwind beyond the error event above
-                                // decision.next_slot simply stays whatever it was before this preload was attempted
                             }
                             Ok((gated_source, handle)) => {
                                 engine.gated_mixer.add(gated_source);
@@ -690,14 +725,16 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
+                                    let mut initial_pos_secs = 0.0_f64;
 
                                     if let Some(frac) = engine.pending_seek_fraction.take() {
                                         if let Some(dur) = duration {
                                             let pos = std::time::Duration::from_secs_f64(
                                                 dur.as_secs_f64() * frac.clamp(0.0, 1.0),
                                             );
+                                            initial_pos_secs = pos.as_secs_f64();
                                             let _ = slot.handle.seek_tx.send(pos);
-                                            let seek_frames = (pos.as_secs_f64()
+                                            let seek_frames = (initial_pos_secs
                                                 * engine.device_sample_rate.get() as f64)
                                                 .round() as u64;
                                             let clock_now = engine.gated_clock.now();
@@ -711,6 +748,7 @@ impl PlaybackStateSync {
                                     // paused_flag is kept in sync too
                                     // since it's what set_output_device itself reads back as
                                     // was_paused on a subsequent switch
+                                    let started_paused = engine.pending_paused;
                                     if engine.pending_paused {
                                         engine.pending_paused = false;
                                         slot.handle.set_paused(true);
@@ -718,8 +756,19 @@ impl PlaybackStateSync {
                                         engine.paused_at = Some(engine.gated_clock.now());
                                     }
 
+                                    if let Some(ref mut info) = engine.current_info {
+                                        info.offset = Duration::from_secs_f64(initial_pos_secs);
+                                        info.started = Instant::now();
+                                    }
+
                                     engine.decision.load_current(slot);
                                     publish_engine_telemetry(engine);
+
+                                    if !started_paused {
+                                        emit(AudioEvent::StateChanged {
+                                            position: initial_pos_secs,
+                                        });
+                                    }
 
                                     tracing::info!(
                                         "[AUDIO] Gated source ready and scheduled (gen {}), duration={:?}",
@@ -797,6 +846,7 @@ impl PlaybackStateSync {
                                                     engine.gated_preload_generation
                                                 );
                                                 engine.current_generation = engine.gated_preload_generation;
+                                                engine.gated_preload_generation = 0;
                                                 engine.current_info = None;
                                                 engine.pending_track_advanced = true;
                                             }

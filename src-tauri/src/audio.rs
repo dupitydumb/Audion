@@ -470,6 +470,17 @@ async fn resolve_audio_path_with_seq(
 static AUDIO_PLAY_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[tauri::command]
+pub fn audio_register_stream_headers(
+    url: String,
+    headers: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    if !url.is_empty() && !headers.is_empty() {
+        stream_source::register_stream_headers(&url, headers);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn audio_play(
     path: String,
     track_id: Option<i64>,
@@ -537,6 +548,39 @@ pub async fn audio_preload(
 #[tauri::command]
 pub fn audio_pause(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
     state.send(AudioCommand::Pause)
+}
+
+static SLEEP_DEADLINE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Arms a native pause deadline. WebView timers are frozen when the app is
+/// backgrounded (notably iOS), so the sleep timer expiry must live here.
+#[tauri::command]
+pub fn sleep_timer_arm(
+    delay_ms: u64,
+    app: tauri::AppHandle,
+    state: State<'_, PlaybackStateSync>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    use tauri::Emitter;
+
+    let generation = SLEEP_DEADLINE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let state = state.inner().clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        if SLEEP_DEADLINE_GEN.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let _ = state.send(AudioCommand::Pause);
+        #[cfg(target_os = "ios")]
+        crate::integrations::ios_audio::avplayer_pause();
+        let _ = app.emit("sleep-timer-expired", ());
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sleep_timer_cancel() {
+    SLEEP_DEADLINE_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
 #[tauri::command]

@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
+
+const buildId = process.env.AUDION_BUILD_ID?.trim() || randomBytes(4).toString("hex");
 
 const host = process.env.TAURI_DEV_HOST;
 
@@ -35,5 +38,6 @@ export default defineConfig(async () => ({
   },
   define: {
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version),
+    __APP_BUILD_ID__: JSON.stringify(buildId),
   },
 }));

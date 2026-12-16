@@ -6,7 +6,7 @@ import { activeBackend, currentTrack, currentTime, duration, isPlaying, shuffle,
 import { activeRemoteDevice as _activeRemoteDevice } from '$lib/stores/websocket';
 import { wsStore } from '$lib/stores/websocket';
 import { getTrackCoverSrc } from '$lib/api/tauri';
-import { tracks as libraryTracks, getTrackByIdSync } from '$lib/stores/library';
+import { tracks as libraryTracks, getTrackByIdSync, resolveTrackCover } from '$lib/stores/library';
 import type { Track } from '$lib/api/tauri';
 import { addToast } from '$lib/stores/toast';
 
@@ -105,6 +105,75 @@ export async function handleRemoteCommand(payload: any) {
     }
 }
 
+function isUsableRemoteCover(url: unknown): url is string {
+    return (
+        typeof url === 'string' &&
+        url.length > 0 &&
+        (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) &&
+        !url.includes('asset.localhost')
+    );
+}
+
+export function resolveRemoteTrackObject(remoteTrack: any): Track {
+    const remoteTrackId = Number(remoteTrack.id);
+    let localTrack: any = Number.isFinite(remoteTrackId) ? getTrackByIdSync(remoteTrackId) : null;
+
+    if (!localTrack) {
+        const $library = get(libraryTracks);
+        localTrack = $library.find(t =>
+            t.title === remoteTrack.title &&
+            t.artist === remoteTrack.artist
+        );
+    }
+
+    const remoteCover = isUsableRemoteCover(remoteTrack.coverUrl) ? remoteTrack.coverUrl : null;
+    const localResolved = localTrack ? resolveTrackCover(localTrack) : null;
+    const localCoverUrl = localTrack?.cover_url || (isUsableRemoteCover(localResolved) ? localResolved : null);
+
+    return {
+        ...remoteTrack,
+        ...(localTrack || {}),
+        id: Number.isFinite(remoteTrackId) ? remoteTrackId : (localTrack?.id ?? 0),
+        cover_url: localCoverUrl || remoteCover || null,
+        track_cover: localTrack?.track_cover ?? null,
+    } as Track;
+}
+
+let remoteTickerTimer: ReturnType<typeof setInterval> | null = null;
+let lastRemoteTickAt = 0;
+
+function stopRemoteTicker() {
+    if (remoteTickerTimer) {
+        clearInterval(remoteTickerTimer);
+        remoteTickerTimer = null;
+    }
+}
+
+export function syncRemoteTicker() {
+    const isRemoteActive = get(activeBackend) === 'remote' && get(isPlaying);
+    if (!isRemoteActive) {
+        stopRemoteTicker();
+        return;
+    }
+    if (remoteTickerTimer) return;
+
+    lastRemoteTickAt = Date.now();
+    remoteTickerTimer = setInterval(() => {
+        if (get(activeBackend) !== 'remote' || !get(isPlaying)) {
+            stopRemoteTicker();
+            return;
+        }
+        const now = Date.now();
+        const elapsed = Math.max(0, (now - lastRemoteTickAt) / 1000);
+        lastRemoteTickAt = now;
+        const dur = get(duration);
+        currentTime.update(t => {
+            const next = t + elapsed;
+            return dur > 0 ? Math.min(next, dur) : next;
+        });
+    }, 500);
+}
+
 export function handleRemotePlayerState(payload: any) {
     const isLocalPlaying = get(isPlaying) && get(activeBackend) !== 'remote';
 
@@ -121,24 +190,12 @@ export function handleRemotePlayerState(payload: any) {
             const remoteTrack = payload.track;
             const currentObj = get(currentTrack);
             const remoteTrackId = Number(remoteTrack.id);
+            const nextTrack = resolveRemoteTrackObject(remoteTrack);
+            const sameTrack = currentObj && Number(currentObj.id) === remoteTrackId;
+            const coverChanged = sameTrack && !currentObj?.cover_url && Boolean(nextTrack.cover_url);
 
-            if (!currentObj || Number(currentObj.id) !== remoteTrackId) {
-                let localTrack: any = getTrackByIdSync(remoteTrackId);
-
-                if (!localTrack) {
-                    const $library = get(libraryTracks);
-                    localTrack = $library.find(t =>
-                        t.title === remoteTrack.title &&
-                        t.artist === remoteTrack.artist
-                    );
-                }
-
-                currentTrack.set({
-                    ...remoteTrack,
-                    ...(localTrack || {}),
-                    id: remoteTrackId,
-                    track_cover: localTrack ? getTrackCoverSrc(localTrack) : remoteTrack.coverUrl,
-                } as any);
+            if (!sameTrack || coverChanged) {
+                currentTrack.set(nextTrack as any);
             }
         } else {
             if (get(currentTrack) !== null) currentTrack.set(null);
@@ -147,15 +204,18 @@ export function handleRemotePlayerState(payload: any) {
         if (get(isPlaying) !== payload.isPlaying) isPlaying.set(payload.isPlaying);
 
         const currentT = get(currentTime);
-        if (Math.abs(currentT - payload.currentTime) > 0.25 || payload.isPlaying === false) {
+        if (Math.abs(currentT - payload.currentTime) > 0.5 || payload.isPlaying === false) {
             currentTime.set(payload.currentTime);
         }
+        lastRemoteTickAt = Date.now();
 
         if (get(duration) !== payload.duration) duration.set(payload.duration);
 
         if (payload.volume !== undefined && get(volume) !== payload.volume) volume.set(payload.volume);
         if (payload.shuffle !== undefined && get(shuffle) !== payload.shuffle) shuffle.set(payload.shuffle);
         if (payload.repeat !== undefined && get(repeat) !== payload.repeat) repeat.set(payload.repeat);
+
+        syncRemoteTicker();
     }
 }
 

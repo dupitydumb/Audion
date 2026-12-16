@@ -105,6 +105,27 @@ export async function toggleLike(trackId: number): Promise<void> {
         } else {
             await likeTrack(targetId);
         }
+
+        // Two-way star sync for Subsonic tracks (fire-and-forget non-fatal)
+        void (async () => {
+            try {
+                let candidate = playing && playing.id === targetId ? playing : undefined;
+                if (!candidate) {
+                    const { tracks: libTracks } = await import('$lib/stores/library');
+                    candidate = get(libTracks).find((t) => t.id === targetId);
+                }
+                if (candidate?.source_type === 'subsonic' && candidate.external_id) {
+                    const { subsonicConnected, subsonicStar, subsonicUnstar } = await import('$lib/stores/subsonic');
+                    if (get(subsonicConnected)) {
+                        if (wasLiked) await subsonicUnstar(candidate.external_id);
+                        else await subsonicStar(candidate.external_id);
+                    }
+                }
+            } catch (syncErr) {
+                console.warn('[Liked] Subsonic star sync failed (non-fatal):', syncErr);
+            }
+        })();
+
         refreshAll().catch(() => {});
     } catch (error) {
         console.error('[Liked] Failed to toggle like:', error);

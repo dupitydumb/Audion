@@ -302,17 +302,29 @@ impl PlayerStateSync {
                     Some((idx, track)) => {
                         state.generation += 1;
                         state.current_track_id = Some(track.id);
-                        if also_play_natively {
+                        if also_play_natively
+                            && (!track.is_streaming || event_bridge::get_app_handle().is_none())
+                        {
                             if let Err(e) = playback
                                 .send(AudioCommand::Play(track.path.clone(), None))
                             {
                                 tracing::error!("[PLAYER] cold advance: failed to send AudioCommand::Play: {e}");
                             } else {
                                 // native auto advance (queue moved on its own,no js around to update the notification) =>
-                                // push the new track's metadata to MediaNotificationService
+                                // push the new track's metadata to MediaNotificationService / iOS NowPlaying
                                 #[cfg(target_os = "android")]
                                 crate::android_auto::jni_bridge::notify_track_changed_by_id(track.id, true);
+                                #[cfg(target_os = "ios")]
+                                crate::integrations::ios_audio::notify_track_changed_by_id(track.id, true);
                             }
+                        } else if matches!(reason, AdvanceReason::NativeAutoAdvance) {
+                            #[cfg(target_os = "ios")]
+                            crate::integrations::ios_audio::notify_track_changed_by_id(track.id, true);
+                        } else if matches!(reason, AdvanceReason::NativeNaturalEnd) && track.is_streaming {
+                            // Native engine stopped at end of track and is handing off to JS to resolve/start
+                            // the next streaming track (possibly via AVPlayer): keep app awake during handoff.
+                            #[cfg(target_os = "ios")]
+                            crate::integrations::ios_audio::begin_bg_task();
                         }
                         emit_directive(&PlayerDirective::Advance {
                             generation: state.generation,

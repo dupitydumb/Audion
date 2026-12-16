@@ -1,9 +1,8 @@
 <script lang="ts">
     import { _, locale } from "svelte-i18n";
-    import { onMount } from "svelte";
-    import { formatTrackArtists } from "$lib/utils/artists";
-    import { fade, slide, scale, fly } from "svelte/transition";
-    import { cubicOut } from "svelte/easing";
+    import { tweened } from "svelte/motion";
+    import { fade, scale, fly } from "svelte/transition";
+    import { cubicOut, backOut } from "svelte/easing";
     import {
         topTracks,
         topArtists,
@@ -11,40 +10,131 @@
         statsSummary,
     } from "$lib/stores/activity";
     import {
-        getAlbumArtSrc,
         getTopGenresFromMb,
         proxyFetchBytes,
         saveImageToGallery,
-        type Track,
     } from "$lib/api/tauri";
-    import { resolveTrackCover } from "$lib/stores/library";
+    import { getAlbumCoverFromTracks, resolveTrackCover } from "$lib/stores/library";
+    import { isMobile } from "$lib/stores/mobile";
+    import { addToast } from "$lib/stores/toast";
+    import { formatTrackArtists } from "$lib/utils/artists";
     import Icon from "$lib/components/Icon.svelte";
 
     export let show = false;
     export let onClose: () => void = () => {};
 
-    let currentSlide = 0;
-    let canvas: HTMLCanvasElement;
-    let recapPreviewCanvas: HTMLCanvasElement;
-    let isExporting = false;
-
-    type RecapTheme = "frosted" | "vinyl" | "mesh" | "minimal";
+    type RecapTheme = "poster" | "vinyl" | "polaroid" | "swiss";
     type RecapAspect = "9:16" | "1:1";
 
     const recapThemes: { id: RecapTheme; label: string }[] = [
-        { id: "frosted", label: "Frosted" },
+        { id: "poster", label: "Poster" },
         { id: "vinyl", label: "Vinyl" },
-        { id: "mesh", label: "Mesh" },
-        { id: "minimal", label: "Minimal" },
+        { id: "polaroid", label: "Print" },
+        { id: "swiss", label: "Swiss" },
     ];
 
-    let recapTheme: RecapTheme = "frosted";
+    const slides = [
+        { id: "intro", title: "Your Recap" },
+        { id: "top-tracks", title: "Top Tracks" },
+        { id: "top-artist", title: "Top Artist" },
+        { id: "summary", title: "Your Month in Music" },
+        { id: "top-genre", title: "Your Sound" },
+        { id: "final-recap", title: "The Full Picture" },
+    ];
+
+    let currentSlide = 0;
+    let slideDir = 1;
+    let canvas: HTMLCanvasElement;
+    let recapPreviewCanvas: HTMLCanvasElement;
+    let isExporting = false;
+    let isCopying = false;
+    let recapTheme: RecapTheme = "poster";
     let recapAspect: RecapAspect = "9:16";
 
     // Genre data from MusicBrainz
     let topGenres: [string, number][] = [];
     let genresLoading = false;
     let genresFetched = false;
+
+    const prefersReducedMotion = () =>
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    const animatedArtistPlays = tweened(0, { duration: 750, easing: cubicOut });
+    const animatedMinutes = tweened(0, { duration: 850, easing: cubicOut });
+    const animatedTotalPlays = tweened(0, { duration: 850, easing: cubicOut });
+    const animatedArtistsCount = tweened(0, { duration: 850, easing: cubicOut });
+    const animatedRing = tweened(0, { duration: 950, easing: cubicOut });
+
+    $: summaryMetrics = (() => {
+        const totalSeconds = $statsSummary?.total_duration_seconds || 0;
+        const mins = Math.floor(totalSeconds / 60);
+        const hours = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        const plays = $statsSummary?.total_plays || 0;
+        const avgMins = plays > 0 ? Math.max(0.1, totalSeconds / 60 / plays) : 0;
+
+        let tier = "First Spark";
+        let nextGoal = 60;
+        if (mins >= 5000) {
+            tier = "Sound Devotee";
+            nextGoal = 10000;
+        } else if (mins >= 1500) {
+            tier = "Deep Listener";
+            nextGoal = 5000;
+        } else if (mins >= 500) {
+            tier = "Daily Groove";
+            nextGoal = 1500;
+        } else if (mins >= 60) {
+            tier = "Warm Rotation";
+            nextGoal = 500;
+        }
+
+        const goalPct = Math.min(
+            100,
+            Math.max(mins > 0 ? 8 : 0, Math.round((mins / nextGoal) * 100))
+        );
+
+        const maxTrackPlays = $topTracks[0]?.play_count || 1;
+        const rawBars = Array.from({ length: 7 }, (_, idx) => {
+            const track = $topTracks[idx];
+            if (!track) return 0.24 + (idx % 3) * 0.1;
+            return Math.min(1, Math.max(0.28, track.play_count / maxTrackPlays));
+        });
+
+        return {
+            mins,
+            hours,
+            remMins,
+            plays,
+            avgMins,
+            tier,
+            nextGoal,
+            goalPct,
+            artistsCount: $topArtists.length,
+            tracksCount: $topTracks.length,
+            sparkBars: rawBars,
+        };
+    })();
+
+    $: if (show && currentSlide === 2) {
+        const target = $topArtists[0]?.play_count || 0;
+        const dur = prefersReducedMotion() ? 0 : 750;
+        animatedArtistPlays.set(0, { duration: 0 });
+        animatedArtistPlays.set(target, { duration: dur });
+    }
+
+    $: if (show && currentSlide === 3) {
+        const dur = prefersReducedMotion() ? 0 : 900;
+        animatedMinutes.set(0, { duration: 0 });
+        animatedTotalPlays.set(0, { duration: 0 });
+        animatedArtistsCount.set(0, { duration: 0 });
+        animatedRing.set(0, { duration: 0 });
+        animatedMinutes.set(summaryMetrics.mins, { duration: dur });
+        animatedTotalPlays.set(summaryMetrics.plays, { duration: dur });
+        animatedArtistsCount.set(summaryMetrics.artistsCount, { duration: dur });
+        animatedRing.set(summaryMetrics.goalPct / 100, { duration: prefersReducedMotion() ? 0 : 1050 });
+    }
 
     async function fetchGenres() {
         if (genresFetched || genresLoading) return;
@@ -72,9 +162,11 @@
             if (albumId) seenAlbums.add(albumId);
             urls.push(u);
         };
-        for (const alb of $topAlbums) {
+        for (const entry of $topAlbums) {
             if (urls.length >= 4) break;
-            if (alb.album_art) pushUrl(getAlbumArtSrc(alb.album_art), alb.id);
+            if (entry.album) {
+                pushUrl(getAlbumCoverFromTracks(entry.album.id), entry.album.id);
+            }
         }
         for (const item of $topTracks) {
             if (urls.length >= 4) break;
@@ -83,11 +175,29 @@
         return urls;
     })();
 
-    // Reset to first slide whenever reopened, and fetch data
+    // Best cover art representing #1 Top Artist for Slide 2 spotlight
+    $: topArtistCover = (() => {
+        const topName = ($topArtists[0]?.artist ?? "").toString().trim().toLowerCase();
+        if (!topName) return recapCovers[0] ?? null;
+        const albumMatch = $topAlbums.find((e) =>
+            (e.album?.artist ?? "").toLowerCase().includes(topName)
+        );
+        if (albumMatch?.album) {
+            const art = getAlbumCoverFromTracks(albumMatch.album.id);
+            if (art) return art;
+        }
+        const trackMatch = $topTracks.find((t) =>
+            (formatTrackArtists(t.track) || "").toLowerCase().includes(topName)
+        );
+        if (trackMatch) return resolveTrackCover(trackMatch.track);
+        return recapCovers[0] ?? null;
+    })();
+
     let wasShown = false;
     $: {
         if (show && !wasShown) {
             currentSlide = 0;
+            slideDir = 1;
         }
         wasShown = show;
     }
@@ -136,47 +246,40 @@
         .format(new Date())
         .replace(/^./u, (c) => c.toUpperCase());
 
-    const slides = [
-        { id: "intro", title: "Your Recap" },
-        { id: "top-tracks", title: "Top Tracks" },
-        { id: "top-artist", title: "Top Artist" },
-        { id: "summary", title: "Your Month in Music" },
-        { id: "top-genre", title: "Your Sound" },
-        { id: "final-recap", title: "The Full Picture" },
-    ];
+    function goToSlide(index: number) {
+        if (index < 0 || index >= slides.length || index === currentSlide) return;
+        slideDir = index > currentSlide ? 1 : -1;
+        currentSlide = index;
+    }
 
     function nextSlide() {
         if (currentSlide < slides.length - 1) {
+            slideDir = 1;
             currentSlide++;
         }
     }
 
     function prevSlide() {
         if (currentSlide > 0) {
+            slideDir = -1;
             currentSlide--;
         }
     }
 
-    // fun personality labels for the top artist
     function getArtistLabel(playCount: number): string {
-        if (playCount > 100) return $_('recap.labelObsession');
-        if (playCount > 50) return $_('recap.labelDailyBread');
-        if (playCount > 20) return $_('recap.labelMoodMaker');
-        return $_('recap.labelNewDiscovery');
+        if (playCount > 100) return $_("recap.labelObsession");
+        if (playCount > 50) return $_("recap.labelDailyBread");
+        if (playCount > 20) return $_("recap.labelMoodMaker");
+        return $_("recap.labelNewDiscovery");
     }
 
-    // fun facts based on minutes
     function getFunFact(minutes: number): string {
-        if (minutes > 10000)
-            return $_('recap.funFactMoon');
-        if (minutes > 5000)
-            return $_('recap.funFactLotr');
-        if (minutes > 1000)
-            return $_('recap.funFactGym');
-        return $_('recap.funFactStarting');
+        if (minutes > 10000) return $_("recap.funFactMoon");
+        if (minutes > 5000) return $_("recap.funFactLotr");
+        if (minutes > 1000) return $_("recap.funFactGym");
+        return $_("recap.funFactStarting");
     }
 
-    // Helper to format duration
     function formatMinutes(seconds: number): string {
         return Math.floor(seconds / 60).toLocaleString();
     }
@@ -199,7 +302,6 @@
 
     const imageCache = new Map<string, HTMLImageElement>();
 
-    // Helper to load image for canvas (cached, fast-path for Tauri asset URLs, hard 2s timeout)
     async function loadImage(src: string): Promise<HTMLImageElement> {
         const cached = imageCache.get(src);
         if (cached) return cached;
@@ -245,200 +347,25 @@
         ]);
     }
 
-    async function exportToImage() {
-        if (!canvas) return;
-        isExporting = true;
+    // ─────────────────────────────────────────────────────────────────────────
+    // Canvas Helpers (aligned with Share Lyrics card typography & quality)
+    // ─────────────────────────────────────────────────────────────────────────
+    const CARD_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
-        try {
-            const ctx = canvas.getContext("2d");
-            if (!ctx) return;
-
-            // 1080x1920 is standard for IG stories; 1080x1080 for square summary posts
-            const exportWidth = 1080;
-            const exportHeight =
-                currentSlide === 5 && recapAspect === "1:1" ? 1080 : 1920;
-            canvas.width = exportWidth;
-            canvas.height = exportHeight;
-
-            if (currentSlide === 5) {
-                await drawFinalRecap(ctx, exportWidth, exportHeight);
-            } else {
-                // Premium Gradient Background
-                const grad = ctx.createLinearGradient(0, 0, 1080, 1920);
-                grad.addColorStop(0, "#000000");
-                grad.addColorStop(0.5, "#1a1a1a");
-                grad.addColorStop(1, "#000000");
-                ctx.fillStyle = grad;
-                ctx.fillRect(0, 0, 1080, 1920);
-
-                // Vibrant mesh glow based on slide
-                const meshGrad = ctx.createRadialGradient(
-                    540,
-                    960,
-                    0,
-                    540,
-                    960,
-                    1500,
-                );
-                if (currentSlide === 1) {
-                    meshGrad.addColorStop(0, "rgba(255, 0, 128, 0.4)");
-                } else if (currentSlide === 2) {
-                    meshGrad.addColorStop(0, "rgba(0, 223, 216, 0.4)");
-                } else {
-                    meshGrad.addColorStop(0, "rgba(30, 215, 96, 0.4)");
-                }
-                meshGrad.addColorStop(1, "rgba(0,0,0,0)");
-                ctx.fillStyle = meshGrad;
-                ctx.fillRect(0, 0, 1080, 1920);
-
-                // Header
-                ctx.fillStyle = "#ffffff";
-                ctx.font = "900 40px Inter, sans-serif";
-                ctx.textAlign = "center";
-                ctx.fillText("AUDION RECAP", 540, 120);
-
-                if (currentSlide === 0) await drawIntro(ctx);
-                else if (currentSlide === 1) await drawTopTracks(ctx);
-                else if (currentSlide === 2) await drawTopArtist(ctx);
-                else if (currentSlide === 3) await drawSummary(ctx);
-                else if (currentSlide === 4) await drawGenreSlide(ctx);
-
-                // Footer
-                ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-                ctx.font = "bold 32px Inter, sans-serif";
-                ctx.fillText("AUDION", 540, 1820);
-            }
-
-            const dataUrl = canvas.toDataURL("image/png");
-            const base64Data = dataUrl.split(",")[1];
-            const fileName = `audion-wrapped-${monthSlug}.png`;
-
-            await saveImageToGallery(base64Data, fileName);
-            // Optional: You could show a "Saved to gallery" toast here if available
-        } catch (error) {
-            console.error("Export failed:", error);
-        } finally {
-            isExporting = false;
+    function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+        if (!text) return "";
+        if (ctx.measureText(text).width <= maxWidth) return text;
+        const ellipsis = "…";
+        let low = 0;
+        let high = text.length;
+        while (low < high) {
+            const mid = Math.ceil((low + high) / 2);
+            const candidate = text.slice(0, mid).trimEnd() + ellipsis;
+            if (ctx.measureText(candidate).width <= maxWidth) low = mid;
+            else high = mid - 1;
         }
-    }
-
-    async function drawIntro(ctx: CanvasRenderingContext2D) {
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "900 120px Inter, sans-serif";
-        ctx.fillText($_("recap.your"), 540, 800);
-        ctx.fillText(currentMonthName, 540, 950);
-        ctx.fillText($_("recap.recapWord"), 540, 1100);
-    }
-
-    async function drawTopTracks(ctx: CanvasRenderingContext2D) {
-        ctx.textAlign = "left";
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "900 100px Inter, sans-serif";
-        ctx.fillText($_("recap.yourTop"), 100, 300);
-        ctx.fillText($_("recap.tracks"), 100, 410);
-
-        const tracks = $topTracks.slice(0, 5);
-        let y = 600;
-
-        for (let i = 0; i < tracks.length; i++) {
-            const track = tracks[i].track;
-            const coverSrc = resolveTrackCover(track);
-
-            if (coverSrc) {
-                try {
-                    const img = await loadImage(coverSrc);
-                    ctx.drawImage(img, 100, y, 160, 160);
-                } catch {
-                    ctx.fillStyle = "rgba(255,255,255,0.1)";
-                    ctx.fillRect(100, y, 160, 160);
-                }
-            }
-
-            ctx.fillStyle = "#ffffff";
-            ctx.font = "bold 60px Inter, sans-serif";
-            ctx.fillText((i + 1).toString(), 300, y + 60);
-
-            ctx.font = "bold 48px Inter, sans-serif";
-            ctx.fillText(track.title || $_("common.unknownTrack"), 300, y + 110);
-
-            ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-            ctx.font = "32px Inter, sans-serif";
-            ctx.fillText(formatTrackArtists(track) || $_("common.unknownArtist"), 300, y + 155);
-
-            y += 240;
-        }
-    }
-
-    async function drawTopArtist(ctx: CanvasRenderingContext2D) {
-        const topArt = $topArtists[0];
-        if (!topArt) return;
-
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 70px Inter, sans-serif";
-        ctx.fillText($_("recap.numberOneArtist"), 540, 500);
-
-        ctx.font = "900 140px Inter, sans-serif";
-        ctx.fillText(topArt.artist.toString(), 540, 900);
-
-        ctx.font = "bold 60px Inter, sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,0.9)";
-        ctx.fillText(`${topArt.play_count} ${$_("recap.plays")}`, 540, 1100);
-
-        ctx.font = "italic bold 50px Inter, sans-serif";
-        ctx.fillText(getArtistLabel(topArt.play_count), 540, 1200);
-    }
-
-    async function drawSummary(ctx: CanvasRenderingContext2D) {
-        if (!$statsSummary) return;
-
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "900 120px Inter, sans-serif";
-        ctx.fillText($_("recap.yourMonth"), 540, 400);
-        ctx.fillText($_("recap.inMusic"), 540, 530);
-
-        ctx.font = "900 240px Inter, sans-serif";
-        ctx.fillText(
-            formatMinutes($statsSummary.total_duration_seconds),
-            540,
-            900,
-        );
-
-        ctx.font = "bold 60px Inter, sans-serif";
-        ctx.fillText($_("recap.minutesListened").toUpperCase(), 540, 1000);
-
-        ctx.font = "900 200px Inter, sans-serif";
-        ctx.fillText($statsSummary.total_plays.toString(), 540, 1350);
-        ctx.fillText($_("recap.totalPlays").toUpperCase(), 540, 1450);
-    }
-
-    async function drawGenreSlide(ctx: CanvasRenderingContext2D) {
-        ctx.textAlign = "center";
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "900 90px Inter, sans-serif";
-        ctx.fillText($_("recap.yourSound").toUpperCase(), 540, 350);
-
-        if (topGenres.length > 0) {
-            const [topGenre] = topGenres[0];
-            ctx.font = "900 180px Inter, sans-serif";
-            ctx.fillStyle = "#a78bfa";
-            ctx.fillText(topGenre, 540, 700);
-
-            if (topGenres.length > 1) {
-                ctx.font = "bold 60px Inter, sans-serif";
-                ctx.fillStyle = "rgba(255,255,255,0.7)";
-                ctx.fillText($_("recap.alsoInto"), 540, 900);
-                topGenres.slice(1).forEach(([genre], i) => {
-                    ctx.fillText(genre, 540, 990 + i * 90);
-                });
-            }
-        } else {
-            ctx.font = "bold 70px Inter, sans-serif";
-            ctx.fillStyle = "rgba(255,255,255,0.5)";
-            ctx.fillText($_("recap.genreEmptyLine1"), 540, 600);
-            ctx.fillText($_("recap.genreEmptyLine2"), 540, 700);
-        }
+        return low > 0 ? text.slice(0, low).trimEnd() + ellipsis : ellipsis;
     }
 
     function roundRectPath(
@@ -447,7 +374,7 @@
         y: number,
         w: number,
         h: number,
-        r: number,
+        r: number
     ) {
         const radius = Math.min(r, w / 2, h / 2);
         ctx.beginPath();
@@ -465,17 +392,14 @@
         dx: number,
         dy: number,
         dw: number,
-        dh: number,
+        dh: number
     ) {
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
         if (!iw || !ih) return;
         const targetRatio = dw / dh;
         const srcRatio = iw / ih;
-        let sx = 0,
-            sy = 0,
-            sw = iw,
-            sh = ih;
+        let sx = 0, sy = 0, sw = iw, sh = ih;
         if (srcRatio > targetRatio) {
             sw = ih * targetRatio;
             sx = (iw - sw) / 2;
@@ -486,370 +410,818 @@
         ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
     }
 
-    async function drawFinalRecap(
+    function drawSoftBlurredCover(
         ctx: CanvasRenderingContext2D,
-        width = 1080,
-        height = 1920,
+        img: HTMLImageElement,
+        width: number,
+        height: number,
+        alpha = 0.45
     ) {
+        // Fast offscreen downsample blur (WebView-safe, no 70px filter stalls)
+        const blurCanvas = document.createElement("canvas");
+        blurCanvas.width = 48;
+        blurCanvas.height = 48;
+        const bctx = blurCanvas.getContext("2d");
+        if (!bctx) return;
+        bctx.drawImage(img, 0, 0, 48, 48);
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        const scale = Math.max(width / img.width, height / img.height) * 1.15;
+        const sw = img.width * scale;
+        const sh = img.height * scale;
+        ctx.drawImage(blurCanvas, (width - sw) / 2, (height - sh) / 2, sw, sh);
+        ctx.restore();
+    }
+
+    function extractCoverAccent(img: HTMLImageElement | null, fallback: string): string {
+        if (!img) return fallback;
+        try {
+            const off = document.createElement("canvas");
+            off.width = 4;
+            off.height = 4;
+            const octx = off.getContext("2d");
+            if (!octx) return fallback;
+            octx.drawImage(img, 0, 0, 4, 4);
+            const data = octx.getImageData(0, 0, 4, 4).data;
+            let bestR = 0, bestG = 0, bestB = 0, bestSat = -1;
+            for (let i = 0; i < data.length; i += 4) {
+                const r = data[i], g = data[i + 1], b = data[i + 2];
+                const max = Math.max(r, g, b), min = Math.min(r, g, b);
+                const sat = max === 0 ? 0 : (max - min) / max;
+                if (max > 60 && sat > bestSat) {
+                    bestSat = sat;
+                    bestR = r; bestG = g; bestB = b;
+                }
+            }
+            if (bestSat > 0.15) return `rgb(${bestR}, ${bestG}, ${bestB})`;
+        } catch {
+            // Tainted cover; keep CSS accent fallback
+        }
+        return fallback;
+    }
+
+    function drawCoverGridOrSingle(
+        ctx: CanvasRenderingContext2D,
+        covers: HTMLImageElement[],
+        x: number,
+        y: number,
+        size: number,
+        radius: number,
+        accentColor: string
+    ) {
+        if (covers.length >= 4) {
+            const gap = Math.round(size * 0.025);
+            const cell = (size - gap) / 2;
+            const coords = [
+                [x, y],
+                [x + cell + gap, y],
+                [x, y + cell + gap],
+                [x + cell + gap, y + cell + gap],
+            ];
+            for (let i = 0; i < 4; i++) {
+                const [cx, cy] = coords[i];
+                ctx.save();
+                roundRectPath(ctx, cx, cy, cell, cell, Math.max(8, radius * 0.55));
+                ctx.clip();
+                drawImageCover(ctx, covers[i], cx, cy, cell, cell);
+                ctx.restore();
+            }
+        } else if (covers.length >= 1) {
+            ctx.save();
+            roundRectPath(ctx, x, y, size, size, radius);
+            ctx.clip();
+            drawImageCover(ctx, covers[0], x, y, size, size);
+            ctx.restore();
+        } else {
+            ctx.save();
+            roundRectPath(ctx, x, y, size, size, radius);
+            ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+            ctx.fill();
+            ctx.strokeStyle = accentColor;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(x + size / 2, y + size / 2, size * 0.24, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+        }
+    }
+
+    function drawTwoColRankLists(
+        ctx: CanvasRenderingContext2D,
+        x1: number,
+        x2: number,
+        y: number,
+        colW: number,
+        rowStep: number,
+        fontSize: number,
+        labelColor: string,
+        textColor: string,
+        accentColor: string,
+        maxRows: number
+    ) {
+        ctx.textAlign = "left";
+        ctx.fillStyle = labelColor;
+        ctx.font = `800 ${Math.max(16, Math.round(fontSize * 0.62))}px ${CARD_FONT}`;
+        ctx.fillText($_("recap.topArtists").toUpperCase(), x1, y);
+        ctx.fillText($_("recap.topSongs").toUpperCase(), x2, y);
+
+        const rowStartY = y + Math.round(rowStep * 0.85);
+
+        $topArtists.slice(0, maxRows).forEach((art, i) => {
+            const ry = rowStartY + i * rowStep;
+            ctx.fillStyle = accentColor;
+            ctx.font = `900 ${fontSize}px ${CARD_FONT}`;
+            ctx.fillText(`${i + 1}`, x1, ry);
+
+            const raw = (art?.artist ?? $_("common.unknownArtist")).toString();
+            ctx.fillStyle = textColor;
+            ctx.font = `700 ${fontSize}px ${CARD_FONT}`;
+            ctx.fillText(truncateText(ctx, raw, colW - 38), x1 + 36, ry);
+        });
+
+        $topTracks.slice(0, maxRows).forEach((item, i) => {
+            const ry = rowStartY + i * rowStep;
+            ctx.fillStyle = accentColor;
+            ctx.font = `900 ${fontSize}px ${CARD_FONT}`;
+            ctx.fillText(`${i + 1}`, x2, ry);
+
+            const titleText = item.track.title || $_("common.unknownTrack");
+            ctx.fillStyle = textColor;
+            ctx.font = `700 ${fontSize}px ${CARD_FONT}`;
+            ctx.fillText(truncateText(ctx, titleText, colW - 38), x2 + 36, ry);
+        });
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Shareable Recap Card Dispatcher (4 Unique Share-Lyrics-Aligned Layouts)
+    // ─────────────────────────────────────────────────────────────────────────
+    async function drawFinalRecap(ctx: CanvasRenderingContext2D, width = 1080, height = 1920) {
         const year = new Date().getFullYear().toString();
         const isSquare = height === 1080;
         const cssAccent =
             typeof window !== "undefined"
-                ? getComputedStyle(document.documentElement)
-                      .getPropertyValue("--accent-primary")
-                      .trim()
+                ? getComputedStyle(document.documentElement).getPropertyValue("--accent-primary").trim()
                 : "";
-        const accentColor = cssAccent || "#1db954";
+        const baseAccent = cssAccent || "#1db954";
 
         const loadedCovers = (
-            await Promise.all(
-                recapCovers.slice(0, 4).map((url) => loadImage(url).catch(() => null)),
-            )
+            await Promise.all(recapCovers.slice(0, 4).map((url) => loadImage(url).catch(() => null)))
         ).filter((img): img is HTMLImageElement => img !== null);
 
-        // Backdrop by template
-        ctx.fillStyle = recapTheme === "minimal" ? "#0d0e12" : "#08090e";
-        ctx.fillRect(0, 0, width, height);
-
-        if (recapTheme === "frosted" && loadedCovers[0]) {
-            // Downsample to a tiny offscreen canvas instead of running a huge 70px blur on 1080x1920 (which freezes WebViews)
-            const blurCanvas = document.createElement("canvas");
-            blurCanvas.width = 48;
-            blurCanvas.height = 48;
-            const bctx = blurCanvas.getContext("2d");
-            if (bctx) {
-                bctx.drawImage(loadedCovers[0], 0, 0, 48, 48);
-                ctx.save();
-                ctx.globalAlpha = 0.42;
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = "high";
-                const scale =
-                    Math.max(
-                        width / loadedCovers[0].width,
-                        height / loadedCovers[0].height,
-                    ) * 1.15;
-                const sw = loadedCovers[0].width * scale;
-                const sh = loadedCovers[0].height * scale;
-                ctx.drawImage(
-                    blurCanvas,
-                    (width - sw) / 2,
-                    (height - sh) / 2,
-                    sw,
-                    sh,
-                );
-                ctx.restore();
-            }
-        } else if (recapTheme === "mesh") {
-            const gradTL = ctx.createRadialGradient(
-                width * 0.2,
-                height * 0.16,
-                0,
-                width * 0.2,
-                height * 0.16,
-                width * 0.85,
-            );
-            gradTL.addColorStop(0, accentColor + "66");
-            gradTL.addColorStop(1, "rgba(0, 0, 0, 0)");
-            ctx.fillStyle = gradTL;
-            ctx.fillRect(0, 0, width, height);
-
-            const gradBR = ctx.createRadialGradient(
-                width * 0.82,
-                height * 0.84,
-                0,
-                width * 0.82,
-                height * 0.84,
-                width * 0.8,
-            );
-            gradBR.addColorStop(0, "rgba(72, 132, 255, 0.34)");
-            gradBR.addColorStop(1, "rgba(0, 0, 0, 0)");
-            ctx.fillStyle = gradBR;
-            ctx.fillRect(0, 0, width, height);
-        } else if (recapTheme === "vinyl") {
-            const studioGlow = ctx.createRadialGradient(
-                width / 2,
-                height * 0.35,
-                0,
-                width / 2,
-                height * 0.35,
-                width * 0.75,
-            );
-            studioGlow.addColorStop(0, "rgba(255, 255, 255, 0.08)");
-            studioGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
-            ctx.fillStyle = studioGlow;
-            ctx.fillRect(0, 0, width, height);
-        } else if (recapTheme === "minimal") {
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
-            ctx.lineWidth = 2;
-            ctx.strokeRect(36, 36, width - 72, height - 72);
-        }
-
-        // Card surface
-        const cardX = 56;
-        const cardY = isSquare ? 56 : 112;
-        const cardW = width - cardX * 2;
-        const cardH = height - cardY * 2;
-
-        if (recapTheme !== "minimal") {
-            ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
-            roundRectPath(ctx, cardX, cardY + 14, cardW, cardH, 44);
-            ctx.fill();
-
-            ctx.fillStyle =
-                recapTheme === "frosted"
-                    ? "rgba(18, 20, 28, 0.78)"
-                    : recapTheme === "vinyl"
-                      ? "#131419"
-                      : "rgba(16, 17, 24, 0.85)";
-            roundRectPath(ctx, cardX, cardY, cardW, cardH, 44);
-            ctx.fill();
-
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-            ctx.lineWidth = 2.5;
-            roundRectPath(ctx, cardX, cardY, cardW, cardH, 44);
-            ctx.stroke();
-        }
-
-        const pad = isSquare ? 44 : 52;
-        const innerX = cardX + pad;
-        const innerW = cardW - pad * 2;
-
-        // Header row
-        ctx.textAlign = "left";
-        ctx.fillStyle = accentColor;
-        ctx.font = "900 24px Inter, sans-serif";
-        ctx.fillText(
-            $_("recap.recapYear", { values: { year } }).toUpperCase(),
-            innerX,
-            cardY + (isSquare ? 54 : 68),
-        );
-
+        let logoImg: HTMLImageElement | null = null;
         try {
-            const logoImg = await loadImage("/logo.png");
-            const logoSize = isSquare ? 42 : 48;
-            ctx.drawImage(
-                logoImg,
-                cardX + cardW - pad - logoSize,
-                cardY + (isSquare ? 28 : 38),
-                logoSize,
-                logoSize,
-            );
+            logoImg = await loadImage("/logo.png");
         } catch {}
 
-        // Visual hero block (Album collage, single cover, or Vinyl sleeve + disc)
-        const artSize = isSquare ? 260 : 560;
-        const artY = cardY + (isSquare ? 90 : 124);
-        const artX =
-            recapTheme === "vinyl"
-                ? innerX + (isSquare ? 24 : 56)
-                : (width - artSize) / 2;
+        const accentColor = extractCoverAccent(loadedCovers[0] ?? null, baseAccent);
+        const minutesVal = formatMinutes($statsSummary?.total_duration_seconds || 0);
+        const playsVal = ($statsSummary?.total_plays || 0).toLocaleString();
+        const genreVal = topGenres[0] ? topGenres[0][0] : $_("recap.musicFallback");
+        const topArtistName = ($topArtists[0]?.artist ?? $_("common.unknownArtist")).toString();
+        const topArtistPlays = $topArtists[0]?.play_count ?? 0;
 
         if (recapTheme === "vinyl") {
-            // Vinyl record peeking out to the right of the sleeve
-            const discR = artSize * 0.46;
-            const discCx = artX + artSize * 0.92;
-            const discCy = artY + artSize / 2;
-
-            ctx.save();
-            ctx.fillStyle = "#0a0a0c";
-            ctx.beginPath();
-            ctx.arc(discCx, discCy, discR, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.strokeStyle = "rgba(255,255,255,0.09)";
-            ctx.lineWidth = 2;
-            for (const rFrac of [0.85, 0.72, 0.58]) {
-                ctx.beginPath();
-                ctx.arc(discCx, discCy, discR * rFrac, 0, Math.PI * 2);
-                ctx.stroke();
-            }
-
-            ctx.fillStyle = accentColor;
-            ctx.beginPath();
-            ctx.arc(discCx, discCy, discR * 0.28, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = "#0a0a0c";
-            ctx.beginPath();
-            ctx.arc(discCx, discCy, discR * 0.08, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-        }
-
-        if (loadedCovers.length >= 4 && recapTheme !== "vinyl") {
-            const gap = isSquare ? 8 : 14;
-            const cell = (artSize - gap) / 2;
-            const positions = [
-                [artX, artY],
-                [artX + cell + gap, artY],
-                [artX, artY + cell + gap],
-                [artX + cell + gap, artY + cell + gap],
-            ];
-            for (let i = 0; i < 4; i++) {
-                const [cx, cy] = positions[i];
-                ctx.save();
-                roundRectPath(ctx, cx, cy, cell, cell, 18);
-                ctx.clip();
-                drawImageCover(ctx, loadedCovers[i], cx, cy, cell, cell);
-                ctx.restore();
-            }
-        } else if (loadedCovers.length >= 1) {
-            ctx.save();
-            roundRectPath(ctx, artX, artY, artSize, artSize, 24);
-            ctx.clip();
-            drawImageCover(ctx, loadedCovers[0], artX, artY, artSize, artSize);
-            ctx.restore();
+            drawVinylRecap(ctx, width, height, isSquare, year, accentColor, loadedCovers, logoImg, minutesVal, playsVal, genreVal, topArtistName, topArtistPlays);
+        } else if (recapTheme === "polaroid") {
+            drawPolaroidRecap(ctx, width, height, isSquare, year, accentColor, loadedCovers, logoImg, minutesVal, playsVal, genreVal, topArtistName, topArtistPlays);
+        } else if (recapTheme === "swiss") {
+            drawSwissRecap(ctx, width, height, isSquare, year, accentColor, loadedCovers, minutesVal, playsVal, genreVal, topArtistName, topArtistPlays);
         } else {
-            ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
-            roundRectPath(ctx, artX, artY, artSize, artSize, 24);
-            ctx.fill();
-            ctx.strokeStyle = accentColor;
-            ctx.lineWidth = 4;
-            ctx.beginPath();
-            ctx.arc(artX + artSize / 2, artY + artSize / 2, artSize * 0.24, 0, Math.PI * 2);
-            ctx.stroke();
+            drawPosterRecap(ctx, width, height, isSquare, year, accentColor, loadedCovers, logoImg, minutesVal, playsVal, genreVal, topArtistName, topArtistPlays);
+        }
+    }
+
+    // THEME 1: EDITORIAL POSTER (Hero artwork bleed + headline + ruled rankings)
+    function drawPosterRecap(
+        ctx: CanvasRenderingContext2D,
+        width: number,
+        height: number,
+        isSquare: boolean,
+        year: string,
+        accentColor: string,
+        covers: HTMLImageElement[],
+        logoImg: HTMLImageElement | null,
+        minutesVal: string,
+        playsVal: string,
+        genreVal: string,
+        topArtistName: string,
+        topArtistPlays: number
+    ) {
+        ctx.fillStyle = "#08090d";
+        ctx.fillRect(0, 0, width, height);
+
+        if (covers[0]) {
+            drawSoftBlurredCover(ctx, covers[0], width, height, 0.52);
         }
 
-        // Top artists and songs columns
-        const listY = artY + artSize + (isSquare ? 44 : 68);
-        const col1X = innerX;
-        const col2X = innerX + innerW * 0.51;
-        const rowStep = isSquare ? 42 : 70;
-        const fontSize = isSquare ? 24 : 33;
+        const scrim = ctx.createLinearGradient(0, 0, 0, height);
+        scrim.addColorStop(0, "rgba(8, 9, 13, 0.35)");
+        scrim.addColorStop(isSquare ? 0.38 : 0.46, "rgba(8, 9, 13, 0.78)");
+        scrim.addColorStop(1, "rgba(6, 7, 10, 0.96)");
+        ctx.fillStyle = scrim;
+        ctx.fillRect(0, 0, width, height);
+
+        const padX = 76;
+        const innerW = width - padX * 2;
+        const headerY = isSquare ? 68 : 96;
 
         ctx.textAlign = "left";
-        ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
-        ctx.font = `800 ${isSquare ? 18 : 22}px Inter, sans-serif`;
-        ctx.fillText($_("recap.topArtists").toUpperCase(), col1X, listY);
-        ctx.fillText($_("recap.topSongs").toUpperCase(), col2X, listY);
+        ctx.fillStyle = accentColor;
+        ctx.font = `800 22px ${CARD_FONT}`;
+        ctx.fillText(`${currentMonthName.toUpperCase()} ${year}`, padX, headerY);
 
-        $topArtists.slice(0, 5).forEach((art, i) => {
-            const y = listY + (isSquare ? 40 : 60) + i * rowStep;
-            ctx.fillStyle = accentColor;
-            ctx.font = `900 ${fontSize}px Inter, sans-serif`;
-            ctx.fillText(`${i + 1}`, col1X, y);
+        if (logoImg) {
+            ctx.drawImage(logoImg, width - padX - 42, headerY - 30, 42, 42);
+        }
 
-            const raw = (art?.artist ?? $_("common.unknownArtist")).toString();
-            const name = raw.length > 16 ? raw.substring(0, 14) + "…" : raw;
-            ctx.fillStyle = "#ffffff";
-            ctx.font = `700 ${fontSize}px Inter, sans-serif`;
-            ctx.fillText(name, col1X + 36, y);
-        });
+        if (isSquare) {
+            // 1:1 Square Poster: Left collage + Right Hero Artist & Stat stack, then Top Artists / Songs
+            const artSize = 236;
+            const artY = headerY + 34;
 
-        $topTracks.slice(0, 5).forEach((item, i) => {
-            const y = listY + (isSquare ? 40 : 60) + i * rowStep;
-            ctx.fillStyle = accentColor;
-            ctx.font = `900 ${fontSize}px Inter, sans-serif`;
-            ctx.fillText(`${i + 1}`, col2X, y);
-
-            const titleText = item.track.title || $_("common.unknownTrack");
-            const title =
-                titleText.length > 17 ? titleText.substring(0, 15) + "…" : titleText;
-            ctx.fillStyle = "#ffffff";
-            ctx.font = `700 ${fontSize}px Inter, sans-serif`;
-            ctx.fillText(title, col2X + 36, y);
-        });
-
-        // #1 Artist spotlight strip on tall 9:16 card to balance vertical rhythm
-        const pillH = isSquare ? 104 : 148;
-        const bottomPad = isSquare ? 36 : 76;
-        const pillY = cardY + cardH - bottomPad - pillH;
-
-        if (!isSquare && $topArtists[0]) {
-            const spotH = 128;
-            const spotY = pillY - 24 - spotH;
-            ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
-            roundRectPath(ctx, innerX, spotY, innerW, spotH, 22);
+            ctx.save();
+            ctx.shadowColor = "rgba(0,0,0,0.55)";
+            ctx.shadowBlur = 32;
+            ctx.shadowOffsetY = 12;
+            roundRectPath(ctx, padX, artY, artSize, artSize, 20);
+            ctx.fillStyle = "#161820";
             ctx.fill();
-            ctx.strokeStyle = accentColor + "55";
+            ctx.restore();
+            drawCoverGridOrSingle(ctx, covers, padX, artY, artSize, 20, accentColor);
+
+            const infoX = padX + artSize + 36;
+            const infoW = width - padX - infoX;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+            ctx.font = `700 18px ${CARD_FONT}`;
+            ctx.fillText($_("recap.numberOneArtist").toUpperCase(), infoX, artY + 46);
+
+            ctx.fillStyle = "#ffffff";
+            ctx.font = `900 48px ${CARD_FONT}`;
+            ctx.fillText(truncateText(ctx, topArtistName, infoW), infoX, artY + 102);
+
+            ctx.fillStyle = accentColor;
+            ctx.font = `700 24px ${CARD_FONT}`;
+            ctx.fillText(`${topArtistPlays} ${$_("recap.plays")}`, infoX, artY + 144);
+
+            ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+            ctx.font = `600 22px ${CARD_FONT}`;
+            ctx.fillText(
+                truncateText(ctx, `${minutesVal} MIN · ${playsVal} PLAYS · ${genreVal.toUpperCase()}`, infoW),
+                infoX,
+                artY + 206
+            );
+
+            const ruleY = artY + artSize + 38;
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
             ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(padX, ruleY);
+            ctx.lineTo(width - padX, ruleY);
             ctx.stroke();
 
-            ctx.textAlign = "left";
-            ctx.fillStyle = accentColor;
-            ctx.font = "800 20px Inter, sans-serif";
-            ctx.fillText($_("recap.numberOneArtist").toUpperCase(), innerX + 28, spotY + 46);
+            const listY = ruleY + 48;
+            const colW = innerW * 0.47;
+            drawTwoColRankLists(ctx, padX, padX + innerW * 0.52, listY, colW, 58, 28, "rgba(255,255,255,0.5)", "#ffffff", accentColor, 5);
 
-            const topName = ($topArtists[0]?.artist ?? $_("common.unknownArtist")).toString();
-            const clippedTop = topName.length > 24 ? topName.substring(0, 22) + "…" : topName;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+            ctx.font = `700 20px ${CARD_FONT}`;
+            ctx.fillText("AUDION RECAP", padX, height - 48);
+        } else {
+            // 9:16 Story Poster: Centered 520px cover collage + bold artist hero + divider + 5 rows + 3 stats
+            const artSize = 520;
+            const artX = (width - artSize) / 2;
+            const artY = headerY + 42;
+
+            ctx.save();
+            ctx.shadowColor = "rgba(0,0,0,0.65)";
+            ctx.shadowBlur = 56;
+            ctx.shadowOffsetY = 20;
+            roundRectPath(ctx, artX, artY, artSize, artSize, 26);
+            ctx.fillStyle = "#161820";
+            ctx.fill();
+            ctx.restore();
+            drawCoverGridOrSingle(ctx, covers, artX, artY, artSize, 26, accentColor);
+
+            const heroY = artY + artSize + 72;
+            ctx.fillStyle = "rgba(255, 255, 255, 0.58)";
+            ctx.font = `700 22px ${CARD_FONT}`;
+            ctx.fillText($_("recap.numberOneArtist").toUpperCase(), padX, heroY);
+
             ctx.fillStyle = "#ffffff";
-            ctx.font = "900 38px Inter, sans-serif";
-            ctx.fillText(clippedTop, innerX + 28, spotY + 96);
+            ctx.font = `900 58px ${CARD_FONT}`;
+            ctx.fillText(truncateText(ctx, topArtistName, innerW - 180), padX, heroY + 62);
 
             ctx.textAlign = "right";
-            ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
-            ctx.font = "700 26px Inter, sans-serif";
-            ctx.fillText(`${$topArtists[0].play_count} ${$_("recap.plays")}`, innerX + innerW - 28, spotY + 92);
-        }
+            ctx.fillStyle = accentColor;
+            ctx.font = `700 26px ${CARD_FONT}`;
+            ctx.fillText(`${topArtistPlays} ${$_("recap.plays")}`, width - padX, heroY + 58);
+            ctx.textAlign = "left";
 
-        // Footer stat blocks (3 columns on 9:16, 2 columns on 1:1)
-        const statCols = isSquare ? 2 : 3;
-        const pillGap = 20;
-        const pillW = (innerW - pillGap * (statCols - 1)) / statCols;
-
-        for (let c = 0; c < statCols; c++) {
-            const px = innerX + c * (pillW + pillGap);
-            ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
-            roundRectPath(ctx, px, pillY, pillW, pillH, 20);
-            ctx.fill();
-            ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+            const ruleY = heroY + 96;
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
             ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(padX, ruleY);
+            ctx.lineTo(width - padX, ruleY);
+            ctx.stroke();
+
+            const listY = ruleY + 56;
+            const colW = innerW * 0.47;
+            drawTwoColRankLists(ctx, padX, padX + innerW * 0.52, listY, colW, 74, 34, "rgba(255,255,255,0.5)", "#ffffff", accentColor, 5);
+
+            // Bottom Stat Trio Bar
+            const footerRuleY = height - 246;
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+            ctx.beginPath();
+            ctx.moveTo(padX, footerRuleY);
+            ctx.lineTo(width - padX, footerRuleY);
+            ctx.stroke();
+
+            const statCols = [
+                { label: $_("recap.minutesListened").toUpperCase(), value: minutesVal, color: "#ffffff" },
+                { label: $_("recap.totalPlays").toUpperCase(), value: playsVal, color: "#ffffff" },
+                { label: $_("recap.topGenre").toUpperCase(), value: genreVal, color: accentColor },
+            ];
+            const statY = footerRuleY + 54;
+            statCols.forEach((col, c) => {
+                const sx = padX + c * (innerW / 3);
+                ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
+                ctx.font = `800 18px ${CARD_FONT}`;
+                ctx.fillText(col.label, sx, statY);
+                ctx.fillStyle = col.color;
+                ctx.font = `900 40px ${CARD_FONT}`;
+                ctx.fillText(truncateText(ctx, col.value, innerW / 3 - 18), sx, statY + 50);
+            });
+
+            ctx.textAlign = "center";
+            ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
+            ctx.font = `700 21px ${CARD_FONT}`;
+            ctx.fillText("AUDION", width / 2, height - 62);
+        }
+    }
+
+    // THEME 2: VINYL SLEEVE (Protruding grooved vinyl with album label + rankings)
+    function drawVinylRecap(
+        ctx: CanvasRenderingContext2D,
+        width: number,
+        height: number,
+        isSquare: boolean,
+        year: string,
+        accentColor: string,
+        covers: HTMLImageElement[],
+        logoImg: HTMLImageElement | null,
+        minutesVal: string,
+        playsVal: string,
+        genreVal: string,
+        topArtistName: string,
+        topArtistPlays: number
+    ) {
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+        bgGrad.addColorStop(0, "#121318");
+        bgGrad.addColorStop(0.5, "#0b0c10");
+        bgGrad.addColorStop(1, "#18161f");
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        const lightGrad = ctx.createRadialGradient(width * 0.5, 0, 50, width * 0.5, 0, width * 0.85);
+        lightGrad.addColorStop(0, "rgba(255, 230, 200, 0.14)");
+        lightGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = lightGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        const jacketSize = isSquare ? 260 : 440;
+        const discR = jacketSize * 0.48;
+        const totalAssemblyW = jacketSize * 0.84 + discR;
+        const jacketX = (width - totalAssemblyW) / 2;
+        const jacketY = isSquare ? 68 : 132;
+        const discCx = jacketX + jacketSize * 0.84;
+        const discCy = jacketY + jacketSize / 2;
+
+        // Protruding Vinyl Disc
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(discCx, discCy, discR, 0, Math.PI * 2);
+        ctx.fillStyle = "#101013";
+        ctx.fill();
+
+        for (let r = discR * 0.54; r < discR * 0.95; r += 8) {
+            ctx.beginPath();
+            ctx.arc(discCx, discCy, r, 0, Math.PI * 2);
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
+            ctx.lineWidth = 1.4;
             ctx.stroke();
         }
 
-        const genreText = topGenres[0] ? topGenres[0][0] : $_("recap.musicFallback");
-        const clippedGenre =
-            genreText.length > 10 ? genreText.substring(0, 9) + "…" : genreText;
-        const statsColsData = isSquare
-            ? [
-                  {
-                      label: $_("recap.minutesListened").toUpperCase(),
-                      value: formatMinutes($statsSummary?.total_duration_seconds || 0),
-                      color: "#ffffff",
-                  },
-                  {
-                      label: $_("recap.topGenre").toUpperCase(),
-                      value: clippedGenre,
-                      color: accentColor,
-                  },
-              ]
-            : [
-                  {
-                      label: $_("recap.minutesListened").toUpperCase(),
-                      value: formatMinutes($statsSummary?.total_duration_seconds || 0),
-                      color: "#ffffff",
-                  },
-                  {
-                      label: $_("recap.totalPlays").toUpperCase(),
-                      value: ($statsSummary?.total_plays || 0).toLocaleString(),
-                      color: "#ffffff",
-                  },
-                  {
-                      label: $_("recap.topGenre").toUpperCase(),
-                      value: clippedGenre,
-                      color: accentColor,
-                  },
-              ];
+        const labelR = discR * 0.36;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(discCx, discCy, labelR, 0, Math.PI * 2);
+        ctx.clip();
+        if (covers[0]) drawImageCover(ctx, covers[0], discCx - labelR, discCy - labelR, labelR * 2, labelR * 2);
+        else {
+            ctx.fillStyle = accentColor;
+            ctx.fillRect(discCx - labelR, discCy - labelR, labelR * 2, labelR * 2);
+        }
+        ctx.restore();
+
+        ctx.beginPath();
+        ctx.arc(discCx, discCy, 8, 0, Math.PI * 2);
+        ctx.fillStyle = "#000";
+        ctx.fill();
+        ctx.restore();
+
+        // Jacket Sleeve
+        ctx.save();
+        ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
+        ctx.shadowBlur = 42;
+        ctx.shadowOffsetX = -10;
+        ctx.shadowOffsetY = 16;
+        roundRectPath(ctx, jacketX, jacketY, jacketSize, jacketSize, 14);
+        ctx.fillStyle = "#1b1c22";
+        ctx.fill();
+        ctx.restore();
+        drawCoverGridOrSingle(ctx, covers.slice(0, 1), jacketX, jacketY, jacketSize, 14, accentColor);
+
+        // Sleeve Metadata
+        const padX = 80;
+        const innerW = width - padX * 2;
+        const metaY = jacketY + jacketSize + (isSquare ? 52 : 78);
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = accentColor;
+        ctx.font = `800 ${isSquare ? 18 : 22}px ${CARD_FONT}`;
+        ctx.fillText(`${currentMonthName.toUpperCase()} ${year} · ${$_("recap.numberOneArtist").toUpperCase()}`, width / 2, metaY);
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `900 ${isSquare ? 40 : 52}px ${CARD_FONT}`;
+        ctx.fillText(truncateText(ctx, topArtistName, innerW), width / 2, metaY + (isSquare ? 44 : 58));
+
+        const listY = metaY + (isSquare ? 104 : 138);
+        const colW = innerW * 0.47;
+        drawTwoColRankLists(
+            ctx,
+            padX,
+            padX + innerW * 0.52,
+            listY,
+            colW,
+            isSquare ? 52 : 76,
+            isSquare ? 26 : 34,
+            "rgba(255,255,255,0.5)",
+            "#ffffff",
+            accentColor,
+            isSquare ? 4 : 5
+        );
+
+        // Centered Stats Footer
+        const statY = height - (isSquare ? 68 : 134);
+        ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+        ctx.font = `700 ${isSquare ? 22 : 28}px ${CARD_FONT}`;
+        ctx.fillText(
+            truncateText(ctx, `${minutesVal} MIN  ·  ${playsVal} PLAYS  ·  ${genreVal.toUpperCase()}`, innerW),
+            width / 2,
+            statY
+        );
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.font = `700 20px ${CARD_FONT}`;
+        ctx.fillText("AUDION", width / 2, height - (isSquare ? 30 : 62));
+    }
+
+    // THEME 3: INSTANT PRINT / POLAROID (Warm archival studio print contrast)
+    function drawPolaroidRecap(
+        ctx: CanvasRenderingContext2D,
+        width: number,
+        height: number,
+        isSquare: boolean,
+        year: string,
+        accentColor: string,
+        covers: HTMLImageElement[],
+        logoImg: HTMLImageElement | null,
+        minutesVal: string,
+        playsVal: string,
+        genreVal: string,
+        topArtistName: string,
+        topArtistPlays: number
+    ) {
+        ctx.fillStyle = "#111114";
+        ctx.fillRect(0, 0, width, height);
+        if (covers[0]) {
+            drawSoftBlurredCover(ctx, covers[0], width, height, 0.25);
+        }
+
+        if (isSquare) {
+            // 1:1 Archival Paper Print Card centered in matte
+            const cardX = 68;
+            const cardY = 68;
+            const cardW = width - cardX * 2;
+            const cardH = height - cardY * 2;
+
+            ctx.save();
+            ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+            ctx.shadowBlur = 44;
+            ctx.shadowOffsetY = 18;
+            roundRectPath(ctx, cardX, cardY, cardW, cardH, 10);
+            ctx.fillStyle = "#f4f1ea";
+            ctx.fill();
+            ctx.restore();
+
+            const innerX = cardX + 48;
+            const innerW = cardW - 96;
+            const artSize = 180;
+            const topY = cardY + 48;
+            drawCoverGridOrSingle(ctx, covers, innerX, topY, artSize, 8, "#52525b");
+
+            const metaX = innerX + artSize + 30;
+            const metaW = innerX + innerW - metaX;
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#71717a";
+            ctx.font = `700 20px ${CARD_FONT}`;
+            ctx.fillText(`${currentMonthName.toUpperCase()} ${year}`, metaX, topY + 44);
+
+            ctx.fillStyle = "#18181b";
+            ctx.font = `900 42px ${CARD_FONT}`;
+            ctx.fillText(truncateText(ctx, topArtistName, metaW), metaX, topY + 98);
+
+            ctx.fillStyle = "#52525b";
+            ctx.font = `600 24px ${CARD_FONT}`;
+            ctx.fillText(`${topArtistPlays} ${$_("recap.plays")} · ${genreVal}`, metaX, topY + 142);
+
+            const ruleY = topY + artSize + 34;
+            ctx.strokeStyle = "rgba(24, 24, 27, 0.14)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(innerX, ruleY);
+            ctx.lineTo(innerX + innerW, ruleY);
+            ctx.stroke();
+
+            drawTwoColRankLists(
+                ctx,
+                innerX,
+                innerX + innerW * 0.52,
+                ruleY + 44,
+                innerW * 0.47,
+                56,
+                26,
+                "#71717a",
+                "#18181b",
+                "#18181b",
+                5
+            );
+
+            ctx.fillStyle = "#71717a";
+            ctx.font = `700 20px ${CARD_FONT}`;
+            ctx.fillText("AUDION ARCHIVE", innerX, cardY + cardH - 40);
+            ctx.textAlign = "right";
+            ctx.fillText(`${minutesVal} MIN · ${playsVal} PLAYS`, innerX + innerW, cardY + cardH - 40);
+        } else {
+            // 9:16 Tilted Instant Polaroid Top + Dark Matte Editorial Summary Bottom
+            const frameW = 580;
+            const pad = 32;
+            const artSize = frameW - pad * 2;
+            const frameH = artSize + pad + 148;
+            const cx = width / 2;
+            const cy = 112 + frameH / 2;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(-0.03);
+            ctx.shadowColor = "rgba(0, 0, 0, 0.65)";
+            ctx.shadowBlur = 48;
+            ctx.shadowOffsetY = 22;
+            roundRectPath(ctx, -frameW / 2, -frameH / 2, frameW, frameH, 8);
+            ctx.fillStyle = "#f4f1ea";
+            ctx.fill();
+            ctx.restore();
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(-0.03);
+            const ax = -frameW / 2 + pad;
+            const ay = -frameH / 2 + pad;
+            drawCoverGridOrSingle(ctx, covers, ax, ay, artSize, 4, "#52525b");
+
+            ctx.textAlign = "left";
+            ctx.fillStyle = "#18181b";
+            ctx.font = `800 34px ${CARD_FONT}`;
+            ctx.fillText(truncateText(ctx, topArtistName, artSize), ax, ay + artSize + 64);
+
+            ctx.fillStyle = "#52525b";
+            ctx.font = `600 24px ${CARD_FONT}`;
+            ctx.fillText(`${currentMonthName} ${year} · #1 Artist (${topArtistPlays} ${$_("recap.plays")})`, ax, ay + artSize + 104);
+            ctx.restore();
+
+            const padX = 88;
+            const innerW = width - padX * 2;
+            const listY = 112 + frameH + 92;
+            drawTwoColRankLists(ctx, padX, padX + innerW * 0.52, listY, innerW * 0.47, 72, 32, "rgba(244,241,234,0.55)", "#f4f1ea", accentColor, 5);
+
+            const footerY = height - 150;
+            ctx.textAlign = "center";
+            ctx.fillStyle = "#f4f1ea";
+            ctx.font = `700 28px ${CARD_FONT}`;
+            ctx.fillText(
+                truncateText(ctx, `${minutesVal} MIN  ·  ${playsVal} PLAYS  ·  ${genreVal.toUpperCase()}`, innerW),
+                width / 2,
+                footerY
+            );
+
+            ctx.fillStyle = "rgba(244, 241, 234, 0.48)";
+            ctx.font = `700 21px ${CARD_FONT}`;
+            ctx.fillText("AUDION ARCHIVE PRINT", width / 2, height - 68);
+        }
+    }
+
+    // THEME 4: SWISS GRID (Architectural type + accent stripe + data density)
+    function drawSwissRecap(
+        ctx: CanvasRenderingContext2D,
+        width: number,
+        height: number,
+        isSquare: boolean,
+        year: string,
+        accentColor: string,
+        covers: HTMLImageElement[],
+        minutesVal: string,
+        playsVal: string,
+        genreVal: string,
+        topArtistName: string,
+        topArtistPlays: number
+    ) {
+        ctx.fillStyle = "#0b0c10";
+        ctx.fillRect(0, 0, width, height);
+
+        const padX = 72;
+        const innerW = width - padX * 2;
+        const topY = isSquare ? 64 : 96;
+
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(padX, topY, 92, 8);
 
         ctx.textAlign = "left";
-        statsColsData.forEach((col, c) => {
-            const px = innerX + c * (pillW + pillGap);
-            ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
-            ctx.font = `800 ${isSquare ? 16 : 18}px Inter, sans-serif`;
-            ctx.fillText(col.label, px + 22, pillY + (isSquare ? 42 : 52));
-            ctx.fillStyle = col.color;
-            ctx.font = `900 ${isSquare ? 36 : 42}px Inter, sans-serif`;
-            ctx.fillText(col.value, px + 22, pillY + (isSquare ? 82 : 108));
-        });
+        ctx.fillStyle = "rgba(255, 255, 255, 0.62)";
+        ctx.font = `600 20px ${MONO_FONT}`;
+        ctx.fillText(`RECAP // ${currentMonthName.toUpperCase()} ${year}`, padX + 112, topY + 11);
 
-        if (!isSquare) {
-            ctx.textAlign = "center";
-            ctx.fillStyle = "rgba(255, 255, 255, 0.35)";
-            ctx.font = "700 20px Inter, sans-serif";
-            ctx.fillText(
-                $_("recap.aboardAudion", { values: { month: currentMonthName } }).toUpperCase(),
-                width / 2,
-                cardY + cardH - 30,
-            );
+        ctx.textAlign = "right";
+        ctx.fillText("AUDION", width - padX, topY + 11);
+
+        const topRuleY = topY + 38;
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(padX, topRuleY);
+        ctx.lineTo(width - padX, topRuleY);
+        ctx.stroke();
+
+        // Big Typographic Numbers Row
+        const numY = topRuleY + (isSquare ? 88 : 118);
+        ctx.textAlign = "left";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `900 ${isSquare ? 64 : 84}px ${CARD_FONT}`;
+        ctx.fillText(`${minutesVal}m`, padX, numY);
+        ctx.fillStyle = accentColor;
+        ctx.fillText(`${playsVal}`, padX + innerW * 0.52, numY);
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.52)";
+        ctx.font = `700 18px ${MONO_FONT}`;
+        ctx.fillText($_("recap.minutesListened").toUpperCase(), padX, numY + 34);
+        ctx.fillText($_("recap.totalPlays").toUpperCase(), padX + innerW * 0.52, numY + 34);
+
+        const midRuleY = numY + (isSquare ? 64 : 86);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.beginPath();
+        ctx.moveTo(padX, midRuleY);
+        ctx.lineTo(width - padX, midRuleY);
+        ctx.stroke();
+
+        const listY = midRuleY + (isSquare ? 52 : 76);
+        drawTwoColRankLists(
+            ctx,
+            padX,
+            padX + innerW * 0.52,
+            listY,
+            innerW * 0.47,
+            isSquare ? 62 : 96,
+            isSquare ? 28 : 36,
+            "rgba(255,255,255,0.5)",
+            "#ffffff",
+            accentColor,
+            5
+        );
+
+        // Bottom Colophon Strip with Cover Collage + #1 Artist + Top Genre
+        const thumbSize = isSquare ? 116 : 164;
+        const bottomRuleY = height - (isSquare ? 64 + thumbSize + 24 : 96 + thumbSize + 36);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.beginPath();
+        ctx.moveTo(padX, bottomRuleY);
+        ctx.lineTo(width - padX, bottomRuleY);
+        ctx.stroke();
+
+        const thumbY = bottomRuleY + (isSquare ? 24 : 36);
+        drawCoverGridOrSingle(ctx, covers, padX, thumbY, thumbSize, 8, accentColor);
+
+        const colX = padX + thumbSize + 28;
+        const colW = width - padX - colX;
+        ctx.textAlign = "left";
+        ctx.fillStyle = "rgba(255, 255, 255, 0.56)";
+        ctx.font = `600 18px ${MONO_FONT}`;
+        ctx.fillText(`#1 ${$_("recap.topArtist").toUpperCase()} · ${genreVal.toUpperCase()}`, colX, thumbY + (isSquare ? 38 : 54));
+
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `900 ${isSquare ? 36 : 48}px ${CARD_FONT}`;
+        ctx.fillText(truncateText(ctx, topArtistName, colW), colX, thumbY + (isSquare ? 82 : 112));
+
+        ctx.fillStyle = accentColor;
+        ctx.font = `700 ${isSquare ? 20 : 24}px ${MONO_FONT}`;
+        ctx.fillText(`${topArtistPlays} ${$_("recap.plays").toUpperCase()}`, colX, thumbY + (isSquare ? 112 : 152));
+    }
+
+    async function renderExportCanvas(): Promise<HTMLCanvasElement | null> {
+        if (!canvas) return null;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return null;
+        const exportWidth = 1080;
+        const exportHeight = currentSlide === 5 && recapAspect === "1:1" ? 1080 : 1920;
+        canvas.width = exportWidth;
+        canvas.height = exportHeight;
+
+        if (currentSlide === 5) {
+            await drawFinalRecap(ctx, exportWidth, exportHeight);
+        } else {
+            // Slides 0..4 export in matching editorial poster aesthetic
+            await drawFinalRecap(ctx, 1080, 1920);
+        }
+        return canvas;
+    }
+
+    async function getCanvasBlob(): Promise<Blob | null> {
+        const rendered = await renderExportCanvas();
+        if (!rendered) return null;
+        return new Promise((resolve) => {
+            rendered.toBlob((blob) => resolve(blob), "image/png");
+        });
+    }
+
+    async function exportToImage() {
+        if (isExporting) return;
+        isExporting = true;
+        try {
+            const rendered = await renderExportCanvas();
+            if (!rendered) return;
+            const dataUrl = rendered.toDataURL("image/png");
+            const base64Data = dataUrl.split(",")[1];
+            const fileName = `audion-recap-${monthSlug}.png`;
+            await saveImageToGallery(base64Data, fileName);
+            addToast("Recap saved to gallery!", "success");
+        } catch (error) {
+            console.error("Export failed:", error);
+            addToast("Failed to save recap image", "error");
+        } finally {
+            isExporting = false;
+        }
+    }
+
+    async function copyToClipboard() {
+        if (isCopying) return;
+        isCopying = true;
+        try {
+            const blob = await getCanvasBlob();
+            if (!blob) throw new Error("Canvas render failed");
+            if (navigator.clipboard && (window as any).ClipboardItem) {
+                await navigator.clipboard.write([
+                    new (window as any).ClipboardItem({ "image/png": blob }),
+                ]);
+                addToast("Recap copied to clipboard!", "success");
+            } else {
+                await exportToImage();
+            }
+        } catch (err) {
+            console.error("[StatsWrapped] Clipboard copy failed:", err);
+            await exportToImage();
+        } finally {
+            isCopying = false;
+        }
+    }
+
+    async function nativeShare() {
+        try {
+            const blob = await getCanvasBlob();
+            if (!blob) return;
+            const file = new File([blob], `audion-recap-${monthSlug}.png`, { type: "image/png" });
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                await navigator.share({
+                    files: [file],
+                    title: `${currentMonthName} Music Recap`,
+                    text: "Check out my Audion listening recap",
+                });
+            } else {
+                await copyToClipboard();
+            }
+        } catch (err) {
+            console.warn("[StatsWrapped] Native share aborted or failed:", err);
         }
     }
 
@@ -860,7 +1232,6 @@
         try {
             const w = 1080;
             const h = recapAspect === "1:1" ? 1080 : 1920;
-
             const pw = 540;
             const ph = recapAspect === "1:1" ? 540 : 960;
             if (recapPreviewCanvas.width !== pw || recapPreviewCanvas.height !== ph) {
@@ -906,7 +1277,7 @@
 
 {#if show}
     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-    <div class="wrapped-overlay" on:click={onClose} transition:fade={{ duration: 280 }}>
+    <div class="wrapped-overlay" on:click={onClose} transition:fade={{ duration: 240 }}>
         <div
             class="wrapped-container slide-{currentSlide}"
             on:click|stopPropagation
@@ -914,286 +1285,437 @@
             on:touchend={handleSwipeEnd}
         >
             <header class="header">
-                <div class="progress-bars">
-                    {#each slides as _, i}
-                        <div class="bar" class:active={i <= currentSlide}></div>
+                <div class="progress-bars" role="tablist" aria-label="Recap slides">
+                    {#each slides as s, i}
+                        <button
+                            type="button"
+                            class="bar-btn"
+                            role="tab"
+                            aria-selected={i === currentSlide}
+                            aria-label={s.title}
+                            on:click={() => goToSlide(i)}
+                        >
+                            <span class="bar" class:completed={i < currentSlide} class:active={i === currentSlide}></span>
+                        </button>
                     {/each}
                 </div>
-                <div class="header-actions">
-                    <button class="close-btn" on:click={onClose} aria-label="Close">
-                        <Icon name="x" size={22} strokeWidth={2.5} />
+                <div class="header-top-row">
+                    <span class="header-step-label">{slides[currentSlide].title}</span>
+                    <button type="button" class="close-btn" on:click={onClose} aria-label="Close">
+                        <Icon name="x" size={20} strokeWidth={2.5} />
                     </button>
                 </div>
             </header>
 
             <main class="content-view">
-                {#if currentSlide === 0}
-                    <div
-                        class="slide intro-slide"
-                        in:scale={{
-                            duration: 600,
-                            start: 0.5,
-                            easing: cubicOut,
-                        }}
-                    >
-                        <div class="logo-animation">
-                            <div class="audion-orb"></div>
-                            <img src="/logo.png" alt="" class="hero-logo" />
-                        </div>
-                        <div class="intro-text">
-                            <h2 in:fly={{ y: 50, duration: 600, delay: 300 }}>
-                                {$_('recap.yourRecap')}
-                            </h2>
-                            <p in:fly={{ y: 30, duration: 600, delay: 500 }}>
-                                {$_('recap.aboardAudion', { values: { month: currentMonthName } })}
-                            </p>
-                        </div>
-                    </div>
-                {:else if currentSlide === 1}
-                    <div
-                        class="slide"
-                        in:fly={{ x: 60, duration: 360, easing: cubicOut }}
-                    >
-                        <h2 class="slide-title">{$_('recap.topTracks')}</h2>
-                        {#if $topTracks.length === 0}
-                            <div class="recap-empty-state">
-                                <Icon name="music" size={32} />
-                                <p>{$_('recap.genreEmptyHint')}</p>
+                {#key currentSlide}
+                    {#if currentSlide === 0}
+                        <div
+                            class="slide intro-slide"
+                            in:scale={{ duration: 520, start: 0.88, easing: cubicOut }}
+                        >
+                            <div class="logo-animation">
+                                <div class="orb-ring"></div>
+                                <div class="orb-ring delay"></div>
+                                <div class="audion-orb"></div>
+                                <img src="/logo.png" alt="" class="hero-logo" />
                             </div>
-                        {:else}
-                            <div class="track-stack">
-                                {#each $topTracks.slice(0, 5) as item, i}
-                                    <div
-                                        class="premium-track-item"
-                                        in:fly={{ y: 16, delay: i * 70 }}
-                                    >
-                                        <div class="track-rank-badge">{i + 1}</div>
-                                        <div class="track-cover-wrapper">
-                                            {#if resolveTrackCover(item.track)}
-                                                <img
-                                                    src={resolveTrackCover(
-                                                        item.track,
-                                                    )}
-                                                    alt=""
-                                                />
-                                            {:else}
-                                                <div class="cover-placeholder">
-                                                    <Icon name="music" size={20} />
+                            <div class="intro-text">
+                                <span class="intro-kicker" in:fly={{ y: 16, duration: 420, delay: 120 }}>
+                                    {currentMonthName.toUpperCase()} EDITION
+                                </span>
+                                <h2 in:fly={{ y: 32, duration: 520, delay: 220 }}>
+                                    {$_("recap.yourRecap")}
+                                </h2>
+                                <p class="intro-sub" in:fly={{ y: 20, duration: 480, delay: 360 }}>
+                                    {$_("recap.aboardAudion", { values: { month: currentMonthName } })}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                class="intro-start-hint"
+                                on:click={nextSlide}
+                                in:fade={{ duration: 400, delay: 520 }}
+                            >
+                                <span>Start Story</span>
+                                <Icon name="chevron-right" size={16} />
+                            </button>
+                        </div>
+                    {:else if currentSlide === 1}
+                        <div class="slide" in:fly={{ x: slideDir * 44, duration: 360, easing: cubicOut }}>
+                            <h2 class="slide-title">{$_("recap.topTracks")}</h2>
+                            {#if $topTracks.length === 0}
+                                <div class="recap-empty-state">
+                                    <Icon name="music" size={32} />
+                                    <p>{$_("recap.genreEmptyHint")}</p>
+                                </div>
+                            {:else}
+                                <div class="track-stack">
+                                    {#each $topTracks.slice(0, 5) as item, i (item.track.id)}
+                                        <div
+                                            class="premium-track-item"
+                                            class:top-one={i === 0}
+                                            in:fly={{ y: 18, duration: 380, delay: i * 80, easing: cubicOut }}
+                                        >
+                                            <div class="track-rank-badge" class:accent={i === 0}>{i + 1}</div>
+                                            <div class="track-cover-wrapper">
+                                                {#if resolveTrackCover(item.track)}
+                                                    <img src={resolveTrackCover(item.track)} alt="" />
+                                                {:else}
+                                                    <div class="cover-placeholder">
+                                                        <Icon name="music" size={20} />
+                                                    </div>
+                                                {/if}
+                                            </div>
+                                            <div class="track-meta">
+                                                <div class="track-name">{item.track.title}</div>
+                                                <div class="track-artist">{formatTrackArtists(item.track)}</div>
+                                            </div>
+                                            {#if i === 0}
+                                                <div class="mini-eq" aria-hidden="true">
+                                                    <span></span><span></span><span></span>
                                                 </div>
                                             {/if}
-                                        </div>
-                                        <div class="track-meta">
-                                            <div class="track-name">
-                                                {item.track.title}
-                                            </div>
-                                            <div class="track-artist">
-                                                {formatTrackArtists(item.track)}
+                                            <div class="track-plays">
+                                                {item.play_count} <small>{$_("recap.plays")}</small>
                                             </div>
                                         </div>
-                                        <div class="track-plays">
-                                            {item.play_count} <small>{$_('recap.plays')}</small>
+                                    {/each}
+                                </div>
+                            {/if}
+                        </div>
+                    {:else if currentSlide === 2}
+                        <div class="slide artist-slide" in:scale={{ duration: 440, start: 0.9, easing: cubicOut }}>
+                            {#if $topArtists[0]}
+                                <div class="artist-spotlight-art" in:scale={{ duration: 600, start: 0.72, easing: backOut }}>
+                                    <div class="artist-vinyl-ring"></div>
+                                    {#if topArtistCover}
+                                        <img src={topArtistCover} alt={String($topArtists[0].artist)} class="artist-spot-img" />
+                                    {:else}
+                                        <div class="artist-spot-placeholder">
+                                            <Icon name="user" size={44} />
                                         </div>
-                                    </div>
-                                {/each}
-                            </div>
-                        {/if}
-                    </div>
-                {:else if currentSlide === 2}
-                    <div
-                        class="slide artist-slide"
-                        in:scale={{ duration: 420, start: 0.92, easing: cubicOut }}
-                    >
-                        {#if $topArtists[0]}
-                            <span class="personality-label"
-                                >{getArtistLabel(
-                                    $topArtists[0]?.play_count || 0,
-                                )}</span
-                            >
-                            <h2 class="slide-title">{$_('recap.mostListened')}</h2>
-                            <div class="artist-hero">
-                                <div class="artist-name-reveal">
+                                    {/if}
+                                </div>
+                                <span class="personality-label" in:fly={{ y: 12, duration: 360, delay: 180 }}>
+                                    {getArtistLabel($topArtists[0]?.play_count || 0)}
+                                </span>
+                                <h2 class="slide-kicker">{$_("recap.mostListened")}</h2>
+                                <div class="artist-name-reveal" in:fly={{ y: 20, duration: 460, delay: 260 }}>
                                     {$topArtists[0].artist}
                                 </div>
-                                <div class="artist-plays-hero">
-                                    {$topArtists[0].play_count}
-                                    <span>{$_('recap.playsThisMonth')}</span>
+                                <div class="artist-plays-hero" in:fade={{ duration: 400, delay: 340 }}>
+                                    <strong>{Math.round($animatedArtistPlays).toLocaleString()}</strong>
+                                    <span>{$_("recap.playsThisMonth")}</span>
+                                </div>
+                            {:else}
+                                <h2 class="slide-title">{$_("recap.mostListened")}</h2>
+                                <div class="recap-empty-state">
+                                    <Icon name="user" size={32} />
+                                    <p>{$_("recap.genreEmptyHint")}</p>
+                                </div>
+                            {/if}
+                        </div>
+                    {:else if currentSlide === 3}
+                        {@const gaugeRadius = 42}
+                        {@const gaugeCirc = 2 * Math.PI * gaugeRadius}
+                        <div class="slide summary-slide" in:fly={{ x: slideDir * 44, duration: 380, easing: cubicOut }}>
+                            <div class="summary-header-row">
+                                <div>
+                                    <span class="slide-kicker">{currentMonthName.toUpperCase()} TELEMETRY</span>
+                                    <h2 class="slide-title">{$_("recap.theNumbers")}</h2>
+                                </div>
+                                <span class="tier-pill">{summaryMetrics.tier}</span>
+                            </div>
+
+                            <div class="numbers-hero-card" in:scale={{ start: 0.94, duration: 420, delay: 70, easing: cubicOut }}>
+                                <div class="hero-card-glow" aria-hidden="true"></div>
+                                <div class="hero-metric-col">
+                                    <span class="stat-label">{$_("recap.minutesListened")}</span>
+                                    <span class="stat-val hero">{Math.round($animatedMinutes).toLocaleString()}</span>
+                                    <div class="hero-sub-badges">
+                                        <span class="sub-chip">
+                                            <Icon name="clock" size={12} />
+                                            {#if summaryMetrics.hours > 0}
+                                                {summaryMetrics.hours}h {summaryMetrics.remMins}m
+                                            {:else}
+                                                {summaryMetrics.mins}m active
+                                            {/if}
+                                        </span>
+                                        <span class="sub-chip muted">
+                                            ~{summaryMetrics.avgMins.toFixed(1)}m / play
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div class="time-gauge" aria-label="Listening milestone dial">
+                                    <div class="time-gauge-orbit" aria-hidden="true"></div>
+                                    <svg viewBox="0 0 100 100" class="gauge-svg">
+                                        <circle
+                                            cx="50"
+                                            cy="50"
+                                            r={gaugeRadius}
+                                            class="gauge-track"
+                                        />
+                                        <circle
+                                            cx="50"
+                                            cy="50"
+                                            r={gaugeRadius}
+                                            class="gauge-fill"
+                                            stroke-dasharray={gaugeCirc}
+                                            stroke-dashoffset={gaugeCirc * (1 - $animatedRing)}
+                                        />
+                                    </svg>
+                                    <div class="gauge-center">
+                                        <strong>{Math.round($animatedRing * 100)}%</strong>
+                                        <span>to {summaryMetrics.nextGoal >= 1000 ? `${summaryMetrics.nextGoal / 1000}k` : summaryMetrics.nextGoal}m</span>
+                                    </div>
                                 </div>
                             </div>
-                        {:else}
-                            <h2 class="slide-title">{$_('recap.mostListened')}</h2>
-                            <div class="recap-empty-state">
-                                <Icon name="user" size={32} />
-                                <p>{$_('recap.genreEmptyHint')}</p>
-                            </div>
-                        {/if}
-                    </div>
-                {:else if currentSlide === 3}
-                    <div
-                        class="slide summary-slide"
-                        in:fly={{ y: 100, duration: 500 }}
-                    >
-                        <h2 class="slide-title">{$_('recap.theNumbers')}</h2>
-                        <div class="summary-visual">
-                            <div class="stat-card primary">
-                                <span class="stat-val"
-                                    >{formatMinutes(
-                                        $statsSummary?.total_duration_seconds ||
-                                            0,
-                                    )}</span
-                                >
-                                <span class="stat-label">{$_('recap.minutesListened')}</span>
-                            </div>
-                            <div class="stat-card secondary">
-                                <span class="stat-val"
-                                    >{$statsSummary?.total_plays || 0}</span
-                                >
-                                <span class="stat-label">{$_('recap.totalPlays')}</span>
-                            </div>
-                            <p class="fun-fact" in:fly={{ y: 20, delay: 400 }}>
-                                {getFunFact(
-                                    Math.floor(
-                                        ($statsSummary?.total_duration_seconds ||
-                                            0) / 60,
-                                    ),
-                                )}
-                            </p>
-                        </div>
-                    </div>
-                {:else if currentSlide === 4}
-                    <!-- ── Genre slide (MusicBrainz) ── -->
-                    <div
-                        class="slide genre-slide"
-                        in:scale={{
-                            duration: 600,
-                            start: 0.8,
-                            easing: cubicOut,
-                        }}
-                    >
-                        <h2 class="slide-title">{$_('recap.yourSound')}</h2>
-                        {#if genresLoading}
-                            <div class="genre-loading">
-                                <div class="genre-spinner"></div>
-                                <span>{$_('recap.discoveringGenres')}</span>
-                            </div>
-                        {:else if topGenres.length > 0}
-                            <div
-                                class="top-genre-name"
-                                in:fly={{ y: 40, duration: 600, delay: 200 }}
-                            >
-                                {topGenres[0][0]}
-                            </div>
-                            <p
-                                class="genre-label"
-                                in:fly={{ y: 20, duration: 500, delay: 400 }}
-                            >
-                                {$_('recap.numberOneGenre')}
-                            </p>
-                            {#if topGenres.length > 1}
-                                <div
-                                    class="genre-also"
-                                    in:fly={{
-                                        y: 20,
-                                        duration: 500,
-                                        delay: 600,
-                                    }}
-                                >
-                                    <span class="also-label">{$_('recap.alsoInto')}</span>
-                                    <div class="genre-pill-row">
-                                        {#each topGenres.slice(1) as [genre], i}
+
+                            <div class="numbers-mini-grid">
+                                <div class="stat-card rhythm-card" in:fly={{ y: 20, duration: 420, delay: 160 }}>
+                                    <div class="mini-card-top">
+                                        <span class="stat-label">{$_("recap.totalPlays")}</span>
+                                        <Icon name="bar-chart" size={14} />
+                                    </div>
+                                    <span class="stat-val compact">{Math.round($animatedTotalPlays).toLocaleString()}</span>
+                                    <div class="play-rhythm-bars" aria-hidden="true">
+                                        {#each summaryMetrics.sparkBars as h, idx}
                                             <span
-                                                class="genre-pill"
-                                                in:fly={{
-                                                    x: 20,
-                                                    delay: 700 + i * 100,
-                                                }}>{genre}</span
-                                            >
+                                                class="rhythm-bar"
+                                                class:peak={idx === 0}
+                                                style="--bar-h: {Math.round(h * 100)}%; --bar-delay: {220 + idx * 55}ms;"
+                                            ></span>
                                         {/each}
                                     </div>
                                 </div>
-                            {/if}
-                        {:else}
-                            <div class="genre-empty">
-                                <p>
-                                    {$_('recap.genreEmptyHint')}
-                                </p>
-                            </div>
-                        {/if}
-                        <p class="mb-credit">{$_('recap.genresViaMusicBrainz')}</p>
-                    </div>
-                {:else if currentSlide === 5}
-                    <div class="slide final-slide" in:fade={{ duration: 400 }}>
-                        <div class="recap-studio">
-                            <div class="recap-preview-frame" class:square={recapAspect === "1:1"}>
-                                <canvas
-                                    bind:this={recapPreviewCanvas}
-                                    class="recap-preview-canvas"
-                                    aria-label="Shareable recap preview"
-                                ></canvas>
+
+                                <div class="stat-card rotation-card" in:fly={{ y: 20, duration: 420, delay: 230 }}>
+                                    <div class="mini-card-top">
+                                        <span class="stat-label">In Rotation</span>
+                                        <Icon name="disc" size={14} />
+                                    </div>
+                                    <div class="rotation-figures">
+                                        <span class="stat-val compact">{Math.round($animatedArtistsCount)}</span>
+                                        <span class="rotation-sub">
+                                            artists · {summaryMetrics.tracksCount} tracks
+                                        </span>
+                                    </div>
+                                    {#if recapCovers.length > 0}
+                                        <div class="cover-stack" aria-hidden="true">
+                                            {#each recapCovers.slice(0, 4) as cover, ci}
+                                                <img
+                                                    src={cover}
+                                                    alt=""
+                                                    class="cover-stack-img"
+                                                    style="--stack-i: {ci};"
+                                                />
+                                            {/each}
+                                        </div>
+                                    {:else}
+                                        <div class="cover-stack-empty">
+                                            <span>Your mix of sounds</span>
+                                        </div>
+                                    {/if}
+                                </div>
                             </div>
 
-                            <div class="recap-controls" role="toolbar" aria-label="Recap template options">
-                                <div class="recap-control-group" role="group" aria-label="Template">
-                                    {#each recapThemes as t}
-                                        <button
-                                            type="button"
-                                            class="recap-pill-btn"
-                                            class:active={recapTheme === t.id}
-                                            on:click={() => (recapTheme = t.id)}
-                                        >
-                                            {t.label}
-                                        </button>
-                                    {/each}
+                            <div class="fun-fact-card" in:fly={{ y: 16, duration: 420, delay: 320 }}>
+                                <div class="fact-badge" aria-hidden="true">
+                                    <Icon name="sparkles" size={16} />
                                 </div>
-                                <div class="recap-control-group" role="group" aria-label="Aspect ratio">
-                                    <button
-                                        type="button"
-                                        class="recap-pill-btn"
-                                        class:active={recapAspect === "9:16"}
-                                        on:click={() => (recapAspect = "9:16")}
-                                    >
-                                        9:16
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="recap-pill-btn"
-                                        class:active={recapAspect === "1:1"}
-                                        on:click={() => (recapAspect = "1:1")}
-                                    >
-                                        1:1
-                                    </button>
+                                <div class="fact-body">
+                                    <p class="fun-fact">{getFunFact(summaryMetrics.mins)}</p>
+                                    <div class="milestone-progress" aria-hidden="true">
+                                        <div
+                                            class="milestone-progress-fill"
+                                            style="width: {Math.round($animatedRing * 100)}%;"
+                                        ></div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                    </div>
-                {/if}
+                    {:else if currentSlide === 4}
+                        <div class="slide genre-slide" in:scale={{ duration: 460, start: 0.9, easing: cubicOut }}>
+                            <h2 class="slide-kicker">{$_("recap.yourSound")}</h2>
+                            {#if genresLoading}
+                                <div class="genre-loading">
+                                    <div class="genre-spinner"></div>
+                                    <span>{$_("recap.discoveringGenres")}</span>
+                                </div>
+                            {:else if topGenres.length > 0}
+                                <div class="genre-wave-wrap">
+                                    <div class="genre-wave"></div>
+                                    <div class="genre-wave delay"></div>
+                                    <div class="top-genre-name" in:fly={{ y: 24, duration: 500, delay: 120 }}>
+                                        {topGenres[0][0]}
+                                    </div>
+                                </div>
+                                <p class="genre-label" in:fade={{ duration: 380, delay: 260 }}>
+                                    {$_("recap.numberOneGenre")}
+                                </p>
+                                {#if topGenres.length > 1}
+                                    <div class="genre-also" in:fly={{ y: 16, duration: 420, delay: 360 }}>
+                                        <span class="also-label">{$_("recap.alsoInto")}</span>
+                                        <div class="genre-pill-row">
+                                            {#each topGenres.slice(1) as [genre], i}
+                                                <span class="genre-pill" in:scale={{ start: 0.85, duration: 300, delay: 420 + i * 80 }}>
+                                                    {genre}
+                                                </span>
+                                            {/each}
+                                        </div>
+                                    </div>
+                                {/if}
+                            {:else}
+                                <div class="genre-empty">
+                                    <p>{$_("recap.genreEmptyHint")}</p>
+                                </div>
+                            {/if}
+                            <p class="mb-credit">{$_("recap.genresViaMusicBrainz")}</p>
+                        </div>
+                    {:else if currentSlide === 5}
+                        <div class="slide final-slide" in:fade={{ duration: 300 }}>
+                            <div class="recap-studio">
+                                {#key `${recapTheme}-${recapAspect}`}
+                                    <div
+                                        class="recap-preview-frame"
+                                        class:square={recapAspect === "1:1"}
+                                        in:scale={{ start: 0.96, duration: 240, easing: cubicOut }}
+                                    >
+                                        <canvas
+                                            bind:this={recapPreviewCanvas}
+                                            class="recap-preview-canvas"
+                                            aria-label="Shareable recap preview"
+                                        ></canvas>
+                                    </div>
+                                {/key}
+
+                                <!-- Share-Lyrics-Aligned Template & Aspect Controls -->
+                                <div class="recap-controls" role="toolbar" aria-label="Recap template options">
+                                    <div class="recap-themes-grid" role="group" aria-label="Template">
+                                        {#each recapThemes as t (t.id)}
+                                            <button
+                                                type="button"
+                                                class="recap-chip-btn"
+                                                class:active={recapTheme === t.id}
+                                                on:click={() => (recapTheme = t.id)}
+                                            >
+                                                {t.label}
+                                            </button>
+                                        {/each}
+                                    </div>
+                                    <div class="recap-ratio-group" role="group" aria-label="Aspect ratio">
+                                        <button
+                                            type="button"
+                                            class="recap-ratio-btn"
+                                            class:active={recapAspect === "9:16"}
+                                            on:click={() => (recapAspect = "9:16")}
+                                        >
+                                            9:16
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="recap-ratio-btn"
+                                            class:active={recapAspect === "1:1"}
+                                            on:click={() => (recapAspect = "1:1")}
+                                        >
+                                            1:1
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    {/if}
+                {/key}
             </main>
 
-            <footer class="footer">
-                <button
-                    class="nav-btn"
-                    disabled={currentSlide === 0}
-                    on:click={prevSlide}
-                    aria-label="Previous"
-                >
-                    <Icon name="chevron-left" size={28} strokeWidth={3} />
-                </button>
-                <button
-                    class="share-btn"
-                    on:click={exportToImage}
-                    disabled={isExporting}
-                >
-                    <Icon name="download" size={20} strokeWidth={2.5} />
-                    <span>{isExporting ? $_('recap.saving') : $_('recap.downloadImage')}</span>
-                </button>
-                <button
-                    class="nav-btn"
-                    disabled={currentSlide === slides.length - 1}
-                    on:click={nextSlide}
-                    aria-label="Next"
-                >
-                    <Icon name="chevron-right" size={28} strokeWidth={3} />
-                </button>
-            </footer>
+            {#if currentSlide === 5}
+                <!-- Share Lyrics Style Action Footer on Result Card -->
+                <footer class="share-studio-footer">
+                    <button
+                        type="button"
+                        class="studio-nav-back"
+                        on:click={prevSlide}
+                        aria-label="Previous slide"
+                    >
+                        <Icon name="chevron-left" size={20} />
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-action secondary"
+                        on:click={exportToImage}
+                        disabled={isExporting}
+                    >
+                        <Icon name="download" size={16} />
+                        <span>{isExporting ? "Saving…" : "Save"}</span>
+                    </button>
+                    {#if $isMobile}
+                        <button
+                            type="button"
+                            class="btn-action icon-only"
+                            on:click={copyToClipboard}
+                            disabled={isCopying}
+                            title="Copy image"
+                            aria-label="Copy image"
+                        >
+                            <Icon name="copy" size={16} />
+                        </button>
+                        <button type="button" class="btn-action primary" on:click={nativeShare}>
+                            <Icon name="share" size={16} />
+                            <span>Share</span>
+                        </button>
+                    {:else}
+                        <button
+                            type="button"
+                            class="btn-action icon-only"
+                            on:click={nativeShare}
+                            title="Share"
+                            aria-label="Share"
+                        >
+                            <Icon name="share" size={16} />
+                        </button>
+                        <button
+                            type="button"
+                            class="btn-action primary"
+                            on:click={copyToClipboard}
+                            disabled={isCopying}
+                        >
+                            <Icon name="copy" size={16} />
+                            <span>{isCopying ? "Copying…" : "Copy image"}</span>
+                        </button>
+                    {/if}
+                </footer>
+            {:else}
+                <footer class="footer">
+                    <button
+                        type="button"
+                        class="nav-btn"
+                        disabled={currentSlide === 0}
+                        on:click={prevSlide}
+                        aria-label="Previous"
+                    >
+                        <Icon name="chevron-left" size={24} strokeWidth={2.5} />
+                    </button>
+                    <button
+                        type="button"
+                        class="share-btn"
+                        on:click={nextSlide}
+                    >
+                        <span>{currentSlide === 0 ? "Begin Recap" : "Next"}</span>
+                        <Icon name="chevron-right" size={18} strokeWidth={2.5} />
+                    </button>
+                    <button
+                        type="button"
+                        class="nav-btn"
+                        on:click={() => goToSlide(5)}
+                        title="Skip to Summary Card"
+                        aria-label="Jump to Share Card"
+                    >
+                        <Icon name="image" size={20} />
+                    </button>
+                </footer>
+            {/if}
         </div>
         <canvas bind:this={canvas} style="display: none;"></canvas>
     </div>
@@ -1203,7 +1725,9 @@
     .wrapped-overlay {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.88);
+        background: rgba(5, 6, 9, 0.88);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
         z-index: var(--z-dialog, 5000);
         display: flex;
         justify-content: center;
@@ -1213,93 +1737,126 @@
 
     .wrapped-container {
         width: 100%;
-        max-width: 450px;
+        max-width: 460px;
         height: 100dvh;
         display: flex;
         flex-direction: column;
-        padding: var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-right, 0px)) var(--spacing-md) calc(var(--spacing-lg) + var(--safe-area-left, 0px));
+        padding: var(--spacing-md) calc(18px + var(--safe-area-right, 0px)) var(--spacing-md) calc(18px + var(--safe-area-left, 0px));
         position: relative;
         overflow: hidden;
         color: #ffffff;
-        background: #0a0a0c;
-        transition: background 0.5s ease;
+        background: #0a0b10;
+        transition: background 0.6s ease;
     }
 
-    .slide-0,
-    .slide-5 {
-        background: radial-gradient(circle at 50% 15%, color-mix(in srgb, var(--accent-primary) 18%, #0a0a0c) 0%, #0a0a0c 70%);
+    .slide-0 {
+        background: radial-gradient(circle at 50% 28%, color-mix(in srgb, var(--accent-primary) 22%, #0a0b10) 0%, #0a0b10 72%);
     }
     .slide-1 {
-        background: radial-gradient(circle at 10% 10%, color-mix(in srgb, var(--accent-primary) 22%, #0a0a0c) 0%, #0a0a0c 68%);
+        background: radial-gradient(circle at 18% 18%, color-mix(in srgb, var(--accent-primary) 18%, #0a0b10) 0%, #0a0b10 70%);
     }
     .slide-2 {
-        background: radial-gradient(circle at 85% 85%, color-mix(in srgb, var(--accent-primary) 24%, #0a0a0c) 0%, #0a0a0c 68%);
+        background: radial-gradient(circle at 50% 34%, color-mix(in srgb, var(--accent-primary) 24%, #0a0b10) 0%, #0a0b10 72%);
     }
     .slide-3 {
-        background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent-primary) 20%, #0a0a0c) 0%, #0a0a0c 70%);
+        background: radial-gradient(circle at 80% 30%, color-mix(in srgb, var(--accent-primary) 20%, #0a0b10) 0%, #0a0b10 70%);
     }
     .slide-4 {
-        background: radial-gradient(circle at 25% 75%, color-mix(in srgb, var(--accent-primary) 22%, #0a0a0c) 0%, #0a0a0c 68%);
+        background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent-primary) 22%, #0a0b10) 0%, #0a0b10 72%);
+    }
+    .slide-5 {
+        background: #0c0d12;
     }
 
     :global(html.layout-desktop) .wrapped-container {
-        border-radius: 32px;
-        aspect-ratio: 9/16;
-        height: min(90dvh, 840px);
-        max-width: min(460px, 92vw);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        box-shadow: 0 32px 80px -16px rgba(0, 0, 0, 0.7);
+        border-radius: 28px;
+        aspect-ratio: 9 / 16;
+        height: min(92dvh, 840px);
+        max-width: min(470px, 92vw);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 32px 80px -16px rgba(0, 0, 0, 0.72);
     }
 
+    /* ── Header & Interactive Story Bars ── */
     .header {
         position: relative;
         z-index: 100;
         flex-shrink: 0;
-        padding-top: calc(var(--spacing-xs) + var(--safe-area-top, 0px));
-    }
-
-    .header-actions {
+        padding-top: calc(4px + var(--safe-area-top, 0px));
         display: flex;
-        justify-content: flex-end;
+        flex-direction: column;
+        gap: 10px;
     }
 
     .progress-bars {
         display: flex;
         gap: 6px;
-        height: 4px;
-        margin-bottom: var(--spacing-md);
+    }
+
+    .bar-btn {
+        flex: 1;
+        padding: 6px 0;
+        background: none;
+        border: none;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
     }
 
     .bar {
-        flex: 1;
+        display: block;
+        width: 100%;
+        height: 4px;
+        border-radius: 999px;
         background: rgba(255, 255, 255, 0.2);
-        border-radius: 10px;
-        overflow: hidden;
+        transition: background-color 0.25s ease, transform 0.2s ease;
+    }
+
+    .bar.completed {
+        background: rgba(255, 255, 255, 0.85);
     }
 
     .bar.active {
-        background: white;
+        background: var(--accent-primary, #1db954);
+        transform: scaleY(1.25);
+    }
+
+    .header-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .header-step-label {
+        font-size: 0.75rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: rgba(255, 255, 255, 0.62);
     }
 
     .close-btn {
-        background: rgba(255, 255, 255, 0.12);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.12);
         color: #ffffff;
-        width: 44px;
-        height: 44px;
+        width: 40px;
+        height: 40px;
+        min-width: 40px;
+        min-height: 40px;
         border-radius: 50%;
         display: flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        backdrop-filter: blur(10px);
-        transition: background-color var(--transition-fast), transform 0.16s var(--ease-spring-snappy);
+        transition: background-color var(--transition-fast), transform 0.16s ease;
     }
 
     .close-btn:active {
         transform: scale(0.92);
     }
 
+    /* ── Slide Stage ── */
     .content-view {
         flex: 1;
         min-height: 0;
@@ -1311,128 +1868,165 @@
         overflow-y: auto;
         overflow-x: hidden;
         scrollbar-width: none;
-        padding: var(--spacing-sm) 0;
+        padding: 10px 0;
     }
 
     .content-view::-webkit-scrollbar {
         display: none;
     }
 
-    .recap-empty-state {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        gap: var(--spacing-md);
-        padding: var(--spacing-xl) var(--spacing-md);
-        color: rgba(255, 255, 255, 0.72);
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: var(--radius-lg);
-    }
-
-    .recap-empty-state p {
-        margin: 0;
-        font-size: var(--font-size-base);
-        line-height: 1.45;
-        max-width: 28ch;
-    }
-
     .slide {
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-lg);
+        gap: 16px;
         max-height: 100%;
     }
 
+    .slide-title {
+        font-size: clamp(1.65rem, 6vw, 2.2rem);
+        font-weight: 900;
+        letter-spacing: -0.025em;
+        line-height: 1.08;
+        margin: 0;
+    }
+
+    .slide-kicker {
+        font-size: 0.78rem;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: rgba(255, 255, 255, 0.6);
+        margin: 0;
+    }
+
+    /* ── Slide 0: Intro ── */
     .intro-slide {
         align-items: center;
         text-align: center;
+        gap: 20px;
     }
 
     .logo-animation {
         position: relative;
-        width: 120px;
-        height: 120px;
+        width: 148px;
+        height: 148px;
         display: flex;
         align-items: center;
         justify-content: center;
-        margin-bottom: var(--spacing-md);
+    }
+
+    .orb-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 1.5px solid color-mix(in srgb, var(--accent-primary) 55%, transparent);
+        animation: pulseRing 2.8s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+    }
+
+    .orb-ring.delay {
+        animation-delay: 1.4s;
     }
 
     .audion-orb {
         position: absolute;
-        width: 100%;
-        height: 100%;
-        background: radial-gradient(circle, color-mix(in srgb, var(--accent-primary) 55%, transparent) 0%, transparent 70%);
+        inset: 14px;
+        background: radial-gradient(circle, color-mix(in srgb, var(--accent-primary) 42%, transparent) 0%, transparent 72%);
         border-radius: 50%;
+        animation: breatheOrb 3.2s ease-in-out infinite;
     }
 
     .hero-logo {
         position: relative;
         z-index: 2;
-        width: 76px;
-        height: 76px;
+        width: 78px;
+        height: 78px;
+        animation: logoFloat 4s ease-in-out infinite;
+    }
+
+    .intro-kicker {
+        display: inline-block;
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        color: var(--accent-primary);
+        margin-bottom: 8px;
     }
 
     .intro-text h2 {
-        font-size: clamp(2.1rem, 8vw, 3.1rem);
+        font-size: clamp(2.1rem, 8vw, 3rem);
         font-weight: 900;
         letter-spacing: -0.03em;
-        margin-bottom: 0.5rem;
-        line-height: 1.05;
+        margin: 0 0 8px;
+        line-height: 1.04;
     }
 
-    .slide-title {
-        font-size: clamp(1.65rem, 6vw, 2.25rem);
-        font-weight: 900;
-        letter-spacing: -0.02em;
-        line-height: 1.1;
+    .intro-sub {
+        font-size: 0.95rem;
+        color: rgba(255, 255, 255, 0.72);
+        margin: 0;
     }
 
+    .intro-start-hint {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 10px 18px;
+        min-height: 44px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: rgba(255, 255, 255, 0.08);
+        color: #ffffff;
+        font-size: 0.85rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+    /* ── Slide 1: Top Tracks ── */
     .track-stack {
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-sm);
+        gap: 10px;
     }
 
     .premium-track-item {
         display: flex;
         align-items: center;
-        gap: var(--spacing-md);
-        background: rgba(255, 255, 255, 0.06);
-        padding: var(--spacing-sm) var(--spacing-md);
-        border-radius: 12px;
+        gap: 12px;
+        background: rgba(255, 255, 255, 0.055);
+        padding: 10px 14px;
+        border-radius: 14px;
         border: 1px solid rgba(255, 255, 255, 0.08);
     }
 
+    .premium-track-item.top-one {
+        background: color-mix(in srgb, var(--accent-primary) 13%, rgba(255, 255, 255, 0.06));
+        border-color: color-mix(in srgb, var(--accent-primary) 42%, transparent);
+    }
+
     .track-rank-badge {
-        font-size: 1.25rem;
+        font-size: 1.15rem;
         font-weight: 900;
-        color: rgba(255, 255, 255, 0.55);
-        width: 24px;
+        color: rgba(255, 255, 255, 0.52);
+        width: 22px;
         text-align: center;
+        font-variant-numeric: tabular-nums;
         flex-shrink: 0;
     }
 
+    .track-rank-badge.accent {
+        color: var(--accent-primary);
+    }
+
     .track-cover-wrapper {
-        width: 52px;
-        height: 52px;
-        border-radius: 6px;
+        width: 50px;
+        height: 50px;
+        border-radius: 8px;
         overflow: hidden;
         flex-shrink: 0;
         background: rgba(255, 255, 255, 0.08);
         display: flex;
         align-items: center;
         justify-content: center;
-    }
-
-    .cover-placeholder {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: rgba(255, 255, 255, 0.6);
     }
 
     .track-cover-wrapper img {
@@ -1445,33 +2039,88 @@
         flex: 1;
         min-width: 0;
     }
+
     .track-name {
-        font-weight: var(--font-weight-bold);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-    .track-artist {
-        font-size: var(--font-size-xs);
-        color: rgba(255, 255, 255, 0.72);
+        font-weight: 700;
+        font-size: 0.95rem;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
 
-    .track-plays {
-        font-weight: var(--font-weight-bold);
-        font-size: var(--font-size-sm);
-        color: rgba(255, 255, 255, 0.9);
+    .track-artist {
+        font-size: 0.78rem;
+        color: rgba(255, 255, 255, 0.68);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .mini-eq {
+        display: inline-flex;
+        align-items: flex-end;
+        gap: 2px;
+        height: 14px;
         flex-shrink: 0;
     }
 
+    .mini-eq span {
+        width: 2.5px;
+        background: var(--accent-primary);
+        border-radius: 2px;
+        animation: eqDance 0.9s ease-in-out infinite;
+    }
+    .mini-eq span:nth-child(2) { animation-delay: 0.25s; }
+    .mini-eq span:nth-child(3) { animation-delay: 0.45s; }
+
+    .track-plays {
+        font-weight: 700;
+        font-size: 0.82rem;
+        font-variant-numeric: tabular-nums;
+        color: rgba(255, 255, 255, 0.88);
+        flex-shrink: 0;
+    }
+
+    /* ── Slide 2: Top Artist Spotlight ── */
     .artist-slide {
         align-items: center;
         text-align: center;
+        gap: 14px;
     }
+
+    .artist-spotlight-art {
+        position: relative;
+        width: 148px;
+        height: 148px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 6px;
+    }
+
+    .artist-vinyl-ring {
+        position: absolute;
+        inset: -8px;
+        border-radius: 50%;
+        border: 1.5px dashed color-mix(in srgb, var(--accent-primary) 55%, transparent);
+        animation: spinSlow 18s linear infinite;
+    }
+
+    .artist-spot-img,
+    .artist-spot-placeholder {
+        width: 100%;
+        height: 100%;
+        border-radius: 20px;
+        object-fit: cover;
+        background: rgba(255, 255, 255, 0.08);
+        box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
     .personality-label {
-        font-size: var(--font-size-xs);
+        font-size: 0.72rem;
         text-transform: uppercase;
         letter-spacing: 0.08em;
         background: var(--accent-primary);
@@ -1482,44 +2131,437 @@
     }
 
     .artist-name-reveal {
-        font-size: clamp(2.25rem, 9vw, 3.6rem);
+        font-size: clamp(2rem, 8.5vw, 3.3rem);
         font-weight: 900;
-        line-height: 0.98;
-        margin: var(--spacing-lg) 0;
+        line-height: 1.02;
+        letter-spacing: -0.03em;
         word-break: break-word;
     }
 
-    .stat-card {
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        padding: var(--spacing-lg);
-        border-radius: 20px;
+    .artist-plays-hero {
+        font-size: 1rem;
+        color: rgba(255, 255, 255, 0.78);
         display: flex;
-        flex-direction: column;
-        gap: 0.35rem;
-        margin-bottom: var(--spacing-md);
+        align-items: baseline;
+        gap: 8px;
     }
 
-    .stat-val {
-        font-size: clamp(2.5rem, 10vw, 3.5rem);
+    .artist-plays-hero strong {
+        font-size: 1.6rem;
         font-weight: 900;
-        line-height: 1.05;
+        color: var(--accent-primary);
+        font-variant-numeric: tabular-nums;
     }
-    .stat-label {
+
+    /* ── Slide 3: Kinetic Numbers Bento ── */
+    .summary-slide {
+        justify-content: center;
+        gap: 12px;
+    }
+
+    .summary-header-row {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 10px;
+    }
+
+    .tier-pill {
+        flex-shrink: 0;
+        font-size: 0.68rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
         text-transform: uppercase;
-        letter-spacing: 0.06em;
-        font-size: var(--font-size-xs);
+        padding: 5px 11px;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, var(--accent-primary) 18%, rgba(255, 255, 255, 0.06));
+        border: 1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent);
+        color: var(--accent-primary);
+    }
+
+    .numbers-hero-card {
+        position: relative;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 18px 18px;
+        border-radius: 20px;
+        background: linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--accent-primary) 16%, rgba(255, 255, 255, 0.05)),
+            rgba(255, 255, 255, 0.04) 65%
+        );
+        border: 1px solid color-mix(in srgb, var(--accent-primary) 38%, rgba(255, 255, 255, 0.12));
+    }
+
+    .hero-card-glow {
+        position: absolute;
+        top: -42px;
+        right: -32px;
+        width: 170px;
+        height: 170px;
+        border-radius: 50%;
+        background: radial-gradient(
+            circle,
+            color-mix(in srgb, var(--accent-primary) 28%, transparent) 0%,
+            transparent 70%
+        );
+        pointer-events: none;
+    }
+
+    .hero-metric-col {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+    }
+
+    .hero-sub-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+    }
+
+    .sub-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        background: rgba(255, 255, 255, 0.1);
+        color: #ffffff;
+    }
+
+    .sub-chip.muted {
+        background: rgba(255, 255, 255, 0.05);
         color: rgba(255, 255, 255, 0.72);
     }
 
-    .fun-fact {
-        font-size: 1rem;
-        font-weight: var(--font-weight-semibold);
-        color: var(--accent-primary);
-        margin-top: var(--spacing-sm);
-        line-height: 1.4;
+    .time-gauge {
+        position: relative;
+        width: 96px;
+        height: 96px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
     }
 
+    .time-gauge-orbit {
+        position: absolute;
+        inset: -3px;
+        border-radius: 50%;
+        border: 1px dashed rgba(255, 255, 255, 0.16);
+        animation: spinSlow 24s linear infinite;
+        pointer-events: none;
+    }
+
+    .gauge-svg {
+        width: 100%;
+        height: 100%;
+        transform: rotate(-90deg);
+    }
+
+    .gauge-track {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.1);
+        stroke-width: 7;
+    }
+
+    .gauge-fill {
+        fill: none;
+        stroke: var(--accent-primary);
+        stroke-width: 7;
+        stroke-linecap: round;
+        filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent-primary) 55%, transparent));
+    }
+
+    .gauge-center {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        line-height: 1.05;
+    }
+
+    .gauge-center strong {
+        font-size: 1.05rem;
+        font-weight: 900;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .gauge-center span {
+        font-size: 0.62rem;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.62);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+    }
+
+    .numbers-mini-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+
+    .stat-card {
+        background: rgba(255, 255, 255, 0.055);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        padding: 14px;
+        border-radius: 18px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 126px;
+    }
+
+    .mini-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        color: rgba(255, 255, 255, 0.62);
+    }
+
+    .stat-val {
+        font-size: clamp(2.1rem, 8.5vw, 3.1rem);
+        font-weight: 900;
+        line-height: 0.98;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.03em;
+    }
+
+    .stat-val.compact {
+        font-size: clamp(1.75rem, 6.5vw, 2.3rem);
+    }
+
+    .stat-label {
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        font-size: 0.7rem;
+        color: rgba(255, 255, 255, 0.68);
+        font-weight: 700;
+    }
+
+    .play-rhythm-bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 5px;
+        height: 30px;
+        padding-top: 4px;
+    }
+
+    .rhythm-bar {
+        flex: 1;
+        height: var(--bar-h, 50%);
+        border-radius: 4px 4px 2px 2px;
+        background: rgba(255, 255, 255, 0.22);
+        transform-origin: bottom;
+        animation: barRise 520ms cubic-bezier(0.22, 1, 0.36, 1) var(--bar-delay, 200ms) both;
+    }
+
+    .rhythm-bar.peak {
+        background: var(--accent-primary);
+        box-shadow: 0 0 12px color-mix(in srgb, var(--accent-primary) 50%, transparent);
+    }
+
+    .rotation-figures {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .rotation-sub {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: rgba(255, 255, 255, 0.62);
+    }
+
+    .cover-stack {
+        display: flex;
+        align-items: center;
+        padding-left: 2px;
+    }
+
+    .cover-stack-img {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        object-fit: cover;
+        border: 2px solid #14171c;
+        box-shadow: 0 4px 10px rgba(0, 0, 0, 0.4);
+        margin-left: -8px;
+        background: rgba(255, 255, 255, 0.1);
+    }
+
+    .cover-stack-img:first-child {
+        margin-left: 0;
+        z-index: 4;
+    }
+    .cover-stack-img:nth-child(2) { z-index: 3; }
+    .cover-stack-img:nth-child(3) { z-index: 2; }
+    .cover-stack-img:nth-child(4) { z-index: 1; }
+
+    .cover-stack-empty {
+        font-size: 0.72rem;
+        color: rgba(255, 255, 255, 0.45);
+    }
+
+    .fun-fact-card {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .fact-badge {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+        color: var(--accent-primary);
+    }
+
+    .fact-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+    }
+
+    .fun-fact {
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: rgba(255, 255, 255, 0.9);
+        margin: 0;
+        line-height: 1.38;
+    }
+
+    .milestone-progress {
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+    }
+
+    .milestone-progress-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(
+            90deg,
+            var(--accent-primary),
+            color-mix(in srgb, var(--accent-primary) 60%, #ffffff)
+        );
+    }
+
+    /* ── Slide 4: Genre Sound Waves ── */
+    .genre-slide {
+        align-items: center;
+        text-align: center;
+        justify-content: center;
+        gap: 14px;
+    }
+
+    .genre-wave-wrap {
+        position: relative;
+        padding: 36px 24px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .genre-wave {
+        position: absolute;
+        width: 190px;
+        height: 190px;
+        border-radius: 50%;
+        border: 1px solid color-mix(in srgb, var(--accent-primary) 42%, transparent);
+        animation: pulseRing 3s ease-out infinite;
+        pointer-events: none;
+    }
+
+    .genre-wave.delay {
+        animation-delay: 1.5s;
+    }
+
+    .top-genre-name {
+        position: relative;
+        z-index: 2;
+        font-size: clamp(2.1rem, 8.5vw, 3.2rem);
+        font-weight: 900;
+        line-height: 1.05;
+        color: var(--accent-primary);
+        overflow-wrap: anywhere;
+    }
+
+    .genre-label {
+        font-size: 0.78rem;
+        color: rgba(255, 255, 255, 0.7);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        margin: 0;
+    }
+
+    .genre-also {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+    }
+
+    .also-label {
+        font-size: 0.72rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: rgba(255, 255, 255, 0.6);
+    }
+
+    .genre-pill-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+    }
+
+    .genre-pill {
+        background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, transparent);
+        color: #ffffff;
+        padding: 6px 14px;
+        border-radius: var(--radius-full);
+        font-size: 0.82rem;
+        font-weight: 600;
+    }
+
+    .mb-credit {
+        font-size: 0.68rem;
+        color: rgba(255, 255, 255, 0.45);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        margin-top: auto;
+    }
+
+    /* ── Slide 5: Share Lyrics Aligned Studio ── */
     .final-slide {
         flex: 1;
         min-height: 0;
@@ -1538,7 +2580,7 @@
     }
 
     .recap-preview-frame {
-        flex: 1;
+        flex: 1 1 auto;
         min-height: 0;
         width: 100%;
         display: flex;
@@ -1551,205 +2593,111 @@
         max-width: 100%;
         width: auto;
         height: auto;
-        border-radius: 18px;
-        box-shadow: 0 20px 54px rgba(0, 0, 0, 0.55);
+        border-radius: 16px;
+        box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
         border: 1px solid rgba(255, 255, 255, 0.12);
     }
 
     .recap-controls {
+        width: 100%;
         display: flex;
-        flex-wrap: wrap;
         align-items: center;
-        justify-content: center;
+        justify-content: space-between;
         gap: 8px;
         flex-shrink: 0;
     }
 
-    .recap-control-group {
-        display: inline-flex;
-        padding: 3px;
-        border-radius: 9999px;
-        background: rgba(255, 255, 255, 0.08);
+    .recap-themes-grid {
+        flex: 1;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .recap-chip-btn {
+        min-width: 0;
+        min-height: 38px;
+        padding: 0 6px;
+        border-radius: 9px;
         border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(255, 255, 255, 0.05);
+        color: rgba(255, 255, 255, 0.72);
+        font: inherit;
+        font-size: 0.76rem;
+        font-weight: 600;
+        cursor: pointer;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+
+    .recap-chip-btn.active {
+        border-color: var(--accent-primary, #1db954);
+        background: color-mix(in srgb, var(--accent-primary, #1db954) 16%, transparent);
+        color: var(--accent-primary, #1db954);
+    }
+
+    .recap-ratio-group {
+        flex-shrink: 0;
+        display: grid;
+        grid-template-columns: auto auto;
+        padding: 3px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.08);
         gap: 2px;
     }
 
-    .recap-pill-btn {
-        background: transparent;
-        border: none;
-        color: rgba(255, 255, 255, 0.72);
-        font-size: 0.75rem;
-        font-weight: 700;
-        padding: 6px 12px;
+    .recap-ratio-btn {
         min-height: 32px;
-        border-radius: 9999px;
-        cursor: pointer;
-        transition: background-color var(--transition-fast), color var(--transition-fast);
-    }
-
-    .recap-pill-btn:hover {
-        color: #ffffff;
-    }
-
-    .recap-pill-btn.active {
-        background: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
-    }
-
-    .recap-pill-btn:focus-visible {
-        outline: 2px solid #ffffff;
-        outline-offset: 2px;
-    }
-
-    .text-right {
-        text-align: right;
-    }
-
-    .card-branding {
-        font-size: 0.5rem;
-        font-weight: 900;
-        text-align: center;
-        opacity: 0.2;
-        letter-spacing: 1px;
-    }
-
-    /* ── Genre slide ── */
-    .genre-slide {
-        align-items: center;
-        text-align: center;
-        justify-content: center;
-    }
-
-    .top-genre-name {
-        font-size: clamp(2.25rem, 9vw, 3.25rem);
-        font-weight: 900;
-        line-height: 1.05;
-        color: var(--accent-primary);
-        margin: var(--spacing-md) 0 var(--spacing-xs);
-        text-align: center;
-        overflow-wrap: anywhere;
-        word-break: break-word;
-    }
-
-    .genre-label {
-        font-size: var(--font-size-sm);
-        color: rgba(255, 255, 255, 0.72);
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
-        margin: 0 0 var(--spacing-lg);
-    }
-
-    .genre-also {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: var(--spacing-sm);
-    }
-
-    .also-label {
-        font-size: var(--font-size-xs);
-        text-transform: uppercase;
-        letter-spacing: 0.08em;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
         color: rgba(255, 255, 255, 0.65);
+        font: inherit;
+        font-size: 0.74rem;
+        font-weight: 600;
+        cursor: pointer;
     }
 
-    .genre-pill-row {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: center;
-        gap: 8px;
-    }
-
-    .genre-pill {
-        background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
-        border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, transparent);
+    .recap-ratio-btn.active {
+        background: #0d0e13;
         color: #ffffff;
-        padding: 5px 14px;
-        border-radius: var(--radius-full);
-        font-size: var(--font-size-sm);
-        font-weight: var(--font-weight-semibold);
     }
 
-    .genre-loading {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: var(--spacing-md);
-        color: rgba(255, 255, 255, 0.75);
-        margin: var(--spacing-xl) 0;
-    }
-
-    .genre-spinner {
-        width: 32px;
-        height: 32px;
-        border: 3px solid rgba(255, 255, 255, 0.15);
-        border-top-color: var(--accent-primary);
-        border-radius: 50%;
-        animation: spin 1s linear infinite;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .genre-spinner {
-            animation: none !important;
-        }
-    }
-
-    @keyframes spin {
-        to {
-            transform: rotate(360deg);
-        }
-    }
-
-    .genre-empty {
-        color: rgba(255, 255, 255, 0.72);
-        text-align: center;
-        margin: var(--spacing-xl) 0;
-    }
-
-    .mb-credit {
-        font-size: 0.7rem;
-        color: rgba(255, 255, 255, 0.55);
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        margin-top: auto;
-    }
-
-    .artist-img-recap {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        border-radius: 8px;
-    }
-
-    .footer {
+    /* ── Footers ── */
+    .footer,
+    .share-studio-footer {
         z-index: 100;
         flex-shrink: 0;
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        gap: var(--spacing-sm);
-        padding: var(--spacing-sm) 0 calc(var(--spacing-sm) + var(--safe-area-bottom, 0px));
+        gap: 8px;
+        padding: 10px 0 calc(8px + var(--safe-area-bottom, 0px));
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
     }
 
-    .nav-btn {
-        background: rgba(255, 255, 255, 0.12);
-        backdrop-filter: blur(12px);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+    .footer {
+        justify-content: space-between;
+    }
+
+    .nav-btn,
+    .studio-nav-back {
+        background: rgba(255, 255, 255, 0.09);
+        border: 1px solid rgba(255, 255, 255, 0.12);
         color: #ffffff;
-        width: 52px;
-        height: 52px;
-        min-width: 52px;
-        border-radius: 50%;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: 12px;
         display: flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
-        transition: background-color var(--transition-fast), transform 0.16s var(--ease-spring-snappy);
-    }
-
-    .nav-btn:hover:not(:disabled) {
-        background: rgba(255, 255, 255, 0.22);
-        transform: scale(1.06);
+        transition: background-color 0.15s ease, transform 0.15s ease;
     }
 
     .nav-btn:disabled {
@@ -1758,56 +2706,138 @@
     }
 
     .share-btn {
-        background: #ffffff;
-        color: #111111;
+        flex: 1;
+        background: var(--accent-primary, #1db954);
+        color: var(--text-on-accent, #000000);
         border: none;
-        padding: 0 24px;
-        height: 52px;
-        min-width: 0;
-        max-width: 100%;
-        border-radius: var(--radius-full);
-        font-weight: 800;
-        font-size: var(--font-size-base);
-        display: flex;
+        padding: 0 20px;
+        height: 44px;
+        border-radius: 12px;
+        font-weight: 700;
+        font-size: 0.9rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+    }
+
+    .btn-action {
+        display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 8px;
-        cursor: pointer;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        transition: transform 0.16s var(--ease-spring-snappy), background-color var(--transition-fast);
-        box-shadow: var(--shadow-md);
-    }
-
-    .share-btn:hover:not(:disabled) {
-        transform: translateY(-2px);
-    }
-
-    .share-btn:active {
-        transform: scale(0.95);
-    }
-
-    :global(html.layout-mobile) .recap-pill-btn {
         min-height: 44px;
-        padding: 8px 14px;
+        padding: 0 14px;
+        border: none;
+        border-radius: 10px;
+        font: inherit;
+        font-size: 0.82rem;
+        font-weight: 650;
+        cursor: pointer;
+        transition: filter 0.15s ease, background 0.15s ease;
     }
 
-    @media (hover: none), (pointer: coarse) {
-        .recap-pill-btn {
-            min-height: 44px;
-            padding: 8px 14px;
-        }
+    .btn-action.primary {
+        flex: 1;
+        background: var(--accent-primary, #1db954);
+        color: var(--text-on-accent, #000000);
+    }
+
+    .btn-action.secondary {
+        background: rgba(255, 255, 255, 0.09);
+        color: #ffffff;
+    }
+
+    .btn-action.icon-only {
+        min-width: 44px;
+        padding: 0 12px;
+        background: rgba(255, 255, 255, 0.07);
+        color: #ffffff;
+    }
+
+    .btn-action:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    .recap-empty-state,
+    .genre-empty,
+    .genre-loading {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 12px;
+        padding: 28px 16px;
+        color: rgba(255, 255, 255, 0.72);
+    }
+
+    .genre-spinner {
+        width: 30px;
+        height: 30px;
+        border: 3px solid rgba(255, 255, 255, 0.15);
+        border-top-color: var(--accent-primary);
+        border-radius: 50%;
+        animation: spinSlow 0.9s linear infinite;
+    }
+
+    @keyframes pulseRing {
+        0% { transform: scale(0.85); opacity: 0.65; }
+        100% { transform: scale(1.45); opacity: 0; }
+    }
+
+    @keyframes breatheOrb {
+        0%, 100% { transform: scale(0.95); opacity: 0.8; }
+        50% { transform: scale(1.1); opacity: 1; }
+    }
+
+    @keyframes logoFloat {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-6px); }
+    }
+
+    @keyframes spinSlow {
+        to { transform: rotate(360deg); }
+    }
+
+    @keyframes eqDance {
+        0%, 100% { height: 35%; }
+        50% { height: 100%; }
+    }
+
+    @keyframes barRise {
+        from { transform: scaleY(0.08); opacity: 0.25; }
+        to { transform: scaleY(1); opacity: 1; }
     }
 
     @media (max-width: 430px) {
-        .wrapped-container {
-            padding: var(--spacing-sm) calc(var(--spacing-md) + var(--safe-area-right, 0px)) var(--spacing-sm) calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        .recap-controls {
+            flex-direction: column;
+            align-items: stretch;
         }
 
-        .share-btn {
-            padding: 0 16px;
-            font-size: var(--font-size-sm);
+        .recap-ratio-group {
+            align-self: flex-end;
+        }
+
+        .recap-chip-btn {
+            min-height: 44px;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .orb-ring,
+        .audion-orb,
+        .hero-logo,
+        .artist-vinyl-ring,
+        .time-gauge-orbit,
+        .rhythm-bar,
+        .genre-wave,
+        .genre-spinner,
+        .mini-eq span {
+            animation: none !important;
         }
     }
 </style>

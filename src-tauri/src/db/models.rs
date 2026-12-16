@@ -161,6 +161,39 @@ pub struct StatsSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrackAffinity {
+    pub track_id: i64,
+    pub play_count: i64,
+    /// average fraction of the track that was actually listened to (0..1); none when unknown
+    pub avg_completion: Option<f64>,
+    pub last_played_secs_ago: Option<i64>,
+    pub liked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailyPlayCount {
+    pub day: String,
+    pub plays: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListeningInsights {
+    pub range: String,
+    pub total_plays: i64,
+    pub total_duration_seconds: i64,
+    pub prev_plays: i64,
+    pub prev_duration_seconds: i64,
+    pub top_artist: Option<String>,
+    pub top_artist_plays: i64,
+    pub top_artists: Vec<ArtistWithCount>,
+    pub daily_counts: Vec<DailyPlayCount>,
+    pub hourly_counts: Vec<i64>,
+    pub streak_days: i64,
+    pub unique_artists: i64,
+    pub new_artists_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncQueueEntry {
     pub id: i64,
     pub entity_type: String,

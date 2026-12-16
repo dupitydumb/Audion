@@ -66,6 +66,8 @@ export interface PluginUpdateInfo {
     repo_url: string;
 }
 
+export type PluginSortBy = 'stars' | 'downloads' | 'name' | 'updated' | 'newest';
+
 export interface PluginStoreState {
     installed: PluginInfo[];
     marketplace: MarketplacePlugin[];
@@ -75,7 +77,7 @@ export interface PluginStoreState {
     error: string | null;
     searchQuery: string;
     categoryFilter: string;
-    sortBy: 'stars' | 'downloads' | 'name' | 'updated';
+    sortBy: PluginSortBy;
     activeTab: 'curated' | 'community' | 'installed';
     pendingUpdates: PluginUpdateInfo[];
     failedPlugins: PluginError[];  // Track plugins that failed to load
@@ -98,7 +100,7 @@ const initialState: PluginStoreState = {
     error: null,
     searchQuery: '',
     categoryFilter: 'all',
-    sortBy: 'stars',
+    sortBy: 'updated',
     activeTab: 'curated',
     pendingUpdates: [],
     failedPlugins: [],
@@ -843,7 +845,7 @@ function createPluginStore() {
         },
 
         // Set sort by
-        setSortBy(sort: 'stars' | 'downloads' | 'name' | 'updated') {
+        setSortBy(sort: PluginSortBy) {
             update(s => ({ ...s, sortBy: sort }));
         },
 
@@ -895,25 +897,41 @@ function createPluginStore() {
 
 export const pluginStore = createPluginStore();
 
-// Derived stores for filtered views
-export const filteredMarketplace = derived(
+function parseTimestamp(value?: string): number {
+    if (!value) return 0;
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+}
+
+// Derived store before category filtering (for accurate category chip counts)
+export const searchSortedMarketplace = derived(
     pluginStore,
     ($store) => {
         let plugins = $store.marketplace;
 
-        // Apply search
         if ($store.searchQuery) {
             plugins = searchPlugins(plugins, $store.searchQuery);
         }
 
-        // Apply category filter
-        plugins = filterByCategory(plugins, $store.categoryFilter);
-
-        // Apply sorting (curated & verified plugins always sort first within results)
         const trustTier = (p: MarketplacePlugin) =>
             (p.curated ? 2 : 0) + (p.verified ? 1 : 0);
 
-        plugins = [...plugins].sort((a, b) => {
+        return [...plugins].sort((a, b) => {
+            // For date-based sorts, let recency lead rather than burying community updates under curated
+            if ($store.sortBy === 'updated') {
+                const dateA = parseTimestamp(a.lastUpdated) || parseTimestamp(a.createdAt);
+                const dateB = parseTimestamp(b.lastUpdated) || parseTimestamp(b.createdAt);
+                if (dateB !== dateA) return dateB - dateA;
+                return (b.registryIndex ?? 0) - (a.registryIndex ?? 0);
+            }
+
+            if ($store.sortBy === 'newest') {
+                const dateA = parseTimestamp(a.createdAt) || parseTimestamp(a.lastUpdated);
+                const dateB = parseTimestamp(b.createdAt) || parseTimestamp(b.lastUpdated);
+                if (dateB !== dateA) return dateB - dateA;
+                return (b.registryIndex ?? 0) - (a.registryIndex ?? 0);
+            }
+
             const tierDiff = trustTier(b) - trustTier(a);
             if (tierDiff !== 0) return tierDiff;
 
@@ -921,17 +939,17 @@ export const filteredMarketplace = derived(
                 return (b.stars || 0) - (a.stars || 0);
             } else if ($store.sortBy === 'downloads') {
                 return (b.downloads || 0) - (a.downloads || 0);
-            } else if ($store.sortBy === 'updated') {
-                const dateA = a.lastUpdated ? new Date(a.lastUpdated).getTime() : 0;
-                const dateB = b.lastUpdated ? new Date(b.lastUpdated).getTime() : 0;
-                return dateB - dateA;
             } else {
                 return a.manifest.name.localeCompare(b.manifest.name);
             }
         });
-
-        return plugins;
     }
+);
+
+// Derived stores for filtered views
+export const filteredMarketplace = derived(
+    [searchSortedMarketplace, pluginStore],
+    ([$plugins, $store]) => filterByCategory($plugins, $store.categoryFilter)
 );
 
 export const curatedPlugins = derived(

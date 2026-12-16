@@ -271,7 +271,7 @@ fn redact_deep_link_url(url_str: &str) -> String {
     }
 }
 
-/// Handle a deep link URL — extract tokens, store them, fetch profile, trigger sync.
+/// Handle a deep link URL â€” extract tokens, store them, fetch profile, trigger sync.
 /// Called from both the deep-link event listener (macOS) and the single-instance
 /// callback (Windows/Linux).
 fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
@@ -567,7 +567,7 @@ fn init_panic_hook() {
         tracing::error!(
             location = %location,
             payload = %payload,
-            "PANIC — application crashed"
+            "PANIC â€” application crashed"
         );
 
         // Give the non-blocking writer time to flush before the process dies.
@@ -591,15 +591,15 @@ fn tray_update_playback(
     artist: Option<String>,
 ) {
     let state = app.state::<TrayState>();
-    let label = if is_playing { "⏸  Pause" } else { "▶  Play" };
+    let label = if is_playing { "â¸  Pause" } else { "â–¶  Play" };
     if let Err(e) = state.play_pause.set_text(label) {
         tracing::warn!("[Tray] Failed to update play/pause label: {}", e);
     }
     if let Some(t) = title {
-        let _ = state.now_playing_title.set_text(if t.is_empty() { "—".into() } else { t });
+        let _ = state.now_playing_title.set_text(if t.is_empty() { "â€”".into() } else { t });
     }
     if let Some(a) = artist {
-        let _ = state.now_playing_artist.set_text(if a.is_empty() { "—".into() } else { a.clone() });
+        let _ = state.now_playing_artist.set_text(if a.is_empty() { "â€”".into() } else { a.clone() });
         if let Ok(mut guard) = state.current_artist.lock() {
             *guard = a;
         }
@@ -621,9 +621,9 @@ fn tray_update_toggles(
         tracing::warn!("[Tray] Failed to update shuffle checkmark: {}", e);
     }
     let repeat_label = match repeat.as_str() {
-        "all" => "🔁  Repeat: All",
-        "one" => "🔁  Repeat: One",
-        _     => "🔁  Repeat: Off",
+        "all" => "ðŸ”  Repeat: All",
+        "one" => "ðŸ”  Repeat: One",
+        _     => "ðŸ”  Repeat: Off",
     };
     if let Err(e) = state.repeat.set_text(repeat_label) {
         tracing::warn!("[Tray] Failed to update repeat label: {}", e);
@@ -695,6 +695,44 @@ fn ios_audio_play_url(url: String, volume: f64, start_secs: f64) -> Result<(), S
         let _ = (url, volume, start_secs);
         Err("ios_audio_play_url is only supported on iOS".to_string())
     }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_preload_next(
+    track_id: i64,
+    url: String,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_secs: Option<f64>,
+    cover_url: Option<String>,
+) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return integrations::ios_audio::avplayer_set_next(
+            track_id,
+            &url,
+            title.as_deref(),
+            artist.as_deref(),
+            album.as_deref(),
+            duration_secs,
+            cover_url.as_deref(),
+        );
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (track_id, url, title, artist, album, duration_secs, cover_url);
+        Ok(())
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn ios_audio_clear_next() -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    integrations::ios_audio::avplayer_clear_next();
+    Ok(())
 }
 
 #[cfg(mobile)]
@@ -1117,6 +1155,10 @@ pub fn run() {
                 tracing::info!("Registering SMTC state");
                 app.manage(integrations::smtc::SmtcState::uninitialized());
             }
+            if let Ok(base_tmp_dir) = app.path().app_cache_dir().or_else(|_| app.path().app_data_dir()) {
+                audio::stream_source::set_stream_temp_dir(base_tmp_dir.join("stream_tmp"));
+            }
+
             #[cfg(target_os = "ios")]
             {
                 integrations::ios_audio::init(app.handle().clone());
@@ -1130,23 +1172,32 @@ pub fn run() {
                 tracing::info!("Registering sync state");
                 let sync_state = sync::SyncState::new_with_handle(app.handle().clone(), database.clone());
                 
-                let has_server_credentials = {
+                let should_start_sse = {
                     let conn = database.conn.lock().unwrap();
                     let server_url = crate::db::queries::get_sync_meta(&conn, "server_url").unwrap_or(None);
                     let access_token = crate::db::queries::get_sync_meta(&conn, "access_token").unwrap_or(None);
-                    
-                    if let (Some(url), Some(_token)) = (server_url, access_token) {
-                        *sync_state.server_url.lock().unwrap() = url;
-                        *sync_state.provider_mode.lock().unwrap() = crate::sync::provider::ProviderMode::Server;
-                        sync_state.is_connected.store(true, std::sync::atomic::Ordering::SeqCst);
-                        true
-                    } else {
-                        false
+
+                    match (server_url, access_token) {
+                        (Some(url), Some(_token))
+                            if url.trim_end_matches('/') != sync::DEFAULT_SERVER_URL.trim_end_matches('/') =>
+                        {
+                            *sync_state.server_url.lock().unwrap() = url;
+                            *sync_state.provider_mode.lock().unwrap() = crate::sync::provider::ProviderMode::Server;
+                            sync_state.is_connected.store(true, std::sync::atomic::Ordering::SeqCst);
+                            true
+                        }
+                        (_, Some(_token)) => {
+                            // Audion Cloud OAuth session: stay in Local provider mode so Account UI
+                            // shows the cloud account instead of Self-Hosted Server, while still
+                            // running the SSE listener for instant cloud delta sync.
+                            true
+                        }
+                        _ => false,
                     }
                 };
 
-                if has_server_credentials {
-                    tracing::info!("Found stored server credentials. Starting SSE listener for auto-connect.");
+                if should_start_sse {
+                    tracing::info!("Found stored sync credentials. Starting SSE listener.");
                     sync::start_sse_listener(&sync_state, database.clone());
                 }
 
@@ -1273,7 +1324,7 @@ pub fn run() {
                                     );
                                     tracing::info!("WebKit hardware acceleration disabled (software rendering forced for VM/safe-mode)");
                                 } else {
-                                    tracing::warn!("WebKit settings unavailable — hardware acceleration NOT disabled");
+                                    tracing::warn!("WebKit settings unavailable â€” hardware acceleration NOT disabled");
                                 }
                             }) {
                                 Ok(()) => {}
@@ -1285,9 +1336,9 @@ pub fn run() {
 
                         // On X11, frameless windows (decorations=false) sometimes get an
                         // RGBA visual from the compositor, causing WebKit Cairo to render
-                        // with alpha=0 → blank screen. Fix: force depth-24 system visual.
+                        // with alpha=0 â†’ blank screen. Fix: force depth-24 system visual.
                         // wry calls show_all() before setup(), so the window is always
-                        // realized here. We must hide→unrealize→set_visual→realize→show.
+                        // realized here. We must hideâ†’unrealizeâ†’set_visualâ†’realizeâ†’show.
                         // The WebView widget survives because wry re-connects it after realize.
                         // ponytail: set_visual must only run before GTK window is realized.
                         // Calling unrealize() on an already-realized window with an active WebKitWebView
@@ -1359,12 +1410,12 @@ pub fn run() {
             //   <title>                        <= focuses window on click
             //   <artist>                       <= focuses window + navigates to artist
             //   __________________________________
-            //   ⏮ Previous
-            //   ⏸ Play / Pause
-            //   ⏭ Next
+            //   â® Previous
+            //   â¸ Play / Pause
+            //   â­ Next
             //   ____________________________________
-            //   🔀 Shuffle
-            //   🔁 Repeat: Off / All / One
+            //   ðŸ”€ Shuffle
+            //   ðŸ” Repeat: Off / All / One
             //   ____________________________________
             //   Quit
             // =============================================================================
@@ -1379,21 +1430,21 @@ pub fn run() {
                 )?;
 
                 // track info (dynamic) =====================================
-                let title_i  = MenuItem::with_id(app, "now_playing_title",  "—", true, None::<&str>)?;
-                let artist_i = MenuItem::with_id(app, "now_playing_artist", "—", true, None::<&str>)?;
+                let title_i  = MenuItem::with_id(app, "now_playing_title",  "â€”", true, None::<&str>)?;
+                let artist_i = MenuItem::with_id(app, "now_playing_artist", "â€”", true, None::<&str>)?;
 
                 let sep1 = PredefinedMenuItem::separator(app)?;
 
                 // transport =================================
-                let prev_i  = MenuItem::with_id(app, "previous",  "⏮  Previous", true, None::<&str>)?;
-                let pp_i    = MenuItem::with_id(app, "play_pause", "⏸  Pause",    true, None::<&str>)?;
-                let next_i  = MenuItem::with_id(app, "next",       "⏭  Next",     true, None::<&str>)?;
+                let prev_i  = MenuItem::with_id(app, "previous",  "â®  Previous", true, None::<&str>)?;
+                let pp_i    = MenuItem::with_id(app, "play_pause", "â¸  Pause",    true, None::<&str>)?;
+                let next_i  = MenuItem::with_id(app, "next",       "â­  Next",     true, None::<&str>)?;
 
                 let sep2 = PredefinedMenuItem::separator(app)?;
 
                 // toggles ==========================
-                let shuffle_i = CheckMenuItem::with_id(app, "shuffle", "🔀  Shuffle", true, false, None::<&str>)?;
-                let repeat_i  = MenuItem::with_id(app, "repeat", "🔁  Repeat: Off", true, None::<&str>)?;
+                let shuffle_i = CheckMenuItem::with_id(app, "shuffle", "ðŸ”€  Shuffle", true, false, None::<&str>)?;
+                let repeat_i  = MenuItem::with_id(app, "repeat", "ðŸ”  Repeat: Off", true, None::<&str>)?;
 
                 let sep3 = PredefinedMenuItem::separator(app)?;
 
@@ -1593,6 +1644,8 @@ pub fn run() {
                     commands::get_recently_added_albums,
                     commands::get_top_artists,
                     commands::get_stats_summary,
+                    commands::get_listening_insights,
+                    commands::get_track_affinity,
                     // Lyrics commands
                     commands::save_source_lyrics_file,
                     commands::load_source_lyrics_file,
@@ -1613,6 +1666,7 @@ pub fn run() {
                     commands::update_track_after_download,
                     commands::update_local_src,
                     commands::update_track_cover_url,
+                    commands::update_track_metadata,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
                     commands::update_track_audio_info,
@@ -1645,6 +1699,7 @@ pub fn run() {
                     commands::save_local_skin,
                     // Network commands
                     commands::proxy_fetch,
+                    commands::open_youtube_login,
                     // ListenBrainz commands
                     commands::set_listenbrainz_token,
                     commands::get_listenbrainz_token,
@@ -1684,6 +1739,11 @@ pub fn run() {
                     commands::subsonic_create_playlist,
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
+                    commands::subsonic_sync_library,
+                    commands::subsonic_purge_library,
+                    commands::subsonic_fetch_cover_data,
+                    commands::subsonic_get_playlist_mappings,
+                    commands::subsonic_register_playlist_mapping,
                     // MusicBrainz commands
                     commands::get_artist_musicbrainz_info,
                     commands::get_top_genres_from_mb,
@@ -1710,7 +1770,13 @@ pub fn run() {
                     // =========================================================================
                     commands::sync_get_auth_state,
                     commands::sync_handle_auth_callback,
+                    commands::sync_register_with_email,
+                    commands::sync_login_with_password,
+                    commands::sync_resend_verification,
+                    commands::sync_forgot_password,
                     commands::sync_reset_logout_state,
+            commands::sync_get_subscribe_url,
+            commands::sync_refresh_auth_state,
                     commands::sync_logout,
                     commands::sync_trigger,
                     commands::sync_get_status,
@@ -1733,8 +1799,11 @@ pub fn run() {
                     // These commands control the native audio backend (rodio).
                     // Now available on all platforms.
                     // =========================================================================
+                    audio::audio_register_stream_headers,
                     audio::audio_play,
                     audio::audio_pause,
+                    audio::sleep_timer_arm,
+                    audio::sleep_timer_cancel,
                     audio::audio_resume,
                     audio::audio_stop,
                     audio::audio_set_volume,
@@ -1884,6 +1953,8 @@ pub fn run() {
                     commands::get_recently_added_albums,
                     commands::get_top_artists,
                     commands::get_stats_summary,
+                    commands::get_listening_insights,
+                    commands::get_track_affinity,
                     // Lyrics commands
                     commands::save_user_lyrics_file,
                     commands::save_source_lyrics_file,
@@ -1904,6 +1975,7 @@ pub fn run() {
                     commands::update_track_after_download,
                     commands::update_local_src,
                     commands::update_track_cover_url,
+                    commands::update_track_metadata,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
                     commands::update_track_audio_info,
@@ -1935,6 +2007,7 @@ pub fn run() {
                     commands::save_local_skin,
                     // Network commands
                     commands::proxy_fetch,
+                    commands::open_youtube_login,
                     // ListenBrainz commands
                     commands::set_listenbrainz_token,
                     commands::get_listenbrainz_token,
@@ -1974,6 +2047,11 @@ pub fn run() {
                     commands::subsonic_create_playlist,
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
+                    commands::subsonic_sync_library,
+                    commands::subsonic_purge_library,
+                    commands::subsonic_fetch_cover_data,
+                    commands::subsonic_get_playlist_mappings,
+                    commands::subsonic_register_playlist_mapping,
                     // MusicBrainz commands
                     commands::get_artist_musicbrainz_info,
                     commands::get_top_genres_from_mb,
@@ -1989,7 +2067,13 @@ pub fn run() {
                     // =========================================================================
                     commands::sync_get_auth_state,
                     commands::sync_handle_auth_callback,
+                    commands::sync_register_with_email,
+                    commands::sync_login_with_password,
+                    commands::sync_resend_verification,
+                    commands::sync_forgot_password,
                     commands::sync_reset_logout_state,
+            commands::sync_get_subscribe_url,
+            commands::sync_refresh_auth_state,
                     commands::sync_logout,
                     commands::sync_trigger,
                     commands::sync_get_status,
@@ -2009,8 +2093,11 @@ pub fn run() {
                     // =========================================================================
                     // NATIVE AUDIO COMMANDS
                     // =========================================================================
+                    audio::audio_register_stream_headers,
                     audio::audio_play,
                     audio::audio_pause,
+                    audio::sleep_timer_arm,
+                    audio::sleep_timer_cancel,
                     audio::audio_resume,
                     audio::audio_stop,
                     audio::audio_preload,
@@ -2053,6 +2140,8 @@ pub fn run() {
                     smtc_set_playback,
                     smtc_set_volume,
                     ios_audio_play_url,
+                    ios_audio_preload_next,
+                    ios_audio_clear_next,
                     ios_audio_pause,
                     ios_audio_resume,
                     ios_audio_stop,

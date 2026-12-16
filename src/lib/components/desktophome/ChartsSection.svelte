@@ -3,10 +3,17 @@
     import type { Track } from "$lib/api/tauri";
     import { playTracks } from "$lib/stores/player";
     import { _ } from "svelte-i18n";
+    import Icon from "$lib/components/Icon.svelte";
 
     export let charts: ChartData[];
     export let playingTrackId: number | string | null;
     export let playing: boolean;
+
+    let expandedCharts: Record<string, boolean> = {};
+
+    function toggleChartExpanded(key: string) {
+        expandedCharts = { ...expandedCharts, [key]: !expandedCharts[key] };
+    }
 
     function playApiTrack(apiTrack: AudionApiTrack, chartItems: AudionApiTrack[]) {
         const tracks = chartItems.map(t => ({
@@ -44,14 +51,24 @@
 
 <div class="charts-container">
     {#each charts as chart}
+        {@const chartKey = chart.type || chart.displayName}
+        {@const isExpanded = !!expandedCharts[chartKey]}
         <section class="home-section chart-section">
             <div class="section-header">
                 <h2 class="section-title">{chart.displayName}</h2>
-                <button class="view-all-link">{$_('home.viewAll')}</button>
+                {#if chart.items && chart.items.length > 5}
+                    <button
+                        type="button"
+                        class="view-all-link"
+                        on:click={() => toggleChartExpanded(chartKey)}
+                    >
+                        {isExpanded ? $_('common.showLess', { default: 'Show Less' }) : $_('home.viewAll')}
+                    </button>
+                {/if}
             </div>
             <div class="chart-list">
                 {#if chart.items}
-                    {#each chart.items.slice(0, 5) as item, i}
+                    {#each isExpanded ? chart.items : chart.items.slice(0, 5) as item, i}
                         {@const isNowPlaying = String(playingTrackId) === String(item.id) && playing}
                         <div
                             class="chart-row"
@@ -66,7 +83,9 @@
                                 {#if item.coverUrl}
                                     <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" />
                                 {:else}
-                                    <div class="art-placeholder">🎵</div>
+                                    <div class="art-placeholder">
+                                        <Icon name="music" size={16} />
+                                    </div>
                                 {/if}
                             </div>
                             <div class="chart-info">
@@ -156,7 +175,7 @@
     }
 
     .chart-row.active {
-        background: rgba(30, 215, 96, 0.1);
+        background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
     }
 
     .chart-rank {

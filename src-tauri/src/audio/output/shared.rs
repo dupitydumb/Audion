@@ -1,8 +1,23 @@
 //! Shared-mode cpal output, the default path on every platform.
 
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cpal::DeviceId;
+
+/// set by the cpal stream error callback (device invalidated, endpoint reset, backend died)
+/// the engine checks it on resume so a dead stream gets rebuilt instead of silently playing into nothing
+/// cleared every time a fresh stream opens
+static STREAM_ERROR: AtomicBool = AtomicBool::new(false);
+
+pub fn stream_error_flagged() -> bool {
+    STREAM_ERROR.load(Ordering::Relaxed)
+}
+
+fn on_stream_error(err: cpal::StreamError) {
+    tracing::error!("[AUDIO] output stream error: {}", err);
+    STREAM_ERROR.store(true, Ordering::Relaxed);
+}
 
 /// rank for fallback output devices, lower is tried first
 /// 'None' means never try it
@@ -106,8 +121,13 @@ pub fn open_output_stream(
                 continue;
             }
         };
-        match builder.with_supported_config(&config).open_stream() {
+        match builder
+            .with_supported_config(&config)
+            .with_error_callback(on_stream_error)
+            .open_stream()
+        {
             Ok(stream) => {
+                STREAM_ERROR.store(false, Ordering::Relaxed);
                 let mut fallback_reason = requested_missing_reason.clone();
                 if let Some(req) = preferred_device_id {
                     if label != req && fallback_reason.is_none() {

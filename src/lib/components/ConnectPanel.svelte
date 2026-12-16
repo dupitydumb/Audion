@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { fade, fly, slide } from "svelte/transition";
+  import { fade, fly } from "svelte/transition";
   import {
     modalBackdropTransition,
     responsiveModalInTransition,
@@ -12,27 +12,43 @@
   import {
     wsStore,
     type RemoteDevice,
+    type RemotePlayerState,
     activeRemoteDevice,
   } from "$lib/stores/websocket";
   import {
     currentTrack,
+    currentTime,
+    duration,
     isPlaying,
     transferPlayback,
     sendRemoteCommand,
     activeBackend,
+    resolveRemoteTrackObject,
+    syncRemoteTicker,
   } from "$lib/stores/player";
   import { isLoggedIn } from "$lib/stores/sync";
   import { appSettings } from "$lib/stores/settings";
-  import {
-    tracks as libraryTracks,
-    getTrackByIdSync,
-  } from "$lib/stores/library";
-  import { getTrackCoverSrc } from "$lib/api/tauri";
-  import { get } from "svelte/store";
-  import { createEventDispatcher } from "svelte";
+  import { resolveTrackCover } from "$lib/stores/library";
+  import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
 
   const dispatch = createEventDispatcher();
+
+  let now = Date.now();
+  let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+  onMount(() => {
+    tickTimer = setInterval(() => {
+      now = Date.now();
+    }, 1000);
+  });
+
+  onDestroy(() => {
+    if (tickTimer) {
+      clearInterval(tickTimer);
+      tickTimer = null;
+    }
+  });
 
   // Deduplication and sorting (active device first)
   $: devices = $wsStore.devices
@@ -45,6 +61,8 @@
       if (b.deviceId === $activeRemoteDevice) return 1;
       return 0;
     });
+
+  $: controlledDevice = devices.find((d) => d.deviceId === $activeRemoteDevice) ?? null;
 
   function close() {
     dispatch("close");
@@ -68,36 +86,50 @@
     ) {
       activeBackend.set("none");
       activeRemoteDevice.set(null);
+      syncRemoteTicker();
     } else {
       activeBackend.set("remote");
       activeRemoteDevice.set(device.deviceId);
 
       if (device.playerState && device.playerState.track) {
-        const remoteTrack = device.playerState.track;
-        const remotePlaying = device.playerState.isPlaying;
-        const remoteTrackId = Number(remoteTrack.id);
-
-        let localTrack: any = getTrackByIdSync(remoteTrackId);
-        if (!localTrack) {
-          const $library = get(libraryTracks);
-          localTrack = $library.find(
-            (t) =>
-              t.title === remoteTrack.title && t.artist === remoteTrack.artist,
-          );
-        }
-
-        currentTrack.set({
-          ...remoteTrack,
-          ...(localTrack || {}),
-          id: remoteTrackId,
-          track_cover: localTrack
-            ? getTrackCoverSrc(localTrack)
-            : remoteTrack.coverUrl,
-        } as any);
-
-        isPlaying.set(remotePlaying);
+        const nextTrack = resolveRemoteTrackObject(device.playerState.track);
+        currentTrack.set(nextTrack as any);
+        isPlaying.set(device.playerState.isPlaying);
+        currentTime.set(getLivePosition(device.playerState, Date.now()));
+        duration.set(device.playerState.duration || 0);
+        syncRemoteTicker();
       }
     }
+  }
+
+  function getDeviceCover(device: RemoteDevice): string | null {
+    const t = device.playerState?.track;
+    if (!t) return null;
+    return resolveTrackCover(resolveRemoteTrackObject(t));
+  }
+
+  function getLivePosition(state: RemotePlayerState | undefined, clockMs: number): number {
+    if (!state) return 0;
+    const base = Number.isFinite(state.currentTime) ? state.currentTime : 0;
+    if (!state.isPlaying || !state.updatedAt) {
+      return state.duration > 0 ? Math.min(base, state.duration) : base;
+    }
+    const elapsed = Math.max(0, (clockMs - state.updatedAt) / 1000);
+    const next = base + elapsed;
+    return state.duration > 0 ? Math.min(next, state.duration) : next;
+  }
+
+  function formatMinutes(seconds: number): string {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+    const total = Math.floor(seconds);
+    const mins = Math.floor(total / 60);
+    const secs = total % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function getProgressPct(pos: number, dur: number): number {
+    if (!Number.isFinite(dur) || dur <= 0) return 0;
+    return Math.min(Math.max((pos / dur) * 100, 0), 100);
   }
 </script>
 
@@ -110,7 +142,7 @@
   role="presentation"
 >
   <div
-    class="connect-panel glass"
+    class="connect-panel"
     class:mobile-menu-sheet={$isMobile}
     use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
     in:responsiveModalInTransition
@@ -121,52 +153,53 @@
         <div class="sheet-handle"></div>
       </div>
     {/if}
-    <header>
+
+    <header class="connect-header">
       <div class="title-wrap">
         <h2>{$_('connect.title')}</h2>
-        <div class="sync-pill" class:online={$wsStore.connected}>
-          <div class="dot"></div>
+        <div class="cloud-status" class:online={$wsStore.connected}>
+          <span class="status-dot" aria-hidden="true"></span>
           <span>{$wsStore.connected ? $_('connect.cloudActive') : $_('connect.offline')}</span>
         </div>
       </div>
       <button class="close-btn" on:click={close} aria-label="Close">
-        <Icon name="x" size={20} />
+        <Icon name="x" size={18} />
       </button>
     </header>
 
-    <div class="session-section">
-      <div class="status-card" class:remote={$activeBackend === "remote"}>
-        <div class="device-icon-glow">
-          <Icon name="monitor" size={24} />
-        </div>
-        <div class="status-info">
-          {#if $activeBackend === "remote"}
-            <span class="label">{$_('connect.controllingRemote')}</span>
-            <span class="value">{$_('connect.activeSession')}</span>
-          {:else}
-            <span class="label">{$_('connect.localPlayback')}</span>
-            <span class="value">{$_('connect.thisDevice')}</span>
-          {/if}
-        </div>
-        {#if $isPlaying || $activeBackend === "remote"}
-          <div class="playing-indicator">
-            <span></span><span></span><span></span>
-          </div>
+    <div class="session-card" class:remote={$activeBackend === "remote"}>
+      <div class="session-icon" aria-hidden="true">
+        <Icon name={$activeBackend === "remote" ? "radio" : "monitor"} size={20} />
+      </div>
+      <div class="session-info">
+        {#if $activeBackend === "remote"}
+          <span class="session-label">{$_('connect.controllingRemote')}</span>
+          <span class="session-value">{controlledDevice?.deviceName ?? $_('connect.activeSession')}</span>
+        {:else}
+          <span class="session-label">{$_('connect.localPlayback')}</span>
+          <span class="session-value">{$_('connect.thisDevice')}</span>
         {/if}
       </div>
+      {#if $isPlaying}
+        <div class="playing-bars" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+      {/if}
     </div>
 
     <div class="device-section">
       <div class="section-header">
         <span>{$_('connect.availableToConnect')}</span>
-        <div class="line"></div>
+        {#if devices.length > 0}
+          <span class="device-count">{devices.length}</span>
+        {/if}
       </div>
 
-      <div class="device-grid">
+      <div class="device-list">
         {#if devices.length === 0}
           <div class="empty-state" in:fade>
             <div class="empty-icon">
-              <Icon name="info" size={32} />
+              <Icon name="info" size={28} />
             </div>
             <p>{$_('connect.noDevicesFound')}</p>
             <span>{$_('connect.noDevicesHint')}</span>
@@ -174,88 +207,100 @@
         {:else if !$appSettings.remoteControlEnabled}
           <div class="empty-state" in:fade>
             <div class="empty-icon">
-              <Icon name="alert-triangle" size={32} />
+              <Icon name="alert-triangle" size={28} />
             </div>
             <p>{$_('connect.remoteControlDisabled')}</p>
-            <span
-              >{$_('connect.remoteControlDisabledHint')}</span
-            >
+            <span>{$_('connect.remoteControlDisabledHint')}</span>
           </div>
         {:else}
           {#each devices as device (device.deviceId)}
+            {@const state = device.playerState}
+            {@const coverSrc = getDeviceCover(device)}
+            {@const livePos = getLivePosition(state, now)}
+            {@const totalDur = state?.duration ?? 0}
+            {@const progressPct = getProgressPct(livePos, totalDur)}
+            {@const isControlled = $activeBackend === "remote" && $activeRemoteDevice === device.deviceId}
             <div
               class="device-card"
-              class:active={$activeRemoteDevice === device.deviceId}
-              in:fly={{ y: 20, duration: isReducedMotion() ? 0 : 300 }}
+              class:active={isControlled}
+              in:fly={{ y: 12, duration: isReducedMotion() ? 0 : 220 }}
             >
               <div class="card-main">
-                <div class="platform-icon">
-                  <Icon name="monitor" size={20} />
+                <div class="device-thumb" class:has-cover={Boolean(coverSrc)}>
+                  {#if coverSrc}
+                    <img src={coverSrc} alt={state?.track?.title ?? device.deviceName} />
+                  {:else}
+                    <Icon name="disc" size={20} />
+                  {/if}
                 </div>
+
                 <div class="card-details">
-                  <span class="device-name">{device.deviceName}</span>
-                  {#if device.playerState?.track}
-                    <div class="track-info">
-                      <span
-                        class="dot"
-                        class:playing={device.playerState.isPlaying}
-                      ></span>
-                      <span class="track-text"
-                        >{device.playerState.track.title}</span
-                      >
+                  <div class="device-title-row">
+                    <span class="device-name">{device.deviceName}</span>
+                    {#if isControlled}
+                      <span class="control-tag">{$_('connect.activeSession')}</span>
+                    {/if}
+                  </div>
+                  {#if state?.track}
+                    <div class="track-line">
+                      <span class="track-title">{state.track.title}</span>
+                      {#if state.track.artist}
+                        <span class="track-sep">&middot;</span>
+                        <span class="track-artist">{state.track.artist}</span>
+                      {/if}
                     </div>
                   {:else}
                     <span class="idle-text">{$_('connect.readyToStream')}</span>
                   {/if}
                 </div>
 
-                {#if device.playerState?.track}
+                {#if state?.track}
                   <div class="mini-controls">
                     <button
                       class="icon-btn"
-                      on:click|stopPropagation={() =>
-                        handleRemoteCommand(device.deviceId, "previous")}
+                      on:click|stopPropagation={() => handleRemoteCommand(device.deviceId, "previous")}
                       aria-label="Previous"
                     >
-                      <Icon name="skip-back" size={14} />
+                      <Icon name="skip-back" size={15} />
                     </button>
                     <button
-                      class="icon-btn highlight"
+                      class="icon-btn play-toggle"
+                      class:playing={state.isPlaying}
                       on:click|stopPropagation={() =>
-                        handleRemoteCommand(
-                          device.deviceId,
-                          device.playerState?.isPlaying ? "pause" : "play",
-                        )}
-                      aria-label={device.playerState?.isPlaying ? "Pause" : "Play"}
+                        handleRemoteCommand(device.deviceId, state.isPlaying ? "pause" : "play")}
+                      aria-label={state.isPlaying ? "Pause" : "Play"}
                     >
-                      {#if device.playerState?.isPlaying}
-                        <Icon name="pause" size={16} />
-                      {:else}
-                        <Icon name="play" size={16} />
-                      {/if}
+                      <Icon name={state.isPlaying ? "pause" : "play"} size={15} />
                     </button>
                     <button
                       class="icon-btn"
-                      on:click|stopPropagation={() =>
-                        handleRemoteCommand(device.deviceId, "next")}
+                      on:click|stopPropagation={() => handleRemoteCommand(device.deviceId, "next")}
                       aria-label="Next"
                     >
-                      <Icon name="skip-forward" size={14} />
+                      <Icon name="skip-forward" size={15} />
                     </button>
                   </div>
                 {/if}
               </div>
 
-              {#if device.playerState?.track}
+              {#if state?.track}
+                <div class="progress-row">
+                  <div class="progress-track" aria-hidden="true">
+                    <div class="progress-fill" style="width: {progressPct}%"></div>
+                  </div>
+                  <div class="time-readout">
+                    <span>{formatMinutes(livePos)}</span>
+                    <span>{formatMinutes(totalDur)}</span>
+                  </div>
+                </div>
+
                 <div class="card-actions">
                   <button
                     class="btn secondary"
-                    class:active={$activeRemoteDevice === device.deviceId}
+                    class:active={isControlled}
                     on:click={() => toggleControl(device)}
                   >
-                    {$activeRemoteDevice === device.deviceId
-                      ? $_('connect.stopControl')
-                      : $_('connect.remoteControl')}
+                    {isControlled ? $_('connect.stopControl') : $_('connect.remoteControl')}
                   </button>
                   <button
                     class="btn primary"
@@ -271,22 +316,20 @@
       </div>
     </div>
 
-    <footer class="glass-footer">
-      <div class="footer-content">
-        {#if !$isLoggedIn}
-          <div class="warning-box">
-            <Icon name="alert-circle" size={14} />
-            <span>{$_('connect.guestModeWarning')}</span>
-          </div>
-        {/if}
-        <div class="server-status">
-          <span class="status-msg">{$wsStore.statusText}</span>
-          {#if !$wsStore.connected}
-            <button class="text-btn" on:click={() => wsStore.connect()}
-              >{$_('connect.retryConnection')}</button
-            >
-          {/if}
+    <footer class="connect-footer">
+      {#if !$isLoggedIn}
+        <div class="warning-box">
+          <Icon name="alert-circle" size={14} />
+          <span>{$_('connect.guestModeWarning')}</span>
         </div>
+      {/if}
+      <div class="server-status">
+        <span class="status-msg">{$wsStore.statusText}</span>
+        {#if !$wsStore.connected}
+          <button class="text-btn" on:click={() => wsStore.connect()}>
+            {$_('connect.retryConnection')}
+          </button>
+        {/if}
       </div>
     </footer>
   </div>
@@ -297,225 +340,216 @@
     position: fixed;
     inset: 0;
     padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-    background: rgba(0, 0, 0, 0.4);
-    backdrop-filter: blur(12px);
+    background: var(--backdrop-modal, rgba(0, 0, 0, 0.6));
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: var(--z-panel, 2100);
   }
 
-  .glass {
-    background: var(--bg-elevated);
-    backdrop-filter: blur(20px);
-    border: 1px solid var(--border-color);
-    box-shadow: var(--shadow-lg);
-  }
-
-  :global(html.platform-android) .connect-overlay,
-  :global(html.platform-android) .glass {
-    backdrop-filter: none;
-  }
-
   .connect-panel {
     width: 480px;
     max-width: 100%;
-    border-radius: var(--radius-lg);
-    padding: var(--spacing-lg);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg, 12px);
+    padding: var(--spacing-lg, 24px);
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-lg);
+    gap: 16px;
     max-height: 85dvh;
     overflow: hidden;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
   }
 
-  header {
+  .connect-header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
+    gap: 12px;
+  }
+
+  .title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
 
   .title-wrap h2 {
-    font-size: 1.5rem;
-    font-weight: 850;
-    margin: 0 0 8px 0;
-    letter-spacing: -0.02em;
+    font-size: 1.25rem;
+    font-weight: 700;
+    margin: 0;
+    letter-spacing: -0.015em;
     color: var(--text-primary);
   }
 
-  .sync-pill {
+  .cloud-status {
     display: inline-flex;
     align-items: center;
-    gap: var(--spacing-xs);
-    padding: var(--spacing-xs) 10px;
-    background: var(--bg-surface);
-    border-radius: var(--radius-full);
-    font-size: 0.7rem;
-    font-weight: var(--font-weight-bold);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    gap: 6px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--text-subdued);
+  }
+
+  .cloud-status.online {
     color: var(--text-secondary);
   }
 
-  .sync-pill.online {
-    color: var(--accent-primary);
-    background: color-mix(in srgb, var(--accent-primary), transparent 90%);
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-tertiary);
+    flex-shrink: 0;
   }
 
-  .sync-pill .dot {
-    width: 6px;
-    height: 6px;
-    background: currentColor;
-    border-radius: 50%;
+  .cloud-status.online .status-dot {
+    background: var(--accent-primary);
   }
 
   .close-btn {
-    background: var(--bg-surface);
-    border: none;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-md, 8px);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: 0.2s;
+    transition: background 0.15s ease, color 0.15s ease;
+    flex-shrink: 0;
   }
 
   .close-btn:hover {
-    background: var(--surface-subtle-hover, var(--bg-highlight));
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
-    transform: rotate(90deg);
   }
 
-  .status-card {
+  .session-card {
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    padding: var(--spacing-md);
+    border-radius: var(--radius-md, 8px);
+    padding: 12px 14px;
     display: flex;
     align-items: center;
-    gap: var(--spacing-md);
-    position: relative;
-    overflow: hidden;
+    gap: 12px;
   }
 
-  .status-card.remote {
-    background: color-mix(in srgb, var(--accent-primary), transparent 92%);
-    border-color: color-mix(in srgb, var(--accent-primary), transparent 80%);
+  .session-card.remote {
+    border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent);
+    background: color-mix(in srgb, var(--accent-primary) 8%, var(--bg-surface));
   }
 
-  .device-icon-glow {
-    width: 48px;
-    height: 48px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    border-radius: var(--radius-md);
+  .session-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
   }
 
-  .remote .device-icon-glow {
-    background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
-    box-shadow: 0 0 20px color-mix(in srgb, var(--accent-primary), transparent 70%);
-  }
-
-  .status-info {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .status-info .label {
-    font-size: var(--font-size-xs);
-    color: var(--text-subdued);
-    font-weight: var(--font-weight-semibold);
-  }
-
-  .remote .status-info .label {
+  .session-card.remote .session-icon {
+    background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
     color: var(--accent-primary);
   }
 
-  .status-info .value {
-    font-size: 1.1rem;
-    font-weight: var(--font-weight-bold);
-    color: var(--text-primary);
+  .session-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
   }
 
-  .playing-indicator {
-    margin-left: auto;
+  .session-label {
+    font-size: 0.75rem;
+    color: var(--text-subdued);
+    font-weight: 500;
+  }
+
+  .session-card.remote .session-label {
+    color: var(--accent-primary);
+  }
+
+  .session-value {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .playing-bars {
     display: flex;
     align-items: flex-end;
     gap: 2px;
-    height: 18px;
+    height: 16px;
+    flex-shrink: 0;
   }
 
-  .playing-indicator span {
+  .playing-bars span {
     width: 3px;
     background: var(--accent-primary);
+    border-radius: 1px;
     animation: bar-up 0.6s infinite alternate;
   }
 
   @keyframes bar-up {
-    from {
-      height: 4px;
-    }
-    to {
-      height: 18px;
-    }
+    from { height: 4px; }
+    to { height: 16px; }
   }
-  .playing-indicator span:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  .playing-indicator span:nth-child(3) {
-    animation-delay: 0.4s;
-  }
-
-  .section-header {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    margin-bottom: 16px;
-  }
-
-  .section-header span {
-    font-size: var(--font-size-xs);
-    font-weight: 800;
-    text-transform: uppercase;
-    color: var(--text-subdued);
-    letter-spacing: 0.08em;
-  }
-
-  .section-header .line {
-    flex: 1;
-    height: 1px;
-    background: linear-gradient(to right, var(--border-color), transparent);
-  }
+  .playing-bars span:nth-child(2) { animation-delay: 0.2s; }
+  .playing-bars span:nth-child(3) { animation-delay: 0.4s; }
 
   .device-section {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-height: 0;
+    gap: 10px;
   }
 
-  .device-grid {
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-subdued);
+  }
+
+  .device-count {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-secondary);
+  }
+
+  .device-list {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-sm);
+    gap: 10px;
     overflow-y: auto;
     overscroll-behavior: contain;
     min-height: 0;
     flex: 1;
-    padding-right: 4px;
+    padding-right: 2px;
   }
 
-  .device-grid::-webkit-scrollbar {
+  .device-list::-webkit-scrollbar {
     width: 4px;
   }
-  .device-grid::-webkit-scrollbar-thumb {
+  .device-list::-webkit-scrollbar-thumb {
     background: var(--border-color);
     border-radius: var(--radius-sm);
   }
@@ -523,182 +557,254 @@
   .device-card {
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-lg);
-    padding: var(--spacing-md);
-    transition: 0.3s;
+    border-radius: var(--radius-md, 8px);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color 0.15s ease, background 0.15s ease;
   }
 
   .device-card:hover {
-    background: var(--surface-subtle-hover, var(--bg-highlight));
-    transform: translateY(-2px);
+    border-color: var(--text-tertiary);
   }
 
   .device-card.active {
-    background: color-mix(in srgb, var(--accent-primary), transparent 95%);
-    border-color: color-mix(in srgb, var(--accent-primary), transparent 70%);
+    border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
+    background: color-mix(in srgb, var(--accent-primary) 6%, var(--bg-surface));
   }
 
   .card-main {
     display: flex;
     align-items: center;
-    gap: var(--spacing-md);
-    margin-bottom: 16px;
+    gap: 12px;
   }
 
-  .platform-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: var(--radius-lg);
-    background: var(--bg-surface);
+  .device-thumb {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm, 4px);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--text-secondary);
+    overflow: hidden;
+    flex-shrink: 0;
   }
 
-  .active .platform-icon {
-    color: var(--accent-primary);
-    background: color-mix(in srgb, var(--accent-primary), transparent 90%);
+  .device-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
 
   .card-details {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .device-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
 
   .device-name {
-    display: block;
-    font-weight: var(--font-weight-bold);
-    font-size: var(--font-size-md);
+    font-weight: 600;
+    font-size: 0.9375rem;
     color: var(--text-primary);
-    margin-bottom: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .track-info {
+  .control-tag {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 1px 6px;
+    border-radius: var(--radius-sm, 4px);
+    background: color-mix(in srgb, var(--accent-primary) 15%, transparent);
+    color: var(--accent-primary);
+    flex-shrink: 0;
+  }
+
+  .track-line {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 0.8rem;
+    gap: 5px;
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+    min-width: 0;
+  }
+
+  .track-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--text-secondary);
   }
 
-  .track-info .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--text-subdued);
+  .track-sep {
+    color: var(--text-subdued);
+    flex-shrink: 0;
   }
 
-  .track-info .dot.playing {
-    background: var(--accent-primary);
-    box-shadow: 0 0 8px var(--accent-primary);
-  }
-
-  .track-text {
-    white-space: nowrap;
+  .track-artist {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-subdued);
   }
 
   .idle-text {
-    font-size: var(--font-size-xs);
+    font-size: 0.75rem;
     color: var(--text-subdued);
   }
 
   .mini-controls {
     display: flex;
     align-items: center;
-    gap: var(--spacing-xs);
+    gap: 4px;
+    flex-shrink: 0;
   }
 
   .icon-btn {
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
     color: var(--text-secondary);
-    width: 28px;
-    height: 28px;
-    border-radius: var(--radius-md);
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-sm, 4px);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: 0.2s;
+    transition: background 0.15s ease, color 0.15s ease;
   }
 
   .icon-btn:hover {
-    background: var(--surface-subtle-hover, var(--bg-highlight));
+    background: var(--surface-subtle-hover);
     color: var(--text-primary);
   }
-  .icon-btn.highlight {
-    border: 1px solid var(--border-color);
+
+  .icon-btn.play-toggle {
+    background: var(--surface-subtle);
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+  }
+
+  .icon-btn.play-toggle.playing {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #000);
+  }
+
+  .progress-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .progress-track {
+    width: 100%;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--bg-highlight);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent-primary);
+    transition: width 0.25s linear;
+  }
+
+  .time-readout {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.6875rem;
+    color: var(--text-subdued);
+    font-variant-numeric: tabular-nums;
   }
 
   .card-actions {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--spacing-xs);
+    gap: 8px;
   }
 
   .btn {
-    padding: var(--spacing-sm);
-    border-radius: var(--radius-lg);
-    font-size: 0.85rem;
-    font-weight: var(--font-weight-bold);
+    padding: 8px 12px;
+    border-radius: var(--radius-md, 8px);
+    font-size: 0.8125rem;
+    font-weight: 600;
     cursor: pointer;
-    transition: 0.2s;
+    transition: background 0.15s ease, border-color 0.15s ease, filter 0.15s ease;
     display: flex;
     align-items: center;
     justify-content: center;
-    border: none;
+    border: 1px solid transparent;
   }
 
   .btn.primary {
     background: var(--accent-primary);
     color: var(--text-on-accent, #000000);
   }
+
   .btn.primary:hover {
-    transform: scale(1.02);
-    filter: brightness(1.1);
+    filter: brightness(1.08);
   }
 
   .btn.secondary {
-    background: var(--bg-surface);
+    background: var(--surface-subtle);
     color: var(--text-primary);
-    border: 1px solid var(--border-color);
-  }
-  .btn.secondary:hover {
-    background: var(--surface-subtle-hover, var(--bg-highlight));
-  }
-  .btn.secondary.active {
-    background: var(--surface-subtle-hover, var(--bg-highlight));
-    border-color: var(--text-primary);
+    border-color: var(--border-color);
   }
 
-  footer {
-    margin-top: auto;
-    padding-top: 16px;
-    border-top: 1px solid var(--border-color);
+  .btn.secondary:hover {
+    background: var(--surface-subtle-hover);
+  }
+
+  .btn.secondary.active {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
+
+  .connect-footer {
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
   }
 
   .warning-box {
-    background: rgba(255, 215, 0, 0.05);
-    border: 1px solid rgba(255, 215, 0, 0.15);
-    color: #daa520;
-    padding: var(--spacing-sm) var(--spacing-md);
-    border-radius: var(--radius-lg);
-    font-size: 0.7rem;
-    font-weight: var(--font-weight-semibold);
+    background: color-mix(in srgb, var(--accent-warning, #ffae42) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-warning, #ffae42) 28%, transparent);
+    color: var(--accent-warning, #ffae42);
+    padding: 8px 12px;
+    border-radius: var(--radius-md, 8px);
+    font-size: 0.75rem;
+    font-weight: 500;
     display: flex;
     align-items: center;
-    gap: var(--spacing-sm);
-    margin-bottom: 12px;
+    gap: 8px;
   }
 
   .server-status {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 0.7rem;
+    gap: 8px;
+    font-size: 0.75rem;
     color: var(--text-subdued);
   }
 
@@ -706,32 +812,29 @@
     background: transparent;
     border: none;
     color: var(--accent-primary);
-    font-weight: var(--font-weight-bold);
+    font-weight: 600;
     cursor: pointer;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
 
   .empty-state {
-    padding: 40px 20px;
+    padding: 36px 16px;
     text-align: center;
     color: var(--text-subdued);
   }
 
   .empty-icon {
-    margin-bottom: 12px;
-    opacity: 0.3;
+    margin-bottom: 10px;
+    opacity: 0.4;
   }
 
   .empty-state p {
     margin: 0 0 4px 0;
     color: var(--text-secondary);
-    font-weight: var(--font-weight-bold);
+    font-weight: 600;
   }
 
   @media (max-width: 480px) {
-    .card-actions {
-      grid-template-columns: 1fr;
-    }
     .card-main {
       flex-wrap: wrap;
     }
@@ -740,14 +843,17 @@
       width: 100%;
       justify-content: space-around;
       padding-top: 8px;
-      border-top: 1px solid var(--border-color);
+      border-top: 1px solid var(--border-subtle);
+    }
+    .card-actions {
+      grid-template-columns: 1fr;
     }
   }
 
   /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
   :global(html.layout-mobile) .connect-panel.mobile-menu-sheet {
-    padding: 0 var(--spacing-md) calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
-    gap: var(--spacing-md);
+    padding: 0 var(--spacing-md, 16px) calc(var(--spacing-md, 16px) + var(--safe-area-bottom, 0px));
+    gap: 12px;
   }
 
   :global(html.layout-mobile) .close-btn,

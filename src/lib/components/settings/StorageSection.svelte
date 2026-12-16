@@ -22,6 +22,7 @@
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
@@ -506,16 +507,11 @@
               })}
             </span>
           </div>
-          <button
-            class="toggle-btn"
-            class:active={$appSettings.coverAutoFetch}
-            on:click={() => appSettings.setCoverAutoFetch(!$appSettings.coverAutoFetch)}
-            role="switch"
-            aria-checked={$appSettings.coverAutoFetch}
-            aria-label={$_('settings.coverAutoFetchToggleLabel', { default: 'Toggle automatic cover fetching' })}
-          >
-            <div class="toggle-handle"></div>
-          </button>
+          <SettingToggle
+            checked={$appSettings.coverAutoFetch}
+            label={$_('settings.coverAutoFetchToggleLabel', { default: 'Toggle automatic cover fetching' })}
+            on:change={(e) => appSettings.setCoverAutoFetch(e.detail)}
+          />
         </div>
 
         <div class="divider"></div>
@@ -559,3 +555,31 @@
       </div>
     </div>
 </section>
+
+<style>
+  :global(html.layout-mobile) .folder-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 0;
+  }
+
+  :global(html.layout-mobile) .folder-item-path {
+    white-space: normal;
+    word-break: break-all;
+  }
+
+  :global(html.layout-mobile) .folder-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  :global(html.layout-mobile) .button-group-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  :global(html.layout-mobile) .button-group-row .btn-outline-compact {
+    flex: 1 1 140px;
+  }
+</style>

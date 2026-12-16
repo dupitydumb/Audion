@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
-import { authState, triggerSync, isLoggedIn, customServerStatus } from '$lib/stores/sync';
+import { authState, triggerRealtimeSync, isLoggedIn, customServerStatus } from '$lib/stores/sync';
 import { appSettings } from '$lib/stores/settings';
 import { isMobilePlatform } from '$lib/stores/mobile';
 
@@ -17,7 +17,7 @@ export interface RemotePlayerState {
         title: string;
         artist: string;
         album: string;
-        coverUrl: string;
+        coverUrl: string | null;
     } | null;
     isPlaying: boolean;
     currentTime: number;
@@ -25,6 +25,7 @@ export interface RemotePlayerState {
     volume: number;
     shuffle: boolean;
     repeat: 'none' | 'one' | 'all';
+    updatedAt?: number;
 }
 
 export const activeRemoteDevice = writable<string | null>(null);
@@ -47,6 +48,7 @@ function createWebsocketStore() {
     let reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
     let reconnectDelay = INITIAL_RECONNECT_DELAY;
     let deviceId: string | null = null;
+    let hasConnectedOnce = false;
 
     async function connect() {
         if (socket || !get(isLoggedIn) || get(customServerStatus).connected) return;
@@ -82,6 +84,12 @@ function createWebsocketStore() {
                 }
                 
                 send('identify', { deviceId, deviceName });
+
+                if (hasConnectedOnce) {
+                    console.log('[WS] Reconnected — triggering catch-up sync');
+                    void triggerRealtimeSync();
+                }
+                hasConnectedOnce = true;
             };
 
             socket.onmessage = (event) => {
@@ -123,7 +131,7 @@ function createWebsocketStore() {
         switch (type) {
             case 'sync_notify':
                 console.log('[WS] Sync notification received');
-                triggerSync(false);
+                void triggerRealtimeSync();
                 break;
             
             case 'devices_update':
@@ -143,9 +151,10 @@ function createWebsocketStore() {
 
             case 'player_state':
                 update(s => {
+                    const now = Date.now();
                     const devices = s.devices.map(d => {
                         if (d.deviceId === payload.deviceId) {
-                            return { ...d, playerState: payload };
+                            return { ...d, playerState: { ...payload, updatedAt: now } };
                         }
                         return d;
                     });

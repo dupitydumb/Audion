@@ -4,7 +4,7 @@
   // 2. external: parent controls start/stop via `active` prop
   // 3. always: scrolls continuously when overflowing (`pauseOnHover`: reset | freeze | none)
 
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, tick as svelteTick } from "svelte";
 
   /** scroll speed in px/second */
   export let speed = 40;
@@ -65,6 +65,12 @@
     clearReturnTimer();
     isReturning = false;
     resetAnimation();
+    void svelteTick().then(() => {
+      measure();
+      if (trigger === "always" || (trigger === "external" && active)) {
+        startLoop();
+      }
+    });
   }
 
   $: if (trigger === "external" && active !== lastActive) {
@@ -174,7 +180,8 @@
     rafId = requestAnimationFrame(tick);
   }
 
-  function handleMouseEnter() {
+  function handlePointerEnter(e: PointerEvent) {
+    if (e.pointerType === "touch") return;
     localHovering = true;
     if (trigger === "hover") {
       clearReturnTimer();
@@ -187,14 +194,27 @@
     }
   }
 
-  function handleMouseLeave() {
+  function handlePointerLeave(e: PointerEvent) {
+    if (e.pointerType === "touch") return;
     localHovering = false;
     if (trigger === "hover") {
       easeBackOrSnap();
     }
   }
 
+  let resizeObserver: ResizeObserver | null = null;
+
   onMount(() => {
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        measure();
+        if (overflowing && (trigger === "always" || (trigger === "external" && active))) {
+          startLoop();
+        }
+      });
+      if (containerEl) resizeObserver.observe(containerEl);
+      if (copyEl) resizeObserver.observe(copyEl);
+    }
     if (trigger === "always") {
       measure();
       requestAnimationFrame(() => {
@@ -211,6 +231,7 @@
   onDestroy(() => {
     stopLoop();
     clearReturnTimer();
+    resizeObserver?.disconnect();
   });
 </script>
 
@@ -219,8 +240,8 @@
   class:edge-fade={showEdgeFade}
   role="presentation"
   bind:this={containerEl}
-  on:mouseenter={handleMouseEnter}
-  on:mouseleave={handleMouseLeave}
+  on:pointerenter={handlePointerEnter}
+  on:pointerleave={handlePointerLeave}
 >
   <div
     class="marquee-track {contentClass}"

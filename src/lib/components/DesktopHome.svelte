@@ -1,6 +1,10 @@
 <script lang="ts">
     import { onMount } from "svelte";
     import { formatDuration, type Track, type Album, type Playlist, getPlaylistTracks, getTracksByAlbum } from "$lib/api/tauri";
+    import {
+        addAndScanMusicFolder,
+        rescanLibraryFromHome,
+    } from "$lib/stores/homeLibraryActions";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import {
         playTracks,
@@ -12,6 +16,7 @@
     } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
     import {
+        tracks as libraryTracks,
         albums as libraryAlbums,
         playlists as libraryPlaylists,
         getAlbumCoverFromTracks,
@@ -26,16 +31,26 @@
         statsSummary,
         loadActivityData,
     } from "$lib/stores/activity";
-    import { goToAlbumDetail, goToArtistDetail, goToPlaylistDetail, activeHeroKey } from "$lib/stores/view";
+    import { goToAlbumDetail, goToArtistDetail, goToPlaylistDetail, goToSubsonic, goToListenBrainz, activeHeroKey } from "$lib/stores/view";
     import { isStatsWrappedOpen } from "$lib/stores/ui";
+    import { isScanning } from "$lib/stores/progressiveScan";
+    import { subsonicConnected } from "$lib/stores/subsonic";
+    import { appSettings } from "$lib/stores/settings";
     import MediaCard from "./MediaCard.svelte";
+    import EmptyState from "./EmptyState.svelte";
     import { onDestroy } from "svelte";
     import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
-    import { fetchAllLatestCharts, type ChartData } from "$lib/api/audion-api";
+    import type { ChartData } from "$lib/api/audion-api";
+    import {
+        getCachedCharts,
+        getHomeGreetingKey,
+        selectQuickPlayAlbums,
+        dedupeRecentlyAddedAlbums,
+    } from "$lib/stores/home";
     import { _, locale } from "svelte-i18n";
     import { pinnedItems } from "$lib/stores/pinned";
     import { playlistCovers } from "$lib/stores/playlistCovers";
-    import { homeLayout, toggleSection, reorderSection } from "$lib/stores/homeLayout";
+    import { homeLayout } from "$lib/stores/homeLayout";
     import { buildAlbumContextMenu, buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
     import QuickPlayGrid from "./desktophome/QuickPlayGrid.svelte";
     import StatsWidget from "./desktophome/StatsWidget.svelte";
@@ -55,10 +70,7 @@
 
     $: currentMonthName = new Intl.DateTimeFormat($locale || 'en', { month: 'long' }).format(new Date());
 
-    let greetingKey = "goodEvening";
-    const hour = new Date().getHours();
-    if (hour < 12) greetingKey = "goodMorning";
-    else if (hour < 18) greetingKey = "goodAfternoon";
+    $: greetingKey = getHomeGreetingKey();
 
     let showCustomizeMenu = false;
 
@@ -73,7 +85,7 @@
         }
         scrollRestored = true;
         try {
-            charts = await fetchAllLatestCharts();
+            charts = await getCachedCharts();
         } finally {
             loadingCharts = false;
         }
@@ -87,10 +99,9 @@
     $: pausedTrackId = !playing ? playingTrackId : null;
 
     // Derived lists
-    $: quickPlayAlbums =
-        $topAlbums.length > 0
-            ? $topAlbums.slice(0, 6).map((ta) => ta.album)
-            : $libraryAlbums.slice(0, 6);
+    $: quickPlayAlbums = selectQuickPlayAlbums($topAlbums, $libraryAlbums, 6);
+    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, quickPlayAlbums);
+    $: isLibraryEmpty = $libraryTracks.length === 0 && $libraryAlbums.length === 0;
 
     $: topTrackList = $topTracks.map((t) => t.track);
 
@@ -215,7 +226,14 @@
         }
     }
 
-    // Context menus
+    async function handleAddFolder() {
+        await addAndScanMusicFolder($_);
+    }
+
+    async function handleRescan() {
+        await rescanLibraryFromHome($_);
+    }
+
     function albumContextMenu(album: Album, e: MouseEvent) {
         e.preventDefault();
         contextMenu.set({
@@ -271,6 +289,26 @@
         <h1 class="greeting">{$_(`home.${greetingKey}`)}</h1>
         <div class="home-header-actions">
             <button
+                class="customize-home-btn"
+                disabled={$isScanning}
+                on:click={handleAddFolder}
+                aria-label={$_('sidebar.addMusicFolder')}
+            >
+                <Icon name="folder" size={18} />
+                <span>{$_('sidebar.addMusicFolder')}</span>
+            </button>
+            {#if !isLibraryEmpty}
+                <button
+                    class="customize-home-btn"
+                    disabled={$isScanning}
+                    on:click={handleRescan}
+                    aria-label={$_('settings.rescan', { default: 'Rescan' })}
+                >
+                    <Icon name="refresh" size={16} className={$isScanning ? 'home-spin-icon' : ''} />
+                    <span>{$isScanning ? $_('common.scanning') : $_('settings.rescan', { default: 'Rescan' })}</span>
+                </button>
+            {/if}
+            <button
                 class="recap-launch-btn"
                 on:click={() => isStatsWrappedOpen.set(true)}
                 aria-label={$_('home.recap', { values: { month: currentMonthName } })}
@@ -292,6 +330,39 @@
     {#if showCustomizeMenu}
         <CustomizeMenu on:close={() => showCustomizeMenu = false} />
     {/if}
+
+    {#if isLibraryEmpty && pinnedItemsList.length === 0}
+        {#if $isScanning}
+            <div class="empty-home-scanning">
+                <span class="empty-scan-spinner"></span>
+                <span>{$_('common.scanningMusic')}</span>
+            </div>
+        {:else}
+            <EmptyState
+                icon="folder"
+                title={$_('home.welcomeTitle')}
+                description={$_('home.welcomeDescription')}
+                actionLabel={$_('sidebar.addMusicFolder')}
+                onAction={handleAddFolder}
+            />
+        {/if}
+    {:else}
+        {#if $subsonicConnected || ($appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet)}
+            <div class="quick-access-chips">
+                {#if $subsonicConnected}
+                    <button class="quick-chip" on:click={goToSubsonic}>
+                        <Icon name="radio" size={16} />
+                        <span>{$_('sidebar.subsonic', { default: 'Subsonic' })}</span>
+                    </button>
+                {/if}
+                {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
+                    <button class="quick-chip" on:click={goToListenBrainz}>
+                        <Icon name="sparkles" size={16} />
+                        <span>{$_('sidebar.recommendations')}</span>
+                    </button>
+                {/if}
+            </div>
+        {/if}
 
     {#each $homeLayout as section (section.id)}
         {#if section.visible}
@@ -503,11 +574,11 @@
                 {/if}
             {:else if section.id === 'added'}
                 <!-- Recently Added Albums -->
-                {#if $recentlyAddedAlbums.length > 0}
+                {#if displayAddedAlbums.length > 0}
                     <section class="home-section">
                         <h2 class="section-title">{$_('home.recentlyAdded')}</h2>
                         <div class="carousel-row">
-                            {#each $recentlyAddedAlbums.slice(0, 10) as album}
+                            {#each displayAddedAlbums.slice(0, 10) as album}
                                 {@const isNowPlaying = playingAlbumId === album.id && playing}
                                 {@const isPaused = pausedAlbumId === album.id}
                                 <div class="carousel-card-wrapper" role="listitem">
@@ -584,6 +655,7 @@
             {/if}
         {/if}
     {/each}
+    {/if}
 </div>
 
 <style>
@@ -640,8 +712,17 @@
         border-color: var(--accent-primary);
     }
 
-    .recap-launch-btn svg, .customize-home-btn svg {
+    .recap-launch-btn :global(svg), .customize-home-btn :global(svg) {
         color: var(--accent-primary);
+    }
+
+    :global(.home-spin-icon) {
+        animation: homeSpin 0.85s linear infinite;
+    }
+
+    .recap-launch-btn:disabled, .customize-home-btn:disabled {
+        opacity: 0.55;
+        cursor: wait;
     }
 
 
@@ -704,4 +785,53 @@
         color: var(--text-subdued);
     }
 
+    .quick-access-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .quick-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 36px;
+        padding: 0 14px;
+        border-radius: var(--radius-full);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .quick-chip:hover {
+        background: var(--bg-highlight);
+        border-color: var(--accent-primary);
+    }
+
+    .empty-home-scanning {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        min-height: 240px;
+        color: var(--accent-primary);
+        font-weight: var(--font-weight-medium);
+    }
+
+    .empty-scan-spinner {
+        width: 22px;
+        height: 22px;
+        border: 2.5px solid color-mix(in srgb, var(--accent-primary), transparent 70%);
+        border-top-color: var(--accent-primary);
+        border-radius: 50%;
+        animation: homeSpin 0.8s linear infinite;
+    }
+
+    @keyframes homeSpin {
+        to { transform: rotate(360deg); }
+    }
 </style>

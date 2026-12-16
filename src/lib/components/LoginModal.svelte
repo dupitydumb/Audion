@@ -1,23 +1,76 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
-    import { showLoginModal, startLogin, connectCustomServerPassword, testCustomServerConnection, loginModalMode, customServerStatus } from "$lib/stores/sync";
+    import {
+        showLoginModal,
+        startLogin,
+        loginWithEmail,
+        registerWithEmail,
+        resendVerificationEmail,
+        requestPasswordReset,
+        connectCustomServerPassword,
+        testCustomServerConnection,
+        loginModalMode,
+        customServerStatus,
+    } from "$lib/stores/sync";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import {
         modalBackdropTransition,
         responsiveModalInTransition,
         responsiveModalOutTransition,
     } from "$lib/motion";
-    import { fade, slide } from "svelte/transition";
+    import { slide } from "svelte/transition";
     import Icon from "$lib/components/Icon.svelte";
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
     import { portal } from "$lib/actions/portal";
 
+    type FlowStep = "method" | "details";
+    type DetailView = "email_signin" | "email_signup" | "forgot" | "verify_pending" | "custom_server";
+
     let unregisterBackHandler: (() => void) | null = null;
+    let wasOpen = false;
+
+    let flowStep: FlowStep = "method";
+    let detailView: DetailView = "email_signin";
+
+    let isLoading = false;
+    let isTesting = false;
+
+    let serverUrl = "";
+    let username = "";
+    let password = "";
+    let errorText = "";
+    let successText = "";
+
+    let cloudEmail = "";
+    let cloudPassword = "";
+    let cloudConfirmPassword = "";
+    let cloudName = "";
+    let cloudError = "";
+    let cloudSuccess = "";
+    let needsVerificationResend = false;
+    let resendingVerification = false;
+
+    $: if ($showLoginModal && !wasOpen) {
+        wasOpen = true;
+        if ($loginModalMode === "custom_server") {
+            flowStep = "details";
+            detailView = "custom_server";
+        } else {
+            flowStep = "method";
+            detailView = "email_signin";
+        }
+    } else if (!$showLoginModal && wasOpen) {
+        wasOpen = false;
+    }
 
     $: if ($showLoginModal) {
         if (!unregisterBackHandler) {
             unregisterBackHandler = registerBackHandler(() => {
+                if (flowStep === "details" && $loginModalMode !== "custom_server") {
+                    goToMethodStep();
+                    return true;
+                }
                 close();
                 return true;
             });
@@ -34,42 +87,163 @@
         }
     });
 
-    let isLoading = false;
-    let isTesting = false;
-
-    let serverUrl = "";
-    let username = "";
-    let password = "";
-    let errorText = "";
-    let successText = "";
-
     function close() {
         showLoginModal.set(false);
-        // Reset state
         loginModalMode.set("oauth");
+        flowStep = "method";
+        detailView = "email_signin";
         serverUrl = "";
         username = "";
         password = "";
         errorText = "";
         successText = "";
         isTesting = false;
+        cloudEmail = "";
+        cloudPassword = "";
+        cloudConfirmPassword = "";
+        cloudName = "";
+        cloudError = "";
+        cloudSuccess = "";
+        needsVerificationResend = false;
+        resendingVerification = false;
     }
 
     function clearMessages() {
         errorText = "";
         successText = "";
+        cloudError = "";
+        cloudSuccess = "";
+        needsVerificationResend = false;
+    }
+
+    function goToMethodStep() {
+        flowStep = "method";
+        clearMessages();
+    }
+
+    function openDetailStep(view: DetailView) {
+        if (view !== "custom_server" && $customServerStatus.connected) {
+            cloudError = $_('auth.disconnectCustomServerFirst', {
+                default: 'Disconnect from your custom server before signing in to Audion Cloud.',
+            });
+            return;
+        }
+        detailView = view;
+        flowStep = "details";
+        loginModalMode.set(view === "custom_server" ? "custom_server" : "oauth");
+        clearMessages();
+        if (view !== "email_signup") {
+            cloudConfirmPassword = "";
+        }
+    }
+
+    function normalizeCommandError(err: unknown): { message: string; unverified: boolean } {
+        const raw = err instanceof Error ? err.message : String(err);
+        if (raw.startsWith("EMAIL_NOT_VERIFIED::")) {
+            return {
+                message: raw.slice("EMAIL_NOT_VERIFIED::".length),
+                unverified: true,
+            };
+        }
+        return { message: raw, unverified: false };
+    }
+
+    async function handleCloudEmailSubmit() {
+        if (isLoading || $customServerStatus.connected) return;
+        cloudError = "";
+        cloudSuccess = "";
+        needsVerificationResend = false;
+
+        const email = cloudEmail.trim();
+        if (!email) {
+            cloudError = $_('auth.emailRequired', { default: 'Please enter your email address' });
+            return;
+        }
+
+        if (detailView === "forgot") {
+            isLoading = true;
+            try {
+                cloudSuccess = await requestPasswordReset(email);
+            } catch (err) {
+                cloudError = normalizeCommandError(err).message;
+            } finally {
+                isLoading = false;
+            }
+            return;
+        }
+
+        if (!cloudPassword) {
+            cloudError = $_('auth.emailPasswordRequired', { default: 'Email and password are required' });
+            return;
+        }
+
+        if (detailView === "email_signup") {
+            if (cloudPassword.length < 8) {
+                cloudError = $_('auth.passwordTooShort', { default: 'Password must be at least 8 characters' });
+                return;
+            }
+            if (cloudPassword !== cloudConfirmPassword) {
+                cloudError = $_('auth.passwordsDoNotMatch', { default: 'Passwords do not match' });
+                return;
+            }
+
+            isLoading = true;
+            try {
+                const res = await registerWithEmail(email, cloudPassword, cloudName);
+                cloudPassword = "";
+                cloudConfirmPassword = "";
+                cloudSuccess = res.message;
+                detailView = "verify_pending";
+            } catch (err) {
+                cloudError = normalizeCommandError(err).message;
+            } finally {
+                isLoading = false;
+            }
+            return;
+        }
+
+        isLoading = true;
+        try {
+            await loginWithEmail(email, cloudPassword);
+            close();
+        } catch (err) {
+            const parsed = normalizeCommandError(err);
+            cloudError = parsed.message;
+            needsVerificationResend = parsed.unverified;
+        } finally {
+            isLoading = false;
+        }
+    }
+
+    async function handleResendVerification() {
+        const email = cloudEmail.trim();
+        if (!email || resendingVerification) return;
+        resendingVerification = true;
+        cloudError = "";
+        try {
+            cloudSuccess = await resendVerificationEmail(email);
+            needsVerificationResend = false;
+        } catch (err) {
+            cloudError = normalizeCommandError(err).message;
+        } finally {
+            resendingVerification = false;
+        }
     }
 
     async function loginWith(provider: "google" | "github") {
         if ($customServerStatus.connected) {
-            errorText = $_('auth.disconnectCustomServerFirst', { default: 'Disconnect from your custom server before signing in to Audion Cloud.' });
+            cloudError = $_('auth.disconnectCustomServerFirst', {
+                default: 'Disconnect from your custom server before signing in to Audion Cloud.',
+            });
             return;
         }
         isLoading = true;
+        cloudError = "";
         try {
             await startLogin(provider);
         } catch (err) {
             console.error("[Login] Failed:", err);
+            cloudError = normalizeCommandError(err).message;
         } finally {
             isLoading = false;
         }
@@ -126,6 +300,21 @@
     function handleKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") close();
     }
+
+    function getDetailHeading(view: DetailView): string {
+        switch (view) {
+            case "email_signup":
+                return $_('auth.createAccountBtn', { default: 'Create Account' });
+            case "forgot":
+                return $_('auth.forgotPasswordTitle', { default: 'Reset Password' });
+            case "verify_pending":
+                return $_('auth.verifyEmailTitle', { default: 'Check your email' });
+            case "custom_server":
+                return $_('auth.customServerTitle', { default: 'Self-Hosted Server' });
+            default:
+                return $_('auth.signInWithEmail', { default: 'Sign in with Email' });
+        }
+    }
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
@@ -143,256 +332,471 @@
             on:click|stopPropagation
             role="dialog"
             aria-modal="true"
-            aria-label={$loginModalMode === 'oauth'
+            aria-label={flowStep === "method"
                 ? $_('auth.signInTitle', { default: 'Account & Sync' })
-                : $_('auth.customServerTitle', { default: 'Connect to Custom Server' })}
+                : getDetailHeading(detailView)}
         >
             {#if $isMobile}
                 <div class="sheet-handle-zone" aria-hidden="true">
                     <div class="sheet-handle"></div>
                 </div>
             {/if}
+
             <div class="modal-top-bar">
                 <div class="modal-header-content">
                     <h2>{$_('auth.signInTitle', { default: 'Account & Sync' })}</h2>
-                    <p class="subtitle">{$_('auth.signInSubtitle', { default: 'Choose your sync method: official Audion Cloud or self-hosted.' })}</p>
+                    <p class="subtitle">
+                        {#if flowStep === "method"}
+                            {$_('auth.chooseMethodSubtitle', { default: 'Step 1 of 2: Pick how you want to sign in or sync.' })}
+                        {:else}
+                            {$_('auth.fillInfoSubtitle', { default: 'Step 2 of 2: Enter your account details.' })}
+                        {/if}
+                    </p>
                 </div>
-                <button class="close-btn" on:click={close} aria-label="Close" title="Close (Esc)">
+                <button type="button" class="close-btn" on:click={close} aria-label="Close" title="Close (Esc)">
                     <Icon name="x" size={18} />
                 </button>
             </div>
 
-            <!-- Segmented Method Tabs -->
-            <div class="segmented-tabs" role="tablist" aria-label="Sync Method">
+            <!-- Two-Step Flow Tabs -->
+            <div class="segmented-tabs" class:single={flowStep === "method"} role="tablist" aria-label="Login Steps">
                 <button
                     type="button"
                     role="tab"
-                    id="tab-oauth"
-                    aria-selected={$loginModalMode === "oauth"}
-                    aria-controls="panel-oauth"
-                    class="tab-btn {$loginModalMode === 'oauth' ? 'active' : ''}"
-                    on:click={() => { loginModalMode.set("oauth"); clearMessages(); }}
+                    id="step-tab-method"
+                    aria-selected={flowStep === "method"}
+                    aria-controls="step-panel-method"
+                    class="tab-btn {flowStep === 'method' ? 'active' : ''}"
+                    on:click={goToMethodStep}
                 >
-                    <Icon name="cloud" size={15} />
-                    <span class="tab-label">{$_('auth.tabCloud', { default: 'Audion Cloud' })}</span>
-                    <span class="tab-badge">{$_('auth.cloudSyncBadge', { default: '7-Day Trial' })}</span>
+                    <span class="step-num">1</span>
+                    <span class="tab-label">{$_('auth.stepMethod', { default: 'Method' })}</span>
                 </button>
 
-                <button
-                    type="button"
-                    role="tab"
-                    id="tab-custom"
-                    aria-selected={$loginModalMode === "custom_server"}
-                    aria-controls="panel-custom"
-                    class="tab-btn {$loginModalMode === 'custom_server' ? 'active' : ''}"
-                    on:click={() => { loginModalMode.set("custom_server"); clearMessages(); }}
-                >
-                    <Icon name="server" size={15} />
-                    <span class="tab-label">{$_('auth.tabCustom', { default: 'Self-Hosted Server' })}</span>
-                </button>
+                {#if flowStep === "details"}
+                    <button
+                        type="button"
+                        role="tab"
+                        id="step-tab-details"
+                        aria-selected={flowStep === "details"}
+                        aria-controls="step-panel-details"
+                        class="tab-btn active"
+                    >
+                        <span class="step-num">2</span>
+                        <span class="tab-label">{$_('auth.stepDetails', { default: 'Details' })}</span>
+                    </button>
+                {/if}
             </div>
 
             <div class="modal-body">
-                {#if $loginModalMode === "oauth"}
-                    <!-- Audion Cloud Tab Content -->
-                    <div id="panel-oauth" role="tabpanel" aria-labelledby="tab-oauth" class="tab-panel">
-                        <!-- High Visibility 7-Day Free Trial Spotlight Card -->
-                        <div class="trial-spotlight-card">
-                            <div class="trial-card-header">
-                                <span class="trial-pill-tag">
-                                    <Icon name="zap" size={12} />
-                                    {$_('auth.trialCardTitle', { default: '7-Day Free Trial for Eligible Accounts' })}
-                                </span>
-                            </div>
-                            <h3 class="trial-headline">{$_('auth.trialCardHeadline', { default: 'Full sync access for 7 days' })}</h3>
-                            <p class="trial-desc">
-                                {$_('auth.trialCardDesc', { default: 'Sign in with Google or GitHub to activate full cloud sync across all your devices. No credit card required.' })}
-                            </p>
-                            <ul class="trial-checklist">
-                                <li>
-                                    <span class="check-icon"><Icon name="check" size={12} /></span>
-                                    <span>{$_('auth.trialBenefit1', { default: 'Sync playlists and liked tracks across devices' })}</span>
-                                </li>
-                                <li>
-                                    <span class="check-icon"><Icon name="check" size={12} /></span>
-                                    <span>{$_('auth.trialBenefit2', { default: 'Cloud backup for preferences and listening history' })}</span>
-                                </li>
-                                <li>
-                                    <span class="check-icon"><Icon name="check" size={12} /></span>
-                                    <span>{$_('auth.trialBenefit3', { default: 'No payment needed to get started' })}</span>
-                                </li>
-                            </ul>
+                {#if flowStep === "method"}
+                    <div id="step-panel-method" role="tabpanel" aria-labelledby="step-tab-method" class="tab-panel">
+                        <div class="trial-banner-compact">
+                            <span class="trial-pill-tag">
+                                <Icon name="zap" size={11} />
+                                {$_('auth.cloudSyncBadge', { default: '7-Day Free Trial' })}
+                            </span>
+                            <span class="trial-banner-note">
+                                {$_('auth.trialCompactDesc', { default: 'Included with Audion Cloud. No payment needed to start.' })}
+                            </span>
                         </div>
 
-                        <!-- Provider Buttons -->
-                        <div class="provider-buttons-group">
-                            <span class="provider-group-label">{$_('auth.signInWithProvider', { default: 'Sign in with your account' })}</span>
+                        {#if $customServerStatus.connected}
+                            <div class="server-connected-warning" transition:slide={{ duration: 150 }}>
+                                <Icon name="alert-triangle" size={15} />
+                                <span>{$_('auth.disconnectCustomServerFirst', { default: 'Disconnect from your custom server before signing in to Audion Cloud.' })}</span>
+                            </div>
+                        {/if}
 
-                            {#if $customServerStatus.connected}
-                                <div class="server-connected-warning" transition:slide={{ duration: 150 }}>
-                                    <Icon name="alert-triangle" size={15} />
-                                    <span>{$_('auth.disconnectCustomServerFirst', { default: 'Disconnect from your custom server before signing in to Audion Cloud.' })}</span>
-                                </div>
-                            {/if}
+                        {#if cloudError}
+                            <div class="error-text" role="alert" transition:slide={{ duration: 150 }}>
+                                {cloudError}
+                            </div>
+                        {/if}
 
-                            <!-- Google Login Button -->
+                        <div class="method-list">
+                            <!-- Google -->
                             <button
-                                class="provider-btn google"
+                                type="button"
+                                class="provider-btn"
                                 on:click={() => loginWith("google")}
                                 disabled={isLoading || $customServerStatus.connected}
-                                aria-label="Sign in with Google"
                             >
-                                <div class="provider-icon">
+                                <div class="provider-icon" aria-hidden="true">
                                     <svg viewBox="0 0 24 24" width="20" height="20">
-                                        <path
-                                            fill="#4285F4"
-                                            d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"
-                                        />
-                                        <path
-                                            fill="#34A853"
-                                            d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                                        />
-                                        <path
-                                            fill="#FBBC05"
-                                            d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                                        />
-                                        <path
-                                            fill="#EA4335"
-                                            d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                                        />
+                                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" />
+                                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
                                     </svg>
                                 </div>
                                 <div class="provider-text">
                                     <span class="provider-title">{$_('auth.continueWithGoogle')}</span>
                                     <span class="provider-sub">{$_('auth.audionCloudCaption', { default: 'Official Audion Cloud' })}</span>
                                 </div>
+                                <span class="provider-chevron" aria-hidden="true">
+                                    <Icon name="chevron-right" size={16} />
+                                </span>
                             </button>
 
-                            <!-- GitHub Login Button -->
+                            <!-- GitHub -->
                             <button
-                                class="provider-btn github"
+                                type="button"
+                                class="provider-btn"
                                 on:click={() => loginWith("github")}
                                 disabled={isLoading || $customServerStatus.connected}
-                                aria-label="Sign in with GitHub"
                             >
-                                <div class="provider-icon">
+                                <div class="provider-icon" aria-hidden="true">
                                     <svg viewBox="0 0 24 24" width="20" height="20">
-                                        <path
-                                            fill="currentColor"
-                                            d="M12 1C5.37 1 0 6.37 0 13c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 13c0-6.63-5.37-12-12-12z"
-                                        />
+                                        <path fill="currentColor" d="M12 1C5.37 1 0 6.37 0 13c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 13c0-6.63-5.37-12-12-12z" />
                                     </svg>
                                 </div>
                                 <div class="provider-text">
                                     <span class="provider-title">{$_('auth.continueWithGithub')}</span>
                                     <span class="provider-sub">{$_('auth.audionCloudCaption', { default: 'Official Audion Cloud' })}</span>
                                 </div>
+                                <span class="provider-chevron" aria-hidden="true">
+                                    <Icon name="chevron-right" size={16} />
+                                </span>
+                            </button>
+
+                            <!-- Email Sign In -->
+                            <button
+                                type="button"
+                                class="provider-btn"
+                                on:click={() => openDetailStep("email_signin")}
+                                disabled={isLoading || $customServerStatus.connected}
+                            >
+                                <div class="provider-icon" aria-hidden="true">
+                                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <rect x="2" y="4" width="20" height="16" rx="2" />
+                                        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                                    </svg>
+                                </div>
+                                <div class="provider-text">
+                                    <span class="provider-title">{$_('auth.signInWithEmail', { default: 'Sign in with Email' })}</span>
+                                    <span class="provider-sub">{$_('auth.emailSignInHint', { default: 'Use your existing email and password' })}</span>
+                                </div>
+                                <span class="provider-chevron" aria-hidden="true">
+                                    <Icon name="chevron-right" size={16} />
+                                </span>
+                            </button>
+
+                            <!-- Create Account -->
+                            <button
+                                type="button"
+                                class="provider-btn"
+                                on:click={() => openDetailStep("email_signup")}
+                                disabled={isLoading || $customServerStatus.connected}
+                            >
+                                <div class="provider-icon" aria-hidden="true">
+                                    <Icon name="user" size={20} />
+                                </div>
+                                <div class="provider-text">
+                                    <span class="provider-title">{$_('auth.createAccountBtn', { default: 'Create Account' })}</span>
+                                    <span class="provider-sub">{$_('auth.createAccountHint', { default: 'New email account with verification link' })}</span>
+                                </div>
+                                <span class="provider-chevron" aria-hidden="true">
+                                    <Icon name="chevron-right" size={16} />
+                                </span>
+                            </button>
+
+                            <!-- Self-Hosted Server -->
+                            <button
+                                type="button"
+                                class="provider-btn"
+                                on:click={() => openDetailStep("custom_server")}
+                                disabled={isLoading}
+                            >
+                                <div class="provider-icon" aria-hidden="true">
+                                    <Icon name="server" size={20} />
+                                </div>
+                                <div class="provider-text">
+                                    <span class="provider-title">{$_('auth.tabCustom', { default: 'Self-Hosted Server' })}</span>
+                                    <span class="provider-sub">{$_('auth.customServerHint', { default: 'Connect your own Audion Docker server' })}</span>
+                                </div>
+                                <span class="provider-chevron" aria-hidden="true">
+                                    <Icon name="chevron-right" size={16} />
+                                </span>
                             </button>
                         </div>
 
-                        <!-- Privacy assurance -->
                         <div class="privacy-guarantee">
                             <Icon name="shield" size={14} className="privacy-icon" />
                             <p class="privacy-note">{$_('auth.privacyNote')}</p>
                         </div>
                     </div>
                 {:else}
-                    <!-- Self-Hosted Server Tab Content -->
-                    <div id="panel-custom" role="tabpanel" aria-labelledby="tab-custom" class="tab-panel">
-                        <div class="self-hosted-intro">
-                            <h3 class="self-hosted-title">{$_('auth.customServerTitle')}</h3>
-                            <p class="self-hosted-desc">{$_('auth.customServerSubtitle')}</p>
+                    <!-- Step 2: Selected Method Details -->
+                    <div id="step-panel-details" role="tabpanel" aria-labelledby="step-tab-details" class="tab-panel">
+                        <div class="detail-step-header">
+                            <button type="button" class="back-step-btn" on:click={goToMethodStep}>
+                                <Icon name="arrow-left" size={14} />
+                                <span>{$_('auth.changeMethod', { default: 'Change method' })}</span>
+                            </button>
+                            <h3 class="detail-step-title">{getDetailHeading(detailView)}</h3>
                         </div>
 
-                        <form on:submit|preventDefault={handleCustomConnect} class="custom-server-form">
-                            <div class="form-group">
-                                <label for="server-url">{$_('auth.serverUrl')}</label>
-                                <input
-                                    id="server-url"
-                                    type="url"
-                                    placeholder={$_('auth.serverUrlPlaceholder')}
-                                    bind:value={serverUrl}
-                                    on:input={clearMessages}
-                                    disabled={isLoading || isTesting}
-                                />
-                            </div>
+                        {#if detailView === "custom_server"}
+                            <p class="self-hosted-desc">{$_('auth.customServerSubtitle')}</p>
 
-                            <div class="form-group">
-                                <label for="username">{$_('auth.username')}</label>
-                                <input
-                                    id="username"
-                                    type="text"
-                                    placeholder={$_('auth.username')}
-                                    bind:value={username}
-                                    on:input={clearMessages}
-                                    disabled={isLoading || isTesting}
-                                />
-                            </div>
-
-                            <div class="form-group">
-                                <label for="password">{$_('auth.password')}</label>
-                                <input
-                                    id="password"
-                                    type="password"
-                                    placeholder={$_('auth.password')}
-                                    bind:value={password}
-                                    on:input={clearMessages}
-                                    disabled={isLoading || isTesting}
-                                />
-                            </div>
-
-                            {#if errorText}
-                                <div class="error-text" transition:slide={{ duration: 150 }}>
-                                    {errorText}
+                            <form on:submit|preventDefault={handleCustomConnect} class="custom-server-form">
+                                <div class="form-group">
+                                    <label for="server-url">{$_('auth.serverUrl')}</label>
+                                    <input
+                                        id="server-url"
+                                        type="url"
+                                        placeholder={$_('auth.serverUrlPlaceholder')}
+                                        bind:value={serverUrl}
+                                        on:input={clearMessages}
+                                        disabled={isLoading || isTesting}
+                                    />
                                 </div>
-                            {/if}
 
-                            {#if successText}
-                                <div class="success-text" transition:slide={{ duration: 150 }}>
-                                    {successText}
+                                <div class="form-group">
+                                    <label for="username">{$_('auth.username')}</label>
+                                    <input
+                                        id="username"
+                                        type="text"
+                                        placeholder={$_('auth.username')}
+                                        bind:value={username}
+                                        on:input={clearMessages}
+                                        disabled={isLoading || isTesting}
+                                    />
                                 </div>
-                            {/if}
 
-                            <div class="docker-info-box">
-                                <div class="docker-info-header">
-                                    <Icon name="info" size={15} className="docker-info-icon" />
-                                    <span>{$_('auth.selfHostingGuide')}</span>
+                                <div class="form-group">
+                                    <label for="password">{$_('auth.password')}</label>
+                                    <input
+                                        id="password"
+                                        type="password"
+                                        placeholder={$_('auth.password')}
+                                        bind:value={password}
+                                        on:input={clearMessages}
+                                        disabled={isLoading || isTesting}
+                                    />
                                 </div>
-                                <p class="docker-info-text">
-                                    {$_('auth.selfHostingGuideDesc')}
+
+                                {#if errorText}
+                                    <div class="error-text" role="alert" transition:slide={{ duration: 150 }}>
+                                        {errorText}
+                                    </div>
+                                {/if}
+
+                                {#if successText}
+                                    <div class="success-text" role="status" transition:slide={{ duration: 150 }}>
+                                        {successText}
+                                    </div>
+                                {/if}
+
+                                <div class="docker-info-box">
+                                    <div class="docker-info-header">
+                                        <Icon name="info" size={15} className="docker-info-icon" />
+                                        <span>{$_('auth.selfHostingGuide')}</span>
+                                    </div>
+                                    <p class="docker-info-text">{$_('auth.selfHostingGuideDesc')}</p>
+                                    <a href="https://github.com/dupitydumb/audion-server-docker" target="_blank" rel="noreferrer" class="docker-info-link">
+                                        github.com/dupitydumb/audion-server-docker
+                                        <Icon name="external-link" size={12} />
+                                    </a>
+                                </div>
+
+                                <div class="form-actions">
+                                    <div class="form-actions-row">
+                                        <button
+                                            type="button"
+                                            class="btn-secondary"
+                                            on:click={handleTestConnection}
+                                            disabled={isLoading || isTesting}
+                                        >
+                                            {isTesting ? $_('auth.testing') : $_('auth.testConnection')}
+                                        </button>
+                                        <button
+                                            type="submit"
+                                            class="btn-primary"
+                                            disabled={isLoading || isTesting}
+                                        >
+                                            {isLoading ? $_('auth.connecting') : $_('auth.connect')}
+                                        </button>
+                                    </div>
+                                </div>
+                            </form>
+                        {:else if detailView === "verify_pending"}
+                            <div class="verify-pending-box" role="status">
+                                <p class="verify-pending-desc">
+                                    {cloudSuccess || `We sent a verification link to ${cloudEmail}. Open the link in your inbox, then sign in below.`}
                                 </p>
-                                <a href="https://github.com/dupitydumb/audion-server-docker" target="_blank" rel="noreferrer" class="docker-info-link">
-                                    github.com/dupitydumb/audion-server-docker
-                                    <Icon name="external-link" size={12} />
-                                </a>
-                            </div>
-
-                            <div class="form-actions">
-                                <div class="form-actions-row">
+                                {#if cloudError}
+                                    <div class="error-text" role="alert">{cloudError}</div>
+                                {/if}
+                                <div class="cloud-auth-actions">
+                                    <button
+                                        type="button"
+                                        class="btn-primary"
+                                        on:click={() => openDetailStep("email_signin")}
+                                    >
+                                        {$_('auth.backToSignIn', { default: 'Back to sign in' })}
+                                    </button>
                                     <button
                                         type="button"
                                         class="btn-secondary"
-                                        on:click={handleTestConnection}
-                                        disabled={isLoading || isTesting}
+                                        disabled={resendingVerification}
+                                        on:click={handleResendVerification}
                                     >
-                                        {isTesting ? $_('auth.testing') : $_('auth.testConnection')}
-                                    </button>
-                                    <button
-                                        type="submit"
-                                        class="btn-primary"
-                                        disabled={isLoading || isTesting}
-                                    >
-                                        {isLoading ? $_('auth.connecting') : $_('auth.connect')}
+                                        {resendingVerification
+                                            ? $_('auth.resendingVerification', { default: 'Sending...' })
+                                            : $_('auth.resendVerification', { default: 'Resend verification email' })}
                                     </button>
                                 </div>
                             </div>
-                        </form>
+                        {:else}
+                            <form class="cloud-email-form" on:submit|preventDefault={handleCloudEmailSubmit}>
+                                {#if detailView === "email_signup"}
+                                    <div class="form-group">
+                                        <label for="cloud-name">{$_('auth.displayName', { default: 'Name (optional)' })}</label>
+                                        <input
+                                            id="cloud-name"
+                                            type="text"
+                                            autocomplete="name"
+                                            placeholder={$_('auth.displayNamePlaceholder', { default: 'Your name' })}
+                                            bind:value={cloudName}
+                                            on:input={clearMessages}
+                                            disabled={isLoading || $customServerStatus.connected}
+                                        />
+                                    </div>
+                                {/if}
+
+                                <div class="form-group">
+                                    <label for="cloud-email">{$_('auth.email', { default: 'Email' })}</label>
+                                    <input
+                                        id="cloud-email"
+                                        type="email"
+                                        autocomplete="email"
+                                        placeholder={$_('auth.emailPlaceholder', { default: 'you@example.com' })}
+                                        bind:value={cloudEmail}
+                                        on:input={clearMessages}
+                                        disabled={isLoading || $customServerStatus.connected}
+                                    />
+                                </div>
+
+                                {#if detailView !== "forgot"}
+                                    <div class="form-group">
+                                        <label for="cloud-password">{$_('auth.password')}</label>
+                                        <input
+                                            id="cloud-password"
+                                            type="password"
+                                            autocomplete={detailView === "email_signup" ? "new-password" : "current-password"}
+                                            placeholder={detailView === "email_signup"
+                                                ? $_('auth.passwordPlaceholder', { default: 'At least 8 characters' })
+                                                : $_('auth.password')}
+                                            bind:value={cloudPassword}
+                                            on:input={clearMessages}
+                                            disabled={isLoading || $customServerStatus.connected}
+                                        />
+                                    </div>
+                                {/if}
+
+                                {#if detailView === "email_signup"}
+                                    <div class="form-group">
+                                        <label for="cloud-confirm-password">{$_('auth.confirmPassword', { default: 'Confirm Password' })}</label>
+                                        <input
+                                            id="cloud-confirm-password"
+                                            type="password"
+                                            autocomplete="new-password"
+                                            placeholder={$_('auth.confirmPassword', { default: 'Confirm Password' })}
+                                            bind:value={cloudConfirmPassword}
+                                            on:input={clearMessages}
+                                            disabled={isLoading || $customServerStatus.connected}
+                                        />
+                                    </div>
+                                {/if}
+
+                                {#if cloudError}
+                                    <div class="error-text" role="alert" transition:slide={{ duration: 150 }}>
+                                        {cloudError}
+                                    </div>
+                                    {#if needsVerificationResend}
+                                        <button
+                                            type="button"
+                                            class="link-btn"
+                                            disabled={resendingVerification}
+                                            on:click={handleResendVerification}
+                                        >
+                                            {resendingVerification
+                                                ? $_('auth.resendingVerification', { default: 'Sending...' })
+                                                : $_('auth.resendVerification', { default: 'Resend verification email' })}
+                                        </button>
+                                    {/if}
+                                {/if}
+
+                                {#if cloudSuccess}
+                                    <div class="success-text" role="status" transition:slide={{ duration: 150 }}>
+                                        {cloudSuccess}
+                                    </div>
+                                {/if}
+
+                                <button
+                                    type="submit"
+                                    class="btn-primary"
+                                    disabled={isLoading || $customServerStatus.connected}
+                                >
+                                    {#if detailView === "email_signup"}
+                                        {isLoading
+                                            ? $_('auth.creatingAccount', { default: 'Creating account...' })
+                                            : $_('auth.createAccountBtn', { default: 'Create Account' })}
+                                    {:else if detailView === "forgot"}
+                                        {isLoading
+                                            ? $_('auth.sendingResetLink', { default: 'Sending...' })
+                                            : $_('auth.sendResetLink', { default: 'Send Reset Link' })}
+                                    {:else}
+                                        {isLoading
+                                            ? $_('auth.signingIn', { default: 'Signing in...' })
+                                            : $_('auth.signInBtn', { default: 'Sign In' })}
+                                    {/if}
+                                </button>
+
+                                <div class="cloud-auth-links">
+                                    {#if detailView === "email_signin"}
+                                        <button
+                                            type="button"
+                                            class="link-btn"
+                                            on:click={() => openDetailStep("forgot")}
+                                        >
+                                            {$_('auth.forgotPassword', { default: 'Forgot password?' })}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="link-btn"
+                                            on:click={() => openDetailStep("email_signup")}
+                                        >
+                                            {$_('auth.needAccount', { default: 'Create an account' })}
+                                        </button>
+                                    {:else if detailView === "email_signup"}
+                                        <button
+                                            type="button"
+                                            class="link-btn"
+                                            on:click={() => openDetailStep("email_signin")}
+                                        >
+                                            {$_('auth.alreadyHaveAccount', { default: 'Already have an account? Sign in' })}
+                                        </button>
+                                    {:else}
+                                        <button
+                                            type="button"
+                                            class="link-btn"
+                                            on:click={() => openDetailStep("email_signin")}
+                                        >
+                                            {$_('auth.backToSignIn', { default: 'Back to sign in' })}
+                                        </button>
+                                    {/if}
+                                </div>
+                            </form>
+                        {/if}
                     </div>
                 {/if}
             </div>
 
             <div class="modal-footer">
-                <button class="btn-text cancel-btn" on:click={close}>{$_('common.cancel')}</button>
+                <button type="button" class="btn-text cancel-btn" on:click={close}>{$_('common.cancel')}</button>
             </div>
         </div>
     </div>
@@ -421,7 +825,7 @@
         border: 1px solid var(--border-color);
         border-radius: var(--radius-lg);
         width: 100%;
-        max-width: 460px;
+        max-width: 440px;
         max-height: 90dvh;
         box-shadow: var(--shadow-lg);
         overflow: hidden;
@@ -474,7 +878,7 @@
         outline: 2px solid var(--accent-primary);
     }
 
-    /* Segmented Navigation Tabs */
+    /* Two-Step Navigation Tabs */
     .segmented-tabs {
         display: grid;
         grid-template-columns: 1fr 1fr;
@@ -486,11 +890,15 @@
         margin: 0 var(--spacing-lg) var(--spacing-md);
     }
 
+    .segmented-tabs.single {
+        grid-template-columns: 1fr;
+    }
+
     .tab-btn {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
+        gap: 8px;
         padding: 8px 12px;
         border: none;
         border-radius: var(--radius-sm);
@@ -518,15 +926,22 @@
         outline: 2px solid var(--accent-primary);
     }
 
-    .tab-badge {
-        font-size: 0.625rem;
-        font-weight: var(--font-weight-bold);
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
-        color: var(--accent-primary);
-        padding: 2px 6px;
+    .step-num {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
         border-radius: var(--radius-full);
+        font-size: 0.6875rem;
+        font-weight: var(--font-weight-bold);
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text-secondary);
+    }
+
+    .tab-btn.active .step-num {
+        background: color-mix(in srgb, var(--accent-primary) 22%, transparent);
+        color: var(--accent-primary);
     }
 
     .modal-body {
@@ -542,85 +957,39 @@
     .tab-panel {
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-md);
+        gap: var(--spacing-sm);
     }
 
-    /* 7-Day Free Trial Spotlight Card */
-    .trial-spotlight-card {
-        background: color-mix(in srgb, var(--accent-primary) 6%, var(--bg-surface));
-        border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, var(--border-color));
-        border-radius: var(--radius-md);
-        padding: 14px 16px;
-    }
-
-    .trial-card-header {
+    .trial-banner-compact {
         display: flex;
         align-items: center;
-        margin-bottom: 6px;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 9px 12px;
+        border-radius: var(--radius-md);
+        background: color-mix(in srgb, var(--accent-primary) 7%, var(--bg-surface));
+        border: 1px solid color-mix(in srgb, var(--accent-primary) 28%, var(--border-color));
     }
 
     .trial-pill-tag {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         font-size: 0.6875rem;
         font-weight: var(--font-weight-bold);
         text-transform: uppercase;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.04em;
         color: var(--accent-primary);
-        background: color-mix(in srgb, var(--accent-primary) 15%, transparent);
-        padding: 3px 8px;
+        background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+        padding: 2px 8px;
         border-radius: var(--radius-full);
-    }
-
-    .trial-headline {
-        font-size: 0.9375rem;
-        font-weight: var(--font-weight-bold);
-        color: var(--text-primary);
-        margin: 0 0 4px 0;
-    }
-
-    .trial-desc {
-        font-size: var(--font-size-xs);
-        color: var(--text-secondary);
-        line-height: 1.45;
-        margin: 0 0 10px 0;
-    }
-
-    .trial-checklist {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-    }
-
-    .trial-checklist li {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        font-size: var(--font-size-xs);
-        color: var(--text-primary);
-    }
-
-    .check-icon {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 16px;
-        height: 16px;
-        border-radius: var(--radius-full);
-        background: color-mix(in srgb, var(--accent-primary) 20%, transparent);
-        color: var(--accent-primary);
         flex-shrink: 0;
     }
 
-    /* Provider login buttons */
-    .provider-buttons-group {
-        display: flex;
-        flex-direction: column;
-        gap: var(--spacing-xs);
+    .trial-banner-note {
+        font-size: var(--font-size-xs);
+        color: var(--text-secondary);
+        line-height: 1.35;
     }
 
     .server-connected-warning {
@@ -634,23 +1003,19 @@
         color: #facc15;
         font-size: var(--font-size-xs);
         line-height: 1.4;
-        margin-bottom: 4px;
     }
 
-    .provider-group-label {
-        font-size: var(--font-size-xs);
-        font-weight: var(--font-weight-semibold);
-        color: var(--text-subdued);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        margin-bottom: 2px;
+    .method-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
     }
 
     .provider-btn {
         display: flex;
         align-items: center;
-        gap: var(--spacing-md);
-        padding: 10px 14px;
+        gap: 12px;
+        padding: 11px 14px;
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
         background: var(--bg-surface);
@@ -682,12 +1047,15 @@
         justify-content: center;
         width: 24px;
         flex-shrink: 0;
+        color: var(--text-primary);
     }
 
     .provider-text {
         display: flex;
         flex-direction: column;
         gap: 1px;
+        flex: 1;
+        min-width: 0;
     }
 
     .provider-title {
@@ -697,11 +1065,122 @@
     }
 
     .provider-sub {
-        font-size: 0.6875rem;
+        font-size: 0.725rem;
         color: var(--text-subdued);
     }
 
-    /* Privacy Guarantee */
+    .provider-chevron {
+        color: var(--text-subdued);
+        display: inline-flex;
+        align-items: center;
+        flex-shrink: 0;
+    }
+
+    .detail-step-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding-bottom: 6px;
+        border-bottom: 1px solid color-mix(in srgb, var(--border-color), transparent 40%);
+    }
+
+    .back-step-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: none;
+        border: none;
+        padding: 4px 6px;
+        border-radius: var(--radius-sm);
+        color: var(--text-secondary);
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-medium);
+        cursor: pointer;
+    }
+
+    .back-step-btn:hover {
+        color: var(--text-primary);
+        background: var(--bg-highlight);
+    }
+
+    .back-step-btn:focus-visible {
+        outline: 2px solid var(--accent-primary);
+    }
+
+    .detail-step-title {
+        font-size: 0.9375rem;
+        font-weight: var(--font-weight-bold);
+        color: var(--text-primary);
+        margin: 0;
+    }
+
+    .cloud-email-form,
+    .custom-server-form {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing-sm);
+    }
+
+    .cloud-auth-links {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 2px;
+    }
+
+    .link-btn {
+        background: none;
+        border: none;
+        padding: 4px 2px;
+        color: var(--accent-primary);
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-medium);
+        cursor: pointer;
+        text-align: left;
+    }
+
+    .link-btn:hover:not(:disabled) {
+        text-decoration: underline;
+    }
+
+    .link-btn:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+        border-radius: var(--radius-xs);
+    }
+
+    .link-btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+    }
+
+    .verify-pending-box {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .verify-pending-desc {
+        font-size: var(--font-size-xs);
+        color: var(--text-secondary);
+        line-height: 1.45;
+        margin: 0;
+    }
+
+    .cloud-auth-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
     .privacy-guarantee {
         display: flex;
         align-items: flex-start;
@@ -710,7 +1189,6 @@
         border-radius: var(--radius-md);
         background: rgba(255, 255, 255, 0.02);
         border: 1px solid color-mix(in srgb, var(--border-color), transparent 50%);
-        margin-top: 2px;
     }
 
     :global(.privacy-icon) {
@@ -726,28 +1204,10 @@
         margin: 0;
     }
 
-    /* Self-Hosted Server View */
-    .self-hosted-intro {
-        margin-bottom: 2px;
-    }
-
-    .self-hosted-title {
-        font-size: 0.9375rem;
-        font-weight: var(--font-weight-bold);
-        color: var(--text-primary);
-        margin: 0 0 2px 0;
-    }
-
     .self-hosted-desc {
         font-size: var(--font-size-xs);
         color: var(--text-secondary);
         margin: 0;
-    }
-
-    .custom-server-form {
-        display: flex;
-        flex-direction: column;
-        gap: var(--spacing-sm);
     }
 
     .form-group {
@@ -763,7 +1223,7 @@
     }
 
     .form-group input {
-        padding: 9px 12px;
+        padding: 10px 12px;
         background: var(--bg-surface);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
@@ -931,7 +1391,6 @@
         outline: 2px solid var(--accent-primary);
     }
 
-    /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
     :global(html.layout-mobile) .modal.mobile-menu-sheet {
         padding-bottom: 0;
     }
@@ -942,12 +1401,6 @@
 
     :global(html.layout-mobile) .segmented-tabs {
         margin: 0 var(--spacing-md) var(--spacing-sm);
-    }
-
-    :global(html.layout-mobile) .tab-btn {
-        min-width: 0;
-        flex-wrap: wrap;
-        padding: 8px;
     }
 
     :global(html.layout-mobile) .modal-body {
@@ -971,11 +1424,12 @@
 
     :global(html.layout-mobile) .tab-btn,
     :global(html.layout-mobile) .provider-btn,
+    :global(html.layout-mobile) .back-step-btn,
     :global(html.layout-mobile) .btn-primary,
     :global(html.layout-mobile) .btn-secondary,
     :global(html.layout-mobile) .cancel-btn,
+    :global(html.layout-mobile) .link-btn,
     :global(html.layout-mobile) .form-group input {
         min-height: 44px;
     }
 </style>
-

@@ -77,7 +77,19 @@ fn seed_folder_from_json(folder_path: &Path, val: &serde_json::Value) {
     ini.push_str("version = 2\n\n");
 
     if let Some(schemes) = val.get("schemes").and_then(|v| v.as_object()) {
-        for (scheme_name, scheme_val) in schemes {
+        let active_name = val.get("activeScheme").and_then(|v| v.as_str());
+        let mut ordered: Vec<(&String, &serde_json::Value)> = Vec::new();
+        if let Some(active) = active_name {
+            if let Some((k, v)) = schemes.get_key_value(active) {
+                ordered.push((k, v));
+            }
+        }
+        for (k, v) in schemes {
+            if active_name != Some(k.as_str()) {
+                ordered.push((k, v));
+            }
+        }
+        for (scheme_name, scheme_val) in ordered {
             ini.push_str(&format!("[{}]\n", scheme_name));
             if let Some(mode) = scheme_val.get("mode").and_then(|v| v.as_str()) {
                 ini.push_str(&format!("mode = {}\n", mode));
@@ -101,10 +113,11 @@ fn seed_folder_from_json(folder_path: &Path, val: &serde_json::Value) {
 
 /// Seed official showcase skins into the skins directory if not present
 fn seed_default_skins(skins_dir: &Path) {
-    // 1. Seed showcase folders (apple-music/ and winamp-classic/) if not present
+    // 1. Seed showcase folders (apple-music/, winamp-classic/, braun-hifi/) if not present
     let showcase_folders = [
         ("apple-music", include_str!("../../../skins/apple-music.audionskin")),
         ("winamp-classic", include_str!("../../../skins/winamp-classic.audionskin")),
+        ("braun-hifi", include_str!("../../../skins/braun-hifi.audionskin")),
     ];
 
     for (folder_name, embedded_pkg) in showcase_folders {
@@ -153,6 +166,10 @@ fn seed_default_skins(skins_dir: &Path) {
         (
             "winamp-classic.audionskin",
             include_str!("../../../skins/winamp-classic.audionskin"),
+        ),
+        (
+            "braun-hifi.audionskin",
+            include_str!("../../../skins/braun-hifi.audionskin"),
         ),
     ];
 
@@ -237,10 +254,10 @@ pub async fn open_skins_dir(app_handle: tauri::AppHandle) -> Result<(), String> 
     }
 }
 
-/// Simple, robust INI parser that turns an INI string into Section -> (Key -> Value)
-fn parse_ini(content: &str) -> HashMap<String, HashMap<String, String>> {
-    let mut sections = HashMap::new();
-    let mut current_section = "default".to_string();
+/// Simple, robust INI parser preserving section declaration order
+fn parse_ini(content: &str) -> Vec<(String, HashMap<String, String>)> {
+    let mut sections: Vec<(String, HashMap<String, String>)> = Vec::new();
+    let mut current_idx: Option<usize> = None;
 
     for raw_line in content.lines() {
         let line = raw_line.trim();
@@ -250,7 +267,12 @@ fn parse_ini(content: &str) -> HashMap<String, HashMap<String, String>> {
 
         if line.starts_with('[') && line.ends_with(']') {
             let section_name = line[1..line.len() - 1].trim().to_string();
-            current_section = section_name;
+            if let Some(pos) = sections.iter().position(|(name, _)| name == &section_name) {
+                current_idx = Some(pos);
+            } else {
+                sections.push((section_name, HashMap::new()));
+                current_idx = Some(sections.len() - 1);
+            }
             continue;
         }
 
@@ -262,10 +284,16 @@ fn parse_ini(content: &str) -> HashMap<String, HashMap<String, String>> {
             {
                 val = &val[1..val.len() - 1];
             }
-            sections
-                .entry(current_section.clone())
-                .or_insert_with(HashMap::new)
-                .insert(key, val.to_string());
+            let idx = match current_idx {
+                Some(i) => i,
+                None => {
+                    sections.push(("default".to_string(), HashMap::new()));
+                    let i = sections.len() - 1;
+                    current_idx = Some(i);
+                    i
+                }
+            };
+            sections[idx].1.insert(key, val.to_string());
         }
     }
 
@@ -348,6 +376,8 @@ fn parse_ini_to_skin_json(ini_content: &str, folder_id: &str) -> serde_json::Val
     let mut schemes_map = serde_json::Map::new();
     let mut first_custom_colors = serde_json::Map::new();
     let mut primary_accent = default_accent.clone();
+    let mut primary_mode = "dark".to_string();
+    let mut first_scheme_name: Option<String> = None;
 
     for (section_name, kvs) in &sections {
         let lk = section_name.to_lowercase();
@@ -402,9 +432,11 @@ fn parse_ini_to_skin_json(ini_content: &str, folder_id: &str) -> serde_json::Val
             );
         }
 
-        if first_custom_colors.is_empty() || lk == "dark" {
+        if first_scheme_name.is_none() {
+            first_scheme_name = Some(section_name.clone());
             first_custom_colors = colors_map.clone();
             primary_accent = scheme_accent.clone();
+            primary_mode = mode.clone();
         }
 
         let mut scheme_obj = serde_json::Map::new();
@@ -497,8 +529,14 @@ fn parse_ini_to_skin_json(ini_content: &str, folder_id: &str) -> serde_json::Val
     );
     root.insert(
         "mode".to_string(),
-        serde_json::Value::String("dark".to_string()),
+        serde_json::Value::String(primary_mode),
     );
+    if let Some(active_scheme) = first_scheme_name {
+        root.insert(
+            "activeScheme".to_string(),
+            serde_json::Value::String(active_scheme),
+        );
+    }
     root.insert(
         "customColors".to_string(),
         serde_json::Value::Object(first_custom_colors),
@@ -652,11 +690,22 @@ fn parse_skin_value(
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
 
-    // Color schemes extraction
+    // Color schemes extraction (place activeScheme first so schemes[0] matches default scheme)
+    let active_scheme = obj
+        .get("activeScheme")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
     let mut schemes = Vec::new();
     if let Some(s_obj) = obj.get("schemes").and_then(|s| s.as_object()) {
+        if let Some(ref active) = active_scheme {
+            if s_obj.contains_key(active) {
+                schemes.push(active.clone());
+            }
+        }
         for (k, _) in s_obj {
-            schemes.push(k.clone());
+            if active_scheme.as_deref() != Some(k.as_str()) {
+                schemes.push(k.clone());
+            }
         }
     }
     let schemes_count = schemes.len();

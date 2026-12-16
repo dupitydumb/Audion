@@ -10,6 +10,8 @@
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import SettingRow from "./SettingRow.svelte";
+  import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = true;
   const dispatch = createEventDispatcher();
@@ -83,44 +85,30 @@
 
 <section class="settings-section" aria-labelledby="privacy-heading">
   <div class="section-body">
-    <div class="settings-card">
-        <!-- 1. Remote Control -->
-        <div class="toggle-container" id="setting-remote-control">
-          <div class="toggle-info">
-            <span class="setting-title">{$_('settings.remoteControl', { default: 'Remote Control API' })}</span>
-            <span class="setting-description">{$_('settings.remoteControlDesc', { default: 'Allow other devices on your local network to discover and control this player' })}</span>
-          </div>
-          <button
-            class="toggle-btn"
-            class:active={$appSettings.remoteControlEnabled}
-            on:click={() => appSettings.setRemoteControlEnabled(!$appSettings.remoteControlEnabled)}
-            role="switch"
-            aria-checked={$appSettings.remoteControlEnabled}
-            aria-label={$_('settings.toggleRemoteControl', { default: 'Toggle Remote Control' })}
-          >
-            <div class="toggle-handle"></div>
-          </button>
-        </div>
+    <div class="settings-card settings-list-card">
+        <SettingRow
+          id="setting-remote-control"
+          label={$_('settings.remoteControl', { default: 'Remote Control API' })}
+          description={$_('settings.remoteControlDesc', { default: 'Allow other devices on your local network to discover and control this player' })}
+        >
+          <SettingToggle
+            checked={$appSettings.remoteControlEnabled}
+            label={$_('settings.toggleRemoteControl', { default: 'Toggle Remote Control' })}
+            on:change={(e) => appSettings.setRemoteControlEnabled(e.detail)}
+          />
+        </SettingRow>
 
-        <div class="divider"></div>
-
-        <!-- 2. Developer Mode -->
-        <div class="toggle-container" id="setting-developer-mode">
-          <div class="toggle-info">
-            <span class="setting-title">{$_('settings.developerMode', { default: 'Developer Mode' })}</span>
-            <span class="setting-description">{$_('settings.developerModeDesc', { default: 'Enable inspection tools, developer console diagnostics, and debug logs' })}</span>
-          </div>
-          <button
-            class="toggle-btn"
-            class:active={$appSettings.developerMode}
-            on:click={() => appSettings.setDeveloperMode(!$appSettings.developerMode)}
-            role="switch"
-            aria-checked={$appSettings.developerMode}
-            aria-label={$_('settings.toggleDeveloperMode', { default: 'Toggle Developer Mode' })}
-          >
-            <div class="toggle-handle"></div>
-          </button>
-        </div>
+        <SettingRow
+          id="setting-developer-mode"
+          label={$_('settings.developerMode', { default: 'Developer Mode' })}
+          description={$_('settings.developerModeDesc', { default: 'Enable inspection tools, developer console diagnostics, and debug logs' })}
+        >
+          <SettingToggle
+            checked={$appSettings.developerMode}
+            label={$_('settings.toggleDeveloperMode', { default: 'Toggle Developer Mode' })}
+            on:change={(e) => appSettings.setDeveloperMode(e.detail)}
+          />
+        </SettingRow>
       </div>
 
       <!-- 3. Visually Separated Danger Zone -->

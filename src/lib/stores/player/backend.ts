@@ -4,7 +4,7 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import {
     activeBackend, isPlaying, isTrackLoading, currentTrack, currentTime, duration, bufferedProgress, volume,
     shuffle, repeat, queue, queueIndex,
-    sliderToAudioVolume, pluginEvents,
+    sliderToAudioVolume, pluginEvents, isStreaming,
 } from './stores';
 import { appSettings } from '$lib/stores/settings';
 import { equalizer, deviceProfiles, toNativeBands } from '$lib/stores/equalizer';
@@ -41,12 +41,14 @@ import {
     getPlayerNativeAudioUsed, incrementPlayerNativeErrorCount,
     resetPlayerNativeErrorCount,
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
-    trySkipOnPlaybackError,
+    trySkipOnPlaybackError, resetPlaybackErrorSkipCount,
+    isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
+    retryCurrentStreamTrackOnNative, recordStreamFallback,
 } from './playback';
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
 import { registerRemoteCallbacks } from './remote';
-import { seek, setVolume, toggleShuffle, cycleRepeat } from './playback';
+import { seek, setVolume, toggleShuffle, cycleRepeat, broadcastState } from './playback';
 import { playTrack, playFromQueue } from './playback';
 import { updateMediaSessionPosition } from './media-session';
 import { getTrackByIdSync } from '$lib/stores/library';
@@ -114,6 +116,7 @@ export async function initAudioBackend(): Promise<void> {
         },
         onError: (message) => {
             if (get(activeBackend) === 'html5') {
+                console.error('[Player] HTML5/AVPlayer error:', message);
                 isPlaying.set(false);
                 isTrackLoading.set(false);
                 _stopHtml5Ticker();
@@ -124,19 +127,20 @@ export async function initAudioBackend(): Promise<void> {
             }
         },
         onTimeUpdate: (position, dur) => {
+            if (position > 0.25) {
+                resetPlaybackErrorSkipCount();
+            }
             if (dur > 0 && !isNaN(dur) && isFinite(dur)) {
                 duration.set(dur);
-                currentTrack.update(t => {
-                    if (t && (!t.duration || t.duration === 0)) {
-                        const roundDur = Math.round(dur);
-                        if (t.id) {
-                            updateTrackDuration(t.id, roundDur).catch(e => console.warn('Failed to update duration in DB:', e));
-                            updateTrackDurationInMemory(t.id, roundDur);
-                        }
-                        return { ...t, duration: roundDur };
+                const cur = get(currentTrack);
+                if (cur && (!cur.duration || cur.duration === 0)) {
+                    const roundDur = Math.round(dur);
+                    if (cur.id) {
+                        updateTrackDuration(cur.id, roundDur).catch(e => console.warn('Failed to update duration in DB:', e));
+                        updateTrackDurationInMemory(cur.id, roundDur);
                     }
-                    return t;
-                });
+                    currentTrack.update(t => (t && t.id === cur.id ? { ...t, duration: roundDur } : t));
+                }
             }
         },
         onPlayStateChange: (playing) => {
@@ -208,6 +212,9 @@ export async function initAudioBackend(): Promise<void> {
                 _stopReckoning(get(currentTime));
             } else if (event.type === 'TrackAdvanced') {
                 if (get(activeBackend) !== 'native') return;
+                clearNativeStreamAwaiting();
+                resetPlaybackErrorSkipCount();
+                isTrackLoading.set(false);
                 resetPlayerNativeErrorCount();
                 _startReckoning(0);
                 if (event.data.duration != null) {
@@ -216,7 +223,7 @@ export async function initAudioBackend(): Promise<void> {
                 }
             } else if (event.type === 'StateChanged') {
                 if (get(activeBackend) !== 'native') return;
-                _correctReckoning(event.data.position);
+                onNativeStreamReady(event.data.position);
                 if (event.data.position === 0) {
                     isPlaying.set(true);
                     updateMediaSessionPlaybackState('playing');
@@ -271,16 +278,39 @@ export async function initAudioBackend(): Promise<void> {
                 }
             } else if (event.type === 'Error') {
                 if (get(activeBackend) !== 'native') return;
+                clearNativeStreamAwaiting();
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');
                 const track = get(currentTrack);
-                if (track && /decoder|unsupported|aac|complex/i.test(msg)) {
+                const streamingTrack = !!(track && !track.local_src && isStreaming(track));
+                if (track && streamingTrack && /http|stream|probe|timeout|network/i.test(msg)) {
                     _stopReckoning(get(currentTime));
+                    retryCurrentStreamTrackOnNative(track, msg).then((recovered) => {
+                        if (recovered || get(currentTrack)?.id !== track.id) return;
+                        recordStreamFallback('native-http-error', track, (track as any).stream_url || track.path, msg);
+                        fallbackCurrentTrackToHtml5(track).then((ok) => {
+                            if (!ok && get(currentTrack)?.id === track.id) {
+                                isPlaying.set(false);
+                                isTrackLoading.set(false);
+                                updateMediaSessionPlaybackState('paused');
+                                updateSmtcPlaybackState('paused');
+                                trySkipOnPlaybackError(msg);
+                            }
+                        });
+                    });
+                    return;
+                }
+                if (track && /decoder|unsupported|aac|complex|no audio track/i.test(msg)) {
+                    _stopReckoning(get(currentTime));
+                    if (streamingTrack) {
+                        recordStreamFallback('native-decoder-error', track, (track as any).stream_url || track.path, msg);
+                    }
                     console.warn('[Player] Unsupported native codec, falling back to HTML5/AVPlayer for track:', track.title);
                     fallbackCurrentTrackToHtml5(track).then((ok) => {
                         if (!ok && get(currentTrack)?.id === track.id) {
                             isPlaying.set(false);
+                            isTrackLoading.set(false);
                             updateMediaSessionPlaybackState('paused');
                             updateSmtcPlaybackState('paused');
                             trySkipOnPlaybackError(msg);
@@ -288,9 +318,10 @@ export async function initAudioBackend(): Promise<void> {
                     });
                     return;
                 }
-                const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|timeout|network/i.test(msg);
+                const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|no audio track|timeout|network/i.test(msg);
                 const errCount = isStreamOrDecodeError ? 0 : incrementPlayerNativeErrorCount();
                 _stopReckoning(get(currentTime));
+                isTrackLoading.set(false);
                 isPlaying.set(false);
                 updateMediaSessionPlaybackState('paused');
                 updateSmtcPlaybackState('paused');
@@ -322,7 +353,7 @@ export async function initAudioBackend(): Promise<void> {
     function _syncTickers(playing: boolean, backend: typeof activeBackend extends import('svelte/store').Writable<infer T> ? T : never): void {
         updateWindowsThumbarState(playing).catch(() => { });
 
-        if (playing && backend === 'native') {
+        if (playing && backend === 'native' && !isAwaitingNativeStreamReady()) {
             _startReckoning(get(currentTime));
         } else {
             _stopReckoning();
@@ -356,6 +387,12 @@ export async function initAudioBackend(): Promise<void> {
             });
         }
     }));
+
+    // Always sync initial ReplayGain toggle to HTML5 (covers both HTML5-only mode and per-track fallback)
+    try {
+        const { html5SetReplayGainEnabled } = await import('$lib/services/html5-audio');
+        html5SetReplayGainEnabled(get(appSettings).replayGainEnabled);
+    } catch (_) { /* ignore */ }
 
     // Force sync initial volume to native backend
     if (nativeUsed) {
@@ -429,6 +466,14 @@ export async function initAudioBackend(): Promise<void> {
         }
     });
     audioBackendUnsubscribers.push(unsubWs);
+
+    // Periodically broadcast playback state (every 2s) while playing locally so remote controllers stay in sync
+    const broadcastInterval = setInterval(() => {
+        if (get(isPlaying) && get(activeBackend) !== 'remote') {
+            broadcastState(false);
+        }
+    }, 2000);
+    audioBackendUnsubscribers.push(() => clearInterval(broadcastInterval));
 
     await initWindowsThumbarIntegration();
     await initSmtcIntegration();

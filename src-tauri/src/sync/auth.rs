@@ -95,6 +95,21 @@ pub struct UserProfile {
     pub user: UserProfileInner,
 }
 
+fn deserialize_optional_timestamp_ms<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val: Option<serde_json::Value> = Option::deserialize(deserializer)?;
+    match val {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Number(n)) => Ok(n.as_i64()),
+        Some(serde_json::Value::String(s)) => Ok(chrono::DateTime::parse_from_rfc3339(&s)
+            .ok()
+            .map(|dt| dt.timestamp_millis())),
+        Some(_) => Ok(None),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct UserProfileInner {
     pub id: String,
@@ -104,9 +119,9 @@ pub struct UserProfileInner {
     pub avatar_url: Option<String>,
     #[serde(rename = "isSupporter", default)]
     pub is_supporter: bool,
-    /// ISO 8601 datetime string (Drizzle serializes timestamp columns as Date → string in JSON)
-    #[serde(rename = "supporterUntil")]
-    pub supporter_until: Option<String>,
+    /// Unix timestamp in milliseconds or ISO 8601 string.
+    #[serde(rename = "supporterUntil", default, deserialize_with = "deserialize_optional_timestamp_ms")]
+    pub supporter_until: Option<i64>,
     /// Unix timestamp in milliseconds (server sends as number)
     #[serde(rename = "trialStartedAt")]
     pub trial_started_at: Option<i64>,
@@ -114,11 +129,24 @@ pub struct UserProfileInner {
 
 #[derive(Debug, Deserialize)]
 struct RefreshResponse {
-    // Server (audion-server-docker) returns "token", cloud sync server returns "access_token"
-    #[serde(alias = "access_token")]
-    token: String,
-    #[serde(default, alias = "refreshToken")]
+    // Cloud server sends both "token" and "access_token"; avoid serde alias duplicate-field error
+    token: Option<String>,
+    access_token: Option<String>,
     refresh_token: Option<String>,
+    #[serde(rename = "refreshToken")]
+    refresh_token_camel: Option<String>,
+}
+
+impl RefreshResponse {
+    fn rotated_access_token(&self) -> Option<&str> {
+        self.access_token.as_deref().or(self.token.as_deref())
+    }
+
+    fn rotated_refresh_token(&self) -> Option<&str> {
+        self.refresh_token
+            .as_deref()
+            .or(self.refresh_token_camel.as_deref())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -474,21 +502,27 @@ async fn refresh_access_token_with_hint(
         )
     })?;
 
+    let new_access_token = data
+        .rotated_access_token()
+        .map(str::to_string)
+        .ok_or_else(|| "Missing token in refresh response".to_string())?;
+    let rotated_refresh = data.rotated_refresh_token().map(str::to_string);
+
     // Store the new access token (and rotated refresh token if returned, or for custom server single-token JWT)
     {
         let conn = db.conn.lock().map_err(|e| e.to_string())?;
-        crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, &data.token)
+        crate::db::queries::set_sync_meta(&conn, META_ACCESS_TOKEN, &new_access_token)
             .map_err(|e| e.to_string())?;
-        if let Some(ref rotated_refresh) = data.refresh_token {
+        if let Some(ref rotated_refresh) = rotated_refresh {
             crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, rotated_refresh)
                 .map_err(|e| e.to_string())?;
         } else if is_custom_server {
-            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, &data.token)
+            crate::db::queries::set_sync_meta(&conn, META_REFRESH_TOKEN, &new_access_token)
                 .map_err(|e| e.to_string())?;
         }
     }
 
-    Ok(data.token)
+    Ok(new_access_token)
 }
 
 /// Fetch the user profile from the server and store it locally.
@@ -607,13 +641,7 @@ pub async fn fetch_and_store_profile(
         }
     };
 
-    // supporter_until from /auth/me is a Drizzle Date → ISO 8601 string in JSON.
-    // Convert to unix milliseconds so it matches what the JWT carries.
-    let supporter_until_ms: Option<i64> = profile.user.supporter_until.as_deref().and_then(|s| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|dt| dt.timestamp_millis())
-    });
+    let supporter_until_ms = profile.user.supporter_until;
 
     store_user_profile(
         db,
@@ -625,6 +653,59 @@ pub async fn fetch_and_store_profile(
         supporter_until_ms,
         profile.user.trial_started_at,
     )?;
+
+    Ok(AuthState {
+        is_logged_in: true,
+        user_id: Some(profile.user.id),
+        email: Some(profile.user.email),
+        name: profile.user.name,
+        avatar_url: profile.user.avatar_url,
+        is_supporter: profile.user.is_supporter,
+        supporter_until: supporter_until_ms,
+        trial_started_at: profile.user.trial_started_at,
+    })
+}
+
+/// Reconcile supporter state on the server (?refresh=1), force-rotate access token claims, and persist locally.
+pub async fn refresh_profile_with_server_reconcile(
+    db: &Database,
+    server_url: &str,
+) -> Result<AuthState, String> {
+    let is_custom_server = {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        crate::db::queries::get_sync_meta(&conn, "server_url")
+            .ok()
+            .flatten()
+            .is_some()
+    };
+
+    if is_custom_server {
+        let access_token = get_access_token(db)?.ok_or_else(|| "Not logged in".to_string())?;
+        return fetch_and_store_profile(db, server_url, &access_token).await;
+    }
+
+    let body = authenticated_request(db, server_url, "GET", "/auth/me?refresh=1", None).await?;
+    let profile: UserProfile = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse refreshed profile: {}", e))?;
+
+    let supporter_until_ms = profile.user.supporter_until;
+    store_user_profile(
+        db,
+        &profile.user.id,
+        &profile.user.email,
+        profile.user.name.as_deref(),
+        profile.user.avatar_url.as_deref(),
+        profile.user.is_supporter,
+        supporter_until_ms,
+        profile.user.trial_started_at,
+    )?;
+
+    // Force-rotate the access token so cached JWT claims immediately reflect updated supporter status
+    if let Ok(Some(current_access)) = get_access_token(db) {
+        if let Err(err) = refresh_access_token_with_hint(db, server_url, Some(&current_access)).await {
+            tracing::debug!("Post-reconcile access token refresh skipped: {}", err);
+        }
+    }
 
     Ok(AuthState {
         is_logged_in: true,
@@ -815,20 +896,20 @@ mod tests {
     fn refresh_response_accepts_token_and_access_token_aliases() {
         let r1: RefreshResponse =
             serde_json::from_str(r#"{"token":"t1"}"#).expect("parse token");
-        assert_eq!(r1.token, "t1");
-        assert!(r1.refresh_token.is_none());
+        assert_eq!(r1.rotated_access_token(), Some("t1"));
+        assert!(r1.rotated_refresh_token().is_none());
 
         let r2: RefreshResponse =
             serde_json::from_str(r#"{"access_token":"t2","refresh_token":"rt2"}"#)
                 .expect("parse access_token + refresh_token");
-        assert_eq!(r2.token, "t2");
-        assert_eq!(r2.refresh_token.as_deref(), Some("rt2"));
+        assert_eq!(r2.rotated_access_token(), Some("t2"));
+        assert_eq!(r2.rotated_refresh_token(), Some("rt2"));
 
         let r3: RefreshResponse =
             serde_json::from_str(r#"{"access_token":"t3","refreshToken":"rt3"}"#)
                 .expect("parse camelCase refreshToken");
-        assert_eq!(r3.token, "t3");
-        assert_eq!(r3.refresh_token.as_deref(), Some("rt3"));
+        assert_eq!(r3.rotated_access_token(), Some("t3"));
+        assert_eq!(r3.rotated_refresh_token(), Some("rt3"));
     }
 
     #[test]

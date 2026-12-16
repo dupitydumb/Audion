@@ -55,6 +55,12 @@
     flex-shrink: 0;
   }
 
+  .setting-toggle-btn::before {
+    content: "";
+    position: absolute;
+    inset: -10px -4px;
+  }
+
   .setting-toggle-btn:focus-visible {
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;

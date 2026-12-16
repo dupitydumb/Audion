@@ -4,13 +4,17 @@
         closeConfirmDialog,
     } from "$lib/stores/dialogs";
     import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
-    import { onDestroy } from "svelte";
+    import { onDestroy, tick } from "svelte";
     import { registerBackHandler } from "$lib/stores/mobile";
 
     let dialogElement: HTMLDivElement;
+    let cancelButton: HTMLButtonElement;
     let unregisterBackHandler: (() => void) | null = null;
 
     $: if ($confirmDialogStore.visible) {
+        if ($confirmDialogStore.danger) {
+            tick().then(() => cancelButton?.focus());
+        }
         if (!unregisterBackHandler) {
             unregisterBackHandler = registerBackHandler(() => {
                 closeConfirmDialog(false);
@@ -66,10 +70,19 @@
             <div class="dialog-actions">
                 <button
                     class="btn-secondary"
+                    bind:this={cancelButton}
                     on:click={() => closeConfirmDialog(false)}
                 >
                     {$confirmDialogStore.cancelLabel}
                 </button>
+                {#if $confirmDialogStore.secondaryLabel}
+                    <button
+                        class="btn-secondary"
+                        on:click={() => closeConfirmDialog('library-only')}
+                    >
+                        {$confirmDialogStore.secondaryLabel}
+                    </button>
+                {/if}
                 <button
                     class="btn-primary"
                     class:danger={$confirmDialogStore.danger}
@@ -129,6 +142,8 @@
         color: var(--text-secondary);
         margin: 0;
         line-height: var(--line-height-normal);
+        white-space: pre-line;
+        word-break: break-word;
     }
 
     .dialog-actions {

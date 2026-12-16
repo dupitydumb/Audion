@@ -5,7 +5,6 @@
   import TrackList from '$lib/components/track-list/TrackList.svelte';
   import {
     subsonicGetAlbum,
-    subsonicGetStreamUrls,
     subsonicGetCoverUrl,
   } from '$lib/stores/subsonic';
   import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
@@ -49,10 +48,15 @@
         try { coverUrl = await subsonicGetCoverUrl(album.cover_art, 300); } catch {}
       }
 
-      // Resolve stream URLs in one IPC call
+      // Map using credential-free subsonic:// URIs resolved fresh on playback
       const songs = album.songs ?? [];
-      const urls = await subsonicGetStreamUrls(songs.map(s => s.id));
-      tracks = songs.map((s, i) => subsonicSongToTrack(s, urls[i] ?? '', coverUrl));
+      tracks = songs.map((s) =>
+        subsonicSongToTrack(
+          s,
+          `subsonic://${s.id}`,
+          s.cover_art ? `subsonic-cover://${s.cover_art}` : coverUrl,
+        )
+      );
     } catch (e) {
       error = String(e);
     } finally {

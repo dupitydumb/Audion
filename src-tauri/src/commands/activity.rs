@@ -61,10 +61,33 @@ pub async fn record_play(
     db: State<'_, Database>,
 ) -> Result<(), String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
-    queries::record_play(&conn, track_id, album_id, duration_played).map_err(|e| e.to_string())?;
+    let played_at = chrono::Utc::now();
+    let sqlite_played_at = played_at.format("%Y-%m-%d %H:%M:%S").to_string();
+
+    // Logged-in plays get a stable UUID so the local row and the pushed event
+    // share one identity across devices.
+    let remote_id = if queries::is_logged_in(&conn) {
+        Some(format!("play_{}", uuid::Uuid::new_v4()))
+    } else {
+        None
+    };
+
+    match remote_id.as_deref() {
+        Some(id) => queries::record_play_with_remote(
+            &conn,
+            track_id,
+            album_id,
+            duration_played,
+            id,
+            &sqlite_played_at,
+        )
+        .map_err(|e| e.to_string())?,
+        None => queries::record_play(&conn, track_id, album_id, duration_played)
+            .map_err(|e| e.to_string())?,
+    }
 
     // Enqueue sync change
-    if queries::is_logged_in(&conn) {
+    if let Some(remote_id) = remote_id {
         if let Ok(Some(track)) = queries::get_track_by_id(&conn, track_id) {
             let track_hash = queries::build_track_hash_str(
                 track.title.as_deref(),
@@ -80,18 +103,14 @@ pub async fn record_play(
                 "durationPlayed": duration_played,
                 "sourceType": track.source_type,
                 "externalId": track.external_id,
-                "playedAt": chrono::Utc::now().to_rfc3339(),
+                "playedAt": played_at.to_rfc3339(),
                 "coverUrl": track.cover_url,
             });
 
             let _ = queries::enqueue_sync_change(
                 &conn,
                 "play_history",
-                &format!(
-                    "play_{}_{}",
-                    track_id,
-                    chrono::Utc::now().timestamp_millis()
-                ),
+                &remote_id,
                 "create",
                 Some(&payload.to_string()),
             );
@@ -184,6 +203,46 @@ pub async fn get_stats_summary(
     }
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     queries::get_stats_summary(&conn).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_track_affinity(
+    track_ids: Vec<i64>,
+    db: State<'_, Database>,
+    sync_state: State<'_, crate::sync::SyncState>,
+) -> Result<Vec<queries::TrackAffinity>, String> {
+    if let crate::sync::provider::ProviderMode::Server = *sync_state.provider_mode.lock().unwrap() {
+        return Ok(vec![]);
+    }
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::get_track_affinity(&conn, &track_ids).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn get_listening_insights(
+    range: String,
+    db: State<'_, Database>,
+    sync_state: State<'_, crate::sync::SyncState>,
+) -> Result<queries::ListeningInsights, String> {
+    if let crate::sync::provider::ProviderMode::Server = *sync_state.provider_mode.lock().unwrap() {
+        return Ok(queries::ListeningInsights {
+            range,
+            total_plays: 0,
+            total_duration_seconds: 0,
+            prev_plays: 0,
+            prev_duration_seconds: 0,
+            top_artist: None,
+            top_artist_plays: 0,
+            top_artists: vec![],
+            daily_counts: vec![],
+            hourly_counts: vec![0; 24],
+            streak_days: 0,
+            unique_artists: 0,
+            new_artists_count: 0,
+        });
+    }
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::get_listening_insights(&conn, &range).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

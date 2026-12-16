@@ -547,7 +547,7 @@
         align-items: center;
         gap: var(--spacing-sm);
         background-color: var(--bg-elevated);
-        border-radius: var(--radius-full);
+        border-radius: var(--radius-md);
         padding: 0 12px;
         height: 32px;
         width: 100%;

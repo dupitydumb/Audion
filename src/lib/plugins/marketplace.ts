@@ -19,6 +19,8 @@ export interface MarketplacePlugin {
   downloads?: number;
   verified?: boolean;
   lastUpdated?: string;
+  createdAt?: string;
+  registryIndex?: number;
   sha256?: string;
   registryName?: string;
 }
@@ -266,12 +268,18 @@ export async function fetchRegistry(registry: CommunityRegistry): Promise<Market
     const validManifests = validateManifests(data.plugins.map((p) => p.manifest));
     return data.plugins
       .filter((p) => validManifests.includes(p.manifest as AudionPluginManifest))
-      .map((p) => {
+      .map((p, idx) => {
+        const raw = p as MarketplacePlugin & Record<string, any>;
         const iconUrl = resolvePluginIconUrl(p);
         const manifest = iconUrl && !p.manifest.icon_url ? { ...p.manifest, icon_url: iconUrl } : p.manifest;
+        const lastUpdated = raw.lastUpdated ?? raw.updated_at ?? raw.last_updated ?? (manifest as any).updated_at;
+        const createdAt = raw.createdAt ?? raw.created_at ?? raw.added_at ?? raw.published_at;
         return {
           ...p,
           manifest,
+          lastUpdated: typeof lastUpdated === 'string' ? lastUpdated : undefined,
+          createdAt: typeof createdAt === 'string' ? createdAt : undefined,
+          registryIndex: idx,
           curated: !!registry.isDefault,
           registryName: registry.name,
         };
@@ -319,10 +327,20 @@ export async function fetchCuratedRegistry(): Promise<MarketplacePlugin[]> {
         // Map back to plugins
         return data.plugins
           .filter(p => validManifests.includes(p.manifest as AudionPluginManifest))
-          .map(p => {
+          .map((p, idx) => {
+            const raw = p as MarketplacePlugin & Record<string, any>;
             const iconUrl = resolvePluginIconUrl(p);
             const manifest = iconUrl && !p.manifest.icon_url ? { ...p.manifest, icon_url: iconUrl } : p.manifest;
-            return { ...p, manifest, curated: true };
+            const lastUpdated = raw.lastUpdated ?? raw.updated_at ?? raw.last_updated ?? (manifest as any).updated_at;
+            const createdAt = raw.createdAt ?? raw.created_at ?? raw.added_at ?? raw.published_at;
+            return {
+              ...p,
+              manifest,
+              lastUpdated: typeof lastUpdated === 'string' ? lastUpdated : undefined,
+              createdAt: typeof createdAt === 'string' ? createdAt : undefined,
+              registryIndex: idx,
+              curated: true,
+            };
           });
     } catch (err) {
       console.warn('[Marketplace] Local registry failed:', err);
@@ -342,10 +360,20 @@ export async function fetchCuratedRegistry(): Promise<MarketplacePlugin[]> {
       // Map back to plugins
       const validPlugins = data.plugins
         .filter(p => validManifests.includes(p.manifest as AudionPluginManifest))
-        .map(p => {
+        .map((p, idx) => {
+          const raw = p as MarketplacePlugin & Record<string, any>;
           const iconUrl = resolvePluginIconUrl(p);
           const manifest = iconUrl && !p.manifest.icon_url ? { ...p.manifest, icon_url: iconUrl } : p.manifest;
-          return { ...p, manifest, curated: true };
+          const lastUpdated = raw.lastUpdated ?? raw.updated_at ?? raw.last_updated ?? (manifest as any).updated_at;
+          const createdAt = raw.createdAt ?? raw.created_at ?? raw.added_at ?? raw.published_at;
+          return {
+            ...p,
+            manifest,
+            lastUpdated: typeof lastUpdated === 'string' ? lastUpdated : undefined,
+            createdAt: typeof createdAt === 'string' ? createdAt : undefined,
+            registryIndex: idx,
+            curated: true,
+          };
         });
 
       if (validPlugins.length < data.plugins.length) {

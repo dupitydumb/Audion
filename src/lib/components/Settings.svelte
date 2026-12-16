@@ -6,7 +6,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { isLoggedIn } from "$lib/stores/sync";
   import { appSettings } from "$lib/stores/settings";
-  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import { isMobile, isMobilePlatform, useDesktopTitleBar, registerBackHandler } from "$lib/stores/mobile";
   import { popoverInTransition, popoverOutTransition } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
   import "./settings/styles.css";
@@ -40,9 +40,32 @@
   let searchInputEl: HTMLInputElement | null = null;
   let searchWrapperRef: HTMLDivElement | null = null;
 
-  $: visibleTabs = $appSettings.developerMode
+  $: baseTabs = $appSettings.developerMode
     ? TABS
     : TABS.filter((t) => t.id !== "logs");
+  $: visibleTabs = baseTabs.map((t) => {
+    if ($isMobilePlatform && t.id === "general") {
+      return { ...t, subtitle: "Startup page & language" };
+    }
+    if ($isMobilePlatform && t.id === "sound") {
+      return { ...t, subtitle: "Audio output, equalizer & replay gain" };
+    }
+    return t;
+  });
+
+  const TAB_GROUPS: { id: string; label: string; tabIds: string[] }[] = [
+    { id: "app-audio", label: "App & Audio", tabIds: ["general", "sound", "playback"] },
+    { id: "content", label: "Content & Services", tabIds: ["extensions", "library"] },
+    { id: "personalization", label: "Personalization", tabIds: ["appearance", "skins"] },
+    { id: "system", label: "Account & System", tabIds: ["account", "privacy", "about", "logs"] },
+  ];
+
+  $: groupedTabs = TAB_GROUPS.map((group) => ({
+    ...group,
+    tabs: group.tabIds
+      .map((id) => visibleTabs.find((t) => t.id === id))
+      .filter((t): t is (typeof visibleTabs)[number] => Boolean(t)),
+  })).filter((g) => g.tabs.length > 0);
   $: if (!$appSettings.developerMode && activeTab === "logs") {
     activeTab = "general";
   }
@@ -328,6 +351,22 @@
         "infinite play",
         "continuous",
         "next track",
+      ],
+    },
+    {
+      sectionId: "playback",
+      targetElementId: "setting-smart-shuffle",
+      tab: "playback",
+      tabLabel: "Playback",
+      title: "Smart Shuffle",
+      subtitle: "Weight shuffle order using your listening history",
+      keywords: [
+        "playback",
+        "shuffle",
+        "smart",
+        "random",
+        "history",
+        "weighted",
       ],
     },
     {
@@ -975,6 +1014,7 @@
     (i) =>
       !(i.sectionId === "sync" && !$isLoggedIn) &&
       !(i.sectionId === "shortcuts" && $isMobile) &&
+      !(i.targetElementId === "setting-autostart" && $isMobilePlatform) &&
       !(i.sectionId === "logs" && !$appSettings.developerMode),
   );
 
@@ -1130,6 +1170,19 @@
     }
   }
 
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== "Escape" || searchQuery.trim()) return;
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (showEqEditor) {
+      e.preventDefault();
+      showEqEditor = false;
+    } else if (!isDesktopView && mobileDetailTab !== null) {
+      e.preventDefault();
+      mobileDetailTab = null;
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Lifecycle & Persistence
   // ---------------------------------------------------------------------
@@ -1183,7 +1236,7 @@
   });
 </script>
 
-<svelte:window on:mousedown={handleSearchOutside} />
+<svelte:window on:mousedown={handleSearchOutside} on:keydown={handleWindowKeydown} />
 
 <div
   class="settings-view"
@@ -1191,13 +1244,13 @@
   class:is-mobile={!isDesktopView}
 >
   <!-- ================================================================= -->
-  <!-- DESKTOP LAYOUT (Sidebar + Content Pane)                           -->
+  <!-- DESKTOP LAYOUT (Two-Pane: Grouped Sidebar Nav + Content Pane)     -->
   <!-- ================================================================= -->
   {#if isDesktopView}
     <div class="settings-desktop-layout">
       <!-- Left Sidebar -->
       <aside class="settings-sidebar">
-        <!-- Search Toolbar in Sidebar -->
+        <!-- Search Toolbar (sits directly in sidebar bg, no separate band) -->
         <div class="settings-search-wrapper" bind:this={searchWrapperRef}>
           <Icon name="search" size={15} className="search-icon" />
           <input
@@ -1266,33 +1319,43 @@
           {/if}
         </div>
 
-        <!-- Vertical Category Tabs -->
+        <!-- Grouped Category Navigation -->
         <div
-          class="sidebar-category-list"
+          class="sidebar-grouped-list"
           role="tablist"
           aria-orientation="vertical"
           aria-label="Settings categories"
         >
-          {#each visibleTabs as tab, idx}
-            {@const isActive = activeTab === tab.id}
-            <button
-              id={`tab-${tab.id}`}
-              class="sidebar-tab-btn"
-              class:active={isActive}
-              role="tab"
-              aria-selected={isActive}
-              aria-controls={`panel-${tab.id}`}
-              tabindex={isActive ? 0 : -1}
-              on:click={() => switchTab(tab.id)}
-              on:keydown={(e) => onTabKeydown(e, idx)}
-            >
-              <span class="tab-icon-wrap" class:active={isActive}>
-                <Icon name={tab.icon} size={16} />
-              </span>
-              <div class="tab-label-group">
-                <span class="tab-title">{tab.label}</span>
+          {#each groupedTabs as group (group.id)}
+            <div class="mobile-category-group">
+              <div class="mobile-category-group-label" id={`desktop-group-${group.id}`}>
+                {group.label}
               </div>
-            </button>
+              <div class="mobile-category-group-card">
+                {#each group.tabs as tab (tab.id)}
+                  {@const isActive = activeTab === tab.id}
+                  {@const flatIdx = visibleTabs.findIndex((t) => t.id === tab.id)}
+                  <button
+                    id={`tab-${tab.id}`}
+                    class="mobile-category-row sidebar-category-row"
+                    class:active={isActive}
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-controls={`panel-${tab.id}`}
+                    tabindex={isActive ? 0 : -1}
+                    on:click={() => switchTab(tab.id)}
+                    on:keydown={(e) => onTabKeydown(e, flatIdx)}
+                  >
+                    <div class="mobile-category-icon-badge" class:active={isActive}>
+                      <Icon name={tab.icon} size={16} />
+                    </div>
+                    <div class="mobile-category-info">
+                      <span class="mobile-category-name">{tab.label}</span>
+                    </div>
+                  </button>
+                {/each}
+              </div>
+            </div>
           {/each}
         </div>
       </aside>
@@ -1301,7 +1364,7 @@
       <main class="settings-main-pane">
         {#if showEqEditor}
           <div
-            class="settings-pane content-column"
+            class="settings-pane content-column eq-content-column"
             in:fly={{ y: 12, duration: 220, easing: cubicOut }}
             out:fly={{ y: -8, duration: 120, easing: cubicOut }}
           >
@@ -1317,7 +1380,6 @@
             in:fly={{ y: 12, duration: 220, easing: cubicOut }}
             out:fly={{ y: -8, duration: 120, easing: cubicOut }}
           >
-            <!-- Category Header -->
             {#if currentTabInfo}
               <header class="category-header">
                 <div class="category-header-text">
@@ -1327,7 +1389,6 @@
               </header>
             {/if}
 
-            <!-- Category Body Content -->
             <div class="category-sections">
               {#if activeTab === "general"}
                 <GeneralSection open={true} />
@@ -1385,34 +1446,36 @@
         {/if}
       </main>
     </div>
-
-    <!-- ================================================================= -->
-    <!-- MOBILE LAYOUT (Drill-Down List Pattern)                           -->
-    <!-- ================================================================= -->
   {:else}
-    <div class="settings-mobile-layout">
+  <!-- ================================================================= -->
+  <!-- MOBILE LAYOUT (Drill-Down List Pattern)                           -->
+  <!-- ================================================================= -->
+  <div class="settings-mobile-layout">
       <!-- Mobile Top Navigation Header -->
+      {#if !$useDesktopTitleBar || mobileDetailTab !== null || showEqEditor}
       <header class="mobile-nav-header">
         {#if mobileDetailTab !== null || showEqEditor}
-          <button
-            class="mobile-back-btn"
-            on:click={() => {
-              if (showEqEditor) {
-                showEqEditor = false;
-              } else {
-                mobileDetailTab = null;
-              }
-            }}
-            aria-label={$_("common.back", { default: "Back" })}
-          >
-            <Icon name="arrow-left" size={22} />
-            <span>{$_("settings.title", { default: "Settings" })}</span>
-          </button>
-          <span class="mobile-header-title">
-            {showEqEditor
-              ? $_("settings.equalizer", { default: "Equalizer" })
-              : (TABS.find((t) => t.id === mobileDetailTab)?.label ?? "")}
-          </span>
+          <div class="mobile-main-title">
+            <button
+              type="button"
+              class="mobile-root-back-btn"
+              on:click={() => {
+                if (showEqEditor) {
+                  showEqEditor = false;
+                } else {
+                  mobileDetailTab = null;
+                }
+              }}
+              aria-label={$_("common.back", { default: "Back" })}
+            >
+              <Icon name="arrow-left" size={22} />
+            </button>
+            <h1 class="mobile-subpage-title">
+              {showEqEditor
+                ? $_("settings.equalizer", { default: "Equalizer" })
+                : (visibleTabs.find((t) => t.id === mobileDetailTab)?.label ?? "")}
+            </h1>
+          </div>
         {:else}
           <div class="mobile-main-title">
             <button
@@ -1427,6 +1490,7 @@
           </div>
         {/if}
       </header>
+      {/if}
 
       <!-- Mobile Search Bar (only on root category list) -->
       {#if mobileDetailTab === null && !showEqEditor}
@@ -1512,33 +1576,45 @@
             <EqualizerEditor on:back={() => (showEqEditor = false)} />
           </div>
         {:else if mobileDetailTab === null}
-          <!-- Drill-down Category List (Instagram / iOS Settings style) -->
+          <!-- Drill-down Grouped Category List -->
           <div
             class="mobile-categories-list"
-            role="list"
             in:fly={{ x: -36, duration: 280, easing: cubicOut }}
             out:fly={{ x: -36, duration: 220, easing: cubicOut }}
           >
-            {#each visibleTabs as tab}
-              <button
-                class="mobile-category-row"
-                on:click={() => {
-                  mobileDetailTab = tab.id;
-                  activeTab = tab.id;
-                }}
-                role="listitem"
-              >
-                <div class="mobile-category-icon-badge">
-                  <Icon name={tab.icon} size={18} />
+            {#each groupedTabs as group (group.id)}
+              <div class="mobile-category-group">
+                <div class="mobile-category-group-label" id={`group-${group.id}`}>
+                  {group.label}
                 </div>
-                <div class="mobile-category-info">
-                  <span class="mobile-category-name">{tab.label}</span>
-                  <span class="mobile-category-sub">{tab.subtitle}</span>
+                <div
+                  class="mobile-category-group-card"
+                  role="list"
+                  aria-labelledby={`group-${group.id}`}
+                >
+                  {#each group.tabs as tab (tab.id)}
+                    <button
+                      class="mobile-category-row"
+                      on:click={() => {
+                        mobileDetailTab = tab.id;
+                        activeTab = tab.id;
+                      }}
+                      role="listitem"
+                    >
+                      <div class="mobile-category-icon-badge">
+                        <Icon name={tab.icon} size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{tab.label}</span>
+                        <span class="mobile-category-sub">{tab.subtitle}</span>
+                      </div>
+                      <div class="mobile-category-chevron">
+                        <Icon name="chevron-right" size={18} />
+                      </div>
+                    </button>
+                  {/each}
                 </div>
-                <div class="mobile-category-chevron">
-                  <Icon name="chevron-right" size={18} />
-                </div>
-              </button>
+              </div>
             {/each}
           </div>
         {:else}
@@ -1644,14 +1720,14 @@
 
   /* Left Sidebar */
   .settings-sidebar {
-    width: 250px;
+    width: 280px;
     flex-shrink: 0;
-    border-right: 1px solid var(--border-color);
-    background: var(--bg-surface);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--sidebar-bg, var(--bg-base));
     display: flex;
     flex-direction: column;
-    padding: 16px 12px;
-    gap: 12px;
+    padding: 20px 14px;
+    gap: 16px;
     overflow-y: auto;
   }
 
@@ -1674,8 +1750,8 @@
     width: 100%;
     height: 36px;
     padding: 0 32px 0 32px;
-    background: var(--bg-base);
-    border: 1px solid var(--border-color);
+    background: var(--bg-surface);
+    border: 1px solid transparent;
     border-radius: var(--radius-md, 8px);
     color: var(--text-primary);
     font-size: 0.8125rem;
@@ -1683,6 +1759,10 @@
     transition:
       border-color var(--transition-fast),
       background var(--transition-fast);
+  }
+
+  .settings-search-input:hover {
+    border-color: rgba(255, 255, 255, 0.08);
   }
 
   .settings-search-input:focus {
@@ -1795,74 +1875,36 @@
     flex-shrink: 0;
   }
 
-  /* Sidebar Category Navigation */
-  .sidebar-category-list {
+  /* Sidebar Grouped Navigation */
+  .sidebar-grouped-list {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    margin-top: 4px;
+    gap: 16px;
   }
 
-  .sidebar-tab-btn {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  .sidebar-category-row {
+    min-height: 46px;
     padding: 9px 12px;
-    background: none;
-    border: none;
-    border-radius: var(--radius-sm, 6px);
-    color: var(--text-secondary);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    text-align: left;
-    transition:
-      background var(--transition-fast),
-      color var(--transition-fast);
-    outline: none;
-    user-select: none;
+    gap: 10px;
   }
 
-  .sidebar-tab-btn:hover {
-    background: var(--bg-highlight);
-    color: var(--text-primary);
-  }
-
-  .sidebar-tab-btn:focus-visible {
+  .sidebar-category-row:focus-visible {
     outline: 2px solid var(--accent-primary);
     outline-offset: -2px;
   }
 
-  .sidebar-tab-btn.active {
+  .sidebar-category-row.active {
     background: var(--bg-highlight);
+  }
+
+  .sidebar-category-row.active .mobile-category-name {
     color: var(--text-primary);
     font-weight: 600;
   }
 
-  .tab-icon-wrap {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--text-subdued);
-    transition: color var(--transition-fast);
-  }
-
-  .sidebar-tab-btn:hover .tab-icon-wrap,
-  .sidebar-tab-btn.active .tab-icon-wrap {
+  .mobile-category-icon-badge.active {
+    background: var(--accent-subtle);
     color: var(--accent-primary);
-  }
-
-  .tab-label-group {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .tab-title {
-    font-size: 0.875rem;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 
   /* Right Main Content Column */
@@ -1880,18 +1922,27 @@
   .content-column {
     grid-area: 1 / 1;
     width: 100%;
+    max-width: 760px;
     height: 100%;
     min-height: 0;
     overflow-y: auto;
     margin: 0;
-    padding: 28px 32px calc(var(--player-height, 80px) + 50px);
+    padding: 32px 40px calc(var(--player-height, 80px) + 50px);
     box-sizing: border-box;
+  }
+
+  .content-column.eq-content-column {
+    max-width: 920px;
+    padding: 24px 40px 28px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
   }
 
   .category-header {
     margin-bottom: 24px;
     padding-bottom: 16px;
-    border-bottom: 1px solid var(--border-color);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   }
 
   .category-title {
@@ -1958,6 +2009,7 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  .mobile-root-back-btn:hover,
   .mobile-root-back-btn:active {
     background: var(--surface-subtle-hover, var(--bg-highlight));
   }
@@ -1969,25 +2021,10 @@
     color: var(--text-primary);
   }
 
-  .mobile-back-btn {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 44px;
-    background: none;
-    border: none;
-    color: var(--accent-primary);
-    font-size: 0.875rem;
-    font-weight: 500;
-    cursor: pointer;
-    padding: 4px 8px 4px 0;
-  }
-
-  .mobile-header-title {
-    font-size: 0.9375rem;
+  .mobile-main-title .mobile-subpage-title {
+    font-size: 1.125rem;
     font-weight: 600;
-    color: var(--text-primary);
-    margin-left: auto;
+    letter-spacing: -0.01em;
   }
 
   .mobile-search-bar {
@@ -2052,41 +2089,82 @@
     z-index: 3;
   }
 
-  /* Drill-Down Categories List */
+  /* Drill-Down Grouped Categories List */
   .mobile-categories-list {
     display: flex;
     flex-direction: column;
-    padding: 8px calc(12px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(12px + var(--safe-area-left, 0px));
-    gap: 6px;
+    padding: 12px calc(14px + var(--safe-area-right, 0px)) 16px calc(14px + var(--safe-area-left, 0px));
+    gap: 18px;
+    scrollbar-width: none;
+  }
+
+  .mobile-categories-list::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-category-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .mobile-category-group-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 0 4px;
+  }
+
+  .mobile-category-group-card {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid transparent;
+    border-radius: var(--radius-md, 10px);
+    overflow: hidden;
+    transition: border-color var(--transition-fast);
+  }
+
+  .mobile-category-group-card:hover,
+  .mobile-category-group-card:focus-within {
+    border-color: rgba(255, 255, 255, 0.08);
   }
 
   .mobile-category-row {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px 14px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-md, 8px);
+    padding: 13px 14px;
+    min-height: 58px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     cursor: pointer;
     text-align: left;
-    transition: background var(--transition-fast), transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
+    transition: background var(--transition-fast);
+    width: 100%;
   }
 
+  .mobile-category-row:last-child {
+    border-bottom: none;
+  }
+
+  .mobile-category-row:hover,
   .mobile-category-row:active {
     background: var(--bg-highlight);
-    transform: scale(0.985);
   }
 
   .mobile-category-icon-badge {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
     border-radius: 8px;
-    background: var(--bg-highlight);
-    color: var(--accent-primary);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-secondary);
     flex-shrink: 0;
   }
 
@@ -2100,7 +2178,7 @@
 
   .mobile-category-name {
     font-size: 0.9375rem;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-primary);
   }
 
@@ -2116,10 +2194,16 @@
     color: var(--text-subdued);
     display: flex;
     align-items: center;
+    opacity: 0.7;
   }
 
   .mobile-detail-pane {
-    padding: 16px calc(14px + var(--safe-area-right, 0px)) calc(var(--spacing-lg, 24px) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px)) calc(14px + var(--safe-area-left, 0px));
+    padding: 14px calc(14px + var(--safe-area-right, 0px)) 16px calc(14px + var(--safe-area-left, 0px));
+    scrollbar-width: none;
+  }
+
+  .mobile-detail-pane::-webkit-scrollbar {
+    display: none;
   }
 
   /* Glow highlight animation when navigating directly to setting item */

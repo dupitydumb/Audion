@@ -434,6 +434,17 @@ pub(crate) fn probe_with_fallback(
     path: &str,
     mss: MediaSourceStream<'static>,
     hint: &Hint,
+    event_tx: Option<Sender<AudioEvent>>,
+) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
+    probe_with_fallback_diagnostics(path, mss, hint, event_tx, None)
+}
+
+fn probe_with_fallback_diagnostics(
+    path: &str,
+    mss: MediaSourceStream<'static>,
+    hint: &Hint,
+    event_tx: Option<Sender<AudioEvent>>,
+    diagnostics_out: Option<&mut Option<super::stream_source::StreamDiagnosticsHandle>>,
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
     use symphonia::core::errors::Error as SymphoniaError;
 
@@ -451,9 +462,22 @@ pub(crate) fn probe_with_fallback(
                 path
             );
 
-            let media_src = super::stream_source::open_media_source(path).map_err(|e| {
-                SymphoniaError::IoError(std::io::Error::new(std::io::ErrorKind::NotFound, e))
-            })?;
+            // Reopen eagerly: formats that need the stream length or an
+            // end-of-file moov atom (non-faststart MP4) require a seekable source.
+            let (media_src, retry_diag) =
+                super::stream_source::open_media_source_with_diagnostics(path, event_tx).map_err(
+                    |e| {
+                        SymphoniaError::IoError(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            e,
+                        ))
+                    },
+                )?;
+            if let Some(slot) = diagnostics_out {
+                if retry_diag.is_some() {
+                    *slot = retry_diag;
+                }
+            }
             let mss_retry = MediaSourceStream::new(media_src, Default::default());
 
             let opts = ProbeOptions {
@@ -492,11 +516,16 @@ pub struct SymphoniaSource {
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub use_coarse_seek: bool,
+    /// Progressive muxed streams start non-seekable; the first seek opts in.
+    pub seek_gate: Option<super::stream_source::SeekGate>,
     pub codec_name: String,
     pub bits_per_sample: Option<u16>,
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub intro_silence_trimmed: bool,
     pub seek_flushed: bool,
+    pub diagnostics: Option<super::stream_source::StreamDiagnosticsHandle>,
+    pub packets_decoded: u64,
+    pub decoded_frames: u64,
 }
 
 impl SymphoniaSource {
@@ -512,20 +541,37 @@ impl SymphoniaSource {
         skip_silence_enabled: Arc<AtomicBool>,
         device_channels: NonZero<u16>,
     ) -> Result<Self, String> {
-        let media_src = super::stream_source::open_media_source_with_progress(
+        let opened = super::stream_source::open_media_source_for_playback(
             path,
             Some(event_tx.clone()),
         )?;
+        let super::stream_source::OpenedMediaSource {
+            source,
+            seek_gate,
+            mut diagnostics,
+        } = opened;
 
-        let mss = MediaSourceStream::new(media_src, Default::default());
+        let mss = MediaSourceStream::new(source, Default::default());
 
         let mut hint = Hint::new();
         if let Some(ext) = super::stream_source::infer_url_extension(path) {
             hint.with_extension(&ext);
         }
 
-        let mut format = probe_with_fallback(path, mss, &hint)
-            .map_err(|e| format!("Failed to probe {}: {}", path, e))?;
+        let mut format = probe_with_fallback_diagnostics(
+            path,
+            mss,
+            &hint,
+            Some(event_tx.clone()),
+            Some(&mut diagnostics),
+        )
+        .map_err(|e| {
+            if let Some(summary) = diagnostics.as_ref().and_then(|d| d.summary()) {
+                format!("Failed to probe {}: {} [stream: {}]", path, e, summary)
+            } else {
+                format!("Failed to probe {}: {}", path, e)
+            }
+        })?;
         let track = format.default_track(symphonia::core::formats::TrackType::Audio)
         .ok_or_else(|| format!("No audio track found in {}", path))?;
         let audio_params = match &track.codec_params {
@@ -610,11 +656,15 @@ impl SymphoniaSource {
             event_tx,
             generation,
             use_coarse_seek,
+            seek_gate,
             codec_name,
             bits_per_sample,
             skip_silence_enabled,
             intro_silence_trimmed: false,
             seek_flushed: false,
+            diagnostics,
+            packets_decoded: 0,
+            decoded_frames: 0,
         })
     }
 
@@ -632,6 +682,9 @@ impl SymphoniaSource {
         } else {
             SeekMode::Accurate
         };
+        if let Some(gate) = &self.seek_gate {
+            gate.allow();
+        }
         match self.format.seek(seek_mode, SeekTo::Time {
             time,
             track_id: Some(self.track_id),
@@ -645,23 +698,74 @@ impl SymphoniaSource {
         self.done = false;
     }
 
-    fn refill(&mut self) -> bool {
+    fn refill(&mut self) -> RefillResult {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return false,
-                Err(SymphoniaError::IoError(_)) => return false,
+                Ok(None) => {
+                    if let Some(ref diag) = self.diagnostics {
+                        let expected_secs = self.duration.map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                        let decoded_secs =
+                            self.decoded_frames as f64 / self.sample_rate.get() as f64;
+                        if diag.has_runtime_error()
+                            || (expected_secs >= 10.0 && decoded_secs < (expected_secs * 0.25).min(5.0))
+                        {
+                            let summary = diag.summary().unwrap_or_default();
+                            let msg = format!(
+                                "Stream ended prematurely at {:.2}s/{:.1}s ({} packets) [stream: {}]",
+                                decoded_secs, expected_secs, self.packets_decoded, summary
+                            );
+                            tracing::warn!("[AUDIO] {}", msg);
+                            let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
+                            return RefillResult::Error;
+                        }
+                    }
+                    return RefillResult::Eof;
+                }
+                Err(SymphoniaError::IoError(ref io_err)) => {
+                    let is_eof = io_err.kind() == std::io::ErrorKind::UnexpectedEof;
+                    if let Some(ref diag) = self.diagnostics {
+                        if !is_eof || diag.has_runtime_error() {
+                            let decoded_secs =
+                                self.decoded_frames as f64 / self.sample_rate.get() as f64;
+                            let summary = diag.summary().unwrap_or_default();
+                            let msg = format!(
+                                "Stream I/O error at {:.2}s ({} packets): {} [stream: {}]",
+                                decoded_secs, self.packets_decoded, io_err, summary
+                            );
+                            tracing::warn!("[AUDIO] {}", msg);
+                            let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
+                            return RefillResult::Error;
+                        }
+                    }
+                    return RefillResult::Eof;
+                }
                 Err(SymphoniaError::ResetRequired) => {
                     self.decoder.reset();
                     continue;
                 }
-                Err(_) => return false,
+                Err(ref err) => {
+                    if let Some(ref diag) = self.diagnostics {
+                        let decoded_secs =
+                            self.decoded_frames as f64 / self.sample_rate.get() as f64;
+                        let summary = diag.summary().unwrap_or_default();
+                        let msg = format!(
+                            "Stream demux error at {:.2}s ({} packets): {} [stream: {}]",
+                            decoded_secs, self.packets_decoded, err, summary
+                        );
+                        tracing::warn!("[AUDIO] {}", msg);
+                        let _ = self.event_tx.try_send(AudioEvent::Error { message: msg });
+                        return RefillResult::Error;
+                    }
+                    return RefillResult::Eof;
+                }
             };
             if packet.track_id != self.track_id {
                 continue;
             }
             match self.decoder.decode(&packet) {
                 Ok(decoded) => {
+                    self.packets_decoded = self.packets_decoded.saturating_add(1);
                     let buf = self.sample_buf.get_or_insert_with(Vec::new);
                     buf.clear();
                     decoded.copy_to_vec_interleaved(buf);
@@ -671,6 +775,9 @@ impl SymphoniaSource {
                     if decoded_ch != dst_ch {
                         channel_map(buf, decoded_ch, dst_ch);
                     }
+                    self.decoded_frames = self
+                        .decoded_frames
+                        .saturating_add((buf.len() / dst_ch as usize) as u64);
 
                     if self.skip_silence_enabled.load(Ordering::Relaxed) && !self.intro_silence_trimmed {
                         const SILENCE_THRESH: f32 = 0.001; // -60 dBFS
@@ -687,7 +794,7 @@ impl SymphoniaSource {
                         if let Some(audible_idx) = first_audible_idx {
                             self.intro_silence_trimmed = true;
                             self.sample_pos = audible_idx;
-                            return true;
+                            return RefillResult::Filled;
                         } else {
                             // Entire buffer is silence during intro; skip to next packet
                             continue;
@@ -695,13 +802,20 @@ impl SymphoniaSource {
                     }
 
                     self.sample_pos = 0;
-                    return true;
+                    return RefillResult::Filled;
                 }
                 Err(SymphoniaError::DecodeError(_)) => continue,
-                Err(_) => return false,
+                Err(_) => return RefillResult::Eof,
             }
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefillResult {
+    Filled,
+    Eof,
+    Error,
 }
 
 impl Iterator for SymphoniaSource {
@@ -749,19 +863,26 @@ impl Iterator for SymphoniaSource {
                     return Some(s * vol);
                 }
             }
-            if !self.refill() {
-                if self.repeat_one {
-                    self.seek(Duration::ZERO);
-                    let _ = self
-                        .event_tx
-                        .try_send(AudioEvent::StateChanged { position: 0.0 });
-                    continue;
+            match self.refill() {
+                RefillResult::Filled => {}
+                RefillResult::Error => {
+                    self.done = true;
+                    return None;
                 }
-                self.done = true;
-                let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
-                    generation: self.generation,
-                });
-                return None;
+                RefillResult::Eof => {
+                    if self.repeat_one {
+                        self.seek(Duration::ZERO);
+                        let _ = self
+                            .event_tx
+                            .try_send(AudioEvent::StateChanged { position: 0.0 });
+                        continue;
+                    }
+                    self.done = true;
+                    let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
+                        generation: self.generation,
+                    });
+                    return None;
+                }
             }
         }
     }

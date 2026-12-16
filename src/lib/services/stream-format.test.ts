@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { inferStreamAudioInfo } from './stream-format';
+import {
+    inferStreamAudioInfo,
+    normalizeStreamBitrateKbps,
+    normalizeStreamFormat,
+} from './stream-format';
 
 describe('inferStreamAudioInfo', () => {
     it('extracts OPUS + bitrate from YouTube itag=251 URL', () => {
@@ -24,6 +28,23 @@ describe('inferStreamAudioInfo', () => {
         expect(info).toEqual({ format: 'FLAC', bitrate: 980 });
     });
 
+    it('normalizes bps bitrates to kbps and ignores placeholder format strings', () => {
+        expect(
+            inferStreamAudioInfo('https://cdn.example.com/stream', {
+                format: 'm4a',
+                bitrate: 320000,
+            }),
+        ).toEqual({ format: 'AAC', bitrate: 320 });
+
+        expect(normalizeStreamFormat('STREAM')).toBeUndefined();
+        expect(normalizeStreamFormat('audio/stream')).toBeUndefined();
+        expect(normalizeStreamFormat('320kbps')).toBeUndefined();
+        expect(normalizeStreamFormat('application/x-mpegURL')).toBe('HLS');
+        expect(normalizeStreamFormat('audio/webm; codecs="opus"')).toBe('OPUS');
+        expect(normalizeStreamBitrateKbps(128000, 'aac')).toBe(128);
+        expect(normalizeStreamBitrateKbps(9216, 'wav')).toBe(9216);
+    });
+
     it('falls back to mime query param or URL extension', () => {
         expect(
             inferStreamAudioInfo('https://cdn.example.com/stream?mime=audio%2Fmpeg'),
@@ -32,5 +53,9 @@ describe('inferStreamAudioInfo', () => {
         expect(
             inferStreamAudioInfo('https://cdn.example.com/track/song.flac?token=123'),
         ).toEqual({ format: 'FLAC', bitrate: undefined });
+
+        expect(
+            inferStreamAudioInfo('https://manifest.example.com/master.m3u8?token=abc'),
+        ).toEqual({ format: 'HLS', bitrate: undefined });
     });
 });

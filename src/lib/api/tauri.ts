@@ -429,12 +429,12 @@ export async function updateTrackAudioInfo(
     });
 }
 
-export async function deleteTrack(trackId: number): Promise<boolean> {
-    return await invoke('delete_track', { trackId });
+export async function deleteTrack(trackId: number, deleteFile: boolean = true): Promise<boolean> {
+    return await invoke('delete_track', { trackId, deleteFile });
 }
 
-export async function deleteAlbum(albumId: number): Promise<boolean> {
-    return await invoke('delete_album', { albumId });
+export async function deleteAlbum(albumId: number, deleteFiles: boolean = true): Promise<boolean> {
+    return await invoke('delete_album', { albumId, deleteFiles });
 }
 
 export async function resetDatabase(): Promise<void> {
@@ -608,19 +608,53 @@ export async function getPlaylistTrackCounts(playlistIds: number[]): Promise<Rec
 }
 
 export async function addTrackToPlaylist(playlistId: number, trackId: number): Promise<void> {
-    return await invoke('add_track_to_playlist', { playlistId, trackId });
+    await invoke('add_track_to_playlist', { playlistId, trackId });
+    try {
+        const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+        const track = await getTrackById(trackId);
+        if (track?.source_type === 'subsonic' && track.external_id) {
+            void syncPlaylistChangeToSubsonic({
+                type: 'add',
+                playlistId,
+                externalSongId: track.external_id,
+            });
+        }
+    } catch {}
 }
 
 export async function removeTrackFromPlaylist(playlistId: number, trackId: number): Promise<void> {
-    return await invoke('remove_track_from_playlist', { playlistId, trackId });
+    let trackIndex = -1;
+    try {
+        const currentTracks = await getPlaylistTracks(playlistId);
+        trackIndex = currentTracks.findIndex((t) => t.id === trackId);
+    } catch {}
+    await invoke('remove_track_from_playlist', { playlistId, trackId });
+    if (trackIndex >= 0) {
+        try {
+            const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+            void syncPlaylistChangeToSubsonic({
+                type: 'remove',
+                playlistId,
+                trackIndex,
+            });
+        } catch {}
+    }
 }
 
 export async function deletePlaylist(playlistId: number): Promise<void> {
-    return await invoke('delete_playlist', { playlistId });
+    await invoke('delete_playlist', { playlistId });
+    try {
+        const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+        void syncPlaylistChangeToSubsonic({ type: 'delete', playlistId });
+    } catch {}
 }
 
 export async function renamePlaylist(playlistId: number, newName: string): Promise<void> {
-    return await invoke('rename_playlist', { playlistId, newName });
+    await invoke('rename_playlist', { playlistId, newName });
+    try {
+        const { syncPlaylistChangeToSubsonic } = await import('$lib/stores/subsonic');
+        void syncPlaylistChangeToSubsonic({ type: 'rename', playlistId, name: newName });
+    } catch {}
 }
 
 export async function reorderPlaylistTracks(playlistId: number, fromIndex: number, toIndex: number): Promise<void> {
@@ -785,6 +819,29 @@ export interface StatsSummary {
     top_genre: string | null;
 }
 
+export type StatsRange = '7d' | '30d' | 'year' | 'all';
+
+export interface DailyPlayCount {
+    day: string;
+    plays: number;
+}
+
+export interface ListeningInsights {
+    range: StatsRange;
+    total_plays: number;
+    total_duration_seconds: number;
+    prev_plays: number;
+    prev_duration_seconds: number;
+    top_artist: string | null;
+    top_artist_plays: number;
+    top_artists: ArtistWithCount[];
+    daily_counts: DailyPlayCount[];
+    hourly_counts: number[];
+    streak_days: number;
+    unique_artists: number;
+    new_artists_count: number;
+}
+
 export async function likeTrack(trackId: number): Promise<void> {
     return await invoke('like_track', { trackId });
 }
@@ -827,6 +884,27 @@ export async function getTopArtists(limit: number): Promise<ArtistWithCount[]> {
 
 export async function getStatsSummary(): Promise<StatsSummary> {
     return await invoke('get_stats_summary');
+}
+
+export async function getListeningInsights(range: StatsRange = '30d'): Promise<ListeningInsights> {
+    if (!isTauri()) {
+        return {
+            range,
+            total_plays: 0,
+            total_duration_seconds: 0,
+            prev_plays: 0,
+            prev_duration_seconds: 0,
+            top_artist: null,
+            top_artist_plays: 0,
+            top_artists: [],
+            daily_counts: [],
+            hourly_counts: Array(24).fill(0),
+            streak_days: 0,
+            unique_artists: 0,
+            new_artists_count: 0,
+        };
+    }
+    return await invoke('get_listening_insights', { range });
 }
 
 export async function getContinueListening(limit: number): Promise<Track[]> {

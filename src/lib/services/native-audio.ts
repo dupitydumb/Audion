@@ -99,6 +99,22 @@ export function migrateEqBand(band: Partial<EqBand>, index: number, total: numbe
 }
 
 /**
+ * Register per-URL HTTP headers (e.g. plugin User-Agent, Referer, Origin) for the
+ * native Rust HTTP stream opener before calling `nativeAudioPlay` or `nativeAudioPreload`.
+ */
+export async function nativeAudioRegisterStreamHeaders(
+    url: string,
+    headers?: Record<string, string> | null,
+): Promise<void> {
+    if (!url || !headers || Object.keys(headers).length === 0) return;
+    try {
+        await invoke('audio_register_stream_headers', { url, headers });
+    } catch (err) {
+        console.warn('[AUDIO] audio_register_stream_headers failed (non-fatal):', err);
+    }
+}
+
+/**
  * Play an audio file using the native backend
  * @param path - Absolute path to the audio file
  * @param replayGainDb - Pre-scanned replay gain value from the database (dB).

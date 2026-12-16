@@ -10,10 +10,11 @@ import { writable, derived, readable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { isTauri } from '$lib/api/tauri';
-import { refreshAll, loadPlaylists, clearLibrary } from '$lib/stores/library';
+import { refreshAll, loadPlaylists, clearLibrary, tracks } from '$lib/stores/library';
 import { loadLikedTracks, likedTrackIds } from '$lib/stores/liked';
 import { isOnline } from '$lib/stores/network';
 import { loadActivityData, clearActivityData } from '$lib/stores/activity';
+import { pluginStore } from '$lib/stores/plugin-store';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -426,9 +427,9 @@ export async function initSync(): Promise<void> {
 
 
     // ─── Automatic Sync Trigger ──────────────────────────────────────────
-    // Watch for pending changes and online status. Trigger sync after a short delay.
-    // Enforces a 12-hour cooldown between auto-syncs to reduce server load.
-    // Also pauses sync when the app is in the background for > 5 minutes.
+    // Watch for pending changes, online status, and app visibility.
+    // Push local edits after a short 2s debounce without a multi-hour cooldown,
+    // and pause background pushes when the app is hidden for > 5 minutes.
     let lastVisibleAt = Date.now();
     let isAppVisible = true;
 
@@ -437,9 +438,13 @@ export async function initSync(): Promise<void> {
             document.removeEventListener('visibilitychange', visibilityHandler);
         }
         visibilityHandler = () => {
+            const wasVisible = isAppVisible;
             isAppVisible = document.visibilityState === 'visible';
             if (isAppVisible) {
                 lastVisibleAt = Date.now();
+                if (!wasVisible && get(isLoggedIn) && get(isOnline)) {
+                    triggerRealtimeSync();
+                }
             }
         };
         document.addEventListener('visibilitychange', visibilityHandler);
@@ -451,10 +456,6 @@ export async function initSync(): Promise<void> {
         return backgroundDuration > 5 * 60 * 1000; // 5 minutes
     };
 
-    // Automatic Sync Trigger constants
-    const LAST_SYNC_KEY = 'audion_last_auto_sync_at';
-    const AUTO_SYNC_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
-
     // Prevent initial sync on app open
     let isInitialCheck = true;
 
@@ -463,14 +464,9 @@ export async function initSync(): Promise<void> {
         // Skip the very first check to prevent sync on app open
         if (isInitialCheck) {
             isInitialCheck = false;
-            console.log('[Sync] Initial check skipped (cooldown active)');
+            console.log('[Sync] Initial check skipped');
             return;
         }
-
-        const now = Date.now();
-        // Read current cooldown timestamp from storage (don't use stale closure variable)
-        const currentLastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10);
-        const cooldownRemaining = currentLastSync + AUTO_SYNC_COOLDOWN_MS - now;
 
         const canSync =
             $status.pending_changes > 0 &&
@@ -478,33 +474,26 @@ export async function initSync(): Promise<void> {
             !$status.last_error &&
             get(isOnline) &&
             get(isLoggedIn) &&
-            cooldownRemaining <= 0 &&
             !isBackgroundPaused();
 
         if (canSync) {
             if (activeSyncTimeout) clearTimeout(activeSyncTimeout);
             activeSyncTimeout = setTimeout(() => {
                 activeSyncTimeout = null;
-                triggerSync(false);
-            }, 5000); // 5 second debounce for auto-sync
+                triggerRealtimeSync();
+            }, 2000); // 2 second debounce for real-time auto-sync
         } else if (activeSyncTimeout && ($status.is_syncing || $status.pending_changes === 0)) {
             clearTimeout(activeSyncTimeout);
             activeSyncTimeout = null;
         }
     });
 
-    // Also trigger when coming back online, but still respect cooldown
+    // Also trigger when coming back online to push pending edits or pull missed updates
     if (unsubIsOnline) unsubIsOnline();
     unsubIsOnline = isOnline.subscribe(($online) => {
         if ($online && !isInitialCheck) {
-            const $status = get(syncStatus);
-            const now = Date.now();
-            const currentLastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10);
-            if ($status.pending_changes > 0 &&
-                get(isLoggedIn) &&
-                (now - currentLastSync >= AUTO_SYNC_COOLDOWN_MS) &&
-                !isBackgroundPaused()) {
-                triggerSync(false);
+            if (get(isLoggedIn) && !isBackgroundPaused()) {
+                triggerRealtimeSync();
             }
         }
     });
@@ -613,6 +602,72 @@ function pollSyncStatus(intervalMs = 2000, maxAttempts = 60): void {
     }, intervalMs);
 }
 
+const attemptedSyncedCoverIds = new Set<number>();
+let resolvingSyncedCovers = false;
+
+/**
+ * Resolve missing cover art for synced placeholder tracks (`sync://...`)
+ * using registered cover-source plugins, then persist via `update_track_cover_url`.
+ */
+async function resolveMissingSyncedCovers(): Promise<void> {
+    if (!isTauri() || resolvingSyncedCovers || !get(isOnline)) return;
+
+    const runtime = pluginStore.getRuntime();
+    if (!runtime) return;
+
+    const candidates = get(tracks).filter(
+        (t) =>
+            t.path?.startsWith('sync://') &&
+            !t.cover_url &&
+            !t.track_cover_path &&
+            !t.track_cover &&
+            Boolean(t.title?.trim()) &&
+            !attemptedSyncedCoverIds.has(t.id),
+    );
+    if (candidates.length === 0) return;
+
+    resolvingSyncedCovers = true;
+    let updatedCount = 0;
+
+    try {
+        const CONCURRENCY = 3;
+        for (let i = 0; i < candidates.length; i += CONCURRENCY) {
+            const batch = candidates.slice(i, i + CONCURRENCY);
+            await Promise.all(
+                batch.map(async (track) => {
+                    attemptedSyncedCoverIds.add(track.id);
+                    try {
+                        const results = await runtime.resolveCover({
+                            title: track.title || '',
+                            artist: track.artist || undefined,
+                            album: track.album || undefined,
+                            type: 'cover',
+                        });
+                        const best = results
+                            .filter((r) => r.status === 'success' && Boolean(r.url))
+                            .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))[0];
+                        if (best?.url) {
+                            await invoke('update_track_cover_url', {
+                                trackId: track.id,
+                                coverUrl: best.url,
+                            });
+                            updatedCount++;
+                        }
+                    } catch {
+                        // Ignore individual cover lookup failures
+                    }
+                }),
+            );
+        }
+
+        if (updatedCount > 0) {
+            await refreshAll();
+        }
+    } finally {
+        resolvingSyncedCovers = false;
+    }
+}
+
 /**
  * Reload library, playlists, and liked tracks from the local DB after sync.
  * Called when a background sync finishes so the UI reflects imported data.
@@ -622,6 +677,7 @@ async function reloadAfterSync(): Promise<void> {
         console.log('[Sync] Reloading data after sync...');
         await Promise.all([refreshAll(), loadLikedTracks(), loadActivityData()]);
         console.log('[Sync] Data reload complete');
+        void resolveMissingSyncedCovers();
     } catch (error) {
         console.error('[Sync] Failed to reload data after sync:', error);
     }
@@ -675,6 +731,12 @@ export function destroySync(): void {
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
 
+export interface EmailRegisterResult {
+    ok: boolean;
+    requires_verification: boolean;
+    message: string;
+}
+
 /**
  * Start the OAuth login flow — opens the system browser.
  */
@@ -701,6 +763,69 @@ export async function startLogin(provider: 'google' | 'github' = 'google'): Prom
     } catch (error) {
         console.error('[Sync] Failed to start login:', error);
     }
+}
+
+/**
+ * Register a new Audion Cloud account using email + password (triggers verification email).
+ */
+export async function registerWithEmail(
+    email: string,
+    password: string,
+    name?: string,
+): Promise<EmailRegisterResult> {
+    if (!isTauri()) {
+        throw new Error('Account registration is only available in the Audion app.');
+    }
+    return invoke<EmailRegisterResult>('sync_register_with_email', {
+        email: email.trim(),
+        password,
+        name: name?.trim() ? name.trim() : null,
+    });
+}
+
+/**
+ * Sign in to Audion Cloud with a verified email + password.
+ */
+export async function loginWithEmail(email: string, password: string): Promise<AuthState> {
+    if (!isTauri()) {
+        throw new Error('Account sign-in is only available in the Audion app.');
+    }
+
+    try {
+        sessionStorage.removeItem(AUTH_LOGGED_OUT_KEY);
+        await invoke('sync_reset_logout_state');
+    } catch {
+        // ignore
+    }
+
+    const auth = await invoke<AuthState>('sync_login_with_password', {
+        email: email.trim(),
+        password,
+    });
+    authState.set(auth);
+    showLoginModal.set(false);
+    pollSyncStatus();
+    return auth;
+}
+
+/**
+ * Resend the email verification link for an unverified email account.
+ */
+export async function resendVerificationEmail(email: string): Promise<string> {
+    if (!isTauri()) {
+        throw new Error('Verification resend is only available in the Audion app.');
+    }
+    return invoke<string>('sync_resend_verification', { email: email.trim() });
+}
+
+/**
+ * Request a password reset email for an Audion Cloud account.
+ */
+export async function requestPasswordReset(email: string): Promise<string> {
+    if (!isTauri()) {
+        throw new Error('Password reset is only available in the Audion app.');
+    }
+    return invoke<string>('sync_forgot_password', { email: email.trim() });
 }
 
 /**
@@ -744,9 +869,28 @@ export async function logout(): Promise<void> {
     await Promise.all([refreshAll(), loadLikedTracks(), loadActivityData()]);
 }
 
+let pendingFollowUpSync = false;
+
+/**
+ * Trigger an immediate real-time sync (for local mutations, WebSocket sync_notify,
+ * foreground resume, or reconnect). Bypasses the 12-hour cooldown and queues one
+ * follow-up sync if a sync is already in progress.
+ */
+export async function triggerRealtimeSync(): Promise<void> {
+    if (!isTauri()) return;
+    if (!get(authState).is_logged_in) return;
+
+    if (get(syncStatus).is_syncing) {
+        pendingFollowUpSync = true;
+        return;
+    }
+
+    await triggerSync(true);
+}
+
 /**
  * Trigger a sync.
- * @param forced If true, ignores the 12-hour cooldown (manual trigger).
+ * @param forced If true, ignores the 12-hour cooldown (manual or real-time trigger).
  */
 export async function triggerSync(forced = true): Promise<void> {
     if (!isTauri()) return;
@@ -754,12 +898,19 @@ export async function triggerSync(forced = true): Promise<void> {
     const auth = get(authState);
     if (!auth.is_logged_in) return;
 
+    if (get(syncStatus).is_syncing) {
+        if (forced) {
+            pendingFollowUpSync = true;
+        }
+        return;
+    }
+
     const LAST_SYNC_KEY = 'audion_last_auto_sync_at';
     const lastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0', 10);
     const now = Date.now();
     const AUTO_SYNC_COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
 
-    // Only proceed if forced (manual) or 12 hours passed
+    // Only proceed if forced (manual/real-time) or 12 hours passed
     if (!forced && (now - lastSync < AUTO_SYNC_COOLDOWN_MS)) {
         console.log('[Sync] Automatic sync skipped — cooldown active');
         return;
@@ -791,6 +942,11 @@ export async function triggerSync(forced = true): Promise<void> {
             last_error: errorMessage,
         }));
         syncProgress.set(defaultSyncProgress);
+    } finally {
+        if (pendingFollowUpSync) {
+            pendingFollowUpSync = false;
+            void triggerSync(true);
+        }
     }
 }
 
@@ -847,6 +1003,32 @@ export async function deleteAccount(): Promise<void> {
     authState.set(defaultAuthState);
     syncStatus.set(defaultSyncStatus);
     syncProgress.set(defaultSyncProgress);
+}
+
+/**
+ * Open the hosted Audion web support/subscription portal in the system browser.
+ * When signed in, mints a short-lived single-use handoff link so the user arrives signed in.
+ */
+export async function openSubscribePortal(): Promise<void> {
+    let url = 'https://api.audionplayer.com/subscribe';
+    if (isTauri()) {
+        url = await invoke<string>('sync_get_subscribe_url');
+    }
+    const { openUrl } = await import('@tauri-apps/plugin-opener');
+    await openUrl(url);
+}
+
+/**
+ * Reconcile supporter status from the server and refresh local auth state + sync status.
+ */
+export async function refreshSupporterStatus(): Promise<AuthState> {
+    if (!isTauri()) {
+        throw new Error('Account refresh is only available in the Audion app.');
+    }
+    const auth = await invoke<AuthState>('sync_refresh_auth_state');
+    authState.set(auth);
+    pollSyncStatus();
+    return auth;
 }
 
 /**

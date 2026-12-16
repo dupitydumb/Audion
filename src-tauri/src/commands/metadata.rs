@@ -403,6 +403,161 @@ pub async fn update_local_src(
         .map_err(|e| format!("Failed to update local_src: {}", e))
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    <Option<T> as serde::Deserialize<'de>>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct TrackMetadataUpdateInput {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub album: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub track_number: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub disc_number: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub duration: Option<Option<i32>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub cover_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub metadata_json: Option<Option<String>>,
+}
+
+fn write_tags_to_local_file(
+    path: &Path,
+    patch: &db::tracks::TrackMetadataPatch,
+) -> Result<(), String> {
+    let mut tagged_file = Probe::open(path)
+        .map_err(|e| format!("Failed to open audio file: {}", e))?
+        .guess_file_type()
+        .map_err(|e| format!("Failed to detect audio format: {}", e))?
+        .read()
+        .map_err(|e| format!("Failed to read audio tags: {}", e))?;
+
+    let tag = match tagged_file.primary_tag_mut() {
+        Some(tag) => tag,
+        None => {
+            let tag_type = tagged_file.primary_tag_type();
+            tagged_file.insert_tag(Tag::new(tag_type));
+            tagged_file
+                .primary_tag_mut()
+                .ok_or_else(|| "Failed to initialize audio tag".to_string())?
+        }
+    };
+
+    if let Some(ref title) = patch.title {
+        let t = title.trim();
+        if !t.is_empty() {
+            tag.set_title(t.to_string());
+        }
+    }
+    if let Some(ref artist) = patch.artist {
+        let a = artist.trim();
+        if !a.is_empty() {
+            tag.set_artist(a.to_string());
+        }
+    }
+    if let Some(ref album_opt) = patch.album {
+        match album_opt {
+            Some(a) if !a.trim().is_empty() => tag.set_album(a.trim().to_string()),
+            _ => tag.remove_key(ItemKey::AlbumTitle),
+        }
+    }
+    if let Some(track_opt) = patch.track_number {
+        match track_opt {
+            Some(n) if n > 0 => tag.set_track(n as u32),
+            _ => tag.remove_key(ItemKey::TrackNumber),
+        }
+    }
+    if let Some(disc_opt) = patch.disc_number {
+        match disc_opt {
+            Some(n) if n > 0 => tag.set_disk(n as u32),
+            _ => tag.remove_key(ItemKey::DiscNumber),
+        }
+    }
+
+    tag.save_to_path(path, WriteOptions::default())
+        .map_err(|e| format!("Failed to save audio tags: {}", e))
+}
+
+#[command]
+pub async fn update_track_metadata(
+    app: tauri::AppHandle,
+    state: State<'_, Database>,
+    track_id: i64,
+    metadata: TrackMetadataUpdateInput,
+    write_to_file: Option<bool>,
+) -> Result<db::models::Track, String> {
+    let patch = db::tracks::TrackMetadataPatch {
+        title: metadata.title,
+        artist: metadata.artist,
+        album: metadata.album,
+        track_number: metadata.track_number.map(|v| v.filter(|&n| n > 0)),
+        disc_number: metadata.disc_number.map(|v| v.filter(|&n| n > 0)),
+        duration: metadata.duration.map(|v| v.filter(|&d| d >= 0)),
+        cover_url: metadata.cover_url,
+        metadata_json: metadata.metadata_json,
+    };
+
+    let (updated_track, folders) = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        let track = db::tracks::update_track_metadata(&conn, track_id, &patch)
+            .map_err(|e| format!("Failed to update track metadata: {}", e))?
+            .ok_or_else(|| format!("Track {} not found", track_id))?;
+
+        let _ = db::queries::enqueue_track_sync_change(&conn, &track, "update");
+        let folders = db::queries::get_music_folders(&conn).unwrap_or_default();
+        (track, folders)
+    };
+
+    if let Some(ref url) = updated_track.cover_url {
+        if !url.is_empty() && url.starts_with("http") {
+            crate::commands::covers::spawn_track_cover_cache(
+                app,
+                state.inner().clone(),
+                track_id,
+                url.clone(),
+            );
+        }
+    }
+
+    if write_to_file.unwrap_or(false) {
+        let is_local = updated_track.source_type.as_deref().unwrap_or("local") == "local"
+            && !updated_track.path.starts_with("http://")
+            && !updated_track.path.starts_with("https://");
+        if is_local && folders.iter().any(|f| super::library::path_is_within(&updated_track.path, f)) {
+            let file_path = Path::new(&updated_track.path);
+            if file_path.exists() {
+                write_tags_to_local_file(file_path, &patch)?;
+                if let Ok(meta) = std::fs::metadata(file_path) {
+                    let mtime = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64);
+                    let size = Some(meta.len() as i64);
+                    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+                    let _ = db::tracks::update_track_identity(
+                        &conn,
+                        track_id,
+                        None,
+                        mtime,
+                        size,
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(updated_track)
+}
+
 async fn write_metadata_to_file(
     path: &Path,
     input: &DownloadAudioInput,

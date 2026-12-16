@@ -2,10 +2,12 @@
     import { _ } from "svelte-i18n";
     import {
         currentView,
+        goToLibraryAll,
         goToTracks,
         goToAlbums,
         goToArtists,
         goToPlaylists,
+        goToLikedSongs,
         goToSettings,
         goBack,
         navigationHistory,
@@ -31,9 +33,11 @@
     import { isMobile, useDesktopTitleBar, mobileSearchOpen } from "$lib/stores/mobile";
     import { nativeTransitionActive } from "$lib/stores/ui";
     import MobileHome from "./MobileHome.svelte";
+    import MobileLibraryAll from "./MobileLibraryAll.svelte";
     import DesktopHome from "./DesktopHome.svelte";
     import LikedSongs from "./LikedSongs.svelte";
     import EmptyState from "./EmptyState.svelte";
+    import SyncStatus from "./SyncStatus.svelte";
 
     import TrackList from "./track-list/TrackList.svelte";
     import AlbumGrid from "./AlbumGrid.svelte";
@@ -53,6 +57,27 @@
     import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
     import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import {
+        subsonicConnected,
+        librarySourceFilter,
+        filterTracksBySource,
+        filterAlbumsBySource,
+        filterArtistsBySource,
+        type LibrarySourceFilter,
+    } from "$lib/stores/subsonic";
+
+    const sourceFilterOptions: { id: LibrarySourceFilter; label: string }[] = [
+        { id: "all", label: "All" },
+        { id: "local", label: "Local" },
+        { id: "subsonic", label: "Subsonic" },
+    ];
+
+    $: effectiveSourceFilter = ($subsonicConnected
+        ? $librarySourceFilter
+        : "all") as LibrarySourceFilter;
+    $: filteredTracks = filterTracksBySource($tracks, effectiveSourceFilter);
+    $: filteredAlbums = filterAlbumsBySource($albums, $tracks, effectiveSourceFilter);
+    $: filteredArtists = filterArtistsBySource($artists, $tracks, effectiveSourceFilter);
 
     import { tick, onMount } from "svelte";
     import { fade, fly } from "svelte/transition";
@@ -129,7 +154,7 @@
     import type { SectionKey } from "./SearchResults.svelte";
 
     $: isSearching = $searchQuery.length > 0;
-    $: isLibraryView = ["tracks", "albums", "artists", "playlists"].includes(
+    $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists"].includes(
         $currentView.type,
     );
 
@@ -154,6 +179,7 @@
         switch ($currentView.type) {
             case "home":
                 return "Audion";
+            case "library-all":
             case "tracks":
             case "albums":
             case "artists":
@@ -868,6 +894,7 @@
                     <span class="mobile-top-title truncate">{mobileTopTitle}</span>
                 </div>
                 <div class="mobile-top-actions">
+                    <SyncStatus variant="mobile" size={22} />
                     <button
                         class="mobile-top-btn"
                         on:click={openMobileSearch}
@@ -901,10 +928,17 @@
             <div class="mobile-library-tabs">
                 <button
                     class="lib-tab"
+                    class:active={$currentView.type === "library-all"}
+                    on:click={goToLibraryAll}
+                >
+                    {$_("common.all", { default: "All" })}
+                </button>
+                <button
+                    class="lib-tab"
                     class:active={$currentView.type === "tracks"}
                     on:click={goToTracks}
                 >
-                    {$_("sidebar.allTracks")}
+                    {$_("common.tracks", { default: "Tracks" })}
                 </button>
                 <button
                     class="lib-tab"
@@ -926,6 +960,13 @@
                     on:click={goToPlaylists}
                 >
                     {$_("sidebar.playlists")}
+                </button>
+                <button
+                    class="lib-tab"
+                    class:active={$currentView.type === "liked-songs"}
+                    on:click={goToLikedSongs}
+                >
+                    {$_("library.likedShort", { default: "Liked" })}
                 </button>
             </div>
         </div>
@@ -1005,21 +1046,41 @@
                             <SearchResults {sectionOrder} {hiddenSections} />
                         </div>
                     </div>
+                {:else if $currentView.type === "library-all"}
+                    <div class="view-container no-padding">
+                        <MobileLibraryAll />
+                    </div>
                 {:else if $currentView.type === "tracks"}
                     <div class="view-container">
-                        <header class="view-header">
-                            <h1>
-                                {$_("sidebar.allTracks")}
-                            </h1>
-                            {#if $isScanning}
-                                <div class="scan-status">
-                                    {$_("main.scanningTracksFound", { values: { count: $tracks.length } })}
+                        <header class="view-header" class:has-source-filter={$subsonicConnected}>
+                            <div class="view-header-title-wrap">
+                                <h1>
+                                    {$_("sidebar.allTracks")}
+                                </h1>
+                                {#if $isScanning}
+                                    <div class="scan-status">
+                                        {$_("main.scanningTracksFound", { values: { count: $tracks.length } })}
+                                    </div>
+                                {/if}
+                            </div>
+                            {#if $subsonicConnected}
+                                <div class="source-filter-pills" role="group" aria-label="Library source filter">
+                                    {#each sourceFilterOptions as opt (opt.id)}
+                                        <button
+                                            type="button"
+                                            class="source-pill"
+                                            class:active={$librarySourceFilter === opt.id}
+                                            on:click={() => ($librarySourceFilter = opt.id)}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    {/each}
                                 </div>
                             {/if}
                         </header>
                         <div class="view-content">
                             <TrackList
-                                tracks={$tracks}
+                                tracks={filteredTracks}
                                 showAlbum={true}
                                 scrollKey="tracks"
                             />
@@ -1031,13 +1092,27 @@
                     </div>
                 {:else if $currentView.type === "albums"}
                     <div class="view-container">
-                        <header class="view-header">
+                        <header class="view-header" class:has-source-filter={$subsonicConnected}>
                             <h1>
                                 {$_("sidebar.albums")}
                             </h1>
+                            {#if $subsonicConnected}
+                                <div class="source-filter-pills" role="group" aria-label="Library source filter">
+                                    {#each sourceFilterOptions as opt (opt.id)}
+                                        <button
+                                            type="button"
+                                            class="source-pill"
+                                            class:active={$librarySourceFilter === opt.id}
+                                            on:click={() => ($librarySourceFilter = opt.id)}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    {/each}
+                                </div>
+                            {/if}
                         </header>
                         <div class="view-content">
-                            <AlbumGrid albums={$albums} />
+                            <AlbumGrid albums={filteredAlbums} />
                         </div>
                     </div>
                 {:else if $currentView.type === "album-detail" && $currentView.id}
@@ -1046,13 +1121,27 @@
                     </div>
                 {:else if $currentView.type === "artists"}
                     <div class="view-container">
-                        <header class="view-header">
+                        <header class="view-header" class:has-source-filter={$subsonicConnected}>
                             <h1>
                                 {$_("sidebar.artists")}
                             </h1>
+                            {#if $subsonicConnected}
+                                <div class="source-filter-pills" role="group" aria-label="Library source filter">
+                                    {#each sourceFilterOptions as opt (opt.id)}
+                                        <button
+                                            type="button"
+                                            class="source-pill"
+                                            class:active={$librarySourceFilter === opt.id}
+                                            on:click={() => ($librarySourceFilter = opt.id)}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    {/each}
+                                </div>
+                            {/if}
                         </header>
                         <div class="view-content">
-                            <ArtistGrid artists={$artists} />
+                            <ArtistGrid artists={filteredArtists} />
                         </div>
                     </div>
                 {:else if $currentView.type === "artist-detail" && $currentView.name}
@@ -1299,6 +1388,46 @@
     .view-header {
         padding: var(--spacing-lg) var(--spacing-md);
         flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--spacing-md);
+        flex-wrap: wrap;
+    }
+
+    .view-header-title-wrap {
+        min-width: 0;
+    }
+
+    .source-filter-pills {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px;
+        border-radius: var(--radius-full);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+    }
+
+    .source-pill {
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.78rem;
+        font-weight: 600;
+        padding: 5px 12px;
+        border-radius: var(--radius-full);
+        cursor: pointer;
+        transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .source-pill:hover {
+        color: var(--text-primary);
+    }
+
+    .source-pill.active {
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #000000);
     }
 
     .view-header h1 {
@@ -1524,24 +1653,25 @@
         color: var(--text-primary);
     }
 
-    /* ===== Mobile Sticky 48px Library Tabs ===== */
+    /* ===== Mobile Sticky Underline Library Tabs ===== */
     .mobile-library-tabs-wrapper {
         flex-shrink: 0;
         position: sticky;
         top: 0;
         z-index: var(--z-sticky, 100);
-        min-height: 52px;
+        min-height: 44px;
         display: flex;
-        align-items: center;
-        padding: 4px calc(var(--spacing-md) + var(--safe-area-right, 0px)) 4px calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        align-items: stretch;
+        padding: 0 calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-sm) + var(--safe-area-left, 0px));
         background-color: var(--bg-base);
         border-bottom: 1px solid var(--border-subtle);
     }
 
     .mobile-library-tabs {
         display: flex;
-        align-items: center;
-        gap: 8px;
+        align-items: stretch;
+        justify-content: space-between;
+        gap: 2px;
         width: 100%;
         overflow-x: auto;
         scrollbar-width: none;
@@ -1555,32 +1685,43 @@
     }
 
     .lib-tab {
-        flex-shrink: 0;
+        position: relative;
+        flex: 1 0 auto;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         height: 44px;
         min-height: 44px;
-        padding: 0 16px;
-        border-radius: var(--radius-full);
-        font-size: var(--font-size-sm);
+        padding: 0 9px;
+        border-radius: 0;
+        font-size: var(--font-size-xs);
         font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-        background-color: var(--surface-subtle);
+        color: var(--text-secondary);
+        background: transparent;
         border: none;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: color var(--transition-fast);
         -webkit-tap-highlight-color: transparent;
         white-space: nowrap;
     }
 
     .lib-tab.active {
+        color: var(--text-primary);
+    }
+
+    .lib-tab.active::after {
+        content: "";
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: 0;
+        height: 2px;
+        border-radius: 2px 2px 0 0;
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
     }
 
     .lib-tab:active:not(.active) {
-        background-color: var(--surface-subtle-hover);
+        color: var(--text-primary);
     }
 
     /* Mobile: hide the big heading => the pill tabs above already show
@@ -1594,6 +1735,15 @@
     :global(html.layout-mobile) .view-header:not(.search-view-header) {
         padding: 0;
         min-height: 0;
+    }
+
+    :global(html.layout-mobile) .view-header.has-source-filter:not(.search-view-header) {
+        padding: var(--spacing-xs) var(--spacing-md) var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .source-pill {
+        min-height: 44px;
+        padding: 8px 16px;
     }
 
     /* tracks view: the scan-status line can still appear in the now-empty

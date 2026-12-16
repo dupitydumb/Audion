@@ -1,7 +1,9 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
   import type { Artist } from "$lib/api/tauri";
-  import { goToArtistDetail, activeHeroKey } from "$lib/stores/view";
+  import { goToArtistDetail, goToSettings, activeHeroKey } from "$lib/stores/view";
+  import { isMobile } from "$lib/stores/mobile";
+  import Icon from "$lib/components/Icon.svelte";
   import {
     currentArtistName,
     isPlaying,
@@ -21,20 +23,66 @@
   let currentScrollTop = getScroll("artists");
 
   export let artists: Artist[] = [];
+  export let externalScroll: boolean = false;
+  export let disablePinSorting: boolean = false;
+  export let getPictureUrl: ((artist: Artist) => string | null) | undefined = undefined;
+  export let getSecondaryText: ((artist: Artist) => string) | undefined = undefined;
+  export let onArtistClick: ((artist: Artist, e: MouseEvent) => void) | undefined = undefined;
+  export let onArtistPlay: ((artist: Artist) => void) | undefined = undefined;
+  export let onArtistContextMenu: ((artist: Artist, e: MouseEvent) => void) | undefined = undefined;
 
   // Playback state
   $: playingArtistName = $currentArtistName;
   $: playing = $isPlaying;
   $: pausedArtistName = !playing ? playingArtistName : null;
 
+  // Mobile sort state
+  type ArtistSortMode = "default" | "name-asc" | "name-desc" | "tracks-desc";
+  let artistSortMode: ArtistSortMode = "default";
+
+  function artistSortLabel(mode: ArtistSortMode): string {
+    switch (mode) {
+      case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
+      case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
+      case "tracks-desc": return $_("artist.mostSongs", { default: "Most Songs" });
+      default: return $_("trackList.sort", { default: "Sort" });
+    }
+  }
+
+  function openArtistSortMenu(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    contextMenu.set({
+      visible: true,
+      x: rect.right - 160,
+      y: rect.bottom + 6,
+      items: [
+        { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => { artistSortMode = "default"; } },
+        { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => { artistSortMode = "name-asc"; } },
+        { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => { artistSortMode = "name-desc"; } },
+        { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: "music", action: () => { artistSortMode = "tracks-desc"; } },
+      ],
+    });
+  }
+
   // Sorting/Pinning logic
-  $: sortedArtists = [...artists].sort((a, b) => {
-    const aPinned = isPinned("artist", a.name, $pinnedItems);
-    const bPinned = isPinned("artist", b.name, $pinnedItems);
-    if (aPinned && !bPinned) return -1;
-    if (!aPinned && bPinned) return 1;
-    return 0; // Maintain original order if both same
-  });
+  $: sortedArtists = (() => {
+    const list = [...artists];
+    if (artistSortMode === "name-asc") {
+      list.sort((a, b) => a.name.localeCompare(b.name));
+    } else if (artistSortMode === "name-desc") {
+      list.sort((a, b) => b.name.localeCompare(a.name));
+    } else if (artistSortMode === "tracks-desc") {
+      list.sort((a, b) => (b.track_count ?? 0) - (a.track_count ?? 0) || a.name.localeCompare(b.name));
+    }
+    if (disablePinSorting) return list;
+    return list.sort((a, b) => {
+      const aPinned = isPinned("artist", a.name, $pinnedItems);
+      const bPinned = isPinned("artist", b.name, $pinnedItems);
+      if (aPinned && !bPinned) return -1;
+      if (!aPinned && bPinned) return 1;
+      return 0;
+    });
+  })();
 
   // Picture
   let resolvedPictures = new Map<string, string | null>();
@@ -73,7 +121,7 @@
     return resolveArtistPicture(artistName);
   }
 
-  $: resolveArtistPictures(artists);
+  $: if (!getPictureUrl) resolveArtistPictures(artists);
 
   function handleImageError(e: Event) {
     const img = e.target as HTMLImageElement;
@@ -88,6 +136,10 @@
 
   // Playback
   async function playArtist(artist: Artist) {
+    if (onArtistPlay) {
+      onArtistPlay(artist);
+      return;
+    }
     if (pausedArtistName === artist.name) {
       togglePlay();
       return;
@@ -111,10 +163,18 @@
   function handleArtistClick(artist: Artist, e: MouseEvent) {
     // The play button inside MediaCard
     if ((e.target as HTMLElement).closest("[data-mediacard-play]")) return;
+    if (onArtistClick) {
+      onArtistClick(artist, e);
+      return;
+    }
     goToArtistDetail(artist.name);
   }
 
   function handleArtistContextMenu(artist: Artist, e: MouseEvent) {
+    if (onArtistContextMenu) {
+      onArtistContextMenu(artist, e);
+      return;
+    }
     contextMenu.set({
       visible: true,
       x: e.clientX,
@@ -136,6 +196,8 @@
     icon: "users",
     title: $_("artist.noArtistsFound"),
     description: $_("artist.emptyHint"),
+    actionLabel: $_("settings.addFolder", { default: "Add Music Folder" }),
+    onAction: () => goToSettings(),
   };
 
   onDestroy(() => {
@@ -146,8 +208,24 @@
   });
 </script>
 
+{#if !externalScroll && artists.length > 0}
+  <div class="mobile-grid-toolbar">
+    <span class="mobile-grid-count">{artists.length} {$_("sidebar.artists")}</span>
+    <button
+      type="button"
+      class="mobile-grid-sort-btn"
+      class:active={artistSortMode !== "default"}
+      on:click|stopPropagation={openArtistSortMenu}
+    >
+      <Icon name="arrow-up-down" size={16} />
+      <span>{artistSortLabel(artistSortMode)}</span>
+    </button>
+  </div>
+{/if}
+
 <VirtualizedGrid
   items={sortedArtists}
+  {externalScroll}
   bind:currentScrollTop
   initialScrollTop={currentScrollTop}
   getItemKey={(artist: Artist) => artist.name}
@@ -158,21 +236,21 @@
   cardHeightDesktop={240}
   let:item={artist}
 >
-  {@const pictureUrl = resolvedPictures.get(artist.name) ?? null}
+  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : (resolvedPictures.get(artist.name) ?? null)}
   {@const isNowPlaying = playingArtistName === artist.name && playing}
   {@const isPaused = pausedArtistName === artist.name}
 
   <MediaCard
     {isNowPlaying}
     {isPaused}
-    isPinned={isPinned("artist", artist.name, $pinnedItems)}
+    isPinned={!disablePinSorting && isPinned("artist", artist.name, $pinnedItems)}
     coverTransitionName={$activeHeroKey === `artist:${artist.name}` ? "active-hero-art" : ""}
     playTooltip={$_("common.playArtist")}
     resumeTooltip={$_("common.resumeArtist")}
     pauseTooltip={$_("common.pause")}
     ariaLabel={artist.name}
     primaryText={artist.name}
-    secondaryText="{$_('artist.albums', { values: { count: artist.album_count } })} • {$_('artist.songs', { values: { count: artist.track_count } })}"
+    secondaryText={getSecondaryText ? getSecondaryText(artist) : `${$_('artist.albums', { values: { count: artist.album_count } })} • ${$_('artist.songs', { values: { count: artist.track_count } })}`}
     variant="round"
     coverBackground="linear-gradient(135deg, var(--accent-primary) 0%, #1a1a1a 100%)"
     on:play={() => playArtist(artist)}
@@ -210,5 +288,53 @@
 
   :global(html.layout-mobile) .artist-initial {
     font-size: 2rem;
+  }
+
+  .mobile-grid-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--spacing-sm) var(--spacing-md);
+    margin-bottom: var(--spacing-xs);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+
+  .mobile-grid-count {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    font-weight: var(--font-weight-medium);
+  }
+
+  .mobile-grid-sort-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  }
+
+  .mobile-grid-sort-btn:hover {
+    background: var(--bg-highlight);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  :global(html.layout-mobile) .mobile-grid-sort-btn {
+    min-height: 44px;
+    border-radius: var(--radius-full);
+  }
+
+  .mobile-grid-sort-btn.active {
+    color: var(--accent-primary);
+    background: var(--accent-subtle);
   }
 </style>

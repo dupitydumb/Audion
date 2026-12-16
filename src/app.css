@@ -3,15 +3,17 @@
 
 :root {
   /* Colors */
-  --bg-base: #121212;
-  --bg-elevated: #181818;
-  --bg-surface: #282828;
-  --bg-highlight: #3e3e3e;
-  --bg-press: #535353;
+  --bg-base: #141416;
+  --bg-elevated: #1a1a1d;
+  --bg-surface: #1e1e22;
+  --bg-highlight: #2a2a30;
+  --bg-press: #383840;
+  --sidebar-bg: #0c0c0d;
+  --player-bg: #111113;
 
-  --accent-primary: #1DB954;
-  --accent-hover: #1ed760;
-  --accent-subtle: rgba(29, 185, 84, 0.15);
+  --accent-primary: #6C5CE7;
+  --accent-hover: #8174ed;
+  --accent-subtle: rgba(108, 92, 231, 0.16);
 
   --text-primary: #ffffff;
   --text-secondary: #c8c8c8;
@@ -21,14 +23,14 @@
   --text-tertiary: #6a6a6a;
   /* decorative only — not for body text */
 
-  --border-color: #404040;
+  --border-color: rgba(255, 255, 255, 0.08);
   --error-color: #f15e6c;
 
   /* Toast/notification colors - can be customized per theme */
   --accent-error: #f15e6c;
-  --accent-success: #1DB954;
+  --accent-success: #6C5CE7;
   --accent-warning: #ffae42;
-  --accent-info: #1DB954;
+  --accent-info: #6C5CE7;
 
   /* Theme-aware subtle surfaces & contrast */
   --text-on-accent: #000000;

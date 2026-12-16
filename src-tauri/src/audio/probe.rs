@@ -40,7 +40,7 @@ pub fn probe_audio_format(path: &str) -> Result<TrackFormat, String> {
         hint.with_extension(&ext);
     }
 
-    let format = probe_with_fallback(path, mss, &hint)
+    let format = probe_with_fallback(path, mss, &hint, None)
         .map_err(|e| format!("Failed to probe {}: {}", path, e))?;
     let track = format
         .default_track(TrackType::Audio)

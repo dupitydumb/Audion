@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// true if path is folder itself or lives under it, matching on path separators
-fn path_is_within(path: &str, folder: &str) -> bool {
+pub(crate) fn path_is_within(path: &str, folder: &str) -> bool {
     let folder = folder.trim_end_matches(['/', '\\']);
     if path == folder {
         return true;
@@ -1342,24 +1342,26 @@ pub async fn get_albums_by_artist(
     provider.get_albums_by_artist(&artist).await
 }
 
-/// Delete a track from the library (moves file to trash for safety)
+/// Delete a track from the library (moves file to trash by default when `delete_file` is true/omitted)
 #[tauri::command]
 pub async fn delete_track(
     track_id: i64,
+    delete_file: Option<bool>,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<bool, String> {
     let provider = sync_state.active_provider();
-    provider.delete_track(track_id).await
+    provider.delete_track(track_id, delete_file.unwrap_or(true)).await
 }
 
-/// Delete an album and all its tracks (moves files to trash for safety)
+/// Delete an album and all its tracks (moves files to trash by default when `delete_files` is true/omitted)
 #[tauri::command]
 pub async fn delete_album(
     album_id: i64,
+    delete_files: Option<bool>,
     sync_state: State<'_, crate::sync::SyncState>,
 ) -> Result<bool, String> {
     let provider = sync_state.active_provider();
-    provider.delete_album(album_id).await
+    provider.delete_album(album_id, delete_files.unwrap_or(true)).await
 }
 
 /// Input for adding an external (streaming) track to the library

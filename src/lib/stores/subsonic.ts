@@ -1,9 +1,9 @@
 // Subsonic integration store
 // Credentials stored in app-data JSON via Rust — never in localStorage or SQLite.
 
-import { writable, derived } from 'svelte/store';
+import { writable, derived, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '$lib/api/tauri';
+import { isTauri, listen, type Track } from '$lib/api/tauri';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -13,6 +13,24 @@ export interface SubsonicConfig {
     /** password is never returned from the backend; use password_set to show indicator */
     password_set: boolean;
     enabled: boolean;
+    auto_sync?: boolean;
+    max_bitrate?: number | null;
+    last_sync_at?: string | null;
+}
+
+export interface SubsonicSyncResult {
+    tracks_synced: number;
+    albums_synced: number;
+    playlists_synced: number;
+    starred_synced: number;
+    tracks_removed: number;
+    synced_at: string;
+}
+
+export interface SubsonicSyncProgress {
+    phase: string;
+    done: number;
+    total: number;
 }
 
 export interface SubsonicUser {
@@ -35,6 +53,10 @@ export interface SubsonicSong {
     duration: number | null;
     cover_art: string | null;
     track: number | null;
+    disc_number?: number | null;
+    year?: number | null;
+    suffix?: string | null;
+    bit_rate?: number | null;
 }
 
 export interface SubsonicAlbum {
@@ -89,6 +111,9 @@ const defaultConfig: SubsonicConfig = {
     username: '',
     password_set: false,
     enabled: false,
+    auto_sync: true,
+    max_bitrate: null,
+    last_sync_at: null,
 };
 
 export const subsonicConfig = writable<SubsonicConfig>(defaultConfig);
@@ -99,6 +124,69 @@ export const subsonicConnected = derived(
     ($c) => $c.enabled && $c.url.length > 0,
 );
 
+export type LibrarySourceFilter = 'all' | 'local' | 'subsonic';
+export const librarySourceFilter = writable<LibrarySourceFilter>('all');
+
+export function filterTracksBySource<T extends { source_type?: string | null }>(
+    list: T[],
+    filter: LibrarySourceFilter,
+): T[] {
+    if (filter === 'all') return list;
+    if (filter === 'subsonic') return list.filter((t) => t.source_type === 'subsonic');
+    return list.filter((t) => t.source_type !== 'subsonic');
+}
+
+export function filterAlbumsBySource<
+    A extends { id: number },
+    T extends { album_id?: number | null; source_type?: string | null },
+>(albumList: A[], trackList: T[], filter: LibrarySourceFilter): A[] {
+    if (filter === 'all') return albumList;
+    const matchingAlbumIds = new Set<number>();
+    for (const t of trackList) {
+        if (t.album_id == null) continue;
+        const isSub = t.source_type === 'subsonic';
+        if ((filter === 'subsonic' && isSub) || (filter === 'local' && !isSub)) {
+            matchingAlbumIds.add(t.album_id);
+        }
+    }
+    return albumList.filter((a) => matchingAlbumIds.has(a.id));
+}
+
+export function filterArtistsBySource<
+    R extends { name: string },
+    T extends { artist?: string | null; artists?: string[]; source_type?: string | null },
+>(artistList: R[], trackList: T[], filter: LibrarySourceFilter): R[] {
+    if (filter === 'all') return artistList;
+    const matchingNames = new Set<string>();
+    for (const t of trackList) {
+        const isSub = t.source_type === 'subsonic';
+        if ((filter === 'subsonic' && isSub) || (filter === 'local' && !isSub)) {
+            if (t.artists && t.artists.length > 0) {
+                for (const name of t.artists) {
+                    const n = name.trim().toLowerCase();
+                    if (n) matchingNames.add(n);
+                }
+            } else if (t.artist) {
+                const n = t.artist.trim().toLowerCase();
+                if (n) matchingNames.add(n);
+            }
+        }
+    }
+    return artistList.filter((a) => matchingNames.has(a.name.trim().toLowerCase()));
+}
+
+export const subsonicSyncing = writable<boolean>(false);
+export const subsonicSyncProgress = writable<SubsonicSyncProgress | null>(null);
+export const subsonicLastSyncResult = writable<SubsonicSyncResult | null>(null);
+/** Maps local SQLite playlist ID -> Subsonic server playlist ID */
+export const subsonicPlaylistMappings = writable<Map<number, string>>(new Map());
+/** Resolved cover data URLs for subsonic-cover:// URIs not yet on disk */
+export const subsonicCoverCache = writable<Map<string, string>>(new Map());
+
+const _coverInFlight = new Set<string>();
+let _syncUnlistenProgress: (() => void) | null = null;
+let _coversUnlisten: (() => void) | null = null;
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 export async function initSubsonic(): Promise<void> {
@@ -106,6 +194,20 @@ export async function initSubsonic(): Promise<void> {
     try {
         const config = await invoke<SubsonicConfig>('subsonic_get_config');
         subsonicConfig.set(config);
+        await loadSubsonicPlaylistMappings();
+
+        if (!_coversUnlisten) {
+            _coversUnlisten = await listen<number>('subsonic://covers-updated', async () => {
+                try {
+                    const { loadLibrary } = await import('$lib/stores/library');
+                    await loadLibrary();
+                } catch {}
+            });
+        }
+
+        if (config.enabled && config.url && config.auto_sync !== false) {
+            void syncSubsonicLibrary({ silent: true });
+        }
     } catch (err) {
         console.error('[Subsonic] Failed to load config:', err);
     }
@@ -118,10 +220,21 @@ export async function saveSubsonicConfig(
     username: string,
     password: string,
     enabled: boolean,
+    autoSync?: boolean,
+    maxBitrate?: number | null,
 ): Promise<void> {
     if (!isTauri()) return;
-    await invoke('subsonic_save_config', { url, username, password, enabled });
-    subsonicConfig.set({ url, username, password_set: password.length > 0, enabled });
+    const prev = get(subsonicConfig);
+    await invoke('subsonic_save_config', {
+        url,
+        username,
+        password,
+        enabled,
+        autoSync: autoSync ?? prev.auto_sync ?? true,
+        maxBitrate: maxBitrate === undefined ? (prev.max_bitrate ?? 0) : (maxBitrate ?? 0),
+    });
+    const updated = await invoke<SubsonicConfig>('subsonic_get_config');
+    subsonicConfig.set(updated);
 }
 
 export async function testSubsonicConnection(
@@ -277,4 +390,180 @@ export async function subsonicUpdatePlaylist(
 
 export async function subsonicDeletePlaylist(id: string): Promise<void> {
     return invoke('subsonic_delete_playlist', { id });
+}
+
+// ── Native SQLite Sync & URI Resolution ───────────────────────────────────────
+
+let _playlistMappingsLoaded = false;
+
+export async function loadSubsonicPlaylistMappings(): Promise<Map<number, string>> {
+    if (!isTauri()) return new Map();
+    try {
+        const raw = await invoke<Record<string, string>>('subsonic_get_playlist_mappings');
+        const map = new Map<number, string>();
+        for (const [k, v] of Object.entries(raw || {})) {
+            const num = Number(k);
+            if (Number.isFinite(num) && v) map.set(num, v);
+        }
+        subsonicPlaylistMappings.set(map);
+        _playlistMappingsLoaded = true;
+        return map;
+    } catch (err) {
+        console.warn('[Subsonic] Failed to load playlist mappings:', err);
+        return new Map();
+    }
+}
+
+export async function syncSubsonicLibrary(opts: { silent?: boolean } = {}): Promise<SubsonicSyncResult | null> {
+    if (!isTauri() || get(subsonicSyncing)) return null;
+    const cfg = get(subsonicConfig);
+    if (!cfg.enabled || !cfg.url) return null;
+
+    subsonicSyncing.set(true);
+    subsonicSyncProgress.set({ phase: 'albums', done: 0, total: 0 });
+    try {
+        if (_syncUnlistenProgress) {
+            _syncUnlistenProgress();
+            _syncUnlistenProgress = null;
+        }
+        _syncUnlistenProgress = await listen<SubsonicSyncProgress>('subsonic://sync-progress', (ev) => {
+            subsonicSyncProgress.set(ev.payload);
+        });
+
+        const res = await invoke<SubsonicSyncResult>('subsonic_sync_library');
+        subsonicLastSyncResult.set(res);
+        subsonicConfig.update((c) => ({ ...c, last_sync_at: res.synced_at }));
+
+        await loadSubsonicPlaylistMappings();
+        const { loadLibrary, loadPlaylists } = await import('$lib/stores/library');
+        const { loadLikedTracks } = await import('$lib/stores/liked');
+        await Promise.all([loadLibrary(), loadPlaylists(), loadLikedTracks()]);
+
+        if (!opts.silent) {
+            const { addToast } = await import('$lib/stores/toast');
+            addToast(
+                `Synced ${res.tracks_synced} tracks across ${res.albums_synced} albums from Subsonic`,
+                'success',
+            );
+        }
+        return res;
+    } catch (err) {
+        console.error('[Subsonic] Sync failed:', err);
+        if (!opts.silent) {
+            const { addToast } = await import('$lib/stores/toast');
+            addToast(`Subsonic sync failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+        }
+        return null;
+    } finally {
+        if (_syncUnlistenProgress) {
+            _syncUnlistenProgress();
+            _syncUnlistenProgress = null;
+        }
+        subsonicSyncing.set(false);
+        subsonicSyncProgress.set(null);
+    }
+}
+
+export async function purgeSubsonicLibrary(keepDownloaded = true): Promise<number> {
+    if (!isTauri()) return 0;
+    const removed = await invoke<number>('subsonic_purge_library', { keepDownloaded });
+    subsonicPlaylistMappings.set(new Map());
+    _playlistMappingsLoaded = false;
+    subsonicCoverCache.set(new Map());
+    const { loadLibrary, loadPlaylists } = await import('$lib/stores/library');
+    const { loadLikedTracks } = await import('$lib/stores/liked');
+    await Promise.all([loadLibrary(), loadPlaylists(), loadLikedTracks()]);
+    return removed;
+}
+
+/** Extract Subsonic song ID from `subsonic://<id>` URI or `track.external_id`. */
+export function extractSubsonicSongId(track: Pick<Track, 'path' | 'external_id' | 'source_type'>): string | null {
+    if (track.path?.startsWith('subsonic://')) {
+        return track.path.slice('subsonic://'.length);
+    }
+    if (track.source_type === 'subsonic' && track.external_id) {
+        return track.external_id;
+    }
+    return null;
+}
+
+/** Resolve a fresh authenticated stream URL for a Subsonic track when needed. */
+export async function resolveSubsonicStreamUrl(
+    track: Pick<Track, 'path' | 'external_id' | 'source_type'>,
+): Promise<string> {
+    const songId = extractSubsonicSongId(track);
+    if (!songId) {
+        if (track.path && /^https?:\/\//i.test(track.path)) return track.path;
+        throw new Error('Missing Subsonic song ID');
+    }
+    return subsonicGetStreamUrl(songId);
+}
+
+/**
+ * Resolve `subsonic-cover://<id>` synchronously from in-memory cache and kick off
+ * a deduplicated background fetch+disk cache when not yet loaded.
+ */
+export function resolveSubsonicCoverUri(coverUri: string, albumId?: number | null): string | null {
+    if (!coverUri || !coverUri.startsWith('subsonic-cover://')) return coverUri || null;
+    const cached = get(subsonicCoverCache).get(coverUri);
+    if (cached) return cached;
+
+    if (isTauri() && !_coverInFlight.has(coverUri) && get(subsonicConnected)) {
+        _coverInFlight.add(coverUri);
+        invoke<string>('subsonic_fetch_cover_data', {
+            coverId: coverUri,
+            albumId: albumId ?? null,
+        })
+            .then((dataUrl) => {
+                if (dataUrl) {
+                    subsonicCoverCache.update((m) => {
+                        const next = new Map(m);
+                        next.set(coverUri, dataUrl);
+                        return next;
+                    });
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                _coverInFlight.delete(coverUri);
+            });
+    }
+    return null;
+}
+
+/** Sync playlist membership/metadata edits back to Subsonic if this playlist is server-mapped. */
+export async function syncPlaylistChangeToSubsonic(
+    action:
+        | { type: 'add'; playlistId: number; externalSongId: string }
+        | { type: 'remove'; playlistId: number; trackIndex: number }
+        | { type: 'rename'; playlistId: number; name: string }
+        | { type: 'delete'; playlistId: number },
+): Promise<void> {
+    if (!isTauri() || !get(subsonicConnected)) return;
+    let map = get(subsonicPlaylistMappings);
+    if (map.size === 0 && !_playlistMappingsLoaded) {
+        map = await loadSubsonicPlaylistMappings();
+    }
+    const serverPlaylistId = map.get(action.playlistId);
+    if (!serverPlaylistId) return;
+
+    try {
+        if (action.type === 'add') {
+            await subsonicUpdatePlaylist(serverPlaylistId, undefined, [action.externalSongId], []);
+        } else if (action.type === 'remove') {
+            await subsonicUpdatePlaylist(serverPlaylistId, undefined, [], [action.trackIndex]);
+        } else if (action.type === 'rename') {
+            await subsonicUpdatePlaylist(serverPlaylistId, action.name);
+        } else if (action.type === 'delete') {
+            await subsonicDeletePlaylist(serverPlaylistId);
+            _playlistMappingsLoaded = true;
+            subsonicPlaylistMappings.update((m) => {
+                const next = new Map(m);
+                next.delete(action.playlistId);
+                return next;
+            });
+        }
+    } catch (err) {
+        console.warn('[Subsonic] Two-way playlist sync failed (non-fatal):', err);
+    }
 }

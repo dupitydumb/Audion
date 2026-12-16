@@ -18,13 +18,24 @@ export interface StreamSourceResult {
     rawBlobUrl?: string;
 }
 
+export interface StreamResolveOptions {
+    forceRefresh?: boolean;
+    failedUrl?: string;
+    excludeClient?: string;
+    preferHttp?: boolean;
+}
+
 export interface StreamProvider {
     id: string;
     name: string;
     version?: string;
     description?: string;
-    getStream(songId: string, quality?: string): Promise<StreamSourceResult | string | null>;
-    resolveByQuery?(track: { title: string; artist?: string; album?: string; duration?: number } | string, quality?: string): Promise<StreamSourceResult | string | null>;
+    getStream(songId: string, quality?: string, options?: StreamResolveOptions): Promise<StreamSourceResult | string | null>;
+    resolveByQuery?(
+        track: { title: string; artist?: string; album?: string; duration?: number } | string,
+        quality?: string,
+        options?: StreamResolveOptions
+    ): Promise<StreamSourceResult | string | null>;
 }
 
 export interface MetadataTrackItem {
@@ -636,7 +647,12 @@ export class ProviderRegistry {
         return deduped;
     }
 
-    async resolveStream(providerId: string, songId: string, quality?: string): Promise<StreamSourceResult | null> {
+    async resolveStream(
+        providerId: string,
+        songId: string,
+        quality?: string,
+        options?: StreamResolveOptions
+    ): Promise<StreamSourceResult | null> {
         const provider = this.streamProviders.get(providerId);
         if (!provider) {
             console.warn(`[ProviderRegistry] StreamProvider '${providerId}' not found`);
@@ -649,7 +665,11 @@ export class ProviderRegistry {
         }
         const t0 = performance.now();
         try {
-            const res = await withTimeout(Promise.resolve(provider.getStream(songId, quality)), 5000, `StreamProvider ${providerId}`);
+            const res = await withTimeout(
+                Promise.resolve(provider.getStream(songId, quality, options)),
+                5000,
+                `StreamProvider ${providerId}`
+            );
             this.recordTelemetry(providerId, Math.round(performance.now() - t0), !!res);
             if (!res) return null;
             if (typeof res === 'string') {
@@ -674,13 +694,14 @@ export class ProviderRegistry {
             preview_url?: string | null;
             path?: string | null;
         },
-        quality?: string
+        quality?: string,
+        options?: StreamResolveOptions
     ): Promise<{ url: string; format?: string; bitrate?: number; headers?: Record<string, string>; rawBlobUrl?: string; isFullStream: boolean } | null> {
         // 1. If direct provider is registered for this source_type, try direct getStream
         if (track.source_type && track.external_id) {
             const provider = this.getStreamProvider(track.source_type);
             if (provider) {
-                const res = await this.resolveStream(track.source_type, track.external_id, quality);
+                const res = await this.resolveStream(track.source_type, track.external_id, quality, options);
                 if (res) {
                     return { ...res, isFullStream: true };
                 }
@@ -698,7 +719,7 @@ export class ProviderRegistry {
                         artist: track.artist || undefined,
                         album: track.album || undefined,
                         duration: track.duration || undefined
-                    }, quality)), 10000, `StreamProvider ${sp.id} resolveByQuery`);
+                    }, quality, options)), 10000, `StreamProvider ${sp.id} resolveByQuery`);
                     this.recordTelemetry(sp.id, Math.round(performance.now() - t0), !!full);
                     if (full) {
                         const formatted = typeof full === 'string' ? { url: full } : full;
@@ -1169,8 +1190,8 @@ if (typeof window !== 'undefined') {
                 globalProviders.resolveStream(providerId, songId, quality),
             resolveStream: (providerId: string, songId: string, quality?: string) =>
                 globalProviders.resolveStream(providerId, songId, quality),
-            resolveTrackStream: (track: any, quality?: string) =>
-                globalProviders.resolveTrackStream(track, quality),
+            resolveTrackStream: (track: any, quality?: string, options?: StreamResolveOptions) =>
+                globalProviders.resolveTrackStream(track, quality, options),
             getAll: () => globalProviders.getAllStreamProviders(),
             get: (id: string) => globalProviders.getStreamProvider(id)
         },

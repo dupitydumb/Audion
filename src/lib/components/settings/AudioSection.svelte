@@ -159,9 +159,8 @@
 
   function handleToggleReplayGain(checked: boolean) {
     appSettings.setReplayGainEnabled(checked);
-    if ($appSettings.audioBackend === 'html5') {
-      html5SetReplayGainEnabled(checked);
-    } else {
+    html5SetReplayGainEnabled(checked);
+    if (!outputDeviceDisabled) {
       nativeAudioSetReplayGainEnabled(checked).catch(e => {
         console.warn('[AudioSection] Failed to set replay gain:', e);
       });
@@ -228,6 +227,7 @@
       description={$_('settings.outputDeviceDesc', { default: 'Choose speakers, headphones, or external sound card.' })}
       disabled={outputDeviceDisabled}
       disabledReason="Requires Native or Rodio driver"
+      controlLayout="stack"
     >
       <div class="device-dropdown-wrap" bind:this={deviceDropdownRef}>
         <button
@@ -390,6 +390,7 @@
         id="setting-replay-gain-mode"
         label="ReplayGain Mode"
         description="Choose per-track normalization or album-level dynamics preservation."
+        controlLayout="stack"
       >
         <div class="segmented-pill">
           <button type="button" class="segment-btn" class:active={$appSettings.replayGainMode === 'track'} on:click={() => appSettings.setReplayGainMode('track')}>Track</button>
@@ -402,9 +403,10 @@
         id="setting-replay-gain-preamp"
         label="ReplayGain Preamp & Clipping"
         description="Adjust target loudness (-6 to +6 dB) and prevent positive gain from clipping."
+        controlLayout="stack"
       >
         <div class="rg-controls-col">
-          <div class="crossfade-control">
+          <div class="setting-slider-row">
             <input
               type="range"
               min="-6"
@@ -465,6 +467,7 @@
       description={$_('settings.equalizerDesc', { default: 'Fine-tune audio frequencies across customizable frequency bands.' })}
       disabled={dspBypassedByExclusive}
       disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+      controlLayout="stack"
     >
       <div class="eq-control-group">
         {#if !outputDeviceDisabled}
@@ -513,7 +516,7 @@
     <SettingRow
       id="setting-compatibility-mode"
       label={$_('settings.compatibilityMode', { default: 'Compatibility mode (HTML5 fallback)' })}
-      description={$_('settings.compatibilityModeDesc', { default: 'Force WebView HTML5 audio instead of the native engine. Disables exclusive mode, EQ, device selection, and stream caching.' })}
+      description={$_('settings.compatibilityModeDesc', { default: 'Force WebView HTML5 audio instead of the native engine. Disables exclusive DAC mode, output device selection, skip silence, automix, safety limiter, and stream caching.' })}
     >
       <div class="driver-control-wrap">
         <SettingToggle
@@ -543,12 +546,12 @@
 
   .settings-card {
     background-color: var(--bg-surface);
-    border-radius: var(--radius-md, 8px);
+    border-radius: var(--radius-lg, 12px);
     border: 1px solid var(--border-color);
     padding: 0;
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .driver-control-wrap {
@@ -760,87 +763,8 @@
     padding: 2px 0;
   }
 
-  .crossfade-control {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .setting-slider {
-    width: 140px;
-    height: 6px;
-    border-radius: 3px;
-    appearance: none;
-    background: var(--bg-highlight);
-    outline: none;
-    cursor: pointer;
-  }
-
-  .setting-slider::-webkit-slider-thumb {
-    appearance: none;
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: var(--accent-primary);
-    cursor: pointer;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  }
-
-  .slider-value-display {
-    font-size: 13px;
-    font-weight: 500;
-    color: var(--text-primary);
-    min-width: 32px;
-    text-align: right;
-  }
-
-  .eq-control-group {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .btn-customize-eq {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 12px;
-    background: var(--bg-base);
-    border: 1px solid var(--border-color);
-    border-radius: var(--radius-sm, 6px);
-    color: var(--text-secondary);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: all var(--transition-fast);
-  }
-
-  .btn-customize-eq:hover {
-    background: var(--bg-highlight);
-    color: var(--text-primary);
-    border-color: var(--accent-primary);
-  }
-
-  .device-dac-badge {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 2px 6px;
-    border-radius: 999px;
-    background: var(--bg-highlight);
-    color: var(--text-secondary);
-    margin-left: auto;
-    flex-shrink: 0;
-  }
-
-  .device-dac-badge.is-dac {
-    background: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.16);
-    color: var(--accent-primary);
-    border: 1px solid rgba(var(--accent-primary-rgb, 29, 185, 84), 0.35);
-  }
-
   .real-output-status {
-    margin: 6px 0 12px;
+    margin: 8px 16px;
     padding: 10px 12px;
     border-radius: var(--radius-sm, 8px);
     background: var(--bg-base);
@@ -894,5 +818,62 @@
   .rg-stats-text {
     font-size: 12px;
     color: var(--text-secondary);
+  }
+
+  .eq-control-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn-customize-eq {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 12px;
+    min-height: 34px;
+    background: var(--bg-elevated);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--radius-md, 8px);
+    color: var(--text-primary);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast);
+  }
+
+  .btn-customize-eq:hover:not(:disabled) {
+    background: var(--bg-highlight);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+
+  .btn-customize-eq:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  :global(html.layout-mobile) .rg-controls-col {
+    width: 100%;
+    align-items: stretch;
+  }
+
+  :global(html.layout-mobile) .eq-control-group {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  :global(html.layout-mobile) .btn-customize-eq,
+  :global(html.layout-mobile) .refresh-btn {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 0.8125rem;
+  }
+
+  :global(html.layout-mobile) .device-dropdown-trigger {
+    height: 44px;
+    font-size: 0.9375rem;
   }
 </style>

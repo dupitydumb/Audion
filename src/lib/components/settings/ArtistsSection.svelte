@@ -306,4 +306,9 @@
     min-width: 44px;
     min-height: 44px;
   }
+
+  :global(html.layout-mobile) .delimiter-input {
+    min-height: 44px;
+    font-size: 1rem;
+  }
 </style>

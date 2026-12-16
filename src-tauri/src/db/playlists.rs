@@ -14,8 +14,9 @@ pub fn create_playlist(conn: &Connection, name: &str, cover_url: Option<&str>) -
 }
 
 pub fn get_all_playlists(conn: &Connection) -> Result<Vec<Playlist>> {
-    let mut stmt =
-        conn.prepare("SELECT id, name, cover_url, created_at, folder_path FROM playlists ORDER BY name")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, cover_url, created_at, folder_path FROM playlists WHERE COALESCE(deleted, 0) = 0 ORDER BY name",
+    )?;
 
     let playlists = stmt
         .query_map([], |row| {
@@ -37,7 +38,7 @@ pub fn search_playlists_by_name(conn: &Connection, query: &str, limit: i32) -> R
     let pattern = format!("%{}%", query);
     let mut stmt = conn.prepare(
         "SELECT id, name, cover_url, created_at, folder_path
-         FROM playlists WHERE name LIKE ?1 COLLATE NOCASE
+         FROM playlists WHERE name LIKE ?1 COLLATE NOCASE AND COALESCE(deleted, 0) = 0
          ORDER BY name COLLATE NOCASE
          LIMIT ?2",
     )?;
@@ -119,6 +120,21 @@ pub fn add_track_to_playlist(conn: &Connection, playlist_id: i64, track_id: i64)
         params![playlist_id, track_id, position],
     )?;
 
+    Ok(())
+}
+
+pub fn set_playlist_track_position(
+    conn: &Connection,
+    playlist_id: i64,
+    track_id: i64,
+    position: i32,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO playlist_tracks (playlist_id, track_id, position)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(playlist_id, track_id) DO UPDATE SET position = excluded.position",
+        params![playlist_id, track_id, position],
+    )?;
     Ok(())
 }
 

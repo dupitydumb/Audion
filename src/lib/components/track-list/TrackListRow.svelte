@@ -220,16 +220,9 @@
             <Icon name="downloaded" size={9} strokeWidth={2.75} />
           </span>
         {/if}
-        <ArtistLinks
-          artist={track.artist || $_('common.unknownArtist')}
-          artists={track.artists}
-          chipClass="track-artist truncate"
-          marquee
-          marqueeTrigger="external"
-          marqueeActive={isMobilePlaying}
-          resetKey={track.id}
-          on:select={(e) => handleArtistSelect(e.detail)}
-        />
+        <span class="track-artist truncate">
+          {track.artist || $_('common.unknownArtist')}
+        </span>
       </div>
     </div>
   {:else}
