@@ -24,7 +24,7 @@ import {
   clearUpcoming
 } from '$lib/stores/player';
 import { tracks, playlists, loadLibrary, refreshAll } from '$lib/stores/library';
-import { loadLikedTracks } from '$lib/stores/liked';
+import { loadLikedTracks, likedTrackIds } from '$lib/stores/liked';
 import { likeTrack, unlikeTrack } from '$lib/api/tauri';
 import { PluginStorage } from './plugin-storage';
 import { RateLimiter, RATE_LIMITS } from './rate-limiter';
@@ -40,6 +40,18 @@ import {
   type MetadataProvider,
   type LyricsProvider,
 } from './providers';
+import {
+  registerPlaylistGenerator as registerGeneratorGlobal,
+  unregisterPlaylistGenerator as unregisterGeneratorGlobal,
+  unregisterPluginPlaylistGenerators,
+  generatePlaylistTracks,
+  playGeneratedPlaylist,
+  saveTracksAsPlaylist,
+  type PlaylistGenerator,
+  type GeneratedTrack,
+} from './playlist-generators';
+
+export type { PlaylistGenerator, GeneratedTrack };
 
 // Cross-Plugin Permission Manager
 class PluginPermissionManager {
@@ -194,6 +206,8 @@ export type CoverSourceHandler = (
   query: CoverQuery,
   onResult: (result: CoverResult) => void
 ) => void;
+
+// Playlist Generator types are imported and re-exported from ./playlist-generators
 
 export interface WasmPluginExports {
   init?: () => void;
@@ -626,8 +640,8 @@ export class PluginRuntime {
     };
   }
 
-  // Host function call dispatcher - connects plugins to Audion APIs
-  private callHost(pluginName: string, method: string, ...args: any[]): any {
+  // Host function call dispatcher for WASM plugins
+  private async callHost(pluginName: string, method: string, ...args: any[]): Promise<any> {
     const plugin = this.plugins.get(pluginName);
     if (!plugin) {
       console.error(`[PluginRuntime] Plugin not found: ${pluginName}`);
@@ -639,6 +653,27 @@ export class PluginRuntime {
       console.warn(`[PluginRuntime:${pluginName}] Rate limited`);
       return null;
     }
+
+    // Try WASM-specific methods first
+    const wasmResult = this.callWasmHost(pluginName, method, ...args);
+    if (wasmResult !== undefined) {
+      return wasmResult;
+    }
+
+    // Then try activity/playlist methods
+    const activityResult = await this.callActivityHost(pluginName, method, ...args);
+    if (activityResult !== undefined) {
+      return activityResult;
+    }
+
+    // Finally try playlist methods
+    return await this.callPlaylistHost(pluginName, method, ...args);
+  }
+
+  // WASM-specific host methods
+  private callWasmHost(pluginName: string, method: string, ...args: any[]): any {
+    const plugin = this.plugins.get(pluginName);
+    if (!plugin) return undefined;
 
     switch (method) {
       // Player read APIs
@@ -827,6 +862,9 @@ export class PluginRuntime {
 
       case 'library.getPlaylists':
         return get(playlists);
+
+      case 'library.getLikedTrackIds':
+        return Array.from(get(likedTrackIds));
 
       case 'library.addExternalTrack':
         // args: [trackData: { title, artist, album?, duration?, cover_url?, source_type, external_id, format?, bitrate?, stream_url, liked? }]
@@ -1019,7 +1057,99 @@ export class PluginRuntime {
         return false;
 
       default:
-        console.warn(`[PluginRuntime] Unknown host method: ${method}`);
+        // Not a WASM method
+        return undefined;
+    }
+  }
+
+  // Activity and Playlist generation host methods
+  private async callActivityHost(_pluginName: string, method: string, ...args: any[]): Promise<any> {
+    if (!method.startsWith('activity.')) {
+      return undefined;
+    }
+
+    const { getTopTracks, getTopAlbums, getTopArtists, getRecentlyPlayed, getStatsSummary, getContinueListening, getListeningInsights } = await import('$lib/api/tauri');
+
+    switch (method) {
+      case 'activity.getTopTracks':
+        return await getTopTracks(args[0] || 50);
+      case 'activity.getTopAlbums':
+        return await getTopAlbums(args[0] || 20);
+      case 'activity.getTopArtists':
+        return await getTopArtists(args[0] || 20);
+      case 'activity.getRecentlyPlayed':
+        return await getRecentlyPlayed(args[0] || 20);
+      case 'activity.getContinueListening':
+        return await getContinueListening(args[0] || 20);
+      case 'activity.getStatsSummary':
+        return await getStatsSummary();
+      case 'activity.getListeningInsights':
+        return await getListeningInsights(args[0] || '30d');
+      case 'activity.getTrackAffinity': {
+        const ids = Array.isArray(args[0]) ? args[0] : [];
+        if (ids.length === 0) return [];
+        return await invoke('get_track_affinity', { trackIds: ids });
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  private async callPlaylistHost(pluginName: string, method: string, ...args: any[]): Promise<any> {
+    const plugin = this.plugins.get(pluginName);
+    if (!plugin) {
+      return null;
+    }
+
+    switch (method) {
+      case 'playlists.getGenerators':
+        if (plugin.instance.generators) {
+          return Array.from(plugin.instance.generators.values()).map((g: any) => ({
+            id: g.id,
+            name: g.name,
+            description: g.description,
+            paramsSchema: g.paramsSchema
+          }));
+        }
+        return [];
+
+      case 'playlists.generate': {
+        const generatorId = args[0] as string;
+        const params = args[1] || {};
+        try {
+          const result = await generatePlaylistTracks(generatorId, params, { pluginName });
+          return result.tracks;
+        } catch (error) {
+          console.error(`[PluginRuntime] Failed to generate playlist:`, error);
+          return [];
+        }
+      }
+
+      case 'playlists.playGenerated': {
+        const generatorId = args[0] as string;
+        const params = args[1] || {};
+        const context = args[2];
+        try {
+          return await playGeneratedPlaylist(generatorId, params, { pluginName, context });
+        } catch (error) {
+          console.error(`[PluginRuntime] Failed to play generated playlist:`, error);
+          return false;
+        }
+      }
+
+      case 'playlists.saveGenerated': {
+        const name = args[0] as string;
+        const tracksToSave = args[1] as any[];
+        const coverUrl = args[2] as string | undefined;
+        try {
+          return await saveTracksAsPlaylist(name, tracksToSave, coverUrl);
+        } catch (error) {
+          console.error(`[PluginRuntime] Failed to save generated playlist:`, error);
+          throw error;
+        }
+      }
+
+      default:
         return null;
     }
   }
@@ -1147,6 +1277,56 @@ export class PluginRuntime {
       if (!api.library) api.library = {};
       api.library.getTracks = () => this.callHost(pluginName, 'library.getTracks');
       api.library.getPlaylists = () => this.callHost(pluginName, 'library.getPlaylists');
+      api.library.getLikedTrackIds = () => this.callHost(pluginName, 'library.getLikedTrackIds');
+    }
+
+    // Activity API
+    if (this.hasPermission(pluginName, 'activity:read')) {
+      if (!api.activity) api.activity = {};
+      api.activity.getTopTracks = (limit?: number) => this.callHost(pluginName, 'activity.getTopTracks', limit);
+      api.activity.getTopAlbums = (limit?: number) => this.callHost(pluginName, 'activity.getTopAlbums', limit);
+      api.activity.getTopArtists = (limit?: number) => this.callHost(pluginName, 'activity.getTopArtists', limit);
+      api.activity.getRecentlyPlayed = (limit?: number) => this.callHost(pluginName, 'activity.getRecentlyPlayed', limit);
+      api.activity.getContinueListening = (limit?: number) => this.callHost(pluginName, 'activity.getContinueListening', limit);
+      api.activity.getStatsSummary = () => this.callHost(pluginName, 'activity.getStatsSummary');
+      api.activity.getListeningInsights = (range?: string) => this.callHost(pluginName, 'activity.getListeningInsights', range);
+      api.activity.getTrackAffinity = (trackIds: number[]) => this.callHost(pluginName, 'activity.getTrackAffinity', trackIds);
+    }
+
+    // Playlist generation API
+    if (this.hasPermission(pluginName, 'playlist:generate')) {
+      if (!api.playlists) api.playlists = {};
+      api.playlists.registerGenerator = (generator: PlaylistGenerator) => {
+        const plugin = this.plugins.get(pluginName);
+        if (plugin) {
+          if (!plugin.instance.generators) {
+            plugin.instance.generators = new Map();
+          }
+          const registered = registerGeneratorGlobal(pluginName, generator);
+          plugin.instance.generators.set(registered.id, registered);
+          console.log(`[PluginRuntime] Registered playlist generator '${registered.id}' from plugin '${pluginName}'`);
+          return true;
+        }
+        return false;
+      };
+      api.playlists.unregisterGenerator = (id: string) => {
+        const plugin = this.plugins.get(pluginName);
+        if (plugin?.instance?.generators) {
+          plugin.instance.generators.delete(id);
+        }
+        const removed = unregisterGeneratorGlobal(pluginName, id);
+        if (removed) {
+          console.log(`[PluginRuntime] Unregistered playlist generator '${id}' from plugin '${pluginName}'`);
+        }
+        return removed;
+      };
+      api.playlists.getGenerators = () => this.callHost(pluginName, 'playlists.getGenerators');
+      api.playlists.generate = (generatorId: string, params?: Record<string, any>) =>
+        this.callHost(pluginName, 'playlists.generate', generatorId, params);
+      api.playlists.playGenerated = (generatorId: string, params?: Record<string, any>, context?: any) =>
+        this.callHost(pluginName, 'playlists.playGenerated', generatorId, params, context);
+      api.playlists.saveGenerated = (name: string, tracksToSave: any[], coverUrl?: string) =>
+        this.callHost(pluginName, 'playlists.saveGenerated', name, tracksToSave, coverUrl);
     }
 
     if (this.hasPermission(pluginName, 'ui:inject')) {
@@ -1748,6 +1928,15 @@ export class PluginRuntime {
         this.coverSources.delete(sourceId);
         this.coverSourceOwners.delete(sourceId);
         console.log(`[PluginRuntime] Unregistered cover source '${sourceId}' (plugin '${name}' unloaded)`);
+      }
+
+      // Unregister playlist generators owned by this plugin
+      unregisterPluginPlaylistGenerators(name);
+      if (plugin.instance?.generators) {
+        for (const [genId] of plugin.instance.generators) {
+          console.log(`[PluginRuntime] Unregistered playlist generator '${genId}' (plugin '${name}' unloaded)`);
+        }
+        plugin.instance.generators.clear();
       }
 
       // 6. Reset and clear rate limiters

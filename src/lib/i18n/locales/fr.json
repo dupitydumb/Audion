@@ -101,7 +101,32 @@
       "plays": "Écoutes",
       "timePlayed": "Temps d'écoute",
       "topArtist": "Artiste principal"
-    }
+    },
+    "customizeTitle": "Personnaliser la mise en page",
+    "customizeHint": "Glissez les sections pour les réorganiser, ou utilisez les interrupteurs pour les afficher/masquer.",
+    "playsCount": "{count} écoutes",
+    "sections": {
+      "stats": "Statistiques d'écoute",
+      "pinned": "Éléments épinglés",
+      "quickplay": "Accès rapide",
+      "generatedPlaylists": "Listes dynamiques",
+      "recent": "Reprendre la lecture (récents)",
+      "continue": "Continuer l'écoute",
+      "added": "Ajoutés récemment",
+      "topTracks": "Vos titres principaux",
+      "topAlbums": "Albums les plus écoutés",
+      "charts": "Classements et tendances"
+    },
+    "topTrackBadge": "VOTRE TITRE Nº1",
+    "monthly": "MENSUEL",
+    "recapTeaser": "Découvrez votre mois en musique",
+    "viewRecap": "Voir le récapitulatif",
+    "musicCharts": "Classements musicaux",
+    "folderUriUnsupported": "URI de dossier non supporté pour l'instant. Sélectionnez un dossier de musique local.",
+    "scanCompleteNoTracks": "Analyse terminée — aucune nouvelle piste trouvée",
+    "welcomeDescription": "Ajoutez un dossier de musique pour commencer à écouter",
+    "welcomeTitle": "Bienvenue dans Audion",
+    "recentlyPlayed": "Écouté récemment"
   },
   "sidebar": {
     "subsonic": "Subsonic",

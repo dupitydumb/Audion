@@ -11,6 +11,7 @@ const defaultLayout: HomeSection[] = [
     { id: 'stats', visible: false },
     { id: 'pinned', visible: true },
     { id: 'quickplay', visible: true },
+    { id: 'generatedPlaylists', visible: true },
     { id: 'recent', visible: true },
     { id: 'continue', visible: true },
     { id: 'added', visible: true },

@@ -108,7 +108,7 @@ export async function resolveArtistPicture(artistName: string): Promise<string |
     try {
       // 1. Try CoverSources (only if at least one cover source is registered)
       const runtime = pluginStore.getRuntime();
-      if (runtime && runtime.coverSources?.size > 0) {
+      if (runtime) {
         const results = await runtime.resolveCover({ title: '', artist: trimmed, type: 'artist' });
         const hit = results.find((r) => r.status === 'success' && !!r.url);
         if (hit?.url) {

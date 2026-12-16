@@ -6,7 +6,7 @@ export type PluginCategory =
   | 'audio' | 'ui' | 'social' | 'sync'
   | string;
 export type PluginType = 'js' | 'wasm';
-export type PluginCapability = 'stream' | 'metadata' | 'lyrics';
+export type PluginCapability = 'stream' | 'metadata' | 'lyrics' | 'playlist-generator';
 
 // Cache validated manifests to avoid re-validation
 const validationCache = new WeakMap<object, boolean>();
@@ -55,6 +55,8 @@ export const PLUGIN_PERMISSIONS: Record<string, string> = {
   'lyrics:read': 'Read lyrics data',
   'lyrics:write': 'Modify and save lyrics',
   'system:notify': 'Show system notifications',
+  'playlist:generate': 'Generate dynamic playlists from prompts or history',
+  'activity:read': 'Read play history and listening activity',
 } as const;
 
 export const ALL_PERMISSIONS = Object.keys(PLUGIN_PERMISSIONS);

@@ -140,6 +140,7 @@
       "stats": "Listening Stats",
       "pinned": "Pinned Items",
       "quickplay": "Quick Play Grid",
+      "generatedPlaylists": "Dynamic Playlists",
       "recent": "Jump Back In (Recent)",
       "continue": "Continue Listening",
       "added": "Recently Added",
@@ -156,7 +157,25 @@
     "scanCompleteNoTracks": "Scan complete — no new tracks found",
     "welcomeDescription": "Add a music folder to start listening",
     "welcomeTitle": "Welcome to Audion",
-    "recentlyPlayed": "Recently Played"
+    "recentlyPlayed": "Recently Played",
+    "createMix": "Create Mix",
+    "createSuggestionTitle": "Playlist Generator & Settings",
+    "customMixTab": "Custom Mix",
+    "customMixDefaultName": "My Custom Mix",
+    "ruleBuilderTab": "Rule Builder",
+    "generateSuggestions": "Generate Suggestions",
+    "regenerate": "Regenerate",
+    "generating": "Generating...",
+    "generatorNoMatches": "No matching tracks found. Try adjusting your prompt or parameters, or add tracks manually below.",
+    "addOwnTrackSuggestion": "Add your own track suggestions",
+    "searchLibraryToAdd": "Search library by title, artist, or album...",
+    "suggestedTracksCount": "Suggested Tracks ({count})",
+    "emptySuggestionsHint": "Generate suggestions with a plugin above or search your library to build your own mix.",
+    "savePlaylist": "Save Playlist",
+    "savedGeneratedPlaylist": "Saved \"{name}\" ({count} tracks)",
+    "addedTracksToQueue": "Added {count} tracks to queue",
+    "customizeAndGenerate": "Customize & Generate",
+    "refreshHistory": "Refresh History"
   },
   "common": {
     "play": "Play",
@@ -205,7 +224,10 @@
     "seeAll": "See all",
     "showLess": "Show Less",
     "song": "song",
-    "songs": "songs"
+    "songs": "songs",
+    "add": "Add",
+    "added": "Added",
+    "remove": "Remove"
   },
   "player": {
     "nowPlaying": "Now Playing",

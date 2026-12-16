@@ -38,6 +38,7 @@
             case 'stats': return $_('home.sections.stats');
             case 'pinned': return $_('home.sections.pinned');
             case 'quickplay': return $_('home.sections.quickplay');
+            case 'generatedPlaylists': return $_('home.sections.generatedPlaylists');
             case 'recent': return $_('home.sections.recent');
             case 'continue': return $_('home.sections.continue');
             case 'added': return $_('home.sections.added');

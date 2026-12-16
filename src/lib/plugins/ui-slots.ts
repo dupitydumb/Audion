@@ -1,7 +1,16 @@
 // UI Slot system for plugins
 // Provides formal extension points in the UI
 
-export type UISlotName = 'playerbar:left' | 'playerbar:right' | 'sidebar:top' | 'sidebar:bottom' | 'playerbar:menu' | 'mobile:home' | 'mobile:bottomnav';
+export type UISlotName =
+    | 'playerbar:left'
+    | 'playerbar:right'
+    | 'sidebar:top'
+    | 'sidebar:bottom'
+    | 'playerbar:menu'
+    | 'mobile:home'
+    | 'mobile:bottomnav'
+    | 'home:sections'
+    | `home:sections:${string}`;
 
 export interface UISlotContent {
     pluginName: string;
@@ -24,8 +33,8 @@ export class UISlotManager {
         if (!container.shadowRoot) {
             container.attachShadow({ mode: 'open' });
 
-            // Inject a style tag to forward CSS variables
-            this.injectSharedStyles(container.shadowRoot!);
+            // Inject a style tag appropriate for this slot type
+            this.injectSharedStyles(container.shadowRoot!, slotName);
         }
 
         // shadow DOM styles can't see ancestor classes (like html.layout-mobile)
@@ -190,29 +199,42 @@ export class UISlotManager {
     /**
      * Inject shared styles into shadow root (themes, variables)
      */
-    private injectSharedStyles(shadow: ShadowRoot): void {
+    private injectSharedStyles(shadow: ShadowRoot, slotName: UISlotName): void {
         const style = document.createElement('style');
         style.id = 'audion-shared-styles';
 
-        // Forward essential CSS variables for plugins to follow theme
+        const isHomeSection = slotName === 'home:sections' || slotName.startsWith('home:sections:');
+
+        if (isHomeSection) {
+            // Home section slots host full cards/widgets rather than menu buttons;
+            // custom properties inherit across the shadow boundary automatically.
+            style.textContent = `
+                :host {
+                    display: block;
+                    width: 100%;
+                    box-sizing: border-box;
+                    font-family: inherit;
+                    color: var(--text-primary);
+                    --accent-color: var(--accent-primary);
+                }
+                :host(.layout-mobile) {
+                    padding-inline: var(--home-pad-x, var(--spacing-md));
+                }
+                :host(:empty) {
+                    display: none;
+                }
+            `;
+            shadow.appendChild(style);
+            return;
+        }
+
+        // Menu / toolbar slot styling (playerbar, sidebar, mobile:home, mobile:bottomnav)
         style.textContent = `
             :host {
                 display: flex;
                 flex-direction: column;
                 gap: 2px;
-                --text-primary: var(--text-primary);
-                --text-secondary: var(--text-secondary);
-                --text-subdued: var(--text-subdued);
-                --bg-primary: var(--bg-primary);
-                --bg-surface: var(--bg-surface);
-                --bg-highlight: var(--bg-highlight);
-                --accent-color: var(--accent-color);
-                --border-color: var(--border-color);
-                --radius-sm: var(--radius-sm);
-                --radius-md: var(--radius-md);
-                --spacing-sm: var(--spacing-sm);
-                --spacing-xs: var(--spacing-xs);
-                --transition-fast: var(--transition-fast);
+                --accent-color: var(--accent-primary);
             }
             
             /* Target direct children - premium menu item layout */

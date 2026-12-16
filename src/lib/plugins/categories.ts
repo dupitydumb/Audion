@@ -16,7 +16,7 @@ export const CATEGORIES = [
 
 export type CanonicalCategory = typeof CATEGORIES[number];
 
-export const CAPABILITIES = ['stream', 'metadata', 'lyrics'] as const;
+export const CAPABILITIES = ['stream', 'metadata', 'lyrics', 'playlist-generator'] as const;
 
 /** Translator wrapper: `(key, fallback) => string`, e.g. `$_`. */
 export type Translate = (key: string, fallback: string) => string;
@@ -51,12 +51,14 @@ const CAPABILITY_LABELS: Record<PluginCapability, string> = {
   stream: 'Stream',
   metadata: 'Metadata',
   lyrics: 'Lyrics',
+  'playlist-generator': 'Playlist Generator',
 };
 
-const CAPABILITY_ICONS: Record<PluginCapability, 'radio' | 'search' | 'mic-2'> = {
+const CAPABILITY_ICONS: Record<PluginCapability, 'radio' | 'search' | 'mic-2' | 'list-music'> = {
   stream: 'radio',
   metadata: 'search',
   lyrics: 'mic-2',
+  'playlist-generator': 'list-music',
 };
 
 const TAG_CAPABILITIES: Record<string, PluginCapability> = {
@@ -66,6 +68,10 @@ const TAG_CAPABILITIES: Record<string, PluginCapability> = {
   playback: 'stream',
   metadata: 'metadata',
   lyrics: 'lyrics',
+  'playlist-generator': 'playlist-generator',
+  playlist: 'playlist-generator',
+  generator: 'playlist-generator',
+  dynamic: 'playlist-generator',
 };
 
 function isCapability(value: unknown): value is PluginCapability {
@@ -121,7 +127,7 @@ export function getCapabilityLabel(cap: PluginCapability, t?: Translate): string
   return t(`pluginManager.capability${cap[0].toUpperCase()}${cap.slice(1)}`, fallback);
 }
 
-export function getCapabilityIcon(cap: PluginCapability): 'radio' | 'search' | 'mic-2' {
+export function getCapabilityIcon(cap: PluginCapability): 'radio' | 'search' | 'mic-2' | 'list-music' {
   return CAPABILITY_ICONS[cap];
 }
 

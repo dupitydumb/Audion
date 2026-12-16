@@ -58,15 +58,12 @@
     import TopTracks from "./desktophome/TopTracks.svelte";
     import TopAlbums from "./desktophome/TopAlbums.svelte";
     import ChartsSection from "./desktophome/ChartsSection.svelte";
+    import GeneratedPlaylistsSection from "./desktophome/GeneratedPlaylistsSection.svelte";
     import Icon from "$lib/components/Icon.svelte";
 
     let homeEl: HTMLDivElement;
     let scrollRestored = false;
     let currentScrollTop = 0;
-
-    onDestroy(() => {
-        saveScroll("home", currentScrollTop);
-    });
 
     $: currentMonthName = new Intl.DateTimeFormat($locale || 'en', { month: 'long' }).format(new Date());
 
@@ -89,6 +86,10 @@
         } finally {
             loadingCharts = false;
         }
+    });
+
+    onDestroy(() => {
+        saveScroll("home", currentScrollTop);
     });
 
     // Playback state
@@ -345,6 +346,7 @@
                 actionLabel={$_('sidebar.addMusicFolder')}
                 onAction={handleAddFolder}
             />
+            <GeneratedPlaylistsSection />
         {/if}
     {:else}
         {#if $subsonicConnected || ($appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet)}
@@ -455,6 +457,8 @@
                         {albumContextMenu}
                     />
                 {/if}
+            {:else if section.id === 'generatedPlaylists'}
+                <GeneratedPlaylistsSection />
             {:else if section.id === 'recent'}
                 <!-- Recently Played -->
                 {#if $recentlyPlayed.length > 0}
@@ -668,8 +672,6 @@
         flex-direction: column;
         gap: 24px;
     }
-
-
 
     .home-header {
         display: flex;

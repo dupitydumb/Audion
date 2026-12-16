@@ -70,6 +70,7 @@
     import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
     import EmptyState from "./EmptyState.svelte";
     import SyncStatus from "./SyncStatus.svelte";
+    import GeneratedPlaylistsSection from "./desktophome/GeneratedPlaylistsSection.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
 
@@ -77,6 +78,7 @@
     $: greetingKey = getHomeGreetingKey();
 
     let showCustomizeMenu = false;
+
     let charts: ChartData[] = [];
     let loadingCharts = true;
     let expandedCharts: Record<string, boolean> = {};
@@ -386,6 +388,7 @@
                 actionLabel={$_("sidebar.addMusicFolder")}
                 onAction={handleAddFolder}
             />
+            <GeneratedPlaylistsSection />
         {/if}
     {:else}
         <!-- Compact Single-Row Shortcut Strip (Liked Songs, Recap, Subsonic, ListenBrainz) -->
@@ -584,6 +587,8 @@
                             {/each}
                         </div>
                     {/if}
+                {:else if section.id === "generatedPlaylists"}
+                    <GeneratedPlaylistsSection />
                 {:else if section.id === "recent"}
                     {#if $recentlyPlayed.length > 0}
                         <section class="carousel-section wide-cards">
