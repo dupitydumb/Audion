@@ -8,6 +8,7 @@ use lofty::tag::Tag;
 use metaflac::Tag as FlacTag;
 use mp4ameta::{Img, Tag as Mp4Tag};
 // use ratio_metadata::{...}; // Import ratio-metadata functions
+use rand;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -715,13 +716,39 @@ async fn write_metadata_to_file(
     }
 }
 
-pub async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
+#[derive(Debug)]
+pub enum CoverDownloadError {
+    HttpError(reqwest::StatusCode, Option<u64>), // status, retry-after seconds
+    NetworkError(String),
+    ValidationError(String),
+}
+
+impl std::fmt::Display for CoverDownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CoverDownloadError::HttpError(status, retry_after) => {
+                if let Some(secs) = retry_after {
+                    write!(f, "HTTP {} (retry after {}s)", status, secs)
+                } else {
+                    write!(f, "HTTP {}", status)
+                }
+            }
+            CoverDownloadError::NetworkError(e) => write!(f, "Network error: {}", e),
+            CoverDownloadError::ValidationError(e) => write!(f, "Validation error: {}", e),
+        }
+    }
+}
+
+impl std::error::Error for CoverDownloadError {}
+
+async fn download_cover_once(url: &str) -> Result<Vec<u8>, CoverDownloadError> {
     // Validate URL
     if url.is_empty() || !url.starts_with("http") {
-        return Err("Invalid cover URL".to_string());
+        return Err(CoverDownloadError::ValidationError("Invalid cover URL".to_string()));
     }
 
-    let client = shared_cover_client()?;
+    let client = shared_cover_client()
+        .map_err(|e| CoverDownloadError::NetworkError(e))?;
 
     let response = match client
         .get(url)
@@ -732,43 +759,52 @@ pub async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
         Ok(resp) => resp,
         Err(e) => {
             eprintln!("[Metadata] Reqwest error (debug): {:#?}", e);
-            return Err(format!("Failed to fetch cover: {}", e));
+            return Err(CoverDownloadError::NetworkError(format!("Failed to fetch cover: {}", e)));
         }
     };
 
-    if !response.status().is_success() {
-        return Err(format!("HTTP error: {}", response.status()));
+    let status = response.status();
+    if !status.is_success() {
+        // Check for Retry-After header on 429/503
+        let retry_after = if status.as_u16() == 429 || status.as_u16() == 503 {
+            response.headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.parse::<u64>().ok())
+        } else {
+            None
+        };
+        return Err(CoverDownloadError::HttpError(status, retry_after));
     }
 
     // Check content length header
     if let Some(len) = response.content_length() {
         if len == 0 {
-            return Err("Empty cover image".to_string());
+            return Err(CoverDownloadError::ValidationError("Empty cover image".to_string()));
         }
         if len > 10 * 1024 * 1024 {
-            // 10MB limit
-            return Err(format!("Cover image too large: {} bytes", len));
+            return Err(CoverDownloadError::ValidationError(format!("Cover image too large: {} bytes", len)));
         }
     }
 
     let bytes = response
         .bytes()
         .await
-        .map_err(|e| format!("Failed to read cover data: {}", e))?;
+        .map_err(|e| CoverDownloadError::NetworkError(format!("Failed to read cover data: {}", e)))?;
 
     let data = bytes.to_vec();
 
     // Final size check
     if data.is_empty() {
-        return Err("Empty cover data received".to_string());
+        return Err(CoverDownloadError::ValidationError("Empty cover data received".to_string()));
     }
     if data.len() > 10 * 1024 * 1024 {
-        return Err(format!("Cover data too large: {} bytes", data.len()));
+        return Err(CoverDownloadError::ValidationError(format!("Cover data too large: {} bytes", data.len())));
     }
 
     // Basic validation - check if it looks like an image
     if data.len() < 4 {
-        return Err("Cover data too small to be a valid image".to_string());
+        return Err(CoverDownloadError::ValidationError("Cover data too small to be a valid image".to_string()));
     }
 
     // Check magic bytes for common image formats
@@ -779,10 +815,14 @@ pub async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
                         data.starts_with(&[0x42, 0x4D]); // BMP
 
     if !is_valid_image {
-        return Err("Cover data does not appear to be a valid image".to_string());
+        return Err(CoverDownloadError::ValidationError("Cover data does not appear to be a valid image".to_string()));
     }
 
     Ok(data)
+}
+
+pub async fn download_cover(url: &str) -> Result<Vec<u8>, String> {
+    download_cover_once(url).await.map_err(|e| e.to_string())
 }
 
 async fn download_cover_with_retry(url: &str) -> Option<Vec<u8>> {
@@ -792,13 +832,20 @@ async fn download_cover_with_retry(url: &str) -> Option<Vec<u8>> {
 
     loop {
         attempts += 1;
-        match download_cover(url).await {
+        match download_cover_once(url).await {
             Ok(data) => return Some(data),
             Err(e) => {
+                let is_rate_limited = matches!(e, CoverDownloadError::HttpError(status, _) if status.as_u16() == 429);
+                let retry_after = match e {
+                    CoverDownloadError::HttpError(_, Some(secs)) => secs,
+                    _ => 0,
+                };
+
                 eprintln!(
                     "[Metadata] Failed to download cover (attempt {}/{}): {}",
                     attempts, max_attempts, e
                 );
+
                 if attempts >= max_attempts {
                     eprintln!(
                         "[Metadata] Giving up on cover download after {} attempts",
@@ -806,8 +853,20 @@ async fn download_cover_with_retry(url: &str) -> Option<Vec<u8>> {
                     );
                     return None;
                 }
-                tokio::time::sleep(tokio::time::Duration::from_secs(backoff)).await;
-                backoff *= 2;
+
+                // For rate limiting, respect Retry-After header with jitter
+                let wait_secs = if is_rate_limited && retry_after > 0 {
+                    retry_after.min(60) // cap at 60s
+                } else {
+                    backoff
+                };
+
+                // Add jitter (±25%) to prevent thundering herd
+                let jitter = rand::random::<f64>() * 0.5 - 0.25;
+                let wait_ms = ((wait_secs as f64) * 1000.0 * (1.0 + jitter)) as u64;
+
+                tokio::time::sleep(tokio::time::Duration::from_millis(wait_ms)).await;
+                backoff = (backoff * 2).min(30); // cap exponential backoff at 30s
             }
         }
     }

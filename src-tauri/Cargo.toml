@@ -92,6 +92,9 @@ tauri-plugin-deep-link = "2"
 # UUID for device ID generation
 uuid = { version = "1", features = ["v4"] }
 
+# Random for jitter in retry logic
+rand = "0.8"
+
 # URL parsing for deep link handler
 url = "2"
 
