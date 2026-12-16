@@ -151,6 +151,30 @@
       </div>
     </SettingRow>
 
+    {#if isNativeSelected && $appSettings.crossfadeSeconds > 0}
+      <SettingRow
+        id="setting-crossfade-curve"
+        label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}
+        description={$_('settings.crossfadeCurveDesc', { default: 'Shape of the volume envelope during crossfades' })}
+        disabled={dspBypassedByExclusive}
+        disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+      >
+        <select
+          class="setting-select"
+          value={$appSettings.crossfadeCurve}
+          on:change={(e) => {
+            appSettings.setCrossfadeCurve(e.currentTarget.value);
+          }}
+          disabled={dspBypassedByExclusive}
+          aria-label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}
+        >
+          <option value="linear">{$_('settings.crossfadeCurveLinear', { default: 'Linear' })}</option>
+          <option value="log">{$_('settings.crossfadeCurveLog', { default: 'Logarithmic' })}</option>
+          <option value="s-curve">{$_('settings.crossfadeCurveSCurve', { default: 'S-Curve' })}</option>
+        </select>
+      </SettingRow>
+    {/if}
+
     {#if isNativeSelected}
       <SettingRow
         id="setting-skip-silence"
@@ -183,6 +207,33 @@
           on:change={(e) => appSettings.setAutomix(e.detail)}
         />
       </SettingRow>
+
+      {#if $appSettings.automixEnabled && $appSettings.crossfadeSeconds > 0 && !dspBypassedByExclusive}
+      <SettingRow
+        id="setting-automix-intensity"
+        label="Automix Intensity"
+        description="Controls how much sub-bass (< 150 Hz) is swapped during crossfade. 0% = no bass cut, 100% = -24dB max bass cut."
+      >
+        <div class="setting-slider-row">
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            class="setting-slider"
+            value={$appSettings.automixIntensity}
+            on:input={(e) => {
+              const val = parseInt(e.currentTarget.value, 10);
+              appSettings.setAutomixIntensity(val);
+            }}
+            aria-label="Automix intensity"
+          />
+          <span class="slider-value-display">
+            {$appSettings.automixIntensity}%
+          </span>
+        </div>
+      </SettingRow>
+      {/if}
     {/if}
 
     <SettingRow

@@ -577,6 +577,11 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
     const intervalMs = 30;
     crossfadeProgress = 0;
 
+    // Initialize automix bass filters for crossfade if enabled
+    if (automixEnabled && durationSecs > 0) {
+        await setupAutomixCrossfade(fadeoutAudio, html5Audio);
+    }
+
     crossfadeRampTimer = setInterval(() => {
         const elapsed = performance.now() - startTime;
         const progress = Math.min(elapsed / durationMs, 1.0);
@@ -590,6 +595,14 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
             html5Audio.volume = activeTargetVolume * Math.sin(progress * Math.PI * 0.5);
         }
 
+        // Update automix bass levels during crossfade
+        if (automixEnabled && automixFadeoutFilter && automixFadeinFilter) {
+            const intensity = automixIntensity / 100;
+            // Fade out bass on outgoing, fade in bass on incoming
+            automixFadeoutFilter.gain.value = -24 * progress * intensity; // -24dB max bass cut
+            automixFadeinFilter.gain.value = -24 * (1 - progress) * intensity; // -24dB max bass cut, fading to 0
+        }
+
         if (progress >= 1.0) {
             clearInterval(crossfadeRampTimer);
             crossfadeRampTimer = null;
@@ -599,6 +612,7 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
     // 6. Schedule cleanup at end of crossfade
     fadeoutTimer = setTimeout(() => {
         cleanupFadeout();
+        cleanupAutomix();
         console.log('[Html5Audio] Crossfade transition finished cleanly.');
     }, durationMs);
 
@@ -690,6 +704,18 @@ export function html5SetTrackReplayGain(replayGainDb: number | null): void {
 
 export function isIosAvPlayerActive(): boolean {
     return iosAvPlayerActive;
+}
+
+/** enable or disable automix on the HTML5 backend */
+export function html5SetAutomix(enabled: boolean): void {
+    automixEnabled = enabled;
+    console.log(`[Html5Audio] Automix ${enabled ? 'enabled' : 'disabled'}`);
+}
+
+/** set automix intensity (0-100%) on the HTML5 backend */
+export function html5SetAutomixIntensity(intensity: number): void {
+    automixIntensity = Math.max(0, Math.min(100, intensity));
+    console.log(`[Html5Audio] Automix intensity set to ${automixIntensity}%`);
 }
 
 export function html5GetState(): { position: number; duration: number; isPlaying: boolean } {
@@ -836,6 +862,14 @@ let fadeoutTimer: any = null;
 let crossfadeRampTimer: any = null;
 let activeTargetVolume = 1;
 let crossfadeProgress = 1;
+
+// Automix state
+let automixEnabled = false;
+let automixIntensity = 50; // 0-100%
+let automixFadeoutFilter: BiquadFilterNode | null = null;
+let automixFadeinFilter: BiquadFilterNode | null = null;
+let automixFadeoutAudioContext: AudioContext | null = null;
+let automixFadeinAudioContext: AudioContext | null = null;
 
 // =============================================================================
 // INTERNAL: AUDIO PATH CLASSIFICATION
@@ -1842,4 +1876,64 @@ async function resolvePlaylistInternal(url: string): Promise<{ resolvedUrl: stri
 async function resolvePlaylistUrl(url: string): Promise<string> {
     const res = await resolvePlaylistInternal(url);
     return res.resolvedUrl;
+}
+function cleanupAutomix(): void {
+    if (automixFadeoutFilter) {
+        try { automixFadeoutFilter.disconnect(); } catch (_) {}
+        automixFadeoutFilter = null;
+    }
+    if (automixFadeinFilter) {
+        try { automixFadeinFilter.disconnect(); } catch (_) {}
+        automixFadeinFilter = null;
+    }
+    if (automixFadeoutAudioContext) {
+        try { automixFadeoutAudioContext.close(); } catch (_) {}
+        automixFadeoutAudioContext = null;
+    }
+    if (automixFadeinAudioContext) {
+        try { automixFadeinAudioContext.close(); } catch (_) {}
+        automixFadeinAudioContext = null;
+    }
+}
+
+async function setupAutomixCrossfade(fadeoutAudio: HTMLAudioElement | null, fadeinAudio: HTMLAudioElement | null): Promise<void> {
+    if (!fadeoutAudio || !fadeinAudio) return;
+    
+    try {
+        const AudioContextCtor = (window as any).AudioContext || (window as any).webkitAudioContext;
+        if (!AudioContextCtor) return;
+
+        // Create separate audio contexts for each track's bass filter
+        automixFadeoutAudioContext = new AudioContextCtor();
+        automixFadeinAudioContext = new AudioContextCtor();
+
+        // Create bass filter for fadeout track (low-pass at 150Hz)
+        automixFadeoutFilter = automixFadeoutAudioContext!.createBiquadFilter();
+        automixFadeoutFilter.type = 'lowpass';
+        automixFadeoutFilter.frequency.value = 150;
+        automixFadeoutFilter.Q.value = 0.707;
+        automixFadeoutFilter.gain.value = 0;
+
+        // Create bass filter for fadein track (low-pass at 150Hz)
+        automixFadeinFilter = automixFadeinAudioContext!.createBiquadFilter();
+        automixFadeinFilter.type = 'lowpass';
+        automixFadeinFilter.frequency.value = 150;
+        automixFadeinFilter.Q.value = 0.707;
+        automixFadeinFilter.gain.value = 0;
+
+        // Connect fadeout audio element to its filter chain
+        const fadeoutSource = automixFadeoutAudioContext!.createMediaElementSource(fadeoutAudio);
+        fadeoutSource.connect(automixFadeoutFilter);
+        automixFadeoutFilter.connect(automixFadeoutAudioContext!.destination);
+
+        // Connect fadein audio element to its filter chain
+        const fadeinSource = automixFadeinAudioContext!.createMediaElementSource(fadeinAudio);
+        fadeinSource.connect(automixFadeinFilter);
+        automixFadeinFilter.connect(automixFadeinAudioContext!.destination);
+
+        console.log('[Html5Audio] Automix crossfade setup complete');
+    } catch (err) {
+        console.error('[Html5Audio] Failed to setup automix crossfade:', err);
+        cleanupAutomix();
+    }
 }

@@ -652,6 +652,14 @@ pub fn audio_set_crossfade_seconds(
 }
 
 #[tauri::command]
+pub fn audio_set_crossfade_curve(
+    curve: String,
+    state: State<'_, PlaybackStateSync>,
+) -> Result<(), String> {
+    state.send(AudioCommand::SetCrossfadeCurve(curve))
+}
+
+#[tauri::command]
 pub fn audio_trigger_crossfade(state: State<'_, PlaybackStateSync>) -> Result<(), String> {
     state.send(AudioCommand::TriggerCrossfade)
 }
@@ -749,6 +757,11 @@ pub fn audio_set_skip_silence(
 #[tauri::command]
 pub fn audio_set_automix(enabled: bool, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
     state.send(AudioCommand::SetAutomix(enabled))
+}
+
+#[tauri::command]
+pub fn audio_set_automix_intensity(intensity: u32, state: State<'_, PlaybackStateSync>) -> Result<(), String> {
+    state.send(AudioCommand::SetAutomixIntensity(intensity))
 }
 
 /// returns the verified state; a rejected enable leaves output on shared

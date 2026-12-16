@@ -1486,6 +1486,7 @@ fn import_library_track_from_payload(
     // Map an existing scanned/local track instead of creating a placeholder.
     if let (Some(t), Some(a)) = (title, artist) {
         if let Ok(track_id) = find_local_track_by_metadata(conn, t, a) {
+            backfill_track_cover_url(conn, track_id, cover_url);
             if !server_id.is_empty() {
                 let lib_local_id = format!("lib_{}", track_id);
                 let _ = queries::store_id_mapping(conn, &lib_local_id, "library_track", server_id);
@@ -1504,6 +1505,7 @@ fn import_library_track_from_payload(
         )
         .ok();
     if let Some(track_id) = existing {
+        backfill_track_cover_url(conn, track_id, cover_url);
         if !server_id.is_empty() {
             let lib_local_id = format!("lib_{}", track_id);
             let _ = queries::store_id_mapping(conn, &lib_local_id, "library_track", server_id);
@@ -1660,110 +1662,10 @@ fn apply_full_sync_library_tracks(
     let mut imported = 0usize;
     for (i, lt) in library_tracks.iter().enumerate() {
         let server_id = lt.get("id").and_then(|v| v.as_str()).unwrap_or("");
-        let track_hash = lt.get("trackHash").and_then(|v| v.as_str()).unwrap_or("");
-        let title = lt.get("title").and_then(|v| v.as_str());
-        let artist = lt.get("artist").and_then(|v| v.as_str());
-        let album = lt.get("album").and_then(|v| v.as_str());
-        let track_number = lt
-            .get("trackNumber")
-            .and_then(|v| v.as_i64())
-            .map(|n| n as i32);
-        let disc_number = lt
-            .get("discNumber")
-            .and_then(|v| v.as_i64())
-            .map(|n| n as i32);
-        let duration = lt
-            .get("duration")
-            .and_then(|v| v.as_i64())
-            .map(|d| d as i32);
-        let format = lt.get("format").and_then(|v| v.as_str());
-        let bitrate = lt.get("bitrate").and_then(|v| v.as_i64()).map(|b| b as i32);
-        let source_type = lt.get("sourceType").and_then(|v| v.as_str());
-        let external_id = lt.get("externalId").and_then(|v| v.as_str());
-        let content_hash = lt.get("contentHash").and_then(|v| v.as_str());
-        let cover_url = lt.get("coverUrl").and_then(|v| v.as_str());
-
-        // Skip if a local track with this title+artist already exists
-        if let (Some(t), Some(a)) = (title, artist) {
-            if let Ok(track_id) = find_local_track_by_metadata(&conn, t, a) {
-                backfill_track_cover_url(&conn, track_id, cover_url);
-                if !server_id.is_empty() {
-                    let lib_local_id = format!("lib_{}", track_id);
-                    let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
-                }
-                continue;
-            }
-        }
-
-        // Skip if a sync placeholder already exists for this track hash
-        let sync_path = format!("sync://{}", track_hash);
-        let existing: Option<i64> = conn
-            .query_row(
-                "SELECT id FROM tracks WHERE path = ?1",
-                rusqlite::params![sync_path],
-                |row| row.get(0),
-            )
-            .ok();
-
-        if let Some(existing_id) = existing {
-            backfill_track_cover_url(&conn, existing_id, cover_url);
-            if !server_id.is_empty() {
-                let lib_local_id = format!("lib_{}", existing_id);
-                let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
-            }
-            continue;
-        }
-
-        // Create the track with full metadata from the server
-        let track = queries::TrackInsert {
-            path: sync_path,
-            title: title.map(|s| s.to_string()),
-            artist: artist.map(|s| s.to_string()),
-            album: album.map(|s| s.to_string()),
-            album_artist: None,
-            track_number,
-            disc_number,
-            duration,
-            album_art: None,
-            track_cover: None,
-            format: format.map(|s| s.to_string()),
-            bitrate,
-            source_type: source_type.map(|s| s.to_string()),
-            cover_url: cover_url.map(|s| s.to_string()),
-            external_id: external_id.map(|s| s.to_string()),
-            content_hash: if let Some(hash) = content_hash {
-                Some(hash.to_string())
-            } else if !track_hash.is_empty() {
-                Some(track_hash.to_string())
-            } else {
-                None
-            },
-            local_src: None,
-            musicbrainz_recording_id: None,
-            metadata_json: None,
-            file_id: None, // sync placeholder track(no filesystem identity)
-            mtime: None,
-            size: None,
-        };
-
-        match queries::insert_or_update_track(&conn, &track) {
-            Ok((id, _)) if id > 0 => {
-                if !server_id.is_empty() {
-                    let lib_local_id = format!("lib_{}", id);
-                    let _ = queries::store_id_mapping(&conn, &lib_local_id, "library_track", server_id);
-                }
-                imported += 1;
-                tracing::debug!(
-                    "Created library track from server: id={}, title={:?}, artist={:?}",
-                    id,
-                    title,
-                    artist,
-                );
-            }
-            Ok(_) => {} // duplicate detected, skip
-            Err(e) => {
-                tracing::warn!("Failed to create library track: {}", e);
-            }
+        match import_library_track_from_payload(&conn, server_id, lt) {
+            Ok(true) => imported += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!("Failed to create library track: {}", e),
         }
 
         if (i + 1) % 100 == 0 || i + 1 == total {

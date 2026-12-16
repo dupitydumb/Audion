@@ -34,7 +34,7 @@ mod android_audio_context {
     /// shared by both jni exports below
     /// any android.content.Context works here 
     /// (Activity, Application, and Service are all Context subclasses)
-    fn init_once(env: &jni::JNIEnv<'_>, context: jni::objects::JObject<'_>) {
+    pub fn init_once(env: &jni::JNIEnv<'_>, context: jni::objects::JObject<'_>) {
         INIT.call_once(|| {
             let vm = match env.get_java_vm() {
                 Ok(vm) => vm,
@@ -1122,6 +1122,19 @@ pub fn run() {
                     tracing::info!("Reusing audio engine initialized during android cold start");
                     (pb, pl)
                 } else {
+                    // On Android, ensure ndk_context is initialized before creating AudioEngine
+                    #[cfg(target_os = "android")]
+                    {
+                        // Initialize ndk_context for cpal/AAudio if not already done
+                        // This is a no-op if already initialized
+                        crate::android_audio_context::init_once(
+                            &unsafe { jni::JNIEnv::from_raw(jni::sys::JNI_GetDefaultJavaVM().unwrap().get_java_vm_pointer() as *mut _) }.unwrap(),
+                            // We don't have a context here, but ndk_context only needs to be initialized once
+                            // The MainActivity's initAudioContext will have already called this
+                            // So we just need to ensure the Once is set
+                        );
+                    }
+                    
                     // player.rs needs to observe the same TrackAdvanced/TrackFinished events the
                     // frontend gets over audio://event
                     // without owning the audio thread itself
@@ -1155,6 +1168,10 @@ pub fn run() {
                 tracing::info!("Registering SMTC state");
                 app.manage(integrations::smtc::SmtcState::uninitialized());
             }
+            if let Ok(base_tmp_dir) = app.path().app_cache_dir().or_else(|_| app.path().app_data_dir()) {
+                audio::stream_source::set_stream_temp_dir(base_tmp_dir.join("stream_tmp"));
+            }
+
             #[cfg(target_os = "ios")]
             {
                 integrations::ios_audio::init(app.handle().clone());
@@ -1828,6 +1845,7 @@ pub fn run() {
                     commands::get_replay_gain_map,
                     audio::audio_set_skip_silence,
                     audio::audio_set_automix,
+                    audio::audio_set_automix_intensity,
                     audio::audio_set_exclusive_mode,
                     audio::audio_exclusive_capability,
                     audio::native_audio_available,
@@ -2122,6 +2140,7 @@ pub fn run() {
                     commands::get_replay_gain_map,
                     audio::audio_set_skip_silence,
                     audio::audio_set_automix,
+                    audio::audio_set_automix_intensity,
                     audio::audio_set_exclusive_mode,
                     audio::audio_exclusive_capability,
                     audio::native_audio_available,

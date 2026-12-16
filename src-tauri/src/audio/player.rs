@@ -107,6 +107,8 @@ pub enum PlayerCommand {
     /// in memory only, current session => this is the fallback for when js isn't there to ask
     SetRepeatMode(RepeatMode),
     SetShuffleMode(bool),
+    /// JS provides shuffle order (for sync when shuffle is enabled)
+    SetShuffleIndices { indices: Vec<usize>, current_index: usize },
     /// player.ts reports that native playback of track_id has actually started
     /// (after nativeAudioPlay resolved) for the given directive generation,
     /// so player.rs can correlate future engine events with the right track
@@ -389,6 +391,13 @@ impl PlayerStateSync {
                                 }
                             }
 
+                            PlayerCommand::SetShuffleIndices { indices, current_index } => {
+                                if state.shuffle && !indices.is_empty() {
+                                    state.shuffled_indices = indices;
+                                    state.shuffled_index = current_index.min(state.shuffled_indices.len().saturating_sub(1));
+                                }
+                            }
+
                             PlayerCommand::SetCurrent { index } => {
                                 if let Some(track) = state.tracks.get(index).cloned() {
                                     state.index = index;
@@ -514,6 +523,21 @@ pub fn player_html5_crossfade_committed(state: State<'_, PlayerStateSync>) -> Re
 #[tauri::command]
 pub fn player_html5_ended(state: State<'_, PlayerStateSync>) -> Result<(), String> {
     state.send(PlayerCommand::Html5Ended)
+}
+
+#[tauri::command]
+pub fn player_set_repeat_mode(mode: RepeatMode, state: State<'_, PlayerStateSync>) -> Result<(), String> {
+    state.send(PlayerCommand::SetRepeatMode(mode))
+}
+
+#[tauri::command]
+pub fn player_set_shuffle_mode(enabled: bool, state: State<'_, PlayerStateSync>) -> Result<(), String> {
+    state.send(PlayerCommand::SetShuffleMode(enabled))
+}
+
+#[tauri::command]
+pub fn player_set_shuffle_indices(indices: Vec<usize>, current_index: usize, state: State<'_, PlayerStateSync>) -> Result<(), String> {
+    state.send(PlayerCommand::SetShuffleIndices { indices, current_index })
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ import {
     type WordTiming,
 } from '$lib/lyrics';
 import { addToast } from '$lib/stores/toast';
-import { globalProviders } from '$lib/plugins/providers';
+import { globalProviders, type CascadeOptions } from '$lib/plugins/providers';
 
 // re-exported so Settings > Lyrics can list
 // every valid priority/delete token without importing from $lib/lyrics directly
@@ -880,12 +880,30 @@ export async function fetchLyricsForTrack(override?: LyricsQueryOverride): Promi
         // 3. active plugins / custom LyricsProviders
         if (fetchId === currentFetchId && globalProviders.getAllLyricsProviders().length > 0) {
             try {
-                const providerRes = await globalProviders.fetchLyricsFromProviders({
-                    title: (override?.title ?? track.title) ?? '',
-                    artist: (override?.artist ?? track.artist) ?? '',
-                    album: (override?.album !== undefined ? override.album : track.album) ?? undefined,
-                    duration: (override?.duration !== undefined ? override.duration : track.duration) ?? undefined
-                });
+                const cascadeEnabled = get(appSettings).cascadeEnabled;
+                let providerRes = null;
+                if (cascadeEnabled) {
+                    const cascadeOptions: CascadeOptions = {
+                        cascadeConfig: {
+                            skipDegraded: get(appSettings).cascadeSkipDegradedProviders,
+                            skipOffline: get(appSettings).cascadeSkipOfflineProviders,
+                            maxErrorRate: get(appSettings).cascadeErrorRateThreshold,
+                        },
+                    };
+                    providerRes = await globalProviders.fetchLyricsCascade({
+                        title: (override?.title ?? track.title) ?? '',
+                        artist: (override?.artist ?? track.artist) ?? '',
+                        album: (override?.album !== undefined ? override.album : track.album) ?? undefined,
+                        duration: (override?.duration !== undefined ? override.duration : track.duration) ?? undefined
+                    }, cascadeOptions);
+                } else {
+                    providerRes = await globalProviders.fetchLyricsFromProviders({
+                        title: (override?.title ?? track.title) ?? '',
+                        artist: (override?.artist ?? track.artist) ?? '',
+                        album: (override?.album !== undefined ? override.album : track.album) ?? undefined,
+                        duration: (override?.duration !== undefined ? override.duration : track.duration) ?? undefined
+                    });
+                }
                 if (providerRes && providerRes.lines && providerRes.lines.length > 0 && fetchId === currentFetchId) {
                     const formattedResult: LyricsResult = {
                         lines: providerRes.lines as any,

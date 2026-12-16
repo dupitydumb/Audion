@@ -33,6 +33,7 @@ pub enum AudioCommand {
     SetLimiterEnabled(bool),
     SetSkipSilence(bool),
     SetAutomix(bool),
+    SetAutomixIntensity(u32),
     /// verified result goes back on the reply channel; a rejected enable
     /// leaves the engine on shared output
     SetExclusiveMode {
@@ -41,6 +42,7 @@ pub enum AudioCommand {
     },
     SetOutputDevice(Option<String>),
     SetCrossfadeSeconds(u32),
+    SetCrossfadeCurve(String),
     TriggerCrossfade,
 }
 
@@ -163,14 +165,6 @@ impl PlaybackStateSync {
                 }
             };
 
-            // polls DecisionThread for a completed crossfade/skip transition
-            // and if one is found, reconciles AudioEngine's own current_generation/current_info
-            // with the newly promoted "current" slot before emitting the TrackAdvanced event
-            // directive::poll_completed_transition only owns the DecisionThread-internal
-            // promotion + event construction
-            // AudioEngine's own bookkeeping (used by seek(),
-            // the gated_open_result_rx generation matching arms, etc.) has to be kept in sync here
-            // at the one call site all three trigger paths (tick, manual, natural end gapless handoff) funnel through
             let mut buffer_ratios: std::collections::HashMap<u64, f32> =
                 std::collections::HashMap::new();
 
@@ -474,6 +468,10 @@ impl PlaybackStateSync {
                                 engine.set_automix_enabled(v);
                                 publish_engine_telemetry(engine);
                             }
+                            AudioCommand::SetAutomixIntensity(v) => {
+                                engine.set_automix_intensity(v);
+                                publish_engine_telemetry(engine);
+                            }
                             AudioCommand::SetExclusiveMode { enabled, reply } => {
                                 let result = if enabled {
                                     let current = engine
@@ -545,6 +543,10 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::SetCrossfadeSeconds(secs) => {
                                 engine.set_crossfade_seconds(secs);
+                                publish_engine_telemetry(engine);
+                            }
+                            AudioCommand::SetCrossfadeCurve(curve) => {
+                                engine.set_crossfade_curve(curve);
                                 publish_engine_telemetry(engine);
                             }
                             AudioCommand::TriggerCrossfade => {
@@ -797,7 +799,7 @@ impl PlaybackStateSync {
                                     // decision.next_slot is the state to check if something is preloaded
                                     let duration = handle.duration;
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    engine.decision.load_next(slot);
+                                    engine.decision.load_next(slot, result.generation);
 
                                     // defensive :
                                     // trigger_manual()/tick() both already bail when next.is_none()
@@ -865,12 +867,6 @@ impl PlaybackStateSync {
                                                 engine.gated_preload_generation = 0;
                                                 engine.current_info = None;
                                                 engine.pending_track_advanced = true;
-                                                if let Some(&ratio) = buffer_ratios.get(&engine.current_generation) {
-                                                    emit(AudioEvent::BufferProgress {
-                                                        generation: engine.current_generation,
-                                                        ratio,
-                                                    });
-                                                }
                                             }
                                             directive::NaturalEndAction::PlainFinish => {
                                                 engine.current_info = None;

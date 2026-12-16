@@ -18,13 +18,24 @@ export interface StreamSourceResult {
     rawBlobUrl?: string;
 }
 
+export interface StreamResolveOptions {
+    forceRefresh?: boolean;
+    failedUrl?: string;
+    excludeClient?: string;
+    preferHttp?: boolean;
+}
+
 export interface StreamProvider {
     id: string;
     name: string;
     version?: string;
     description?: string;
-    getStream(songId: string, quality?: string): Promise<StreamSourceResult | string | null>;
-    resolveByQuery?(track: { title: string; artist?: string; album?: string; duration?: number } | string, quality?: string): Promise<StreamSourceResult | string | null>;
+    getStream(songId: string, quality?: string, options?: StreamResolveOptions): Promise<StreamSourceResult | string | null>;
+    resolveByQuery?(
+        track: { title: string; artist?: string; album?: string; duration?: number } | string,
+        quality?: string,
+        options?: StreamResolveOptions
+    ): Promise<StreamSourceResult | string | null>;
 }
 
 export interface MetadataTrackItem {
@@ -126,9 +137,52 @@ export interface LyricsProvider {
     }): Promise<LyricsProviderResult | null>;
 }
 
+export interface CascadeConfig {
+    /** Maximum error rate (0-1) before a provider is excluded from cascade */
+    maxErrorRate: number;
+    /** Minimum success count required before a provider is considered for cascade */
+    minSuccessCount: number;
+    /** Whether to skip providers with 'degraded' status */
+    skipDegraded: boolean;
+    /** Whether to skip providers with 'offline' status */
+    skipOffline: boolean;
+    /** Whether to skip providers with 'idle' status (no requests yet) */
+    skipIdle: boolean;
+    /** Maximum retries per provider before cascading to next */
+    maxRetriesPerProvider?: number;
+    /** Continue metadata cascade after first success */
+    continueMetadataCascadeOnSuccess?: boolean;
+    /** Master enabled toggle for cascade */
+    enabled?: boolean;
+}
+
+export interface CascadeOptions {
+    /** Called before each attempt to resolve a stream from a provider */
+    onAttempt?: (providerId: string, attempt: number, maxRetries: number) => void;
+    /** Called when a provider is exhausted (all retries failed) */
+    onExhausted?: (providerId: string, error: Error | null) => void;
+    /** Called when cascading to the next provider */
+    onCascadeStep?: (fromProviderId: string, toProviderId: string | null) => void;
+    /** Called when a provider attempt succeeds (for metadata cascade) */
+    onSuccess?: (providerId: string, result: MetadataSearchResult) => void;
+    /** Maximum number of retries per provider (default from config) */
+    maxRetries?: number;
+    /** Base delay in ms for exponential backoff (default: 1000) */
+    baseDelayMs?: number;
+    /** Maximum delay in ms for exponential backoff (default: 10000) */
+    maxDelayMs?: number;
+    /** Backoff multiplier for exponential backoff (default: 2) */
+    backoffMultiplier?: number;
+    /** Whether to continue cascade after first success (default: false, for metadata cascade) */
+    continueOnSuccess?: boolean;
+    /** Custom cascade config override */
+    cascadeConfig?: Partial<CascadeConfig>;
+}
+
 export interface ProviderConfigEntry {
     enabled: boolean;
     priority: number;
+    cascade?: Partial<CascadeConfig>;
 }
 
 export interface ProviderItemEntry {
@@ -352,7 +406,7 @@ export class MusicBrainzMetadataProvider implements MetadataProvider {
     }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number, desc: string): Promise<T> {
+export function withTimeout<T>(promise: Promise<T>, ms: number, desc: string): Promise<T> {
     return new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => {
             reject(new Error(`Timeout of ${ms}ms exceeded for ${desc}`));
@@ -455,6 +509,19 @@ export class ProviderRegistry {
             stats.status = 'healthy';
         }
 
+        this.notifyTelemetryStore();
+    }
+
+    /**
+     * Clear telemetry for a specific provider or all providers.
+     * Useful for testing or when a provider is re-registered.
+     */
+    clearTelemetry(id?: string): void {
+        if (id) {
+            this.telemetry.delete(id);
+        } else {
+            this.telemetry.clear();
+        }
         this.notifyTelemetryStore();
     }
 
@@ -578,6 +645,35 @@ export class ProviderRegistry {
         this.notifyStore();
     }
 
+    // ── Global Cascade Configuration ──
+    private globalCascadeConfig: CascadeConfig = {
+        maxErrorRate: 0.4,
+        minSuccessCount: 0,
+        skipDegraded: true,
+        skipOffline: true,
+        skipIdle: false,
+        maxRetriesPerProvider: 3,
+        continueMetadataCascadeOnSuccess: false,
+        enabled: true,
+    };
+
+    /**
+     * Get the current global cascade configuration
+     */
+    getCascadeConfig(): CascadeConfig {
+        return { ...this.globalCascadeConfig };
+    }
+
+    /**
+     * Update the global cascade configuration
+     * This affects getCascadeProviders() filtering behavior
+     */
+    setCascadeConfig(config: Partial<CascadeConfig>): void {
+        this.globalCascadeConfig = { ...this.globalCascadeConfig, ...config };
+        console.log('[ProviderRegistry] Updated global cascade config:', this.globalCascadeConfig);
+        this.notifyTelemetryStore(); // Notify to refresh any UI showing provider status
+    }
+
     // ── Stream Providers ──
     registerStreamProvider(provider: StreamProvider, ownerPlugin: string = 'system'): void {
         const currentOwner = this.streamOwners.get(provider.id);
@@ -636,7 +732,91 @@ export class ProviderRegistry {
         return deduped;
     }
 
-    async resolveStream(providerId: string, songId: string, quality?: string): Promise<StreamSourceResult | null> {
+    /**
+     * Get providers suitable for cascade/failover, filtered by telemetry health.
+     * Skips degraded/offline providers, applies error rate threshold, and respects cascade config.
+     */
+    getCascadeProviders<T extends StreamProvider | MetadataProvider | LyricsProvider>(
+        type: 'stream' | 'metadata' | 'lyrics',
+        cascadeConfig?: Partial<CascadeConfig>
+    ): T[] {
+        // Start with global cascade config, then apply any overrides
+        const globalConfig = this.globalCascadeConfig;
+        
+        // If cascade is globally disabled, return empty array
+        if (globalConfig.enabled === false) {
+            return [];
+        }
+        
+        const config = { ...globalConfig, ...cascadeConfig };
+
+        const providersMap = type === 'stream' ? this.streamProviders
+            : type === 'metadata' ? this.metadataProviders
+            : this.lyricsProviders;
+        const configMap = type === 'stream' ? this.config.stream
+            : type === 'metadata' ? this.config.metadata
+            : this.config.lyrics;
+        const ownersMap = type === 'stream' ? this.streamOwners
+            : type === 'metadata' ? this.metadataOwners
+            : this.lyricsOwners;
+
+        const list: Array<{ id: string; provider: T; priority: number }> = [];
+        for (const [id, provider] of providersMap.entries()) {
+            const cfg = configMap[id] || { enabled: true, priority: 999 };
+            if (!cfg.enabled) continue;
+
+            // Merge provider-specific cascade config with global cascade config
+            const providerCascadeConfig = { ...config, ...cfg.cascade };
+
+            // Check telemetry status
+            const stats = this.telemetry.get(id);
+            if (stats) {
+                const errorRate = stats.totalRequests > 0 ? stats.errorCount / stats.totalRequests : 0;
+                
+                // Skip offline providers
+                if (providerCascadeConfig.skipOffline && stats.status === 'offline') continue;
+                
+                // Skip degraded providers
+                if (providerCascadeConfig.skipDegraded && stats.status === 'degraded') continue;
+                
+                // Skip idle providers (no requests yet)
+                if (providerCascadeConfig.skipIdle && stats.status === 'idle') continue;
+                
+                // Skip if error rate exceeds threshold
+                if (errorRate > providerCascadeConfig.maxErrorRate) continue;
+                
+                // Skip if minimum success count not met (only if we have telemetry)
+                if (stats.totalRequests > 0 && stats.successCount < providerCascadeConfig.minSuccessCount) continue;
+            } else {
+                // No telemetry data - check provider-specific skipIdle
+                if (providerCascadeConfig.skipIdle) continue;
+                // If minSuccessCount > 0 and no telemetry, skip (can't verify successes)
+                if (providerCascadeConfig.minSuccessCount > 0) continue;
+            }
+
+            list.push({ id, provider: provider as T, priority: cfg.priority });
+        }
+        list.sort((a, b) => a.priority - b.priority);
+
+        // Deduplicate by owner::name for non-system providers
+        const seen = new Set<string>();
+        const deduped: T[] = [];
+        for (const item of list) {
+            const owner = ownersMap.get(item.id) || 'system';
+            const dedupeKey = `${owner}::${item.provider.name}`;
+            if (owner !== 'system' && seen.has(dedupeKey)) continue;
+            seen.add(dedupeKey);
+            deduped.push(item.provider);
+        }
+        return deduped;
+    }
+
+    async resolveStream(
+        providerId: string,
+        songId: string,
+        quality?: string,
+        options?: StreamResolveOptions
+    ): Promise<StreamSourceResult | null> {
         const provider = this.streamProviders.get(providerId);
         if (!provider) {
             console.warn(`[ProviderRegistry] StreamProvider '${providerId}' not found`);
@@ -649,7 +829,11 @@ export class ProviderRegistry {
         }
         const t0 = performance.now();
         try {
-            const res = await withTimeout(Promise.resolve(provider.getStream(songId, quality)), 5000, `StreamProvider ${providerId}`);
+            const res = await withTimeout(
+                Promise.resolve(provider.getStream(songId, quality, options)),
+                5000,
+                `StreamProvider ${providerId}`
+            );
             this.recordTelemetry(providerId, Math.round(performance.now() - t0), !!res);
             if (!res) return null;
             if (typeof res === 'string') {
@@ -674,13 +858,14 @@ export class ProviderRegistry {
             preview_url?: string | null;
             path?: string | null;
         },
-        quality?: string
+        quality?: string,
+        options?: StreamResolveOptions
     ): Promise<{ url: string; format?: string; bitrate?: number; headers?: Record<string, string>; rawBlobUrl?: string; isFullStream: boolean } | null> {
         // 1. If direct provider is registered for this source_type, try direct getStream
         if (track.source_type && track.external_id) {
             const provider = this.getStreamProvider(track.source_type);
             if (provider) {
-                const res = await this.resolveStream(track.source_type, track.external_id, quality);
+                const res = await this.resolveStream(track.source_type, track.external_id, quality, options);
                 if (res) {
                     return { ...res, isFullStream: true };
                 }
@@ -698,7 +883,7 @@ export class ProviderRegistry {
                         artist: track.artist || undefined,
                         album: track.album || undefined,
                         duration: track.duration || undefined
-                    }, quality)), 10000, `StreamProvider ${sp.id} resolveByQuery`);
+                    }, quality, options)), 10000, `StreamProvider ${sp.id} resolveByQuery`);
                     this.recordTelemetry(sp.id, Math.round(performance.now() - t0), !!full);
                     if (full) {
                         const formatted = typeof full === 'string' ? { url: full } : full;
@@ -725,6 +910,139 @@ export class ProviderRegistry {
             return { url: preview, isFullStream: false };
         }
 
+        return null;
+    }
+
+    async resolveTrackStreamCascade(
+        track: {
+            title: string;
+            artist?: string | null;
+            album?: string | null;
+            duration?: number | null;
+            source_type?: string | null;
+            external_id?: string | null;
+            preview_url?: string | null;
+            path?: string | null;
+        },
+        quality?: string,
+        options?: StreamResolveOptions,
+        cascadeOptions?: CascadeOptions
+    ): Promise<{ url: string; format?: string; bitrate?: number; headers?: Record<string, string>; rawBlobUrl?: string; isFullStream: boolean } | null> {
+        const maxRetries = cascadeOptions?.maxRetries ?? this.globalCascadeConfig.maxRetriesPerProvider ?? 3;
+        const baseDelayMs = cascadeOptions?.baseDelayMs ?? 1000;
+        const maxDelayMs = cascadeOptions?.maxDelayMs ?? 10000;
+        const backoffMultiplier = cascadeOptions?.backoffMultiplier ?? 2;
+
+        const delay = (attempt: number) => Math.min(baseDelayMs * Math.pow(backoffMultiplier, attempt), maxDelayMs);
+
+        // Get cascade providers with telemetry filtering (uses global config)
+        const providers = this.getCascadeProviders<StreamProvider>('stream');
+        
+        if (providers.length === 0) {
+            console.warn('[ProviderRegistry] No stream providers available for cascade');
+            // Fallback to preview if available
+            const preview = track.preview_url || (track.path && (track.path.startsWith('http://') || track.path.startsWith('https://')) ? track.path : null);
+            if (preview) {
+                return { url: preview, isFullStream: false };
+            }
+            return null;
+        }
+
+        // Try direct provider first if source_type and external_id are available
+        if (track.source_type && track.external_id) {
+            const directProvider = this.getStreamProvider(track.source_type);
+            if (directProvider) {
+                const res = await this.resolveStream(track.source_type, track.external_id, quality, options);
+                if (res) {
+                    return { ...res, isFullStream: true };
+                }
+            }
+        }
+
+        let lastError: Error | null = null;
+        
+        for (let i = 0; i < providers.length; i++) {
+            const provider = providers[i];
+            const providerId = provider.id;
+            
+            // Notify cascade step
+            if (i > 0) {
+                cascadeOptions?.onCascadeStep?.(providers[i - 1].id, providerId);
+            }
+            
+            let attempt = 0;
+            let providerExhausted = false;
+            
+            while (attempt <= maxRetries && !providerExhausted) {
+                // Notify attempt
+                cascadeOptions?.onAttempt?.(providerId, attempt, maxRetries);
+                
+                const t0 = performance.now();
+                try {
+                    let full: StreamSourceResult | string | null = null;
+                    
+                    if (typeof provider.resolveByQuery === 'function') {
+                        full = await withTimeout(
+                            Promise.resolve(provider.resolveByQuery({
+                                title: track.title,
+                                artist: track.artist || undefined,
+                                album: track.album || undefined,
+                                duration: track.duration || undefined
+                            }, quality, options)),
+                            10000,
+                            `StreamProvider ${providerId} resolveByQuery (cascade attempt ${attempt + 1})`
+                        );
+                    } else {
+                        const queryStr = `query:${track.title} ${track.artist || ''}`.trim();
+                        full = await withTimeout(
+                            Promise.resolve(provider.getStream(queryStr, quality)),
+                            10000,
+                            `StreamProvider ${providerId} getStream (cascade attempt ${attempt + 1})`
+                        );
+                    }
+                    
+                    this.recordTelemetry(providerId, Math.round(performance.now() - t0), !!full);
+                    
+                    if (full) {
+                        const formatted = typeof full === 'string' ? { url: full } : full;
+                        // Notify cascade step to null (success, no more providers)
+                        cascadeOptions?.onCascadeStep?.(providerId, null);
+                        return { ...formatted, isFullStream: true };
+                    }
+                    
+                    // No result, but no error - treat as exhausted for this provider
+                    providerExhausted = true;
+                    lastError = new Error(`Provider ${providerId} returned no result`);
+                    
+                } catch (err) {
+                    const error = err instanceof Error ? err : new Error(String(err));
+                    this.recordTelemetry(providerId, Math.round(performance.now() - t0), false);
+                    lastError = error;
+                    
+                    console.warn(`[ProviderRegistry] StreamProvider '${providerId}' cascade attempt ${attempt + 1} failed:`, error);
+                    
+                    attempt++;
+                    
+                    if (attempt <= maxRetries) {
+                        // Wait for exponential backoff
+                        const waitMs = delay(attempt - 1);
+                        await new Promise(resolve => setTimeout(resolve, waitMs));
+                    } else {
+                        providerExhausted = true;
+                    }
+                }
+            }
+            
+            // Provider exhausted, notify
+            cascadeOptions?.onExhausted?.(providerId, lastError);
+        }
+        
+        // All providers exhausted, fallback to preview
+        const preview = track.preview_url || (track.path && (track.path.startsWith('http://') || track.path.startsWith('https://')) ? track.path : null);
+        if (preview) {
+            return { url: preview, isFullStream: false };
+        }
+        
         return null;
     }
 
@@ -874,6 +1192,106 @@ export class ProviderRegistry {
             console.warn(`[ProviderRegistry] MetadataProvider '${providerId}' search failed:`, err);
             return { tracks: [], albums: [], artists: [] };
         }
+    }
+
+    async searchMetadataCascade(
+        query: string,
+        type: 'all' | 'track' | 'album' | 'artist' = 'all',
+        page: number = 1,
+        cascadeOptions?: CascadeOptions
+    ): Promise<MetadataSearchResult> {
+        const maxRetries = cascadeOptions?.maxRetries ?? this.globalCascadeConfig.maxRetriesPerProvider ?? 3;
+        const baseDelayMs = cascadeOptions?.baseDelayMs ?? 1000;
+        const maxDelayMs = cascadeOptions?.maxDelayMs ?? 10000;
+        const backoffMultiplier = cascadeOptions?.backoffMultiplier ?? 2;
+        const continueOnSuccess = cascadeOptions?.continueOnSuccess ?? this.globalCascadeConfig.continueMetadataCascadeOnSuccess ?? false;
+        const cascadeConfig = cascadeOptions?.cascadeConfig;
+        const delay = (attempt: number) => Math.min(baseDelayMs * Math.pow(backoffMultiplier, attempt), maxDelayMs);
+        const providers = this.getCascadeProviders<MetadataProvider>('metadata', cascadeConfig);
+
+        if (providers.length === 0) {
+            console.warn('[ProviderRegistry] No metadata providers available for cascade');
+            return { tracks: [], albums: [], artists: [] };
+        }
+        const combined: MetadataSearchResult = { tracks: [], albums: [], artists: [] };
+        let lastError: Error | null = null;
+        let hasSuccess = false;
+
+        for (let i = 0; i < providers.length; i++) {
+            const provider = providers[i];
+            const providerId = provider.id;
+
+            if (i > 0) {
+                cascadeOptions?.onCascadeStep?.(providers[i - 1].id, providerId);
+            }
+
+            let attempt = 0;
+            let providerExhausted = false;
+            let providerResult: MetadataSearchResult | null = null;
+
+            while (attempt <= maxRetries && !providerExhausted) {
+                cascadeOptions?.onAttempt?.(providerId, attempt, maxRetries);
+                const t0 = performance.now();
+                try {
+                    const res = await withTimeout(
+                        Promise.resolve(provider.search(query, type, page)),
+                        7000,
+                        `MetadataProvider ${providerId} search (cascade attempt ${attempt + 1})`
+                    );
+                    this.recordTelemetry(providerId, Math.round(performance.now() - t0), true);
+                    const tracks = (res.tracks || []).map(t => ({
+                        ...t,
+                        provider_id: t.provider_id || providerId,
+                        source_type: t.source_type || providerId
+                    }));
+                    const albums = (res.albums || []).map(a => ({
+                        ...a,
+                        provider_id: a.provider_id || providerId,
+                        source_type: a.source_type || providerId
+                    }));
+                    const artists = (res.artists || []).map(ar => ({
+                        ...ar,
+                        provider_id: ar.provider_id || providerId,
+                        source_type: ar.source_type || providerId
+                    }));
+                    providerResult = { tracks, albums, artists };
+
+                    const hasResults = !!(tracks.length > 0 || albums.length > 0 || artists.length > 0);
+                    if (hasResults) {
+                        hasSuccess = true;
+                        cascadeOptions?.onSuccess?.(providerId, providerResult);
+                        combined.tracks!.push(...tracks);
+                        combined.albums!.push(...albums);
+                        combined.artists!.push(...artists);
+                        if (!continueOnSuccess) {
+                            cascadeOptions?.onCascadeStep?.(providerId, null);
+                            return combined;
+                        }
+                        providerExhausted = true;
+                    } else {
+                        providerExhausted = true;
+                        lastError = new Error(`Provider ${providerId} returned no results`);
+                    }
+                } catch (err) {
+                    const error = err instanceof Error ? err : new Error(String(err));
+                    this.recordTelemetry(providerId, Math.round(performance.now() - t0), false);
+                    lastError = error;
+                    console.warn(`[ProviderRegistry] MetadataProvider '${providerId}' cascade attempt ${attempt + 1} failed:`, error);
+                    attempt++;
+                    if (attempt <= maxRetries) {
+                        const waitMs = delay(attempt - 1);
+                        await new Promise(resolve => setTimeout(resolve, waitMs));
+                    } else {
+                        providerExhausted = true;
+                    }
+                }
+            }
+            cascadeOptions?.onExhausted?.(providerId, lastError);
+        }
+        if (!hasSuccess && lastError) {
+            console.warn(`[ProviderRegistry] All metadata providers exhausted for query: ${query}`);
+        }
+        return combined;
     }
 
     async getAlbum(id: string, providerId?: string, albumTitle?: string, artistName?: string): Promise<any> {
@@ -1095,6 +1513,81 @@ export class ProviderRegistry {
         return null;
     }
 
+    async fetchLyricsCascade(
+        track: {
+            title: string;
+            artist: string;
+            album?: string;
+            duration?: number;
+        },
+        cascadeOptions?: CascadeOptions
+    ): Promise<LyricsProviderResult | null> {
+        const maxRetries = cascadeOptions?.maxRetries ?? this.globalCascadeConfig.maxRetriesPerProvider ?? 3;
+        const baseDelayMs = cascadeOptions?.baseDelayMs ?? 1000;
+        const maxDelayMs = cascadeOptions?.maxDelayMs ?? 10000;
+        const backoffMultiplier = cascadeOptions?.backoffMultiplier ?? 2;
+        const delay = (attempt: number) => Math.min(baseDelayMs * Math.pow(backoffMultiplier, attempt), maxDelayMs);
+        const providers = this.getCascadeProviders<LyricsProvider>('lyrics');
+
+        if (providers.length === 0) {
+            console.warn('[ProviderRegistry] No lyrics providers available for cascade');
+            return null;
+        }
+
+        let lastError: Error | null = null;
+
+        for (let i = 0; i < providers.length; i++) {
+            const provider = providers[i];
+            const providerId = provider.id;
+
+            if (i > 0) {
+                cascadeOptions?.onCascadeStep?.(providers[i - 1].id, providerId);
+            }
+
+            let attempt = 0;
+            let providerExhausted = false;
+
+            while (attempt <= maxRetries && !providerExhausted) {
+                cascadeOptions?.onAttempt?.(providerId, attempt, maxRetries);
+                const t0 = performance.now();
+                try {
+                    const res = await withTimeout(
+                        Promise.resolve(provider.getLyrics(track)),
+                        6000,
+                        `LyricsProvider ${providerId} (cascade attempt ${attempt + 1})`
+                    );
+                    this.recordTelemetry(providerId, Math.round(performance.now() - t0), true);
+
+                    const hasLyrics = !!(res && res.lines && res.lines.length > 0);
+                    if (hasLyrics) {
+                        cascadeOptions?.onCascadeStep?.(providerId, null);
+                        return res;
+                    }
+
+                    // No lyrics found - provider exhausted
+                    providerExhausted = true;
+                    lastError = new Error(`Provider ${providerId} returned no lyrics`);
+                } catch (err) {
+                    const error = err instanceof Error ? err : new Error(String(err));
+                    this.recordTelemetry(providerId, Math.round(performance.now() - t0), false);
+                    lastError = error;
+                    console.warn(`[ProviderRegistry] LyricsProvider '${providerId}' cascade attempt ${attempt + 1} failed:`, error);
+                    attempt++;
+                    if (attempt <= maxRetries) {
+                        const waitMs = delay(attempt - 1);
+                        await new Promise(resolve => setTimeout(resolve, waitMs));
+                    } else {
+                        providerExhausted = true;
+                    }
+                }
+            }
+
+            cascadeOptions?.onExhausted?.(providerId, lastError);
+        }
+
+        return null;
+    }
+
     async pingProvider(type: 'stream' | 'metadata' | 'lyrics', id: string): Promise<number | null> {
         const t0 = performance.now();
         try {
@@ -1162,15 +1655,19 @@ if (typeof window !== 'undefined') {
             getTrack: (id: string, providerId?: string) =>
                 globalProviders.getTrack(id, providerId),
             getAll: () => globalProviders.getAllMetadataProviders(),
-            get: (id: string) => globalProviders.getMetadataProvider(id)
+            get: (id: string) => globalProviders.getMetadataProvider(id),
+            searchMetadataCascade: (query: string, type?: 'all' | 'track' | 'album' | 'artist', page?: number, cascadeOptions?: CascadeOptions) =>
+                globalProviders.searchMetadataCascade(query, type, page, cascadeOptions)
         },
         stream: {
             resolve: (providerId: string, songId: string, quality?: string) =>
                 globalProviders.resolveStream(providerId, songId, quality),
             resolveStream: (providerId: string, songId: string, quality?: string) =>
                 globalProviders.resolveStream(providerId, songId, quality),
-            resolveTrackStream: (track: any, quality?: string) =>
-                globalProviders.resolveTrackStream(track, quality),
+            resolveTrackStream: (track: any, quality?: string, options?: StreamResolveOptions) =>
+                globalProviders.resolveTrackStream(track, quality, options),
+            resolveTrackStreamCascade: (track: any, quality?: string, options?: StreamResolveOptions, cascadeOptions?: CascadeOptions) =>
+                globalProviders.resolveTrackStreamCascade(track, quality, options, cascadeOptions),
             getAll: () => globalProviders.getAllStreamProviders(),
             get: (id: string) => globalProviders.getStreamProvider(id)
         },
@@ -1179,6 +1676,8 @@ if (typeof window !== 'undefined') {
                 globalProviders.fetchLyricsFromProviders(track),
             fetchLyrics: (track: { title: string; artist: string; album?: string; duration?: number }) =>
                 globalProviders.fetchLyricsFromProviders(track),
+            fetchLyricsCascade: (track: { title: string; artist: string; album?: string; duration?: number }, cascadeOptions?: CascadeOptions) =>
+                globalProviders.fetchLyricsCascade(track, cascadeOptions),
             getAll: () => globalProviders.getAllLyricsProviders(),
             get: (id: string) => globalProviders.getLyricsProvider(id)
         }

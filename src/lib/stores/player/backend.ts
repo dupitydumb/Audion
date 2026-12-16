@@ -41,7 +41,7 @@ import {
     getPlayerNativeAudioUsed, incrementPlayerNativeErrorCount,
     resetPlayerNativeErrorCount,
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
-    trySkipOnPlaybackError,
+    trySkipOnPlaybackError, resetPlaybackErrorSkipCount,
     isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
     retryCurrentStreamTrackOnNative, recordStreamFallback,
 } from './playback';
@@ -116,6 +116,7 @@ export async function initAudioBackend(): Promise<void> {
         },
         onError: (message) => {
             if (get(activeBackend) === 'html5') {
+                console.error('[Player] HTML5/AVPlayer error:', message);
                 isPlaying.set(false);
                 isTrackLoading.set(false);
                 _stopHtml5Ticker();
@@ -126,6 +127,9 @@ export async function initAudioBackend(): Promise<void> {
             }
         },
         onTimeUpdate: (position, dur) => {
+            if (position > 0.25) {
+                resetPlaybackErrorSkipCount();
+            }
             if (dur > 0 && !isNaN(dur) && isFinite(dur)) {
                 duration.set(dur);
                 const cur = get(currentTrack);
@@ -209,6 +213,7 @@ export async function initAudioBackend(): Promise<void> {
             } else if (event.type === 'TrackAdvanced') {
                 if (get(activeBackend) !== 'native') return;
                 clearNativeStreamAwaiting();
+                resetPlaybackErrorSkipCount();
                 isTrackLoading.set(false);
                 resetPlayerNativeErrorCount();
                 _startReckoning(0);

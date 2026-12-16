@@ -3,6 +3,7 @@ import { writable, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import type { ShortcutBinding } from '$lib/stores/shortcuts';
 import type { ViewType } from '$lib/stores/view';
+import { addToast } from '$lib/stores/toast';
 
 /**
  * which page to show when the app starts
@@ -50,6 +51,7 @@ export interface AppSettings {
     limiterEnabled: boolean;
     skipSilence: boolean;
     automixEnabled: boolean;
+    automixIntensity: number;
     smartShuffle: boolean;
     exclusiveMode: boolean;
     outputDevice: string | null;
@@ -69,12 +71,27 @@ export interface AppSettings {
      */
     alphabeticalJump: boolean;
     crossfadeSeconds: number;
+    /** Crossfade curve type: 'linear' | 'log' | 's-curve' */
+    crossfadeCurve: 'linear' | 'log' | 's-curve';
     /** which page to show on app launch; see StartupPage for details */
     startupPage: StartupPage;
     /** when false, never auto-fetch lyrics on track change */
     lyricsAutoFetch: boolean;
     /** when false, never look up cover art online for tracks without one */
     coverAutoFetch: boolean;
+
+    /** Cascade configuration for provider failover and retries */
+    cascadeEnabled: boolean;
+    /** Maximum retries per provider before cascading to next (1-10) */
+    cascadeMaxRetriesPerProvider: number;
+    /** Skip providers marked as degraded (high error rate) */
+    cascadeSkipDegradedProviders: boolean;
+    /** Skip providers marked as offline (consecutive failures) */
+    cascadeSkipOfflineProviders: boolean;
+    /** Error rate threshold (0.0-1.0) above which providers are skipped */
+    cascadeErrorRateThreshold: number;
+    /** Continue metadata cascade even after finding results (merge from multiple providers) */
+    cascadeContinueMetadataOnSuccess: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = 'audion_settings';
@@ -107,6 +124,7 @@ const defaultSettings: AppSettings = {
     limiterEnabled: true,
     skipSilence: false,
     automixEnabled: false,
+    automixIntensity: 50, // 0-100%, default 50%
     smartShuffle: false,
     exclusiveMode: false,
     outputDevice: null,
@@ -118,9 +136,18 @@ const defaultSettings: AppSettings = {
     shortcutsEnabled: true,
     alphabeticalJump: false,
     crossfadeSeconds: 0,
+    crossfadeCurve: 'linear',
     startupPage: 'home',
     lyricsAutoFetch: true,
     coverAutoFetch: true,
+
+    // Cascade settings
+    cascadeEnabled: true,
+    cascadeMaxRetriesPerProvider: 3,
+    cascadeSkipDegradedProviders: true,
+    cascadeSkipOfflineProviders: true,
+    cascadeErrorRateThreshold: 0.4,
+    cascadeContinueMetadataOnSuccess: false,
 };
 
 // Load settings from localStorage
@@ -275,6 +302,23 @@ function createSettingsStore() {
             });
         },
 
+        setAutomixIntensity(intensity: number) {
+            const clamped = Math.max(0, Math.min(100, intensity));
+            update(state => {
+                const newState = { ...state, automixIntensity: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+            // Propagate to HTML5 backend
+            import('$lib/services/html5-audio').then(({ html5SetAutomixIntensity }) => {
+                html5SetAutomixIntensity(clamped);
+            });
+            // Propagate to native backend
+            import('$lib/services/native-audio').then(({ nativeAudioSetAutomixIntensity }) => {
+                nativeAudioSetAutomixIntensity(clamped).catch(() => {});
+            });
+        },
+
         setSmartShuffle(enabled: boolean) {
             update(state => {
                 const newState = { ...state, smartShuffle: enabled };
@@ -411,6 +455,29 @@ function createSettingsStore() {
         },
 
         setCrossfadeSeconds(seconds: number) {
+            // iOS: crossfade only works for local files via HTML5 backend
+            // For streams, iOS uses AVQueuePlayer which doesn't support crossfade
+            import('$lib/api/tauri').then(({ detectIsIOS, isTauri }) => {
+                if (isTauri()) {
+                    detectIsIOS().then(isIOS => {
+                        if (isIOS && seconds > 0) {
+                            // Check if we're currently playing a stream
+                            import('$lib/stores/player/stores').then(({ activeBackend, currentTrack }) => {
+                                const backend = activeBackend ? require('svelte/store').get(activeBackend) : 'none';
+                                const track = currentTrack ? require('svelte/store').get(currentTrack) : null;
+                                const isStream = track && (track.source_type === 'server' || track.source_type === 'radio' || track.path?.startsWith('http'));
+                                
+                                if (isStream) {
+                                    import('$lib/stores/toast').then(({ addToast }) => {
+                                        addToast('Crossfade not supported for streams on iOS (uses native AVPlayer)', 'warning');
+                                    });
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+            
             update(state => {
                 const newState = { ...state, crossfadeSeconds: seconds };
                 saveSettings(newState);
@@ -420,6 +487,18 @@ function createSettingsStore() {
                 nativeAudioSetCrossfadeSeconds(seconds).catch(() => {});
             });
         },
+
+        setCrossfadeCurve(curve: 'linear' | 'log' | 's-curve') {
+            update(state => {
+                const newState = { ...state, crossfadeCurve: curve };
+                saveSettings(newState);
+                return newState;
+            });
+            import('$lib/services/native-audio').then(({ nativeAudioSetCrossfadeCurve }) => {
+                nativeAudioSetCrossfadeCurve(curve).catch(() => {});
+            });
+        },
+
         setStartupPage(page: StartupPage) {
             update(state => {
                 const newState = { ...state, startupPage: page };
@@ -439,6 +518,56 @@ function createSettingsStore() {
         setCoverAutoFetch(enabled: boolean) {
             update(state => {
                 const newState = { ...state, coverAutoFetch: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeEnabled(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeEnabled: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeMaxRetriesPerProvider(retries: number) {
+            const clamped = Math.max(1, Math.min(10, retries));
+            update(state => {
+                const newState = { ...state, cascadeMaxRetriesPerProvider: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeSkipDegradedProviders(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeSkipDegradedProviders: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeSkipOfflineProviders(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeSkipOfflineProviders: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeErrorRateThreshold(threshold: number) {
+            const clamped = Math.max(0, Math.min(1, threshold));
+            update(state => {
+                const newState = { ...state, cascadeErrorRateThreshold: clamped };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setCascadeContinueMetadataOnSuccess(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, cascadeContinueMetadataOnSuccess: enabled };
                 saveSettings(newState);
                 return newState;
             });

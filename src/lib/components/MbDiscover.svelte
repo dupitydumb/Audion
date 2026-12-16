@@ -17,10 +17,12 @@
         type MetadataTrackItem,
         type MetadataAlbumItem,
         type MetadataArtistItem,
+        type CascadeOptions,
     } from "$lib/plugins/providers";
     import { playTracks, currentTrack, isPlaying } from "$lib/stores/player";
     import { addToast } from "$lib/stores/toast";
     import { contextMenu } from "$lib/stores/ui";
+    import { appSettings } from "$lib/stores/settings";
     import {
         buildAlbumContextMenu,
         buildArtistContextMenu,
@@ -277,12 +279,35 @@
                         ? "artist"
                         : "all";
 
-            const res = await globalProviders.searchProviderMetadata(
-                selectedProviderId,
-                q,
-                searchType,
-                1,
-            );
+            const cascadeEnabled = $appSettings.cascadeEnabled;
+            const continueOnSuccess = $appSettings.cascadeContinueMetadataOnSuccess;
+
+            let res;
+            if (cascadeEnabled && selectedProviderId === "all") {
+                // Use cascade when enabled and searching all providers
+                const cascadeOptions: CascadeOptions = {
+                    continueOnSuccess,
+                    cascadeConfig: {
+                        skipDegraded: $appSettings.cascadeSkipDegradedProviders,
+                        skipOffline: $appSettings.cascadeSkipOfflineProviders,
+                        maxErrorRate: $appSettings.cascadeErrorRateThreshold,
+                    },
+                };
+                res = await globalProviders.searchMetadataCascade(
+                    q,
+                    searchType,
+                    1,
+                    cascadeOptions,
+                );
+            } else {
+                // Single provider or cascade disabled
+                res = await globalProviders.searchProviderMetadata(
+                    selectedProviderId,
+                    q,
+                    searchType,
+                    1,
+                );
+            }
 
             trackResults = res.tracks || [];
             albumResults = res.albums || [];

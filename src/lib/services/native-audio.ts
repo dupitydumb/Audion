@@ -229,6 +229,10 @@ export async function nativeAudioSetCrossfadeSeconds(seconds: number): Promise<v
     await invoke('audio_set_crossfade_seconds', { seconds });
 }
 
+export async function nativeAudioSetCrossfadeCurve(curve: 'linear' | 'log' | 's-curve'): Promise<void> {
+    await invoke('audio_set_crossfade_curve', { curve });
+}
+
 export async function nativeAudioTriggerCrossfade(): Promise<void> {
     await invoke('audio_trigger_crossfade');
 }
@@ -288,6 +292,13 @@ export async function nativeAudioSetSkipSilence(enabled: boolean): Promise<void>
  */
 export async function nativeAudioSetAutomix(enabled: boolean): Promise<void> {
     await invoke('audio_set_automix', { enabled });
+}
+
+/**
+ * set automix intensity (0-100%)
+ */
+export async function nativeAudioSetAutomixIntensity(intensity: number): Promise<void> {
+    await invoke('audio_set_automix_intensity', { intensity });
 }
 
 /**

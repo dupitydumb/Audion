@@ -30,6 +30,7 @@ pub struct GatedOpenTask {
     pub replay_gain_enabled: Arc<AtomicBool>,
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub automix_enabled: Arc<AtomicBool>,
+    pub automix_intensity: Arc<AtomicU32>, // 0-100%
     /// exclusive output refused to resample, a rate mismatch fails the open
     pub exclusive: bool,
     pub device_sample_rate: NonZero<u32>,
@@ -70,6 +71,7 @@ pub fn spawn_gated_open_worker() -> (Sender<GatedOpenTask>, Receiver<GatedOpenRe
                 task.replay_gain_enabled,
                 task.skip_silence_enabled,
                 task.automix_enabled,
+                task.automix_intensity,
                 task.exclusive,
                 task.device_sample_rate,
                 task.device_channels,
@@ -141,6 +143,7 @@ mod tests {
             replay_gain_enabled: Arc::new(AtomicBool::new(false)),
             skip_silence_enabled: Arc::new(AtomicBool::new(false)),
             automix_enabled: Arc::new(AtomicBool::new(false)),
+            automix_intensity: Arc::new(AtomicU32::new(50)),
             exclusive: false,
             device_sample_rate: NonZero::new(sample_rate).unwrap(),
             device_channels: NonZero::new(1).unwrap(),
