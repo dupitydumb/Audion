@@ -214,15 +214,18 @@
                     >{getCapabilityLabel(section.type, tr)}</span
                   >
                   <div class="provider-status-badges">
-                    {#if getProviderTelemetry(prov.id) as tel}
-                      <span class="status-badge {tel.status}" title={`${tel.status} (${tel.totalRequests} requests, ${Math.round((tel.errorCount / (tel.successCount + tel.errorCount || 1)) * 100)}% errors)`}>
-                        {tel.status === 'healthy' ? '🟢' : tel.status === 'degraded' ? '🟡' : tel.status === 'offline' ? '🔴' : '⚪'}
-                        {tel.status}
-                      </span>
-                    {:else}
-                      <span class="status-badge idle" title="No telemetry data">
-                        ⚪ Idle
-                      </span>
+                    {#if true}
+                      {@const tel = getProviderTelemetry(prov.id)}
+                      {#if tel}
+                        <span class="status-badge {tel.status}" title={`${tel.status} (${tel.totalRequests} requests, ${Math.round((tel.errorCount / (tel.successCount + tel.errorCount || 1)) * 100)}% errors)`}>
+                          {tel.status === 'healthy' ? '🟢' : tel.status === 'degraded' ? '🟡' : tel.status === 'offline' ? '🔴' : '⚪'}
+                          {tel.status}
+                        </span>
+                      {:else}
+                        <span class="status-badge idle" title="No telemetry data">
+                          ⚪ Idle
+                        </span>
+                      {/if}
                     {/if}
                   </div>
                   <div class="priority-reorder-btns">
