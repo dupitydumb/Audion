@@ -25,6 +25,8 @@
     activeBackend,
     resolveRemoteTrackObject,
     syncRemoteTicker,
+    exitRemoteSession,
+    volume,
   } from "$lib/stores/player";
   import { isLoggedIn } from "$lib/stores/sync";
   import { appSettings } from "$lib/stores/settings";
@@ -84,12 +86,14 @@
       $activeBackend === "remote" &&
       $activeRemoteDevice === device.deviceId
     ) {
-      activeBackend.set("none");
-      activeRemoteDevice.set(null);
-      syncRemoteTicker();
+      exitRemoteSession();
     } else {
       activeBackend.set("remote");
       activeRemoteDevice.set(device.deviceId);
+
+      if (device.playerState?.volume !== undefined) {
+        volume.set(device.playerState.volume);
+      }
 
       if (device.playerState && device.playerState.track) {
         const nextTrack = resolveRemoteTrackObject(device.playerState.track);

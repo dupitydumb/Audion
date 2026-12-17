@@ -1,6 +1,8 @@
 // Remote command sending, throttling, and receiving (WebSocket-based)
 import { get } from 'svelte/store';
-import { activeBackend, currentTrack, currentTime, duration, isPlaying, shuffle, repeat, volume, queue, queueIndex } from './stores';
+import { activeBackend, currentTrack, currentTime, duration, isPlaying, shuffle, repeat, volume, localVolume, queue, queueIndex, shouldFollowDeviceMediaVolume, sliderToAudioVolume } from './stores';
+import { html5SetVolume } from '$lib/services/html5-audio';
+import { nativeAudioSetVolume } from '$lib/services/native-audio';
 // NOTE: activeRemoteDevice re-exported from websocket store via stores.ts would be cleaner,
 // but it lives in $lib/stores/websocket — import directly to avoid adding it to stores.ts
 import { activeRemoteDevice as _activeRemoteDevice } from '$lib/stores/websocket';
@@ -151,9 +153,11 @@ function stopRemoteTicker() {
 }
 
 let remoteVisibilityUnsub: (() => void) | null = null;
+let remoteVisibilityInit = false;
 
 export function syncRemoteTicker() {
-    if (!remoteVisibilityUnsub) {
+    if (!remoteVisibilityInit) {
+        remoteVisibilityInit = true;
         remoteVisibilityUnsub = isWindowHidden.subscribe((hidden) => {
             if (hidden) {
                 stopRemoteTicker();
@@ -228,6 +232,28 @@ export function handleRemotePlayerState(payload: any) {
         if (payload.repeat !== undefined && get(repeat) !== payload.repeat) repeat.set(payload.repeat);
 
         syncRemoteTicker();
+    }
+}
+
+export function exitRemoteSession(): void {
+    if (get(activeBackend) === 'remote') {
+        activeBackend.set('none');
+    }
+    _activeRemoteDevice.set(null);
+    stopRemoteTicker();
+
+    const restored = shouldFollowDeviceMediaVolume() ? 1.0 : get(localVolume);
+    if (shouldFollowDeviceMediaVolume() && get(localVolume) !== 1.0) {
+        localVolume.set(1.0);
+    }
+    volume.set(restored);
+
+    const audioVol = sliderToAudioVolume(restored);
+    try {
+        html5SetVolume(audioVol);
+        nativeAudioSetVolume(audioVol).catch(() => {});
+    } catch (err) {
+        console.error('[Player] Failed to restore local volume on remote exit:', err);
     }
 }
 

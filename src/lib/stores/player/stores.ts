@@ -10,6 +10,7 @@ import { nativeAudioSetEq, nativeAudioSetReplayGainEnabled, nativeAudioSetCrossf
 import { html5SetReplayGainEnabled, html5SetTrackReplayGain } from '$lib/services/html5-audio';
 import { resolveTrackReplayGainDb } from '$lib/stores/replayGain';
 import { toNativeBands } from '$lib/stores/equalizer';
+import { detectIsMobileSync, isMobilePlatform, isWideMobile, isTV } from '$lib/stores/mobile';
 
 // Track which backend is currently active
 export type ActiveBackend = 'native' | 'html5' | 'remote' | 'none';
@@ -93,8 +94,20 @@ shuffledIndex.subscribe((index) => {
     saveShuffleState(get(shuffledIndices), index);
 });
 
-// Volume (0-1) - this is the SLIDER value (linear)
-export const volume = writable(0.7);
+// Volume (0-1) - this is the SLIDER value (linear).
+// `localVolume` holds this device's own volume; `volume` reflects the active
+// session (remote device volume when activeBackend === 'remote', otherwise localVolume).
+const INITIAL_LOCAL_VOLUME = detectIsMobileSync() ? 1.0 : 0.7;
+export const localVolume = writable(INITIAL_LOCAL_VOLUME);
+export const volume = writable(INITIAL_LOCAL_VOLUME);
+
+/**
+ * Mobile phones without an in-app volume slider follow the OS hardware media
+ * volume at unity gain (1.0) for local playback.
+ */
+export function shouldFollowDeviceMediaVolume(): boolean {
+    return get(isMobilePlatform) && !get(isWideMobile) && !get(isTV);
+}
 
 export function sliderToAudioVolume(sliderValue: number): number {
     return Math.pow(sliderValue, 3);
