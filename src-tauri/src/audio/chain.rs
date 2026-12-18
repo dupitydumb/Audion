@@ -79,6 +79,8 @@ pub struct ChainInput {
     pub output_format_label: Option<String>,
     pub output_channels: u16,
     pub exclusive_active: bool,
+    pub exclusive_mode_kind: Option<String>,
+    pub rate_match_active: bool,
     pub exclusive_suspended: bool,
     pub exclusive_error: Option<String>,
     pub resampler_active: bool,
@@ -332,7 +334,20 @@ pub fn compute_verdict_and_reasons(
     }
 
     if !input.exclusive_active {
-        if input.exclusive_suspended {
+        if input.rate_match_active {
+            reasons.push(format!(
+                "USB DAC sample-rate matched at {} (shared iOS mixer active)",
+                format_hz(input.output_sample_rate)
+            ));
+            structured.push(make_reason(
+                "ios_rate_match_active",
+                ReasonSeverity::Info,
+                vec![
+                    ("sample_rate", json!(input.output_sample_rate)),
+                    ("host_api", json!(input.output_host)),
+                ],
+            ));
+        } else if input.exclusive_suspended {
             reasons.push("Exclusive mode suspended (shared OS mixer active)".to_string());
             structured.push(make_reason(
                 "exclusive_suspended",
@@ -424,6 +439,8 @@ impl AudionChain {
             output_format_label: output_fmt.map(|s| s.to_string()),
             output_channels: t.device_channels,
             exclusive_active: t.exclusive_active,
+            exclusive_mode_kind: t.exclusive_mode_kind.clone(),
+            rate_match_active: t.rate_match_active,
             exclusive_suspended: t.exclusive_suspended,
             exclusive_error: t.exclusive_error.clone(),
             resampler_active: t.resampler_active,
@@ -663,13 +680,21 @@ impl AudionChain {
         let output_stage = ChainStage {
             id: "output".to_string(),
             title: "Output".to_string(),
-            subtitle: format!(
-                "{} • {} • {} • {}",
-                t.output_device,
-                output_host,
-                format_hz(t.device_sample_rate),
-                out_bit_str
-            ),
+            subtitle: if t.rate_match_active {
+                format!(
+                    "{} • {} Rate-Matched (Shared iOS Mixer)",
+                    t.output_device,
+                    format_hz(t.device_sample_rate)
+                )
+            } else {
+                format!(
+                    "{} • {} • {} • {}",
+                    t.output_device,
+                    output_host,
+                    format_hz(t.device_sample_rate),
+                    out_bit_str
+                )
+            },
             status: if t.exclusive_active {
                 ChainStageStatus::Untouched
             } else {
@@ -741,6 +766,8 @@ mod tests {
             output_format_label: Some("s24le".to_string()),
             output_channels: 2,
             exclusive_active: true,
+            exclusive_mode_kind: Some("exclusive".to_string()),
+            rate_match_active: false,
             exclusive_suspended: false,
             exclusive_error: None,
             resampler_active: false,
@@ -863,5 +890,40 @@ mod tests {
 
         assert!(structured.iter().any(|r| r.code == "replay_gain_active"));
         assert!(structured.iter().any(|r| r.code == "shared_mode"));
+    }
+
+    #[test]
+    fn android_bit_perfect_yields_bit_perfect() {
+        let mut input = base_exclusive_flac();
+        input.output_device = "USB DAC".to_string();
+        input.output_host = "android-bit-perfect".to_string();
+        input.source_sample_rate = 96000;
+        input.output_sample_rate = 96000;
+        input.source_bit_depth = Some(24);
+        input.output_bit_depth = Some(24);
+
+        let (verdict, bit_perfect, reasons, _) = compute_verdict_and_reasons(&input);
+        assert_eq!(verdict, ChainVerdict::BitPerfect);
+        assert!(bit_perfect);
+        assert!(reasons.is_empty());
+    }
+
+    #[test]
+    fn ios_rate_match_yields_lossless_never_bit_perfect() {
+        let mut input = base_exclusive_flac();
+        input.output_device = "USB DAC".to_string();
+        input.output_host = "ios-coreaudio-rate-match".to_string();
+        input.source_sample_rate = 96000;
+        input.output_sample_rate = 96000;
+        input.exclusive_active = false;
+        input.exclusive_mode_kind = Some("rate_match".to_string());
+        input.rate_match_active = true;
+
+        let (verdict, bit_perfect, _, structured) = compute_verdict_and_reasons(&input);
+        assert_eq!(verdict, ChainVerdict::Lossless);
+        assert!(!bit_perfect);
+        let codes: Vec<&str> = structured.iter().map(|r| r.code.as_str()).collect();
+        assert!(codes.contains(&"ios_rate_match_active"));
+        assert!(!codes.contains(&"shared_mode"));
     }
 }

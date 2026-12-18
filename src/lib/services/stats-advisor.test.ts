@@ -175,4 +175,36 @@ describe('stats-advisor', () => {
         expect(text).toContain('Verdict: ● Bit-Perfect');
         expect(text).toContain('FiiO K7 [USB DAC] · Exclusive');
     });
+
+    it('renders Lossless (Rate-Matched) verdict and tip for iOS USB DAC rate matching', () => {
+        const ctx: AdvisorContext = {
+            chain: {
+                ...baseChain,
+                verdict: 'lossless',
+                bit_perfect: false,
+                structured_reasons: [
+                    { code: 'ios_rate_match_active', severity: 'info', metrics: { sample_rate: 96000 } },
+                ],
+            },
+            telemetry: {
+                ...baseTelemetry,
+                exclusive_active: false,
+                exclusive_mode_kind: 'rate_match',
+                rate_match_active: true,
+            },
+            track: sampleTrack,
+            isMobile: true,
+            isTauri: true,
+            backend: 'native',
+        };
+
+        const verdict = buildVerdictPresentation(ctx);
+        expect(verdict.tone).toBe('lossless');
+        expect(verdict.defaultLabel).toBe('Lossless (Rate-Matched)');
+
+        const tips = buildAdvisorTips(ctx);
+        expect(tips).toHaveLength(1);
+        expect(tips[0].code).toBe('ios_rate_match_active');
+        expect(tips[0].action).toBeUndefined();
+    });
 });

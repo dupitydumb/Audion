@@ -29,6 +29,10 @@ pub struct AudioTelemetry {
     pub exclusive_requested: bool,
     /// verified: the negotiated stream is genuinely exclusive
     pub exclusive_active: bool,
+    #[serde(default)]
+    pub exclusive_mode_kind: Option<String>,
+    #[serde(default)]
+    pub rate_match_active: bool,
     pub exclusive_supported: bool,
     pub exclusive_suspended: bool,
     pub exclusive_backend: Option<String>,
@@ -88,6 +92,8 @@ impl Default for AudioTelemetry {
             limiter_enabled: true,
             exclusive_requested: false,
             exclusive_active: false,
+            exclusive_mode_kind: None,
+            rate_match_active: false,
             exclusive_supported: false,
             exclusive_suspended: false,
             exclusive_backend: None,
@@ -123,6 +129,10 @@ impl Default for AudioTelemetry {
 pub struct ExclusiveStatus {
     pub requested: bool,
     pub active: bool,
+    #[serde(default)]
+    pub mode_kind: Option<String>,
+    #[serde(default)]
+    pub rate_match_active: bool,
     pub supported: bool,
     pub suspended: bool,
     pub backend: Option<String>,
@@ -137,6 +147,8 @@ impl Default for ExclusiveStatus {
         Self {
             requested: false,
             active: false,
+            mode_kind: None,
+            rate_match_active: false,
             supported: false,
             suspended: false,
             backend: None,
@@ -151,6 +163,8 @@ impl Default for ExclusiveStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExclusiveCapability {
     pub supported: bool,
+    #[serde(default)]
+    pub mode: String,
     pub backend: Option<String>,
     pub reason: Option<String>,
 }

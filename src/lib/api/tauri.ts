@@ -1502,6 +1502,8 @@ export interface AudioTelemetry {
     exclusive_requested: boolean;
     /** verified: the negotiated stream is genuinely exclusive */
     exclusive_active: boolean;
+    exclusive_mode_kind?: 'exclusive' | 'rate_match' | string | null;
+    rate_match_active?: boolean;
     exclusive_supported: boolean;
     /** was exclusive, DAC handed back after pause */
     exclusive_suspended: boolean;
@@ -1539,6 +1541,8 @@ export async function getAudioTelemetry(): Promise<AudioTelemetry> {
 export interface ExclusiveStatus {
     requested: boolean;
     active: boolean;
+    mode_kind?: 'exclusive' | 'rate_match' | string | null;
+    rate_match_active?: boolean;
     supported: boolean;
     suspended: boolean;
     backend: string | null;
@@ -1550,6 +1554,7 @@ export interface ExclusiveStatus {
 
 export interface ExclusiveCapability {
     supported: boolean;
+    mode: 'exclusive' | 'rate_match' | 'unsupported' | string;
     backend: string | null;
     reason: string | null;
 }

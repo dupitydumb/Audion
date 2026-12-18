@@ -112,6 +112,16 @@ export function buildVerdictPresentation(ctx: AdvisorContext): VerdictPresentati
     }
 
     if (ctx.chain.verdict === 'lossless') {
+        if (ctx.telemetry?.rate_match_active) {
+            return {
+                tone: 'lossless',
+                glyph: '●',
+                labelKey: 'stats.verdictRateMatchedLabel',
+                defaultLabel: 'Lossless (Rate-Matched)',
+                summaryKey: 'stats.verdictRateMatchedSummary',
+                defaultSummary: 'CoreAudio matched your USB DAC to the track sample rate with no software resampling; the iOS system mixer remains active.',
+            };
+        }
         return {
             tone: 'lossless',
             glyph: '●',
@@ -279,6 +289,20 @@ function mapReasonToTip(reason: StructuredReason, ctx: AdvisorContext): AdvisorT
                           target: { tab: 'sound', targetElementId: 'setting-output-device' },
                       }
                     : undefined,
+            };
+        }
+
+        case 'ios_rate_match_active': {
+            const hz = Number(m.sample_rate ?? ctx.telemetry?.device_sample_rate ?? 0);
+            const rateStr = hz ? formatHzShort(hz) : 'native rate';
+            return {
+                code: reason.code,
+                severity: 'info',
+                titleKey: 'stats.reasonIosRateMatchTitle',
+                defaultTitle: 'USB DAC sample rate matched ({rate})',
+                titleValues: { rate: rateStr },
+                tipKey: 'stats.reasonIosRateMatchTip',
+                defaultTip: 'CoreAudio locked your USB DAC to the track\'s native sample rate so Audion\'s resampler is bypassed, while iOS\'s mandatory system mixer stays active.',
             };
         }
 

@@ -22,3 +22,9 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - **Plain-English Quality Verdict & Tips**: Redesigned the Stats for Nerds HUD with a clear quality verdict (*Bit-Perfect*, *Lossless*, *Processed*, or fallback warning), plain-English explanations for active DSP/resampling/output modes, and one-click Copy Diagnostics export.
 - **Audio Settings Deep-Links**: Added quick-action links on signal notes to jump directly to the relevant Audio or Playback setting (Exclusive Mode, Output Device, Equalizer, ReplayGain, Limiter, Crossfade, Skip Silence, Automix) with automatic scroll and highlight feedback.
 - **Richer Engine & Stream Telemetry**: Extended the native Rust audio engine and signal chain with structured reason codes, container format, derived bitrate, file/stream byte size, sanitized stream host, live stream buffer percentage, channel layout, EQ band/preamp telemetry, and external DAC/transport badges, paired with a collapsible technical signal-path accordion and tabular-numeral specification grid.
+
+### Mobile Direct & Exclusive USB DAC Audio
+
+- **Android 14+ Bit-Perfect USB DAC Output**: Added native `MIXER_BEHAVIOR_BIT_PERFECT` USB DAC support using a dedicated USB-bound `AudioTrack` sink over JNI, bypassing Android's system mixer, resampler, DSP, and system volume scaling (Android 13 and older gracefully report the OS requirement).
+- **iOS USB DAC Sample-Rate Matching**: Added best-effort CoreAudio / `AVAudioSession` sample-rate matching for connected USB DACs, explicitly labeled **Non-exclusive** (`Lossless (Rate-Matched)`) in Audio Settings and Stats for Nerds so users see truthful signal-chain telemetry.
+- **Automatic Route-Change Suspension & Recovery**: Added native USB DAC attach/detach and route-change observers on Android and iOS that automatically suspend exclusive/rate-matched mode when switching to speakers or Bluetooth and reacquire it when a USB DAC reconnects.

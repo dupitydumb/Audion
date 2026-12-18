@@ -6,6 +6,7 @@
 // Implemented in Rust (src/integrations/ios_audio.rs)
 extern void audion_ios_remote_event(int32_t kind, double position_secs);
 extern void audion_ios_interruption_event(int32_t kind);
+extern void audion_ios_route_changed_event(int32_t has_usb_dac);
 extern void audion_ios_avplayer_event(int32_t kind, double pos_secs, double dur_secs, const char *msg);
 
 // Forward declarations for functions defined later in this translation unit
@@ -192,6 +193,74 @@ static void audion_deactivate_session(void) {
     }
 }
 
+static AVAudioSessionPortDescription *audion_find_usb_output_port(void) {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) {
+        if ([port.portType isEqualToString:AVAudioSessionPortUSBAudio]) {
+            return port;
+        }
+    }
+    return nil;
+}
+
+int32_t audion_ios_configure_rate_match(
+    double target_rate,
+    double *out_actual_rate,
+    char *out_port_name,
+    int32_t port_name_cap,
+    int32_t *out_matched
+) {
+    AVAudioSessionPortDescription *usbPort = audion_find_usb_output_port();
+    if (!usbPort) {
+        return 1; // not_usb_dac
+    }
+
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *error = nil;
+
+    if (![session setCategory:AVAudioSessionCategoryPlayback
+                         mode:AVAudioSessionModeDefault
+                      options:0
+                        error:&error]) {
+        NSLog(@"[Audion iOS] rate_match setCategory failed: %@", error);
+        return -1;
+    }
+
+    error = nil;
+    if (![session setPreferredSampleRate:target_rate error:&error]) {
+        NSLog(@"[Audion iOS] setPreferredSampleRate(%.0f) failed: %@", target_rate, error);
+    }
+
+    error = nil;
+    if (![session setActive:YES error:&error]) {
+        NSLog(@"[Audion iOS] rate_match setActive failed: %@", error);
+        return -1;
+    }
+
+    double actual = session.sampleRate;
+    if (out_actual_rate) {
+        *out_actual_rate = actual;
+    }
+    if (out_matched) {
+        *out_matched = (fabs(actual - target_rate) < 1.0) ? 1 : 0;
+    }
+    if (out_port_name && port_name_cap > 0) {
+        const char *utf8 = usbPort.portName.UTF8String;
+        if (utf8) {
+            snprintf(out_port_name, (size_t)port_name_cap, "%s", utf8);
+        } else {
+            out_port_name[0] = '\0';
+        }
+    }
+    return 0;
+}
+
+void audion_ios_clear_rate_match(void) {
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *error = nil;
+    [session setPreferredSampleRate:0.0 error:&error];
+}
+
 void audion_ios_audio_activate(void) {
     audion_configure_and_activate_session();
 }
@@ -241,6 +310,14 @@ void audion_ios_audio_init(void) {
             AVAudioSessionRouteChangeReason reason = (AVAudioSessionRouteChangeReason)[reasonNum unsignedIntegerValue];
             if (reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable) {
                 audion_ios_interruption_event(1); // pause when headphones/AirPods disconnect
+            }
+            if (reason == AVAudioSessionRouteChangeReasonNewDeviceAvailable ||
+                reason == AVAudioSessionRouteChangeReasonOldDeviceUnavailable ||
+                reason == AVAudioSessionRouteChangeReasonOverride ||
+                reason == AVAudioSessionRouteChangeReasonRouteConfigurationChange ||
+                reason == AVAudioSessionRouteChangeReasonCategoryChange) {
+                int32_t hasUsb = (audion_find_usb_output_port() != nil) ? 1 : 0;
+                audion_ios_route_changed_event(hasUsb);
             }
         }];
 

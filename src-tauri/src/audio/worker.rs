@@ -41,6 +41,8 @@ pub enum AudioCommand {
         reply: Option<Sender<Result<ExclusiveStatus, String>>>,
     },
     SetOutputDevice(Option<String>),
+    /// Mobile native route observer (USB DAC attached/detached or switched to speaker/BT)
+    RouteChanged { is_usb_dac: bool },
     SetCrossfadeSeconds(u32),
     SetCrossfadeCurve(String),
     TriggerCrossfade,
@@ -69,7 +71,8 @@ fn ensure_exclusive_format(
         return;
     };
     let (rate, channels) = (fmt.sample_rate.get(), fmt.channels.get());
-    let needs_switch = !engine.exclusive_active
+    let is_active = engine.exclusive_active || engine.rate_match_active;
+    let needs_switch = !is_active
         || engine.device_sample_rate.get() != rate
         || engine.device_channels.get() != channels;
     if !needs_switch {
@@ -327,7 +330,7 @@ impl PlaybackStateSync {
                                 engine.suspend_shared();
                             }
 
-                            if engine.exclusive_active {
+                            if engine.exclusive_active || engine.rate_match_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
                                     engine.exclusive_release_due()
                                         .then(|| "Released after pause".to_string())
@@ -423,7 +426,7 @@ impl PlaybackStateSync {
                                 buffer_ratios.retain(|&g, _| g == engine.current_generation);
                             }
                             AudioCommand::Preload(path, rg, crossfade_seconds) => {
-                                let skip = engine.exclusive_active
+                                let skip = (engine.exclusive_active || engine.rate_match_active)
                                     && probe_audio_format(&path).is_ok_and(|fmt| {
                                         fmt.sample_rate.get() != engine.device_sample_rate.get()
                                             || fmt.channels.get() != engine.device_channels.get()
@@ -557,6 +560,22 @@ impl PlaybackStateSync {
                                         &mut gated_open_result_rx,
                                     )
                                 };
+                                // On Android/iOS, if no USB DAC is currently connected, keep
+                                // the preference enabled in suspended mode so hot-plugging
+                                // a USB DAC automatically acquires exclusive / rate-match mode.
+                                #[cfg(any(target_os = "android", target_os = "ios"))]
+                                let result = match result {
+                                    Err(ref e) if enabled && e.contains("No USB DAC") => {
+                                        engine.exclusive_requested = true;
+                                        engine.exclusive_suspended = true;
+                                        engine.rate_match_active = false;
+                                        engine.exclusive_error = Some(
+                                            "Exclusive mode suspended (no USB DAC connected)".to_string(),
+                                        );
+                                        Ok(())
+                                    }
+                                    other => other,
+                                };
                                 // the user's own attempt failed: the UI toggle reverts to off,
                                 // so the backend preference must not linger either
                                 if enabled && result.is_err() {
@@ -569,6 +588,34 @@ impl PlaybackStateSync {
                                 if let Some(tx) = reply {
                                     let status = engine.exclusive_status();
                                     let _ = tx.send(result.map(|_| status));
+                                }
+                            }
+                            AudioCommand::RouteChanged { is_usb_dac } => {
+                                if !is_usb_dac && (engine.exclusive_active || engine.rate_match_active) {
+                                    match engine.suspend_exclusive(
+                                        Some("Exclusive mode suspended (Bluetooth / Speaker active)".to_string()),
+                                        &mut event_rx,
+                                        &mut gated_open_result_rx,
+                                    ) {
+                                        Ok(()) => {
+                                            publish_engine_telemetry(engine);
+                                            emit(AudioEvent::ExclusiveStateChanged {
+                                                status: engine.exclusive_status(),
+                                            });
+                                        }
+                                        Err(e) => emit(AudioEvent::Error { message: e }),
+                                    }
+                                } else if is_usb_dac && engine.exclusive_requested && engine.exclusive_suspended {
+                                    if let Some(path) = engine.current_info.as_ref().map(|i| i.path.clone()) {
+                                        ensure_exclusive_format(
+                                            engine,
+                                            &path,
+                                            &mut event_rx,
+                                            &mut gated_open_result_rx,
+                                            &emit,
+                                        );
+                                        publish_engine_telemetry(engine);
+                                    }
                                 }
                             }
                             AudioCommand::SetOutputDevice(name) => {

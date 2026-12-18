@@ -1068,3 +1068,129 @@ pub extern "system" fn Java_com_audion_app_AudionLibraryBridge_setRepeatNative<'
 ) {
     Java_com_audionplayer_audion_AudionLibraryBridge_setRepeatNative(env, class, mode);
 }
+
+// ===================================================
+// Android 14+ Bit-Perfect USB DAC JNI Bridge
+// ===================================================
+
+static EXCLUSIVE_AUDIO_BRIDGE: OnceLock<GlobalRef> = OnceLock::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_registerExclusiveAudioBridgeNative<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bridge: JObject<'local>,
+) {
+    if let Ok(vm) = env.get_java_vm() {
+        let _ = JVM.set(vm);
+    }
+    if let Ok(global) = env.new_global_ref(bridge) {
+        let _ = EXCLUSIVE_AUDIO_BRIDGE.set(global);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_onAudioRouteChangedNative<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    has_usb_dac: jni::sys::jboolean,
+) {
+    if let Some(pb) = playback() {
+        let _ = pb.send(AudioCommand::RouteChanged {
+            is_usb_dac: has_usb_dac != 0,
+        });
+    }
+}
+
+pub fn get_jvm() -> Option<&'static JavaVM> {
+    JVM.get()
+}
+
+pub fn get_exclusive_audio_bridge() -> Option<&'static GlobalRef> {
+    EXCLUSIVE_AUDIO_BRIDGE.get()
+}
+
+pub fn is_android_bit_perfect_supported() -> bool {
+    let (Some(jvm), Some(bridge)) = (JVM.get(), EXCLUSIVE_AUDIO_BRIDGE.get()) else {
+        return false;
+    };
+    let Ok(mut env) = jvm.attach_current_thread() else {
+        return false;
+    };
+    match env.call_method(bridge, "isBitPerfectSupported", "()Z", &[]) {
+        Ok(val) => val.z().unwrap_or(false),
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            false
+        }
+    }
+}
+
+pub fn android_acquire_bit_perfect_session(
+    sample_rate: u32,
+    channels: u16,
+    preferred_bit_depth: u16,
+) -> Result<String, String> {
+    let jvm = JVM.get().ok_or("Android JVM not initialized")?;
+    let bridge = EXCLUSIVE_AUDIO_BRIDGE
+        .get()
+        .ok_or("AndroidExclusiveAudio bridge not registered")?;
+    let mut env = jvm
+        .attach_current_thread()
+        .map_err(|e| format!("Failed to attach JVM thread: {e}"))?;
+
+    let val = env
+        .call_method(
+            bridge,
+            "acquireBitPerfectSession",
+            "(III)Ljava/lang/String;",
+            &[
+                JValue::Int(sample_rate as i32),
+                JValue::Int(channels as i32),
+                JValue::Int(preferred_bit_depth as i32),
+            ],
+        )
+        .map_err(|e| {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            format!("acquireBitPerfectSession JNI call failed: {e}")
+        })?;
+
+    let obj = val
+        .l()
+        .map_err(|e| format!("Invalid return type from acquireBitPerfectSession: {e}"))?;
+    let jstr: JString = obj.into();
+    let s = env
+        .get_string(&jstr)
+        .map_err(|e| format!("Failed to read acquireBitPerfectSession result: {e}"))?;
+    Ok(s.to_string_lossy().into_owned())
+}
+
+pub fn android_release_bit_perfect_session(handle: i64) {
+    let (Some(jvm), Some(bridge)) = (JVM.get(), EXCLUSIVE_AUDIO_BRIDGE.get()) else {
+        return;
+    };
+    let Ok(mut env) = jvm.attach_current_thread() else {
+        return;
+    };
+    if env
+        .call_method(
+            bridge,
+            "releaseBitPerfectSession",
+            "(J)V",
+            &[JValue::Long(handle)],
+        )
+        .is_err()
+    {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
+}

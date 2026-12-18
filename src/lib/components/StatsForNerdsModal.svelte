@@ -211,6 +211,7 @@
   $: outputModeLabel = (() => {
     if (!isNative) return "Shared";
     if (t?.exclusive_active) return "Exclusive";
+    if (t?.rate_match_active) return "Rate-Matched";
     if (t?.exclusive_suspended) return "Suspended (Shared)";
     return "Shared";
   })();
@@ -532,7 +533,7 @@
                         <span class="engine-key">{$_("stats.hardwareFormatLabel", { default: "Output Format" })}</span>
                         <span class="engine-val tabular">
                           {formatHzShort(t.device_sample_rate)}
-                          {t.exclusive_active && t.exclusive_format
+                          {(t.exclusive_active || t.rate_match_active) && t.exclusive_format
                             ? ` · ${t.exclusive_format}`
                             : t.shared_format
                               ? ` · ${t.shared_format}`
