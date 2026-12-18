@@ -9,6 +9,7 @@
   import { isMobile, isMobilePlatform, useDesktopTitleBar, registerBackHandler } from "$lib/stores/mobile";
   import { popoverInTransition, popoverOutTransition } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
+  import { pendingSettingsTarget, type SettingsDeepLinkTarget } from "$lib/stores/settingsNavigation";
   import "./settings/styles.css";
 
   // Section components
@@ -1146,6 +1147,57 @@
     try {
       localStorage.setItem("audion_settings_tab", id);
     } catch {}
+  }
+
+  async function applyPendingNavigation(target: SettingsDeepLinkTarget) {
+    pendingSettingsTarget.set(null);
+    activeTab = target.tab;
+    mobileDetailTab = target.tab;
+    showEqEditor = Boolean(target.openEqEditor);
+    searchQuery = "";
+
+    try {
+      localStorage.setItem("audion_settings_tab", target.tab);
+    } catch {}
+
+    if (!target.targetElementId || target.openEqEditor) return;
+
+    await tick();
+    requestAnimationFrame(() => {
+      const targetEl = target.targetElementId
+        ? document.getElementById(target.targetElementId)
+        : null;
+      if (!targetEl) return;
+
+      const pane = targetEl.closest(".settings-pane") as HTMLElement | null;
+      if (pane) {
+        const paneRect = pane.getBoundingClientRect();
+        const targetRect = targetEl.getBoundingClientRect();
+        const targetTopRelativeToPane =
+          targetRect.top - paneRect.top + pane.scrollTop;
+        const centeredScrollTop =
+          targetTopRelativeToPane -
+          pane.clientHeight / 2 +
+          targetRect.height / 2;
+        pane.scrollTo({
+          top: Math.max(0, centeredScrollTop),
+          behavior: "smooth",
+        });
+      } else {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      targetEl.classList.remove("setting-highlight-flash");
+      void targetEl.offsetWidth;
+      targetEl.classList.add("setting-highlight-flash");
+      setTimeout(() => {
+        targetEl.classList.remove("setting-highlight-flash");
+      }, 2200);
+    });
+  }
+
+  $: if ($pendingSettingsTarget) {
+    void applyPendingNavigation($pendingSettingsTarget);
   }
 
   function onTabKeydown(e: KeyboardEvent, index: number) {

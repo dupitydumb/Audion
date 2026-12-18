@@ -184,6 +184,8 @@ pub struct OpusSource {
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub seek_flushed: bool,
+    pub byte_len: Option<u64>,
+    pub container_format: Option<String>,
 }
 
 impl OpusSource {
@@ -202,6 +204,8 @@ impl OpusSource {
             path,
             Some(event_tx.clone()),
         )?;
+        let byte_len = media_src.byte_len().or_else(|| std::fs::metadata(path).ok().map(|m| m.len()));
+        let container_format = super::mod_types::normalize_container_format(None, path);
         let mss = MediaSourceStream::new(media_src, Default::default());
 
         let mut hint = Hint::new();
@@ -309,6 +313,8 @@ impl OpusSource {
             event_tx,
             generation,
             seek_flushed: false,
+            byte_len,
+            container_format,
         })
     }
 

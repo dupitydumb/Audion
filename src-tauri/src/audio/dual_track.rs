@@ -211,8 +211,24 @@ pub fn open_gated_track(
     let duration = src.duration();
     let codec = src.codec_name();
     let bit_depth = src.bits_per_sample();
+    let file_size_bytes = src.byte_len();
+    let container_format = src.container_format();
     let source_sample_rate = src.sample_rate().get();
     let source_channels = src.channels().get();
+    let is_stream = path.starts_with("http://") || path.starts_with("https://");
+    let source_kind = if is_stream { "stream" } else { "local" }.to_string();
+    let stream_host = if is_stream {
+        super::mod_types::sanitize_stream_host(path)
+    } else {
+        None
+    };
+    let bitrate_kbps = match (file_size_bytes, duration) {
+        (Some(bytes), Some(dur)) if dur.as_secs_f64() > 0.5 && bytes > 0 => {
+            Some(((bytes as f64 * 8.0) / (dur.as_secs_f64() * 1000.0)).round() as u32)
+        }
+        _ => None,
+    };
+    let channel_layout = Some(super::mod_types::format_channel_layout(source_channels));
     let plan = plan_source_output(source_sample_rate, device_sample_rate.get(), exclusive);
     let needs_resample = plan == SourcePlan::Resampled;
 
@@ -229,6 +245,13 @@ pub fn open_gated_track(
         output_device: "Default".to_string(),
         replay_gain_db,
         limiter_enabled: true,
+        source_kind,
+        container_format,
+        bitrate_kbps,
+        file_size_bytes,
+        stream_host,
+        buffer_ratio: if is_stream { Some(0.0) } else { None },
+        channel_layout,
         ..AudioTelemetry::default()
     };
 

@@ -1508,6 +1508,27 @@ export interface AudioTelemetry {
     exclusive_backend: string | null;
     exclusive_format: string | null;
     exclusive_error: string | null;
+    shared_backend?: string | null;
+    shared_format?: string | null;
+    eq_enabled?: boolean;
+    eq_active?: boolean;
+    replay_gain_enabled?: boolean;
+    skip_silence_enabled?: boolean;
+    automix_enabled?: boolean;
+    automix_intensity?: number;
+    crossfade_seconds?: number;
+    crossfade_active?: boolean;
+    volume?: number;
+    source_kind?: 'local' | 'stream' | string;
+    container_format?: string | null;
+    bitrate_kbps?: number | null;
+    file_size_bytes?: number | null;
+    stream_host?: string | null;
+    buffer_ratio?: number | null;
+    dac_badge?: string | null;
+    eq_active_band_count?: number;
+    eq_preamp_db?: number;
+    channel_layout?: string | null;
 }
 
 /** Get live audio engine telemetry. */

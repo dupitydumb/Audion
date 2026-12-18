@@ -145,6 +145,7 @@ pub struct AudioEngine {
     pub output_fallback_active: bool,
     pub output_fallback_reason: Option<String>,
     pub is_external_dac: bool,
+    pub dac_badge: Option<String>,
     pub shared_backend: String,
     pub shared_format: Option<String>,
 }
@@ -390,10 +391,12 @@ impl AudioEngine {
                 .as_deref()
                 .is_some_and(|req| selected_device_id.as_deref() != Some(req));
 
-        let is_external_dac = selected_device_id
+        let active_device_info = selected_device_id
             .as_deref()
-            .and_then(|id| cached_device_list.devices.iter().find(|d| d.id == id))
-            .is_some_and(|d| d.is_external_dac);
+            .and_then(|id| cached_device_list.devices.iter().find(|d| d.id == id));
+
+        let is_external_dac = active_device_info.is_some_and(|d| d.is_external_dac);
+        let dac_badge = active_device_info.and_then(|d| d.dac_badge.clone());
 
         let output_label = selected_device_id
             .as_deref()
@@ -510,6 +513,7 @@ impl AudioEngine {
                 output_fallback_active,
                 output_fallback_reason,
                 is_external_dac,
+                dac_badge,
                 shared_backend,
                 shared_format,
             },
@@ -901,6 +905,9 @@ impl AudioEngine {
         t.output_fallback_active = self.output_fallback_active;
         t.output_fallback_reason = self.output_fallback_reason.clone();
         t.is_external_dac = self.is_external_dac;
+        t.dac_badge = self.dac_badge.clone().or_else(|| {
+            super::mod_types::classify_audio_device(&self.output_label, "", None, "").1
+        });
         t.resampler_active = t.sample_rate != t.device_sample_rate;
         t.limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
         t.exclusive_requested = self.exclusive_requested;
@@ -912,10 +919,24 @@ impl AudioEngine {
         t.exclusive_error = self.exclusive_error.clone();
         t.shared_backend = Some(self.shared_backend.clone());
         t.shared_format = self.shared_format.clone();
+        let active_bands = self
+            .eq_settings
+            .bands
+            .iter()
+            .filter(|b| b.gain.abs() > 0.01)
+            .count();
         t.eq_enabled = self.eq_settings.enabled && !self.exclusive_active;
+        t.eq_active_band_count = if t.eq_enabled { active_bands } else { 0 };
+        t.eq_preamp_db = if t.eq_enabled {
+            self.eq_settings.preamp_db
+        } else {
+            0.0
+        };
         t.eq_active = t.eq_enabled
-            && (self.eq_settings.preamp_db.abs() > 0.01
-                || self.eq_settings.bands.iter().any(|b| b.gain.abs() > 0.01));
+            && (self.eq_settings.preamp_db.abs() > 0.01 || active_bands > 0);
+        if t.channel_layout.is_none() {
+            t.channel_layout = Some(super::mod_types::format_channel_layout(t.channels));
+        }
         t.replay_gain_enabled =
             self.replay_gain_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
         t.skip_silence_enabled =

@@ -45,6 +45,26 @@ pub struct AudioTelemetry {
     pub crossfade_seconds: u32,
     pub crossfade_active: bool,
     pub volume: f32,
+    #[serde(default)]
+    pub source_kind: String,
+    #[serde(default)]
+    pub container_format: Option<String>,
+    #[serde(default)]
+    pub bitrate_kbps: Option<u32>,
+    #[serde(default)]
+    pub file_size_bytes: Option<u64>,
+    #[serde(default)]
+    pub stream_host: Option<String>,
+    #[serde(default)]
+    pub buffer_ratio: Option<f32>,
+    #[serde(default)]
+    pub dac_badge: Option<String>,
+    #[serde(default)]
+    pub eq_active_band_count: usize,
+    #[serde(default)]
+    pub eq_preamp_db: f32,
+    #[serde(default)]
+    pub channel_layout: Option<String>,
 }
 
 impl Default for AudioTelemetry {
@@ -84,6 +104,16 @@ impl Default for AudioTelemetry {
             crossfade_seconds: 0,
             crossfade_active: false,
             volume: 1.0,
+            source_kind: "local".to_string(),
+            container_format: None,
+            bitrate_kbps: None,
+            file_size_bytes: None,
+            stream_host: None,
+            buffer_ratio: None,
+            dac_badge: None,
+            eq_active_band_count: 0,
+            eq_preamp_db: 0.0,
+            channel_layout: None,
         }
     }
 }
@@ -197,6 +227,65 @@ pub fn classify_audio_device(
     (false, None)
 }
 
+pub fn format_channel_layout(channels: u16) -> String {
+    match channels {
+        1 => "Mono".to_string(),
+        2 => "Stereo".to_string(),
+        3 => "2.1".to_string(),
+        4 => "Quad".to_string(),
+        6 => "5.1 Surround".to_string(),
+        8 => "7.1 Surround".to_string(),
+        n => format!("{} ch", n),
+    }
+}
+
+pub fn sanitize_stream_host(path: &str) -> Option<String> {
+    let trimmed = path.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    if authority.is_empty() {
+        return None;
+    }
+    // Strip userinfo (`user:pass@`) if present so credentials never leak into telemetry.
+    let host_port = authority.rsplit('@').next().unwrap_or(authority).trim();
+    if host_port.is_empty() {
+        None
+    } else {
+        Some(host_port.to_string())
+    }
+}
+
+pub fn normalize_container_format(ext: Option<&str>, path: &str) -> Option<String> {
+    let inferred = ext
+        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let clean = path.split(['?', '#']).next().unwrap_or(path);
+            std::path::Path::new(clean)
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+        })?;
+
+    let label = match inferred.as_str() {
+        "flac" => "FLAC",
+        "m4a" | "mp4" | "m4b" | "m4p" => "MP4/M4A",
+        "webm" | "mka" | "mkv" => "Matroska/WebM",
+        "ogg" | "oga" | "opus" => "Ogg",
+        "mp3" => "MP3",
+        "wav" | "wave" => "WAV",
+        "aif" | "aiff" | "aifc" => "AIFF",
+        "wv" => "WavPack",
+        "ape" => "APE",
+        "aac" | "adts" => "ADTS/AAC",
+        other => return Some(other.to_ascii_uppercase()),
+    };
+    Some(label.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceList {
     pub devices: Vec<AudioDeviceInfo>,
@@ -255,6 +344,20 @@ impl DecodedSource {
         match self {
             Self::Symphonia(s) => s.bits_per_sample,
             Self::Opus(_) => Some(16),
+        }
+    }
+
+    pub fn byte_len(&self) -> Option<u64> {
+        match self {
+            Self::Symphonia(s) => s.byte_len,
+            Self::Opus(o) => o.byte_len,
+        }
+    }
+
+    pub fn container_format(&self) -> Option<String> {
+        match self {
+            Self::Symphonia(s) => s.container_format.clone(),
+            Self::Opus(o) => o.container_format.clone(),
         }
     }
 

@@ -946,6 +946,11 @@ impl PlaybackStateSync {
                                         if generation != engine.current_generation {
                                             continue;
                                         }
+                                        if let Ok(mut lock) = telemetry_clone.lock() {
+                                            if lock.source_kind == "stream" {
+                                                lock.buffer_ratio = Some(ratio);
+                                            }
+                                        }
                                         emit(AudioEvent::BufferProgress { generation, ratio });
                                     }
 

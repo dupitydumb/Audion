@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use super::mod_types::AudioTelemetry;
 
@@ -35,6 +37,22 @@ pub struct ChainStage {
     pub details: Vec<ChainDetail>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasonSeverity {
+    Info,
+    Notice,
+    Warning,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StructuredReason {
+    pub code: String,
+    pub severity: ReasonSeverity,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metrics: BTreeMap<String, Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudionChain {
     pub active: bool,
@@ -42,6 +60,8 @@ pub struct AudionChain {
     pub verdict: ChainVerdict,
     pub bit_perfect: bool,
     pub reasons: Vec<String>,
+    #[serde(default)]
+    pub structured_reasons: Vec<StructuredReason>,
     pub stages: Vec<ChainStage>,
 }
 
@@ -64,6 +84,8 @@ pub struct ChainInput {
     pub resampler_active: bool,
     pub eq_enabled: bool,
     pub eq_active: bool,
+    pub eq_active_band_count: usize,
+    pub eq_preamp_db: f32,
     pub replay_gain_enabled: bool,
     pub replay_gain_db: Option<f32>,
     pub limiter_enabled: bool,
@@ -139,18 +161,56 @@ fn format_hz(hz: u32) -> String {
     }
 }
 
+fn make_reason(
+    code: &str,
+    severity: ReasonSeverity,
+    pairs: Vec<(&str, Value)>,
+) -> StructuredReason {
+    let mut metrics = BTreeMap::new();
+    for (k, v) in pairs {
+        metrics.insert(k.to_string(), v);
+    }
+    StructuredReason {
+        code: code.to_string(),
+        severity,
+        metrics,
+    }
+}
+
 pub fn compute_verdict(input: &ChainInput) -> (ChainVerdict, bool, Vec<String>) {
+    let (verdict, bit_perfect, reasons, _) = compute_verdict_and_reasons(input);
+    (verdict, bit_perfect, reasons)
+}
+
+pub fn compute_verdict_and_reasons(
+    input: &ChainInput,
+) -> (ChainVerdict, bool, Vec<String>, Vec<StructuredReason>) {
     if !input.has_track {
-        return (ChainVerdict::Processed, false, vec!["No track playing".to_string()]);
+        return (
+            ChainVerdict::Processed,
+            false,
+            vec!["No track playing".to_string()],
+            Vec::new(),
+        );
     }
 
     let mut reasons = Vec::new();
+    let mut structured = Vec::new();
     let is_lossless = classify_lossless(&input.codec);
 
     match is_lossless {
         Some(true) => {}
-        Some(false) => reasons.push(format!("Lossy source ({})", input.codec)),
-        None => reasons.push("Source lossless status unknown".to_string()),
+        Some(false) => {
+            reasons.push(format!("Lossy source ({})", input.codec));
+            structured.push(make_reason(
+                "lossy_source",
+                ReasonSeverity::Notice,
+                vec![("codec", json!(input.codec.to_uppercase()))],
+            ));
+        }
+        None => {
+            reasons.push("Source lossless status unknown".to_string());
+        }
     }
 
     if input.resampler_active || input.source_sample_rate != input.output_sample_rate {
@@ -159,12 +219,35 @@ pub fn compute_verdict(input: &ChainInput) -> (ChainVerdict, bool, Vec<String>) 
             format_hz(input.source_sample_rate),
             format_hz(input.output_sample_rate)
         ));
+        let ratio = if input.source_sample_rate > 0 {
+            (input.output_sample_rate as f64 / input.source_sample_rate as f64 * 1000.0).round()
+                / 1000.0
+        } else {
+            1.0
+        };
+        structured.push(make_reason(
+            "resampling",
+            ReasonSeverity::Notice,
+            vec![
+                ("source_rate_hz", json!(input.source_sample_rate)),
+                ("device_rate_hz", json!(input.output_sample_rate)),
+                ("ratio", json!(ratio)),
+            ],
+        ));
     }
 
     match (input.source_bit_depth, input.output_bit_depth) {
         (Some(src), Some(dst)) => {
             if src > dst {
                 reasons.push(format!("Bit-depth truncation ({}-bit -> {}-bit)", src, dst));
+                structured.push(make_reason(
+                    "bit_depth_truncation",
+                    ReasonSeverity::Warning,
+                    vec![
+                        ("source_bit_depth", json!(src)),
+                        ("output_bit_depth", json!(dst)),
+                    ],
+                ));
             }
         }
         _ => reasons.push("Bit depth unknown".to_string()),
@@ -175,52 +258,118 @@ pub fn compute_verdict(input: &ChainInput) -> (ChainVerdict, bool, Vec<String>) 
             "Channel mapping ({} ch -> {} ch)",
             input.source_channels, input.output_channels
         ));
+        structured.push(make_reason(
+            "channel_conversion",
+            ReasonSeverity::Notice,
+            vec![
+                ("source_channels", json!(input.source_channels)),
+                ("output_channels", json!(input.output_channels)),
+            ],
+        ));
     }
 
     if input.eq_active {
         reasons.push("Equalizer active".to_string());
+        structured.push(make_reason(
+            "eq_active",
+            ReasonSeverity::Info,
+            vec![
+                ("active_bands", json!(input.eq_active_band_count)),
+                ("preamp_db", json!((input.eq_preamp_db * 10.0).round() / 10.0)),
+            ],
+        ));
     }
 
     let rg_active = input.replay_gain_enabled && input.replay_gain_db.is_some();
     if rg_active {
         if let Some(db) = input.replay_gain_db {
             reasons.push(format!("ReplayGain active ({:+.1} dB)", db));
+            structured.push(make_reason(
+                "replay_gain_active",
+                ReasonSeverity::Info,
+                vec![("gain_db", json!((db * 10.0).round() / 10.0))],
+            ));
         } else {
             reasons.push("ReplayGain active".to_string());
+            structured.push(make_reason("replay_gain_active", ReasonSeverity::Info, vec![]));
         }
     }
 
     if input.limiter_enabled {
         reasons.push("Limiter active".to_string());
+        structured.push(make_reason("limiter_active", ReasonSeverity::Info, vec![]));
     }
 
     if input.crossfade_active || input.crossfade_seconds > 0 {
         reasons.push("Crossfade enabled".to_string());
+        structured.push(make_reason(
+            "crossfade_active",
+            ReasonSeverity::Info,
+            vec![
+                ("seconds", json!(input.crossfade_seconds)),
+                ("active", json!(input.crossfade_active)),
+            ],
+        ));
     }
 
     if input.skip_silence_enabled {
         reasons.push("Skip silence active".to_string());
+        structured.push(make_reason("skip_silence_active", ReasonSeverity::Info, vec![]));
+    }
+
+    if input.automix_enabled {
+        structured.push(make_reason("automix_active", ReasonSeverity::Info, vec![]));
     }
 
     if (input.volume - 1.0).abs() > 1e-3 {
+        let volume_pct = (input.volume * 100.0).round() as u32;
         reasons.push(format!("Software volume scaling ({:.0}%)", input.volume * 100.0));
+        structured.push(make_reason(
+            "software_volume",
+            ReasonSeverity::Info,
+            vec![("volume_pct", json!(volume_pct))],
+        ));
     }
 
     if !input.exclusive_active {
         if input.exclusive_suspended {
             reasons.push("Exclusive mode suspended (shared OS mixer active)".to_string());
+            structured.push(make_reason(
+                "exclusive_suspended",
+                ReasonSeverity::Warning,
+                vec![("host_api", json!(input.output_host))],
+            ));
+        } else if let Some(ref err) = input.exclusive_error {
+            reasons.push("Shared mode output (exclusive fallback)".to_string());
+            structured.push(make_reason(
+                "exclusive_fallback",
+                ReasonSeverity::Warning,
+                vec![
+                    ("reason", json!(err)),
+                    ("host_api", json!(input.output_host)),
+                ],
+            ));
         } else {
             reasons.push("Shared mode output (OS mixer active)".to_string());
+            structured.push(make_reason(
+                "shared_mode",
+                ReasonSeverity::Info,
+                vec![("host_api", json!(input.output_host))],
+            ));
         }
     }
 
     if input.output_fallback_active {
-        reasons.push(
-            input
-                .output_fallback_reason
-                .clone()
-                .unwrap_or_else(|| "Requested output unavailable; using fallback device".to_string()),
-        );
+        let fallback_msg = input
+            .output_fallback_reason
+            .clone()
+            .unwrap_or_else(|| "Requested output unavailable; using fallback device".to_string());
+        reasons.push(fallback_msg.clone());
+        structured.push(make_reason(
+            "output_fallback",
+            ReasonSeverity::Warning,
+            vec![("reason", json!(fallback_msg))],
+        ));
     }
 
     let bit_perfect = reasons.is_empty();
@@ -240,7 +389,7 @@ pub fn compute_verdict(input: &ChainInput) -> (ChainVerdict, bool, Vec<String>) 
         ChainVerdict::Processed
     };
 
-    (verdict, bit_perfect, reasons)
+    (verdict, bit_perfect, reasons, structured)
 }
 
 impl AudionChain {
@@ -280,6 +429,8 @@ impl AudionChain {
             resampler_active: t.resampler_active,
             eq_enabled: t.eq_enabled,
             eq_active: t.eq_active,
+            eq_active_band_count: t.eq_active_band_count,
+            eq_preamp_db: t.eq_preamp_db,
             replay_gain_enabled: t.replay_gain_enabled,
             replay_gain_db: t.replay_gain_db,
             limiter_enabled: t.limiter_enabled,
@@ -292,7 +443,7 @@ impl AudionChain {
             output_fallback_reason: t.output_fallback_reason.clone(),
         };
 
-        let (verdict, bit_perfect, reasons) = compute_verdict(&input);
+        let (verdict, bit_perfect, reasons, structured_reasons) = compute_verdict_and_reasons(&input);
 
         if !has_track {
             return Self {
@@ -301,6 +452,7 @@ impl AudionChain {
                 verdict,
                 bit_perfect,
                 reasons,
+                structured_reasons,
                 stages: Vec::new(),
             };
         }
@@ -559,6 +711,7 @@ impl AudionChain {
             verdict,
             bit_perfect,
             reasons,
+            structured_reasons,
             stages: vec![
                 source_stage,
                 decoder_stage,
@@ -593,6 +746,8 @@ mod tests {
             resampler_active: false,
             eq_enabled: false,
             eq_active: false,
+            eq_active_band_count: 0,
+            eq_preamp_db: 0.0,
             replay_gain_enabled: false,
             replay_gain_db: None,
             limiter_enabled: false,
@@ -680,5 +835,33 @@ mod tests {
         assert!(!bit_perfect);
         assert!(reasons.iter().any(|r| r.contains("Bit-depth truncation")));
         assert!(reasons.iter().any(|r| r.contains("volume scaling")));
+    }
+
+    #[test]
+    fn structured_reasons_include_codes_and_metrics() {
+        let mut input = base_exclusive_flac();
+        input.exclusive_active = false;
+        input.source_sample_rate = 44100;
+        input.output_sample_rate = 48000;
+        input.resampler_active = true;
+        input.eq_enabled = true;
+        input.eq_active = true;
+        input.eq_active_band_count = 3;
+        input.eq_preamp_db = -2.5;
+        input.replay_gain_enabled = true;
+        input.replay_gain_db = Some(-4.2);
+
+        let (_verdict, _bit_perfect, _reasons, structured) = compute_verdict_and_reasons(&input);
+        let resample = structured.iter().find(|r| r.code == "resampling").expect("resampling reason");
+        assert_eq!(resample.severity, ReasonSeverity::Notice);
+        assert_eq!(resample.metrics.get("source_rate_hz").and_then(|v| v.as_u64()), Some(44100));
+        assert_eq!(resample.metrics.get("device_rate_hz").and_then(|v| v.as_u64()), Some(48000));
+
+        let eq = structured.iter().find(|r| r.code == "eq_active").expect("eq_active reason");
+        assert_eq!(eq.metrics.get("active_bands").and_then(|v| v.as_u64()), Some(3));
+        assert_eq!(eq.metrics.get("preamp_db").and_then(|v| v.as_f64()), Some(-2.5));
+
+        assert!(structured.iter().any(|r| r.code == "replay_gain_active"));
+        assert!(structured.iter().any(|r| r.code == "shared_mode"));
     }
 }

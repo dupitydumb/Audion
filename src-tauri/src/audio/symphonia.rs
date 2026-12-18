@@ -528,6 +528,8 @@ pub struct SymphoniaSource {
     pub diagnostics: Option<super::stream_source::StreamDiagnosticsHandle>,
     pub packets_decoded: u64,
     pub decoded_frames: u64,
+    pub byte_len: Option<u64>,
+    pub container_format: Option<String>,
 }
 
 impl SymphoniaSource {
@@ -552,8 +554,11 @@ impl SymphoniaSource {
             source,
             seek_gate,
             mut diagnostics,
-            content_type_ext: _,
+            content_type_ext,
         } = opened;
+
+        let byte_len = source.byte_len().or_else(|| std::fs::metadata(path).ok().map(|m| m.len()));
+        let container_format = super::mod_types::normalize_container_format(content_type_ext.as_deref(), path);
 
         let mss = MediaSourceStream::new(source, Default::default());
 
@@ -670,6 +675,8 @@ impl SymphoniaSource {
             diagnostics,
             packets_decoded: 0,
             decoded_frames: 0,
+            byte_len,
+            container_format,
         })
     }
 
