@@ -135,30 +135,59 @@
 
     function openHomeLibraryMenu(e: MouseEvent) {
         hapticSelection();
+        const items: import("$lib/stores/ui").ContextMenuItem[] = [];
+
+        if (!isLibraryEmpty) {
+            items.push({
+                label: $_("home.customize", { default: "Customize Home" }),
+                icon: "sliders",
+                action: () => {
+                    showCustomizeMenu = true;
+                },
+            });
+        }
+
+        if (hasPluginActions) {
+            items.push({
+                label: $_("nav.actions", { default: "Actions" }),
+                icon: "zap",
+                action: () => {
+                    pluginDrawerOpen.set(true);
+                },
+            });
+        }
+
+        if (items.length > 0) {
+            items.push({ type: "separator" });
+        }
+
+        items.push({
+            label: $_("settings.addFolder", { default: "Add Music Folder" }),
+            icon: "folder",
+            disabled: $isScanning,
+            action: () => {
+                void handleAddFolder();
+            },
+        });
+
+        if (!isLibraryEmpty) {
+            items.push({
+                label: $isScanning
+                    ? $_("common.scanning")
+                    : $_("settings.rescan", { default: "Rescan Library" }),
+                icon: "refresh",
+                disabled: $isScanning,
+                action: () => {
+                    void handleRescan();
+                },
+            });
+        }
+
         contextMenu.set({
             visible: true,
             x: e.clientX,
             y: e.clientY,
-            items: [
-                {
-                    label: $_("settings.addFolder", { default: "Add Music Folder" }),
-                    icon: "folder",
-                    disabled: $isScanning,
-                    action: () => {
-                        void handleAddFolder();
-                    },
-                },
-                {
-                    label: $isScanning
-                        ? $_("common.scanning")
-                        : $_("settings.rescan", { default: "Rescan Library" }),
-                    icon: "refresh",
-                    disabled: $isScanning,
-                    action: () => {
-                        void handleRescan();
-                    },
-                },
-            ],
+            items,
         });
     }
 
@@ -450,31 +479,11 @@
             >
                 <Icon name="search" size={20} />
             </button>
-            {#if hasPluginActions}
+            {#if !isLibraryEmpty || hasPluginActions}
                 <button
                     type="button"
                     class="header-icon-btn"
-                    on:click={() => pluginDrawerOpen.set(true)}
-                    title={$_("nav.actions")}
-                    aria-label={$_("nav.actions")}
-                >
-                    <Icon name="zap" size={20} />
-                </button>
-            {/if}
-            {#if !isLibraryEmpty}
-                <button
-                    type="button"
-                    class="header-icon-btn"
-                    on:click={() => (showCustomizeMenu = true)}
-                    title={$_("home.customize")}
-                    aria-label={$_("home.customize")}
-                >
-                    <Icon name="sliders" size={20} />
-                </button>
-                <button
-                    type="button"
-                    class="header-icon-btn"
-                    on:click={openHomeLibraryMenu}
+                    on:click|stopPropagation={openHomeLibraryMenu}
                     title={$_("common.more", { default: "Library actions" })}
                     aria-label={$_("common.more", { default: "Library actions" })}
                 >
@@ -1068,11 +1077,11 @@
         align-items: center;
         justify-content: space-between;
         padding: var(--spacing-md) var(--home-pad-x) var(--spacing-sm);
-        gap: 12px;
+        gap: 8px;
     }
 
     .home-header h1 {
-        font-size: 1.5625rem;
+        font-size: clamp(1.1875rem, 5vw, 1.5rem);
         font-weight: var(--font-weight-bold);
         letter-spacing: -0.025em;
         color: var(--text-primary);
@@ -1086,7 +1095,7 @@
     .header-actions {
         display: flex;
         align-items: center;
-        gap: 2px;
+        gap: 0;
         flex-shrink: 0;
     }
 

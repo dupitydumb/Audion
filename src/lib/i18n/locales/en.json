@@ -215,6 +215,7 @@
     "sleepTimer": "Sleep timer",
     "cancelTimer": "Cancel timer",
     "queue": "Queue",
+    "connect": "Connect",
     "queueEmpty": "Queue is empty",
     "queueEmptyHint": "Play some tracks to fill the queue",
     "lyrics": "Lyrics",
@@ -1445,7 +1446,12 @@
     "verdictProcessed": "Processed",
     "reasonsLabel": "Signal path notes",
     "empty": "Play a track to inspect its live signal path.",
-    "openButton": "Inspect Chain"
+    "openButton": "Inspect Chain",
+    "stageVolume": "Volume",
+    "statusBypassed": "Bypassed",
+    "statusUntouched": "Pass-through",
+    "statusActive": "Active",
+    "statusUnknown": "Unknown"
   },
   "albums": {
     "emptyTitle": "No albums found"
@@ -1487,6 +1493,10 @@
     "remoteStream": "Remote Stream",
     "buffered": "{pct}% Buffered",
     "notesHeading": "Signal Notes & Tips",
+    "signalChainHeading": "Signal Chain",
+    "expandAll": "Expand all",
+    "collapseAll": "Collapse",
+    "engineDetailsHeading": "Engine & Stream Details",
     "technicalHeading": "Technical Signal Path & Engine Details",
     "html5ParityNote": "Hardware-level telemetry (exclusive access, decoded bit depth, and resampler ratio) requires the Native Rust engine.",
     "mobileExclusiveNote": "Bit-perfect USB DAC output requires Android 14+ with a connected USB DAC; iOS uses best-effort non-exclusive sample-rate matching.",

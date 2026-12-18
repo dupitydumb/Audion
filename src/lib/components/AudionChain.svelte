@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { slide } from "svelte/transition";
     import { _ } from "svelte-i18n";
     import {
         audioChain,
@@ -9,9 +10,18 @@
     } from "$lib/stores/audioChain";
 
     export let compact: boolean = false;
+    export let expandAll: boolean = false;
 
     let expandedStages = new Set<string>();
     let showReasons = false;
+    let prevExpandAll = expandAll;
+
+    $: if (expandAll !== prevExpandAll) {
+        prevExpandAll = expandAll;
+        expandedStages = expandAll
+            ? new Set($audioChain.stages.filter((s) => s.details.length > 0).map((s) => s.id))
+            : new Set();
+    }
 
     onMount(() => {
         initAudioChainListener();
@@ -49,13 +59,15 @@
         return stage.title;
     }
 
-    function stageSummary(stage: ChainStage): string {
-        const parts = stage.subtitle
+    function stageTokens(stage: ChainStage): string[] {
+        return stage.subtitle
             .split("•")
             .map((p) => p.trim())
             .filter(Boolean);
-        if (parts.length <= 2) return parts.join(" · ");
-        return parts.slice(0, 3).join(" · ");
+    }
+
+    function isMetricToken(token: string): boolean {
+        return /\d|→|kHz|Hz|kbps|bit|dB|%/i.test(token);
     }
 
     function statusChipLabel(stage: ChainStage): string {
@@ -133,6 +145,7 @@
                 {@const untouched = stage.status === "untouched"}
                 {@const bypassed = stage.status === "bypassed"}
                 {@const expanded = expandedStages.has(stage.id)}
+                {@const tokens = stageTokens(stage)}
                 <li
                     class="chain-stage"
                     class:modified
@@ -178,7 +191,13 @@
                             {/if}
                         </div>
                         {#if !isLast}
-                            <div class="stage-connector" class:bypassed aria-hidden="true">
+                            <div
+                                class="stage-connector"
+                                class:untouched
+                                class:modified
+                                class:bypassed
+                                aria-hidden="true"
+                            >
                                 <span class="connector-line"></span>
                                 <svg class="connector-arrow" viewBox="0 0 10 7" fill="none">
                                     <path d="M1.5 1.5L5 5.5L8.5 1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
@@ -196,30 +215,42 @@
                                 aria-expanded={expanded}
                             >
                                 <div class="node-main">
-                                    <span class="node-title">{stageShortTitle(stage)}</span>
-                                    <span class="node-summary">{stageSummary(stage)}</span>
+                                    <div class="node-header-line">
+                                        <span class="node-title">{stageShortTitle(stage)}</span>
+                                        <span class="node-status">{statusChipLabel(stage)}</span>
+                                    </div>
+                                    {#if tokens.length > 0}
+                                        <div class="node-tokens">
+                                            {#each tokens as token}
+                                                <span class="node-token" class:metric={isMetricToken(token)}>{token}</span>
+                                            {/each}
+                                        </div>
+                                    {/if}
                                 </div>
-                                <div class="node-meta">
-                                    <span class="node-status">{statusChipLabel(stage)}</span>
-                                    <svg class="node-chevron" class:open={expanded} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                        <path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
-                                    </svg>
-                                </div>
+                                <svg class="node-chevron" class:open={expanded} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                    <path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
                             </button>
                         {:else}
                             <div class="node-row">
                                 <div class="node-main">
-                                    <span class="node-title">{stageShortTitle(stage)}</span>
-                                    <span class="node-summary">{stageSummary(stage)}</span>
-                                </div>
-                                <div class="node-meta">
-                                    <span class="node-status">{statusChipLabel(stage)}</span>
+                                    <div class="node-header-line">
+                                        <span class="node-title">{stageShortTitle(stage)}</span>
+                                        <span class="node-status">{statusChipLabel(stage)}</span>
+                                    </div>
+                                    {#if tokens.length > 0}
+                                        <div class="node-tokens">
+                                            {#each tokens as token}
+                                                <span class="node-token" class:metric={isMetricToken(token)}>{token}</span>
+                                            {/each}
+                                        </div>
+                                    {/if}
                                 </div>
                             </div>
                         {/if}
 
                         {#if expanded && stage.details.length > 0}
-                            <dl class="stage-details">
+                            <dl class="stage-details" transition:slide={{ duration: 150 }}>
                                 {#each stage.details as item}
                                     <div class="stage-detail-row">
                                         <dt>{item.label}</dt>
@@ -425,11 +456,28 @@
         color: var(--text-subdued);
     }
 
+    .stage-connector.untouched {
+        color: var(--accent-success, #34d399);
+    }
+
+    .stage-connector.modified {
+        color: var(--accent-primary);
+    }
+
     .connector-line {
         flex: 1;
-        width: 1.5px;
+        width: 2px;
         background: var(--border-subtle, var(--border-color));
         min-height: 6px;
+        border-radius: 1px;
+    }
+
+    .stage-connector.untouched .connector-line {
+        background: color-mix(in srgb, var(--accent-success, #34d399) 45%, transparent);
+    }
+
+    .stage-connector.modified .connector-line {
+        background: color-mix(in srgb, var(--accent-primary) 45%, transparent);
     }
 
     .stage-connector.bypassed .connector-line {
@@ -448,11 +496,19 @@
         flex: 1;
         min-width: 0;
         margin-bottom: 6px;
-        border-radius: 8px;
+        border-radius: 9px;
         border: 1px solid var(--border-subtle, var(--border-color));
         background: var(--bg-surface);
         overflow: hidden;
         transition: border-color var(--transition-fast), background-color var(--transition-fast);
+    }
+
+    .chain-stage.untouched .stage-node {
+        border-color: color-mix(in srgb, var(--accent-success, #34d399) 24%, var(--border-subtle, var(--border-color)));
+    }
+
+    .chain-stage.modified .stage-node {
+        border-color: color-mix(in srgb, var(--accent-primary) 28%, var(--border-subtle, var(--border-color)));
     }
 
     .chain-stage:last-child .stage-node {
@@ -460,7 +516,8 @@
     }
 
     .chain-stage.bypassed .stage-node {
-        opacity: 0.76;
+        opacity: 0.72;
+        background: var(--bg-base);
         border-style: dashed;
     }
 
@@ -470,8 +527,12 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding: 7px 10px;
+        padding: 8px 10px;
         text-align: left;
+    }
+
+    .chain-stage.bypassed .node-row {
+        padding: 6px 10px;
     }
 
     .node-btn {
@@ -492,11 +553,19 @@
         flex-direction: column;
         min-width: 0;
         flex: 1;
-        gap: 1px;
+        gap: 5px;
+    }
+
+    .node-header-line {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-width: 0;
     }
 
     .node-title {
-        font-size: 0.76rem;
+        font-size: 0.77rem;
         font-weight: 650;
         color: var(--text-primary);
         line-height: 1.25;
@@ -506,31 +575,50 @@
         color: var(--accent-primary);
     }
 
-    .node-summary {
-        font-size: 0.7rem;
-        color: var(--text-subdued);
-        line-height: 1.3;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+    .node-tokens {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        min-width: 0;
     }
 
-    .node-meta {
+    .node-token {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        flex-shrink: 0;
+        font-size: 0.68rem;
+        line-height: 1.25;
+        color: var(--text-secondary);
+        background: var(--bg-base);
+        border: 1px solid var(--border-subtle, var(--border-color));
+        border-radius: 5px;
+        padding: 2px 6px;
+        max-width: 100%;
+        word-break: break-word;
+    }
+
+    .node-token.metric {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+    }
+
+    .chain-stage.bypassed .node-token {
+        background: transparent;
+        border-color: transparent;
+        padding: 0;
+        color: var(--text-subdued);
     }
 
     .node-status {
-        font-size: 0.64rem;
+        font-size: 0.63rem;
         font-weight: 600;
-        padding: 2px 6px;
+        padding: 2px 7px;
         border-radius: 999px;
         background: var(--surface-subtle, var(--bg-base));
         color: var(--text-secondary);
         border: 1px solid var(--border-subtle, var(--border-color));
         white-space: nowrap;
+        flex-shrink: 0;
     }
 
     .chain-stage.untouched .node-status {
@@ -546,8 +634,8 @@
     }
 
     .node-chevron {
-        width: 12px;
-        height: 12px;
+        width: 13px;
+        height: 13px;
         color: var(--text-subdued);
         transition: transform 0.16s ease;
         flex-shrink: 0;
@@ -559,12 +647,11 @@
 
     .stage-details {
         margin: 0;
-        padding: 7px 10px 8px;
+        padding: 6px 10px;
         border-top: 1px solid var(--border-subtle, var(--border-color));
         background: var(--bg-base);
         display: flex;
         flex-direction: column;
-        gap: 4px;
     }
 
     .stage-detail-row {
@@ -573,6 +660,12 @@
         align-items: baseline;
         gap: 12px;
         font-size: 0.7rem;
+        padding: 4px 0;
+        border-bottom: 1px solid color-mix(in srgb, var(--border-subtle, var(--border-color)) 55%, transparent);
+    }
+
+    .stage-detail-row:last-child {
+        border-bottom: none;
     }
 
     .stage-detail-row dt {
@@ -583,8 +676,13 @@
     .stage-detail-row dd {
         margin: 0;
         color: var(--text-primary);
-        font-family: var(--font-mono, monospace);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-variant-numeric: tabular-nums;
         text-align: right;
         word-break: break-word;
+    }
+
+    :global(html.layout-mobile) .node-btn {
+        min-height: 44px;
     }
 </style>

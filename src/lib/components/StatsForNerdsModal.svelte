@@ -49,6 +49,7 @@
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
   let techExpanded = false;
+  let expandAllStages = false;
   if (typeof localStorage !== "undefined") {
     try {
       techExpanded = localStorage.getItem(TECH_EXPANDED_KEY) === "true";
@@ -460,38 +461,26 @@
               </div>
             </section>
 
-            <!-- 3. Plain-English Notes & Actionable Tips -->
-            {#if advisorTips.length > 0}
-              <section class="advisor-section" aria-label="Signal Notes and Tips">
+            <!-- 3. Visual Signal Chain (File -> Output) -->
+            <section class="chain-section" aria-label={$_("stats.signalChainHeading", { default: "Signal Chain" })}>
+              <div class="chain-section-header">
                 <div class="section-micro-header">
-                  {$_("stats.notesHeading", { default: "Signal Notes & Tips" })}
+                  {$_("stats.signalChainHeading", { default: "Signal Chain" })}
                 </div>
-                <div class="advisor-list">
-                  {#each advisorTips as tip (tip.code)}
-                    <div class="advisor-row severity-{tip.severity}">
-                      <div class="advisor-text">
-                        <div class="advisor-title">
-                          {$_(tip.titleKey, { values: tip.titleValues, default: tip.defaultTitle })}
-                        </div>
-                        <p class="advisor-tip">
-                          {$_(tip.tipKey, { values: tip.tipValues, default: tip.defaultTip })}
-                        </p>
-                      </div>
-                      {#if tip.action}
-                        <button
-                          type="button"
-                          class="btn-setting-link"
-                          on:click|stopPropagation={() => navigateToAudioSetting(tip.action!.target)}
-                        >
-                          <span>{$_(tip.action.labelKey, { default: tip.action.defaultLabel })}</span>
-                          <span aria-hidden="true">→</span>
-                        </button>
-                      {/if}
-                    </div>
-                  {/each}
-                </div>
-              </section>
-            {/if}
+                {#if $audioChain.active && $audioChain.stages.length > 0}
+                  <button
+                    type="button"
+                    class="btn-chain-expand"
+                    on:click|stopPropagation={() => (expandAllStages = !expandAllStages)}
+                  >
+                    {expandAllStages
+                      ? $_("stats.collapseAll", { default: "Collapse" })
+                      : $_("stats.expandAll", { default: "Expand all" })}
+                  </button>
+                {/if}
+              </div>
+              <AudionChain compact={true} expandAll={expandAllStages} />
+            </section>
 
             {#if !isNative}
               <div class="parity-note">
@@ -506,14 +495,6 @@
                 })}
               </div>
             {/if}
-
-            <!-- 4. Visual Signal Chain (File -> Output) -->
-            <section class="chain-section" aria-label={$_("stats.signalChainHeading", { default: "Signal Chain" })}>
-              <div class="section-micro-header">
-                {$_("stats.signalChainHeading", { default: "Signal Chain" })}
-              </div>
-              <AudionChain compact={true} />
-            </section>
 
             <!-- 5. Progressive Disclosure: Raw Engine & Stream Details -->
             <section class="tech-disclosure">
@@ -892,6 +873,10 @@
     min-height: 0;
   }
 
+  .hud-body > * {
+    flex-shrink: 0;
+  }
+
   .tabular {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;
@@ -1024,13 +1009,7 @@
     font-size: 0.69rem;
   }
 
-  /* 3. Advisor Notes & Action Links */
-  .advisor-section {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
+  /* 3. Signal Chain Header */
   .section-micro-header {
     font-size: 0.67rem;
     font-weight: 700;
@@ -1040,72 +1019,28 @@
     padding: 0 2px;
   }
 
-  .advisor-list {
+  .chain-section-header {
     display: flex;
-    flex-direction: column;
-    border: 1px solid var(--border-subtle, var(--border-color));
-    border-radius: 10px;
-    background: var(--bg-surface);
-    overflow: hidden;
-  }
-
-  .advisor-row {
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    border-bottom: 1px solid var(--border-subtle, var(--border-color));
-  }
-
-  .advisor-row:last-child {
-    border-bottom: none;
-  }
-
-  .advisor-row.severity-warning {
-    border-left: 3px solid var(--error-color, #ef4444);
-  }
-
-  .advisor-row.severity-notice {
-    border-left: 3px solid var(--accent-warning, #f59e0b);
-  }
-
-  .advisor-row.severity-info {
-    border-left: 3px solid var(--border-color);
-  }
-
-  .advisor-title {
-    font-size: 0.78rem;
-    font-weight: 650;
-    color: var(--text-primary);
-    line-height: 1.3;
-  }
-
-  .advisor-tip {
-    margin: 2px 0 0;
-    font-size: 0.74rem;
-    line-height: 1.4;
-    color: var(--text-secondary);
-  }
-
-  .btn-setting-link {
-    align-self: flex-start;
-    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    background: transparent;
-    border: 1px solid var(--border-subtle, var(--border-color));
-    border-radius: 6px;
-    color: var(--accent-primary);
-    font-size: 0.72rem;
-    font-weight: 600;
-    padding: 4px 9px;
-    cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
+    justify-content: space-between;
+    gap: 8px;
   }
 
-  .btn-setting-link:hover {
-    background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
-    border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  .btn-chain-expand {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 0.69rem;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .btn-chain-expand:hover {
+    color: var(--text-primary);
+    background: var(--surface-subtle-hover, var(--bg-highlight));
   }
 
   .parity-note {
@@ -1511,7 +1446,7 @@
     max-height: none;
   }
 
-  :global(html.layout-mobile) .btn-setting-link,
+  :global(html.layout-mobile) .btn-chain-expand,
   :global(html.layout-mobile) .tech-toggle,
   :global(html.layout-mobile) .btn-empty-settings {
     min-height: 44px;
