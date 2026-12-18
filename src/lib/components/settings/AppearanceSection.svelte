@@ -169,6 +169,10 @@
     theme.resetColors();
   }
 
+  $: customizedCount = colorSlots.filter(
+    (s) => $theme.customColors[s.key] !== null && $theme.customColors[s.key] !== undefined
+  ).length;
+
   // ── Background ──────────────────────────────────────────────────────────────
 
   let bgType: BackgroundType = $theme.background.type;
@@ -357,9 +361,23 @@
 
         <!-- ── Custom color tokens ── -->
         <div class="inner-section" id="setting-custom-colors">
-          <div class="section-header-row">
-            <span class="setting-title">{$_('settings.customColors')}</span>
-            <button class="btn-reset-small" on:click={resetAllColors} title={$_('settings.resetAllToDefaults')}>{$_('settings.resetAll')}</button>
+          <div class="section-header-row custom-colors-header">
+            <div class="custom-colors-title-wrap">
+              <span class="setting-title">{$_('settings.customColors')}</span>
+              {#if customizedCount > 0}
+                <span class="custom-colors-count">{customizedCount}</span>
+              {/if}
+            </div>
+            <button
+              type="button"
+              class="btn-reset-small"
+              disabled={customizedCount === 0}
+              on:click={resetAllColors}
+              title={$_('settings.resetAllToDefaults')}
+            >
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
           </div>
           <span class="setting-description">{$_('settings.customColorsDesc')}</span>
 
@@ -371,18 +389,29 @@
                   {#each category.slots as slot}
                     {@const current = $theme.customColors[slot.key]}
                     {@const overridden = slot.key === 'playerBg' && $theme.matchPlayerToArt}
-                    <div class="color-token-row" class:disabled={overridden}>
-                      <span class="token-label">{slot.label}</span>
+                    <div class="color-token-row" class:disabled={overridden} class:customized={current !== null}>
+                      <div class="token-info">
+                        <span class="token-label">{slot.label}</span>
+                        {#if current !== null}
+                          <span class="token-modified-dot" aria-hidden="true"></span>
+                        {/if}
+                      </div>
                       <div class="token-controls">
-                        <!-- native color swatch (6-char only, drives hex6) -->
-                        <input
-                          type="color"
-                          value={slotHex[slot.key]}
-                          class="color-picker-input token-picker"
-                          disabled={overridden}
-                          on:input={e => onSlotColorPick(slot.key, (e.target as HTMLInputElement).value)}
+                        <!-- checkerboard-backed swatch + native color picker -->
+                        <div
+                          class="token-swatch-wrap"
+                          style="--swatch-color: {slotHex[slot.key]}; --swatch-alpha: {slotAlpha[slot.key]}"
                           title={overridden ? $_('settings.matchPlayerToArt') : slot.label}
-                        />
+                        >
+                          <input
+                            type="color"
+                            value={slotHex[slot.key]}
+                            class="token-picker-native"
+                            disabled={overridden}
+                            on:input={e => onSlotColorPick(slot.key, (e.target as HTMLInputElement).value)}
+                            aria-label={slot.label}
+                          />
+                        </div>
                         <!-- hex + alpha text input -->
                         <input
                           type="text"
@@ -393,25 +422,42 @@
                           placeholder={$_('settings.hexPlaceholder')}
                           disabled={overridden}
                           on:input={e => onSlotHexText(slot.key, (e.target as HTMLInputElement).value)}
+                          aria-label={`${slot.label} hex`}
                         />
                         <!-- alpha slider -->
                         <div class="alpha-slider-wrap" title={$_('settings.opacity')}>
-                          <div class="alpha-track" style="--color6: {slotHex[slot.key]}">
+                          <div
+                            class="alpha-track"
+                            style="--color6: {slotHex[slot.key]}; --alpha-pct: {Math.round(slotAlpha[slot.key] * 100)}%"
+                          >
+                            <div class="alpha-thumb" aria-hidden="true"></div>
                             <input
                               type="range" min="0" max="1" step="0.01"
                               value={slotAlpha[slot.key]}
                               class="alpha-range"
                               disabled={overridden}
                               on:input={e => onSlotAlpha(slot.key, parseFloat((e.target as HTMLInputElement).value))}
+                              aria-label={`${slot.label} opacity`}
                             />
                           </div>
                           <span class="slider-val">{Math.round(slotAlpha[slot.key] * 100)}%</span>
                         </div>
-                        {#if current !== null}
-                          <button class="btn-reset-token" disabled={overridden} on:click={() => resetColorToken(slot.key)} title={$_('settings.resetToDefault')}>✕</button>
-                        {:else}
-                          <span class="token-default-badge">{$_('settings.defaultBadge')}</span>
-                        {/if}
+                        <div class="token-action-slot">
+                          {#if current !== null}
+                            <button
+                              type="button"
+                              class="btn-reset-token"
+                              disabled={overridden}
+                              on:click={() => resetColorToken(slot.key)}
+                              title={$_('settings.resetToDefault')}
+                              aria-label={$_('settings.resetToDefault')}
+                            >
+                              <Icon name="refresh-cw" size={12} />
+                            </button>
+                          {:else}
+                            <span class="token-default-badge">{$_('settings.defaultBadge')}</span>
+                          {/if}
+                        </div>
                       </div>
                     </div>
                   {/each}
@@ -645,12 +691,20 @@
   .color-picker-input {
     width: 36px;
     height: 36px;
-    padding: 2px;
+    padding: 0;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     background: var(--bg-surface);
     cursor: pointer;
     flex-shrink: 0;
+    overflow: hidden;
+  }
+  .color-picker-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .color-picker-input::-webkit-color-swatch {
+    border: none;
+    border-radius: calc(var(--radius-sm) - 1px);
   }
 
   .color-hex-input {
@@ -662,6 +716,11 @@
     color: var(--text-primary);
     font-size: var(--font-size-sm);
     font-family: monospace;
+    transition: border-color var(--transition-fast);
+  }
+  .color-hex-input:focus {
+    outline: none;
+    border-color: var(--accent-primary);
   }
 
   .btn-add-color {
@@ -676,27 +735,84 @@
   }
   .btn-add-color:hover { background: var(--accent-hover); }
 
+  .section-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+  }
+
+  .custom-colors-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .custom-colors-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+    color: var(--accent-primary);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .btn-reset-small {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm, 6px);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast), opacity var(--transition-fast);
+  }
+  .btn-reset-small:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--text-secondary);
+    background: var(--bg-highlight);
+  }
+  .btn-reset-small:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
   /* ── Color token grid & categories ── */
 
   .color-token-categories {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    margin-top: 12px;
+    margin-top: 10px;
   }
 
   .color-category-group {
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-md, 8px);
-    padding: 12px 14px;
+    border-radius: var(--radius-md, 10px);
+    padding: 14px 16px;
   }
 
   .color-category-title {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin-bottom: 8px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-subdued);
+    margin-bottom: 6px;
     display: block;
   }
 
@@ -710,65 +826,125 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 7px 0;
-    border-bottom: 1px solid var(--border-color);
+    gap: 14px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-subtle, var(--border-color));
     opacity: 1;
     transition: opacity 0.15s ease;
   }
 
   .color-token-row:last-child {
     border-bottom: none;
+    padding-bottom: 2px;
   }
 
   .color-token-row.disabled {
     opacity: 0.45;
   }
 
+  .token-info {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 120px;
+  }
+
   .token-label {
     font-size: var(--font-size-sm);
     color: var(--text-secondary);
-    flex: 1;
-    min-width: 120px;
+    transition: color var(--transition-fast);
+  }
+
+  .color-token-row.customized .token-label {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  .token-modified-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-primary);
+    flex-shrink: 0;
   }
 
   .token-controls {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
   }
 
-  .token-picker {
-    width: 26px;
-    height: 26px;
-    padding: 1px;
-    border-radius: var(--radius-sm, 4px);
+  .token-swatch-wrap {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    overflow: hidden;
+    flex-shrink: 0;
+    background-color: #fff;
+    background-image:
+      linear-gradient(45deg, #ccc 25%, transparent 25%),
+      linear-gradient(-45deg, #ccc 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #ccc 75%),
+      linear-gradient(-45deg, transparent 75%, #ccc 75%);
+    background-size: 8px 8px;
+    background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+    transition: border-color var(--transition-fast), transform var(--transition-fast);
+  }
+  .token-swatch-wrap::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-color: var(--swatch-color, #000);
+    opacity: var(--swatch-alpha, 1);
+    pointer-events: none;
+  }
+  .token-swatch-wrap:hover {
+    border-color: var(--text-secondary);
+  }
+
+  .token-picker-native {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+  .token-picker-native:disabled {
+    cursor: default;
   }
 
   /* narrower hex field inside token rows */
   .token-hex {
-    width: 74px;
-    height: 26px;
-    font-size: 11px;
-    padding: 3px 6px;
+    width: 82px;
+    height: 28px;
+    font-size: 12px;
+    padding: 0 6px;
     box-sizing: border-box;
     text-align: center;
+    background: var(--bg-base);
   }
 
   /* alpha slider composite */
   .alpha-slider-wrap {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
   }
 
   /* checkerboard + gradient track */
   .alpha-track {
     position: relative;
-    width: 52px;
+    width: 72px;
     height: 14px;
-    border-radius: 3px;
+    border-radius: 999px;
     /* checkerboard underneath */
     background-image:
       linear-gradient(45deg, #888 25%, transparent 25%),
@@ -787,55 +963,87 @@
     content: '';
     position: absolute;
     inset: 0;
-    border-radius: 3px;
+    border-radius: 999px;
     background: linear-gradient(to right, transparent, var(--color6, #000));
     pointer-events: none;
   }
 
+  .alpha-thumb {
+    position: absolute;
+    top: 50%;
+    left: var(--alpha-pct, 100%);
+    transform: translate(-50%, -50%);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #fff;
+    border: 2px solid var(--accent-primary);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    z-index: 1;
+    transition: transform var(--transition-fast);
+  }
+
+  .alpha-track:hover .alpha-thumb {
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+
   .alpha-range {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    inset: -6px -4px;
+    width: calc(100% + 8px);
+    height: calc(100% + 12px);
     opacity: 0;
     cursor: pointer;
     margin: 0;
+    z-index: 2;
   }
 
   .slider-val {
     font-size: 11px;
     color: var(--text-subdued);
     font-family: monospace;
-    min-width: 30px;
+    font-variant-numeric: tabular-nums;
+    min-width: 34px;
     text-align: right;
   }
 
+  .token-action-slot {
+    width: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
   .btn-reset-token {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
-    color: var(--text-subdued);
-    background: transparent;
-    border: none;
-    border-radius: 3px;
+    color: var(--text-secondary);
+    background: var(--bg-base);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
     cursor: pointer;
-    transition: color var(--transition-fast), background var(--transition-fast);
+    transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
   }
-  .btn-reset-token:hover {
+  .btn-reset-token:hover:not(:disabled) {
     color: var(--error-color, #ff4d4f);
-    background: rgba(255, 77, 79, 0.1);
+    border-color: color-mix(in srgb, var(--error-color, #ff4d4f) 50%, transparent);
+    background: color-mix(in srgb, var(--error-color, #ff4d4f) 10%, transparent);
   }
 
   .token-default-badge {
     font-size: 10px;
     color: var(--text-subdued);
-    font-style: italic;
-    width: 22px;
-    text-align: center;
-    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-base);
+    border: 1px solid var(--border-color);
+    opacity: 0.8;
+    white-space: nowrap;
   }
 
   .match-player-row {
@@ -862,33 +1070,115 @@
     min-width: 44px;
     min-height: 44px;
   }
-  :global(html.layout-mobile) .btn-reset-token {
-    min-width: 44px;
-    min-height: 44px;
-  }
   :global(html.layout-mobile) .btn-add-color,
   :global(html.layout-mobile) .btn-pick-file,
   :global(html.layout-mobile) .btn-goto-skins,
   :global(html.layout-mobile) .btn-reset-small {
-    min-height: 44px;
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+  :global(html.layout-mobile) .color-category-group {
+    padding: 12px;
+    border-radius: 12px;
   }
   :global(html.layout-mobile) .color-token-row {
+    position: relative;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    padding: 8px 0;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 0;
+  }
+  :global(html.layout-mobile) .token-info {
+    min-height: 30px;
+    padding-right: 68px;
   }
   :global(html.layout-mobile) .token-controls {
     width: 100%;
-    justify-content: space-between;
+    gap: 10px;
+  }
+  :global(html.layout-mobile) .token-swatch-wrap {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
   }
   :global(html.layout-mobile) .token-hex {
+    width: 90px;
+    height: 38px;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+  :global(html.layout-mobile) .alpha-slider-wrap {
     flex: 1;
-    max-width: 80px;
+    min-width: 0;
+    gap: 8px;
   }
   :global(html.layout-mobile) .alpha-track {
     flex: 1;
-    max-width: 60px;
+    width: auto;
+    height: 18px;
+  }
+  :global(html.layout-mobile) .alpha-thumb {
+    width: 16px;
+    height: 16px;
+  }
+  :global(html.layout-mobile) .token-action-slot {
+    position: absolute;
+    top: 9px;
+    right: 0;
+    width: auto;
+  }
+  :global(html.layout-mobile) .btn-reset-token {
+    min-width: 40px;
+    min-height: 36px;
+    border-radius: 8px;
+  }
+  :global(html.layout-mobile) .token-default-badge {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+
+  @media (max-width: 560px) {
+    .color-token-row {
+      position: relative;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      padding: 12px 0;
+    }
+    .token-info {
+      min-height: 28px;
+      padding-right: 64px;
+    }
+    .token-controls {
+      width: 100%;
+      gap: 10px;
+    }
+    .token-swatch-wrap {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+    }
+    .token-hex {
+      width: 88px;
+      height: 36px;
+      font-size: 13px;
+    }
+    .alpha-slider-wrap {
+      flex: 1;
+      min-width: 0;
+      gap: 8px;
+    }
+    .alpha-track {
+      flex: 1;
+      width: auto;
+      height: 16px;
+    }
+    .token-action-slot {
+      position: absolute;
+      top: 9px;
+      right: 0;
+      width: auto;
+    }
   }
 
   /* ── Background controls ── */

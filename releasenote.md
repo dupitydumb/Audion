@@ -11,12 +11,15 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - Fixed fast-loading and cached streams occasionally staying stuck in a loading state after playback had already started.
 - Fixed the Mobile Home top header crowding/truncating the greeting and fixed the overflow menu (`⋮`) button not opening on tap.
 - Fixed the Stats for Nerds specification grid collapsing vertically (`Format & Codec` / `Resolution & Bitrate`) and resolved missing translation keys in the signal chain view.
+- Fixed MusicBrainz API requests frequently returning HTTP 503 by adding a global 1.15 s rate-limit gate, automatic 503/429 backoff retries, and an in-memory TTL response cache (15 min for searches, 1 hour for details and Wikipedia summaries).
+- Fixed external artwork and avatar URLs (such as `yt3.googleusercontent.com`) staying broken when rate-limited by showing the SVG placeholder immediately and automatically retrying in the background with exponential backoff.
 
 ### Mobile & UI Improvements
 
 - **Fullscreen Mobile Player Overhaul**: Redesigned the mobile fullscreen player with a symmetric 3-column top bar (`Close`, centered source title, `More`), a thumb-zone bottom action bar (`Connect`, `Lyrics`, `Queue`), a full-width scrubber with buffered progress track and floating seek-time tooltip, centered audio quality badge in the timestamp row, a fixed-height framed lyrics preview card, and a sticky mini track header with compact playback controls in portrait full-lyrics mode.
 - **Share Song, Album & Playlist Cards**: Added shareable card composers for songs, albums, and playlists across both desktop and mobile (matching the Lyric Card's *Poster*, *Vinyl*, *Print*, and *Swiss* themes in `1:1` Square and `9:16` Story formats), complete with 2×2 playlist cover collages, customizable detail toggles (album/duration/audio format/track count/tracklist preview), and one-click Save, Copy, and Share actions.
 - **Mobile Bottom Navbar Highlight**: Replaced the floating gray icon pill in the mobile bottom navigation bar with a sliding top accent indicator bar and accented active icon/label styling.
+- **Custom Colors Polish (Desktop & Mobile)**: Refined Settings → Appearance → Custom Colors with checkerboard-backed color swatches, a visible opacity slider thumb, customized token count and reset buttons, aligned desktop rows, and a two-row mobile layout with larger touch targets and a full-width opacity slider.
 
 - **Native Gestures & Motion**: Improved Full-Screen Player drag-to-dismiss with a unified sheet background, reactive scrim, and rounded top corners; added velocity-aware horizontal artwork swipe-to-skip; added iOS left-edge swipe-back navigation; and improved scrollable bottom-sheet drag and scrollable mobile context submenus.
 - **Haptic Feedback**: Added cross-platform tactile feedback (with reduced-motion support) across playback controls, swipe thresholds, long-press, bottom navigation, and context menus.

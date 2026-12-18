@@ -23,6 +23,7 @@
     import { pinnedItems, isPinned } from "$lib/stores/pinned";
     import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
     let currentScrollTop = getScroll("albums");
 
@@ -93,21 +94,9 @@
         });
     })();
 
-    // Image error cache
-    let failedImages = new Set<string>();
-    const MAX_FAILED_IMAGES = 200;
-
     function handleImageError(e: Event) {
         const img = e.target as HTMLImageElement;
-        if (failedImages.size >= MAX_FAILED_IMAGES) {
-            const toKeep = Array.from(failedImages).slice(
-                -MAX_FAILED_IMAGES / 2,
-            );
-            failedImages.clear();
-            toKeep.forEach((s) => failedImages.add(s));
-        }
-        failedImages.add(img.src);
-        failedImages = failedImages;
+        markImageFailed(img.currentSrc || img.src);
     }
 
     // Playback
@@ -241,7 +230,7 @@
             {/if}
         </svelte:fragment>
         <svelte:fragment slot="cover">
-            {#if cover && !failedImages.has(cover)}
+            {#if cover && !$failedImageUrls.has(cover)}
                 <img
                     src={cover}
                     alt={album.name}

@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import {
         tracks,
         albums,
@@ -1007,8 +1008,14 @@
                                                         on:keydown={(e) => handleKeydown(e, () => playApiTrack(item, chart.items))}
                                                     >
                                                         <div class="mini-art">
-                                                            {#if item.coverUrl}
-                                                                <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" />
+                                                            {#if item.coverUrl && !$failedImageUrls.has(item.coverUrl)}
+                                                                <img
+                                                                    src={item.coverUrl}
+                                                                    alt={item.title}
+                                                                    loading="lazy"
+                                                                    decoding="async"
+                                                                    on:error={() => markImageFailed(item.coverUrl)}
+                                                                />
                                                             {:else}
                                                                 <div class="mini-art-placeholder">
                                                                     <Icon name="music" size={18} />

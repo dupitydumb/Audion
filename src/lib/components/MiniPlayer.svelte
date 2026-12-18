@@ -23,6 +23,7 @@
     } from "$lib/stores/player";
     import { getAlbum, formatDuration, isTauri } from "$lib/api/tauri";
     import { resolveTrackCover } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { isBackgroundFrozen } from "$lib/stores/offstage";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { albumPalette } from "$lib/stores/palette";
@@ -402,8 +403,8 @@
                 <div class="content-layer layer-compact">
                     <!-- Art 26px left (inside curve) -->
                     <div class="art-compact" class:paused={!$isPlaying}>
-                        {#if albumArt && !imageLoadFailed}
-                            <img src={albumArt} alt="Art" decoding="async" on:error={() => (imageLoadFailed = true)} />
+                        {#if albumArt && !$failedImageUrls.has(albumArt)}
+                            <img src={albumArt} alt="Art" decoding="async" on:error={() => markImageFailed(albumArt)} />
                         {:else}
                             <div class="art-ph"><Icon name="music" size={13} /></div>
                         {/if}
@@ -433,8 +434,8 @@
             {:else if state === "peek"}
                 <div class="content-layer layer-peek">
                     <div class="art-compact peek-art" class:paused={!$isPlaying}>
-                        {#if albumArt && !imageLoadFailed}
-                            <img src={albumArt} alt="Art" decoding="async" on:error={() => (imageLoadFailed = true)} />
+                        {#if albumArt && !$failedImageUrls.has(albumArt)}
+                            <img src={albumArt} alt="Art" decoding="async" on:error={() => markImageFailed(albumArt)} />
                         {:else}
                             <div class="art-ph"><Icon name="music" size={12} /></div>
                         {/if}
@@ -474,8 +475,8 @@
                             data-tip={$_('player.openFullPlayer')}
                             aria-label={$_('player.openFullPlayer')}
                         >
-                            {#if albumArt && !imageLoadFailed}
-                                <img src={albumArt} alt="Art" decoding="async" on:error={() => (imageLoadFailed = true)} />
+                            {#if albumArt && !$failedImageUrls.has(albumArt)}
+                                <img src={albumArt} alt="Art" decoding="async" on:error={() => markImageFailed(albumArt)} />
                             {:else}
                                 <div class="art-ph"><Icon name="music" size={22} /></div>
                             {/if}

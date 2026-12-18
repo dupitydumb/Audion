@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import type { Track } from "$lib/api/tauri";
+  import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
   import { longpress } from "$lib/actions/longpress";
   import {
     formatDuration,
@@ -109,8 +110,6 @@
   let unregisterBack: (() => void) | null = null;
 
   // Cache structures
-  let failedImages = new Set<string>();
-  const MAX_FAILED_IMAGES = 200;
   const trackAlbumArtCache = new Map<number, string | null>();
   let albumMap = new Map<number, any>();
 
@@ -512,7 +511,6 @@
     }
     scrollParent?.removeEventListener("scroll", updateExternalMetrics);
     scrollParent = null;
-    failedImages.clear();
     trackAlbumArtCache.clear();
     albumMap.clear();
     availabilityCache.clear();
@@ -520,10 +518,6 @@
 
     resizeObserver?.disconnect();
     resizeObserver = undefined;
-
-    if (cleanupInterval) {
-      clearInterval(cleanupInterval);
-    }
 
     // Clean up drag listeners if component unmounts during drag
     if (cleanupDragListeners) {
@@ -538,28 +532,6 @@
       clearTimeout(justSwipedTimer);
     }
   });
-
-  // 6: cleanup interval
-  let cleanupInterval: number | undefined;
-
-  function startCleanupInterval() {
-    if (cleanupInterval || typeof window === "undefined") return;
-
-    cleanupInterval = window.setInterval(() => {
-      if (failedImages.size > MAX_FAILED_IMAGES) {
-        const toKeep = Array.from(failedImages).slice(-MAX_FAILED_IMAGES / 2);
-        failedImages.clear();
-        toKeep.forEach((src) => failedImages.add(src));
-        failedImages = failedImages;
-      }
-
-      // Stop interval if no failed images
-      if (failedImages.size === 0 && cleanupInterval) {
-        clearInterval(cleanupInterval);
-        cleanupInterval = undefined;
-      }
-    }, 300000);
-  }
 
   // Cached cover lookup - resolution itself lives in the shared resolver
   function getTrackAlbumArt(track: Track): string | null {
@@ -862,17 +834,7 @@
   }
 
   function handleImageError(albumArt: string) {
-    if (failedImages.size >= MAX_FAILED_IMAGES) {
-      const toKeep = Array.from(failedImages).slice(-MAX_FAILED_IMAGES / 2);
-      failedImages.clear();
-      toKeep.forEach((src) => failedImages.add(src));
-    }
-
-    failedImages.add(albumArt);
-    failedImages = failedImages;
-
-    // Start cleanup interval if needed
-    startCleanupInterval();
+    markImageFailed(albumArt);
   }
 
   // ── Drag and drop for playlist reordering ──
@@ -1716,7 +1678,7 @@
               multiSelectMode={effectiveMultiSelectMode}
               {playingTrackId}
               isPlaying={$isPlaying}
-              {failedImages}
+              failedImages={$failedImageUrls}
               {showAdvancedMetadata}
               isDragging={draggedIndex === actualIndex}
               isDragOver={dragOverIndex === actualIndex}

@@ -19,6 +19,7 @@
   import { pinnedItems, isPinned } from "$lib/stores/pinned";
   import { buildArtistContextMenu } from "$lib/menus/contextMenus";
   import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+  import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
   let currentScrollTop = getScroll("artists");
 
@@ -125,13 +126,7 @@
 
   function handleImageError(e: Event) {
     const img = e.target as HTMLImageElement;
-    if (failedImages.size >= MAX_FAILED_IMAGES) {
-      const toKeep = Array.from(failedImages).slice(-MAX_FAILED_IMAGES / 2);
-      failedImages.clear();
-      toKeep.forEach((s) => failedImages.add(s));
-    }
-    failedImages.add(img.src);
-    failedImages = failedImages;
+    markImageFailed(img.currentSrc || img.src);
   }
 
   // Playback
@@ -257,7 +252,7 @@
     on:pause={togglePlay}
   >
     <svelte:fragment slot="cover">
-      {#if pictureUrl && !failedImages.has(pictureUrl)}
+      {#if pictureUrl && !$failedImageUrls.has(pictureUrl)}
         <img
           src={pictureUrl}
           alt={artist.name}

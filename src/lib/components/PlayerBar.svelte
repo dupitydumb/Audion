@@ -5,6 +5,7 @@
     import { cubicOut } from "svelte/easing";
     import { artCrossfadeOut, iconPopTransition } from "$lib/motion";
     import { get } from "svelte/store";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import {
         currentTrack,
         isPlaying,
@@ -490,12 +491,12 @@
                 >
                     {#key $currentTrack.id}
                         <div class="album-art-inner" in:fly={{ y: 6, duration: 220, easing: cubicOut }} out:artCrossfadeOut>
-                            {#if albumArt && !imageLoadFailed}
+                            {#if albumArt && !$failedImageUrls.has(albumArt)}
                                 <img
                                     src={albumArt}
                                     alt={$currentTrack.album || "Album art"}
                                     decoding="async"
-                                    on:error={() => (imageLoadFailed = true)}
+                                    on:error={() => markImageFailed(albumArt)}
                                 />
                             {:else}
                                 <div class="album-art-placeholder">

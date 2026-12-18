@@ -41,6 +41,7 @@
   import { customArtworks } from "$lib/stores/customArtwork";
   import Icon from "$lib/components/Icon.svelte";
   import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
+  import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
   let albumArt: string | null = null;
   let imageLoadFailed = false;
@@ -715,11 +716,11 @@
           >
             <div class="mini-cover">
               <div class="mini-cover-inner">
-                {#if albumArt && !imageLoadFailed}
+                {#if albumArt && !$failedImageUrls.has(albumArt)}
                   <img
                     src={albumArt}
                     alt="Cover art"
-                    on:error={() => (imageLoadFailed = true)}
+                    on:error={() => markImageFailed(albumArt)}
                   />
                 {:else}
                   <div class="cover-placeholder">

@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import type { Album, Track } from "$lib/api/tauri";
     import {
         getAlbumsByArtist,
@@ -519,12 +520,12 @@
                 class="artist-avatar"
                 style:view-transition-name={$activeHeroKey === `artist:${artistName}` ? "active-hero-art" : "none"}
             >
-                {#if artistPictureUrl && !failedImage}
+                {#if artistPictureUrl && !failedImage && !$failedImageUrls.has(artistPictureUrl)}
                     <img
                         src={artistPictureUrl}
                         alt={artistName}
                         class="artist-picture"
-                        on:error={handleImageError}
+                        on:error={() => markImageFailed(artistPictureUrl)}
                     />
                 {:else}
                     <span class="artist-initial"
@@ -822,17 +823,14 @@
                                         ariaLabel={item.title}
                                     >
                                         <svelte:fragment slot="cover">
-                                            {#if !failedCovers.has(item.mbid)}
+                                            {#if item.cover_url && !failedCovers.has(item.mbid) && !$failedImageUrls.has(item.cover_url)}
                                                 <img
                                                     class="disco-cover"
                                                     src={item.cover_url}
                                                     alt={item.title}
                                                     loading="lazy"
                                                     decoding="async"
-                                                    on:error={() =>
-                                                        handleCoverError(
-                                                            item.mbid,
-                                                        )}
+                                                    on:error={() => markImageFailed(item.cover_url)}
                                                 />
                                             {:else}
                                                 <div
