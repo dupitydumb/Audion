@@ -9,8 +9,12 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - Fixed Opus streams (such as YouTube WebM audio) being downloaded twice before playing.
 - Fixed the download progress bar jumping to 100% early while reading stream metadata or seeking.
 - Fixed fast-loading and cached streams occasionally staying stuck in a loading state after playback had already started.
+- Fixed the Mobile Home top header crowding/truncating the greeting and fixed the overflow menu (`⋮`) button not opening on tap.
+- Fixed the Stats for Nerds specification grid collapsing vertically (`Format & Codec` / `Resolution & Bitrate`) and resolved missing translation keys in the signal chain view.
 
 ### Mobile & UI Improvements
+
+- **Fullscreen Mobile Player Overhaul**: Redesigned the mobile fullscreen player with a symmetric 3-column top bar (`Close`, centered source title, `More`), a thumb-zone bottom action bar (`Connect`, `Lyrics`, `Queue`), a full-width scrubber with buffered progress track and floating seek-time tooltip, centered audio quality badge in the timestamp row, a fixed-height framed lyrics preview card, and a sticky mini track header with compact playback controls in portrait full-lyrics mode.
 
 - **Native Gestures & Motion**: Improved Full-Screen Player drag-to-dismiss with a unified sheet background, reactive scrim, and rounded top corners; added velocity-aware horizontal artwork swipe-to-skip; added iOS left-edge swipe-back navigation; and improved scrollable bottom-sheet drag and scrollable mobile context submenus.
 - **Haptic Feedback**: Added cross-platform tactile feedback (with reduced-motion support) across playback controls, swipe thresholds, long-press, bottom navigation, and context menus.
@@ -22,6 +26,7 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - **Plain-English Quality Verdict & Tips**: Redesigned the Stats for Nerds HUD with a clear quality verdict (*Bit-Perfect*, *Lossless*, *Processed*, or fallback warning), plain-English explanations for active DSP/resampling/output modes, and one-click Copy Diagnostics export.
 - **Audio Settings Deep-Links**: Added quick-action links on signal notes to jump directly to the relevant Audio or Playback setting (Exclusive Mode, Output Device, Equalizer, ReplayGain, Limiter, Crossfade, Skip Silence, Automix) with automatic scroll and highlight feedback.
 - **Richer Engine & Stream Telemetry**: Extended the native Rust audio engine and signal chain with structured reason codes, container format, derived bitrate, file/stream byte size, sanitized stream host, live stream buffer percentage, channel layout, EQ band/preamp telemetry, and external DAC/transport badges, paired with a collapsible technical signal-path accordion and tabular-numeral specification grid.
+- **Improved Signal Chain UI**: Removed the Signal Notes & Tips card from Stats for Nerds in favor of a cleaner, expandable signal-path visualization with status-colored stage connectors, wrapping tabular-numeral metric tokens, and an `Expand all` / `Collapse` toggle.
 
 ### Mobile Direct & Exclusive USB DAC Audio
 
