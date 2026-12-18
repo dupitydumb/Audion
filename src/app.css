@@ -1,5 +1,5 @@
-/* Rlist - Global Styles */
-/* Spotify-inspired dark theme */
+/* Audion - Global Styles */
+/* Unified dark & light design system with native mobile platform tuning */
 
 :root {
   /* Colors */
@@ -33,11 +33,18 @@
   --accent-info: #6C5CE7;
 
   /* Theme-aware subtle surfaces & contrast */
-  --text-on-accent: #000000;
+  --text-on-accent: #ffffff;
   --surface-subtle: color-mix(in srgb, var(--text-primary) 7%, transparent);
   --surface-subtle-hover: color-mix(in srgb, var(--text-primary) 12%, transparent);
   --border-subtle: color-mix(in srgb, var(--text-primary) 10%, transparent);
   --backdrop-modal: rgba(0, 0, 0, 0.6);
+
+  /* Unified-with-native-tuning mobile chrome surfaces */
+  --chrome-surface: rgba(22, 22, 27, 0.84);
+  --chrome-surface-strong: rgba(24, 24, 30, 0.94);
+  --chrome-blur: blur(18px) saturate(160%);
+  --chrome-border-top: rgba(255, 255, 255, 0.09);
+  --chrome-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
 
   /* Sizing */
   --sidebar-width: 280px;
@@ -45,9 +52,9 @@
   --header-height: 64px;
 
   /* Mobile Chrome Dimensions */
-  --mobile-nav-height: 64px;
-  --mobile-mini-player-height: 64px;
-  --mobile-mini-player-gap: 8px;
+  --mobile-nav-height: 56px;
+  --mobile-mini-player-height: 58px;
+  --mobile-mini-player-gap: 6px;
 
   /* Z-index Scale */
   --z-sticky: 100;
@@ -345,7 +352,7 @@ textarea {
   z-index: var(--z-dialog, 5000);
   padding: var(--spacing-sm) var(--spacing-md);
   background: var(--accent-primary);
-  color: var(--text-on-accent, #000000);
+  color: var(--text-on-accent, #ffffff);
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-sm);
   border-radius: 0 0 var(--radius-md) 0;
@@ -709,24 +716,35 @@ html.layout-mobile .carousel-container::-webkit-scrollbar {
    LIGHT MODE SUPPORT
    ============================================ */
 :root[data-theme="light"] {
-  --bg-base: #f5f5f5;
+  --bg-base: #f5f5f7;
   --bg-elevated: #ffffff;
-  --bg-surface: #e8e8e8;
-  --bg-highlight: #d4d4d4;
-  --bg-press: #c0c0c0;
+  --bg-surface: #ebebf0;
+  --bg-highlight: #dcdce4;
+  --bg-press: #cccce0;
+  --sidebar-bg: #efeff4;
+  --player-bg: #ffffff;
 
-  --accent-primary: #1DB954;
-  --accent-hover: #17a447;
-  --accent-subtle: rgba(29, 185, 84, 0.12);
+  --accent-primary: #5848d6;
+  --accent-hover: #4938c7;
+  --accent-subtle: rgba(88, 72, 214, 0.12);
+  --accent-success: #5848d6;
+  --accent-info: #5848d6;
+  --text-on-accent: #ffffff;
 
-  --text-primary: #121212;
-  --text-secondary: #333333;
-  --text-subdued: #555555;
-  --text-tertiary: #888888;
+  --text-primary: #121216;
+  --text-secondary: #3a3a44;
+  --text-subdued: #60606e;
+  --text-tertiary: #8c8c9a;
 
-  --border-color: #d0d0d0;
+  --border-color: rgba(18, 18, 22, 0.1);
   --error-color: #d32f2f;
   --accent-error: #d32f2f;
+  --backdrop-modal: rgba(0, 0, 0, 0.42);
+
+  --chrome-surface: rgba(255, 255, 255, 0.86);
+  --chrome-surface-strong: rgba(255, 255, 255, 0.96);
+  --chrome-border-top: rgba(18, 18, 22, 0.08);
+  --chrome-shadow: 0 8px 24px rgba(18, 18, 22, 0.12);
 
   --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.12);
@@ -735,24 +753,35 @@ html.layout-mobile .carousel-container::-webkit-scrollbar {
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
-    --bg-base: #f5f5f5;
+    --bg-base: #f5f5f7;
     --bg-elevated: #ffffff;
-    --bg-surface: #e8e8e8;
-    --bg-highlight: #d4d4d4;
-    --bg-press: #c0c0c0;
+    --bg-surface: #ebebf0;
+    --bg-highlight: #dcdce4;
+    --bg-press: #cccce0;
+    --sidebar-bg: #efeff4;
+    --player-bg: #ffffff;
 
-    --accent-primary: #1DB954;
-    --accent-hover: #17a447;
-    --accent-subtle: rgba(29, 185, 84, 0.12);
+    --accent-primary: #5848d6;
+    --accent-hover: #4938c7;
+    --accent-subtle: rgba(88, 72, 214, 0.12);
+    --accent-success: #5848d6;
+    --accent-info: #5848d6;
+    --text-on-accent: #ffffff;
 
-    --text-primary: #121212;
-    --text-secondary: #333333;
-    --text-subdued: #555555;
-    --text-tertiary: #888888;
+    --text-primary: #121216;
+    --text-secondary: #3a3a44;
+    --text-subdued: #60606e;
+    --text-tertiary: #8c8c9a;
 
-    --border-color: #d0d0d0;
+    --border-color: rgba(18, 18, 22, 0.1);
     --error-color: #d32f2f;
     --accent-error: #d32f2f;
+    --backdrop-modal: rgba(0, 0, 0, 0.42);
+
+    --chrome-surface: rgba(255, 255, 255, 0.86);
+    --chrome-surface-strong: rgba(255, 255, 255, 0.96);
+    --chrome-border-top: rgba(18, 18, 22, 0.08);
+    --chrome-shadow: 0 8px 24px rgba(18, 18, 22, 0.12);
 
     --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.08);
     --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.12);
@@ -805,10 +834,50 @@ html.layout-mobile .mobile-menu-sheet {
   contain: layout style;
 }
 
+/* Intentional OS Surface Tuning (Unified Audion language, native depth) */
+html.platform-ios {
+  --chrome-surface: rgba(22, 22, 27, 0.78);
+  --chrome-blur: blur(20px) saturate(165%);
+}
+
+html.platform-ios[data-theme="light"] {
+  --chrome-surface: rgba(255, 255, 255, 0.78);
+}
+
+@media (prefers-color-scheme: light) {
+  html.platform-ios:not([data-theme="dark"]) {
+    --chrome-surface: rgba(255, 255, 255, 0.78);
+  }
+}
+
+html.platform-android {
+  --chrome-surface: rgba(32, 32, 38, 0.94);
+  --chrome-surface-strong: #202026;
+  --chrome-blur: blur(10px);
+  --chrome-border-top: rgba(255, 255, 255, 0.1);
+  --chrome-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+html.platform-android[data-theme="light"] {
+  --chrome-surface: rgba(255, 255, 255, 0.96);
+  --chrome-surface-strong: #ffffff;
+  --chrome-border-top: rgba(18, 18, 22, 0.09);
+  --chrome-shadow: 0 8px 24px rgba(18, 18, 22, 0.14);
+}
+
+@media (prefers-color-scheme: light) {
+  html.platform-android:not([data-theme="dark"]) {
+    --chrome-surface: rgba(255, 255, 255, 0.96);
+    --chrome-surface-strong: #ffffff;
+    --chrome-border-top: rgba(18, 18, 22, 0.09);
+    --chrome-shadow: 0 8px 24px rgba(18, 18, 22, 0.14);
+  }
+}
+
 html.platform-android .mobile-menu-sheet {
-  background: color-mix(in srgb, var(--bg-elevated) 97%, transparent);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  background: var(--chrome-surface-strong);
+  border-top: 1px solid var(--chrome-border-top);
+  box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.5);
 }
 
 html.platform-android .mobile-menu-backdrop {
@@ -816,10 +885,10 @@ html.platform-android .mobile-menu-backdrop {
   -webkit-backdrop-filter: none;
 }
 
-/* Disable backdrop-filter globally on Android to avoid GPU compositing overhead */
-html.platform-android *,
-html.platform-android *::before,
-html.platform-android *::after {
+/* Disable expensive backdrop blur only under explicit/low-power reduced-effects mode */
+html.reduced-effects *,
+html.reduced-effects *::before,
+html.reduced-effects *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

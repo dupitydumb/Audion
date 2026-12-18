@@ -19,6 +19,7 @@
   import { wsStore } from "$lib/stores/websocket";
   import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
   import { registerBackHandler } from "$lib/stores/mobile";
+  import { hapticSelection } from "$lib/utils/haptics";
   import { formatArtists } from "$lib/utils/artists";
   import Icon from "$lib/components/Icon.svelte";
   import AudioQualityBadge from "$lib/components/AudioQualityBadge.svelte";
@@ -155,7 +156,12 @@
         type="button"
         class="sheet-item"
         class:liked={isCurrentLiked}
-        on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+        on:click={() => {
+          if ($currentTrack) {
+            hapticSelection();
+            toggleLike($currentTrack.id);
+          }
+        }}
       >
         <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
         <span>{isCurrentLiked ? $_('contextMenu.unlike') : $_('contextMenu.like')}</span>
@@ -289,7 +295,7 @@
             type="button"
             class="sheet-timer-btn"
             class:active={$sleepTimerMode === 'duration' && $sleepTimerLastDurationMinutes === minutes}
-            on:click={() => { startSleepTimer(minutes); showMobileMenu = false; }}
+            on:click={() => { hapticSelection(); startSleepTimer(minutes); showMobileMenu = false; }}
           >
             {minutes}m
           </button>
@@ -298,7 +304,7 @@
           type="button"
           class="sheet-timer-btn end-track-btn"
           class:active={$sleepTimerMode === 'end_of_track'}
-          on:click={() => { startSleepTimerEndOfTrack(); showMobileMenu = false; }}
+          on:click={() => { hapticSelection(); startSleepTimerEndOfTrack(); showMobileMenu = false; }}
         >
           {$_('player.endOfTrack')}
         </button>
@@ -306,7 +312,7 @@
           <button
             type="button"
             class="sheet-timer-btn cancel"
-            on:click={() => { stopSleepTimer(); showMobileMenu = false; }}
+            on:click={() => { hapticSelection(); stopSleepTimer(); showMobileMenu = false; }}
           >
             {$_('common.cancel')}
           </button>
@@ -316,7 +322,7 @@
         type="button"
         class="sheet-timer-fade-toggle"
         class:active={$sleepTimerFadeEnabled}
-        on:click={() => toggleSleepTimerFade()}
+        on:click={() => { hapticSelection(); toggleSleepTimerFade(); }}
       >
         <Icon name="volume-2" size={14} />
         <span class="sheet-timer-fade-label">{$_('player.sleepTimerFade')}</span>
@@ -532,7 +538,7 @@
 
   .sheet-connected-badge {
     background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
     font-size: 0.7rem;
     font-weight: 700;
     width: 20px;
@@ -577,13 +583,13 @@
   }
 
   .sheet-timer-btn {
-    min-height: 40px;
-    padding: 6px 16px;
-    border-radius: 20px;
+    min-height: 44px;
+    padding: 8px 16px;
+    border-radius: 22px;
     border: 1px solid var(--border-subtle, var(--border-color));
     background: var(--surface-subtle, var(--bg-surface));
     color: var(--text-secondary);
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     font-weight: 500;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -598,7 +604,7 @@
   .sheet-timer-btn.active {
     background: var(--accent-primary);
     border-color: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
     font-weight: 600;
   }
 
@@ -613,13 +619,13 @@
     gap: 8px;
     margin: 10px 0 0 36px;
     padding: 8px 12px;
-    min-height: 40px;
+    min-height: 44px;
     width: calc(100% - 36px);
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle, var(--border-color));
     background: var(--surface-subtle, var(--bg-surface));
     color: var(--text-secondary);
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     font-weight: 500;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
@@ -637,7 +643,7 @@
   }
 
   .sheet-timer-fade-pill {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 700;
     padding: 2px 8px;
     border-radius: var(--radius-full);
@@ -647,6 +653,6 @@
 
   .sheet-timer-fade-toggle.active .sheet-timer-fade-pill {
     background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
   }
 </style>

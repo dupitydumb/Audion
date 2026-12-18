@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const mockIsAndroid = vi.fn(() => false);
+const mockIsIOS = vi.fn(() => false);
 
 vi.mock('$lib/api/tauri', () => ({
     isAndroid: () => mockIsAndroid(),
+    isIOS: () => mockIsIOS(),
 }));
 
 vi.mock('$lib/stores/ui', async () => {
@@ -13,11 +15,13 @@ vi.mock('$lib/stores/ui', async () => {
     };
 });
 
-describe('mobile store Android platform class', () => {
+describe('mobile store platform classes', () => {
     let classes = new Set<string>();
 
     beforeEach(() => {
         classes = new Set<string>();
+        mockIsAndroid.mockReturnValue(false);
+        mockIsIOS.mockReturnValue(false);
         vi.stubGlobal('document', {
             documentElement: {
                 classList: {
@@ -55,9 +59,23 @@ describe('mobile store Android platform class', () => {
 
         expect(syncAndroidPlatformClass()).toBe(true);
         expect(classes.has('platform-android')).toBe(true);
+        expect(classes.has('platform-ios')).toBe(false);
 
         mockIsAndroid.mockReturnValue(false);
         expect(syncAndroidPlatformClass()).toBe(false);
         expect(classes.has('platform-android')).toBe(false);
+    });
+
+    it('toggles platform-ios on <html> based on isIOS()', async () => {
+        mockIsIOS.mockReturnValue(true);
+        const { syncPlatformClasses } = await import('./mobile');
+
+        syncPlatformClasses();
+        expect(classes.has('platform-ios')).toBe(true);
+        expect(classes.has('platform-android')).toBe(false);
+
+        mockIsIOS.mockReturnValue(false);
+        syncPlatformClasses();
+        expect(classes.has('platform-ios')).toBe(false);
     });
 });

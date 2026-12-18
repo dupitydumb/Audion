@@ -1,3 +1,5 @@
+import { hapticImpact } from '$lib/utils/haptics';
+
 export interface LongPressOptions {
   /** Called when a single-finger hold completes without moving past threshold. */
   onLongPress: (detail: { clientX: number; clientY: number; target: EventTarget | null }) => void;
@@ -46,6 +48,7 @@ export function longpress(node: HTMLElement, options: LongPressOptions) {
     timer = setTimeout(() => {
       timer = null;
       triggered = true;
+      hapticImpact('medium');
       opts.onLongPress({
         clientX: startX,
         clientY: startY,

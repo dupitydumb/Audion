@@ -25,10 +25,12 @@
   import {
     initMobileDetection,
     isMobile,
+    isIOSPlatform,
     useDesktopTitleBar,
     mobileSearchOpen,
     dispatchBackHandlers,
   } from "$lib/stores/mobile";
+  import { edgeSwipeBack } from "$lib/actions/edgeSwipeBack";
   import { initDpadNavigation } from "$lib/utils/dpadNavigation";
   import { initAndroidNotification } from "$lib/services/android-notification";
   import { initConsoleCapture } from "$lib/services/console-capture";
@@ -578,7 +580,28 @@
 
 <a href="#main-content" class="skip-link">{$_("app.skipToMainContent")}</a>
 
-<div class="app-content" class:mobile={$isMobile} class:has-titlebar={$useDesktopTitleBar} class:pip={$isMiniPlayer} class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen} id="main-content">
+<div
+  class="app-content"
+  class:mobile={$isMobile}
+  class:has-titlebar={$useDesktopTitleBar}
+  class:pip={$isMiniPlayer}
+  class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen}
+  id="main-content"
+  use:edgeSwipeBack={{
+    enabled:
+      $isMobile &&
+      $isIOSPlatform &&
+      $navigationHistory.canGoBack &&
+      !$isFullScreen &&
+      !$isQueueVisible &&
+      !$contextMenu.visible &&
+      !$pluginDrawerOpen &&
+      !$mobileSearchOpen,
+    onBack: () => {
+      if (!dispatchBackHandlers()) goBack();
+    },
+  }}
+>
   <slot />
 </div>
 
@@ -686,7 +709,7 @@
     padding-top: var(--safe-area-top, 0px);
     padding-right: var(--safe-area-right, 0px);
     /* single bottom clearance driven by --bottom-chrome-inset (updates when .has-mini-player is active) */
-    padding-bottom: var(--bottom-chrome-inset, calc(var(--mobile-nav-height, 64px) + var(--safe-area-bottom, 0px)));
+    padding-bottom: var(--bottom-chrome-inset, calc(var(--mobile-nav-height, 56px) + var(--safe-area-bottom, 0px)));
     padding-left: var(--safe-area-left, 0px);
   }
 

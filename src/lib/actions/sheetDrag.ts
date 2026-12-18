@@ -18,6 +18,20 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
   let lockedAxis: 'vertical' | 'horizontal' | null = null;
   let rafId: number | null = null;
   let pendingY = 0;
+  let activeScrollableChild: HTMLElement | null = null;
+
+  function findScrollableAncestor(target: HTMLElement | null): HTMLElement | null {
+    let el: HTMLElement | null = target;
+    while (el && el !== node) {
+      const style = window.getComputedStyle(el);
+      const oy = style.overflowY;
+      if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollHeight > el.clientHeight + 1) {
+        return el;
+      }
+      el = el.parentElement;
+    }
+    return null;
+  }
 
   function cancelPendingFrame() {
     if (rafId !== null) {
@@ -60,9 +74,12 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
     const target = e.target as HTMLElement | null;
     fromHandle = Boolean(target?.closest('.sheet-handle-zone, .sheet-handle'));
 
-    // Outside the handle, only allow drag-down when scrolled to the top
-    const scrollableChild = target?.closest('.queue-content, .lyrics-content') as HTMLElement | null;
-    if (!fromHandle && (node.scrollTop > 1 || (scrollableChild && scrollableChild.scrollTop > 1))) return;
+    // Outside the handle, only allow drag-down when both sheet and any nested scrollable container are at top
+    activeScrollableChild = findScrollableAncestor(target);
+    if (!fromHandle && (node.scrollTop > 1 || (activeScrollableChild && activeScrollableChild.scrollTop > 1))) {
+      activeScrollableChild = null;
+      return;
+    }
 
     startY = e.touches[0].clientY;
     startX = e.touches[0].clientX;
@@ -97,7 +114,8 @@ export function sheetDragDismiss(node: HTMLElement, initialOptions: SheetDragOpt
 
     if (lockedAxis !== 'vertical') return;
 
-    if (!fromHandle && node.scrollTop > 1) {
+    if (!fromHandle && (node.scrollTop > 1 || (activeScrollableChild && activeScrollableChild.scrollTop > 1))) {
+      activeScrollableChild = null;
       reset();
       return;
     }

@@ -56,6 +56,7 @@
   import { providersStore } from "$lib/plugins/providers";
   import TrackListHeader from "./TrackListHeader.svelte";
   import TrackListRow from "./TrackListRow.svelte";
+  import { hapticImpact } from "$lib/utils/haptics";
 
   // MetadataModal state
   let metadataModalTrack: Track | null = null;
@@ -1032,6 +1033,7 @@
   let swipingInner: HTMLElement | null = null;
   let swipeTrackId: number | null = null;
   let swipeCommitted = false;
+  let swipeReadyHapticSent = false;
   let justSwiped = false;
   let justSwipedTimer: ReturnType<typeof setTimeout> | null = null;
   const SWIPE_THRESHOLD = 80; // px to trigger add-to-queue
@@ -1048,6 +1050,7 @@
     swipeStartY = touch.clientY;
     swipeDeltaX = 0;
     swipeCommitted = false;
+    swipeReadyHapticSent = false;
 
     const row = (e.target as HTMLElement).closest(".track-row") as HTMLElement | null;
     if (row) {
@@ -1090,6 +1093,7 @@
     // Only right-swipe
     if (dx < 0) {
       swipeDeltaX = 0;
+      swipeReadyHapticSent = false;
       if (swipingInner) swipingInner.style.transform = "";
       swipingRow.classList.remove("swipe-queue-ready");
       return;
@@ -1105,10 +1109,15 @@
       swipeRafId = requestAnimationFrame(flushSwipeTransform);
     }
 
-    // Visual feedback: change bg when past threshold
+    // Visual & haptic feedback when crossing threshold
     if (swipeDeltaX >= SWIPE_THRESHOLD) {
+      if (!swipeReadyHapticSent) {
+        swipeReadyHapticSent = true;
+        hapticImpact("light");
+      }
       swipingRow.classList.add("swipe-queue-ready");
     } else {
+      swipeReadyHapticSent = false;
       swipingRow.classList.remove("swipe-queue-ready");
     }
   }

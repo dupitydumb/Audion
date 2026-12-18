@@ -319,7 +319,7 @@
         overflow-y: auto;
         overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
-        padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px));
+        padding: var(--spacing-sm) var(--spacing-md) var(--spacing-lg);
         display: flex;
         flex-direction: column;
         gap: var(--spacing-md);
@@ -412,7 +412,7 @@
 
     .liked-thumb {
         background: linear-gradient(135deg, var(--accent-primary) 0%, color-mix(in srgb, var(--accent-primary) 55%, #121212) 100%);
-        color: var(--text-on-accent, #000000);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .artist-initial {

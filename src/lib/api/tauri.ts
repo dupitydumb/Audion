@@ -10,6 +10,15 @@ export function isAndroid(): boolean {
     return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 }
 
+// Check if running on iOS / iPadOS
+export function isIOS(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent;
+    if (/iphone|ipad|ipod/i.test(ua)) return true;
+    // iPadOS 13+ reports Macintosh in UA with multi-touch support
+    return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+}
+
 // =============================================================================
 // LINUX PLATFORM DETECTION
 // =============================================================================

@@ -83,6 +83,31 @@
     import { fade, fly } from "svelte/transition";
     import { isReducedMotion } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
+    import { hapticSelection } from "$lib/utils/haptics";
+
+    const PEER_TAB_VIEWS = new Set(["home", "library-all", "discover", "plugins"]);
+    const LIBRARY_SUBTABS = ["library-all", "tracks", "albums", "artists", "playlists"] as const;
+    type LibrarySubtab = (typeof LIBRARY_SUBTABS)[number];
+
+    let lastViewType: string = $currentView.type;
+    let mobileTransitionMode: "crossfade" | "subtab" | "push" = "crossfade";
+    let subtabDelta = 1;
+
+    $: if ($currentView.type !== lastViewType) {
+        const prev = lastViewType;
+        const next = $currentView.type;
+        const prevLibIdx = LIBRARY_SUBTABS.indexOf(prev as LibrarySubtab);
+        const nextLibIdx = LIBRARY_SUBTABS.indexOf(next as LibrarySubtab);
+        if (prevLibIdx !== -1 && nextLibIdx !== -1) {
+            mobileTransitionMode = "subtab";
+            subtabDelta = nextLibIdx >= prevLibIdx ? 1 : -1;
+        } else if (PEER_TAB_VIEWS.has(prev) && PEER_TAB_VIEWS.has(next)) {
+            mobileTransitionMode = "crossfade";
+        } else {
+            mobileTransitionMode = "push";
+        }
+        lastViewType = next;
+    }
 
     function desktopDepth(
         _node: Element,
@@ -105,6 +130,20 @@
         };
     }
 
+    function mobileCrossfade(
+        _node: Element,
+        { duration, isOut }: { duration: number; isOut: boolean }
+    ) {
+        return {
+            duration,
+            easing: cubicOut,
+            css: (t: number) => {
+                const s = isOut ? 1 : 0.988 + 0.012 * t;
+                return `opacity: ${t}; transform: scale(${s});`;
+            },
+        };
+    }
+
     function mobileSlide(
         _node: Element,
         { duration, x }: { duration: number; x: number }
@@ -121,9 +160,15 @@
         if (!$isMobile) {
             return desktopDepth(node, { duration: 220, isOut: false, back: $navDirection === "back" });
         }
+        if (mobileTransitionMode === "crossfade") {
+            return mobileCrossfade(node, { duration: 165, isOut: false });
+        }
+        if (mobileTransitionMode === "subtab") {
+            return mobileSlide(node, { x: subtabDelta > 0 ? 44 : -44, duration: 220 });
+        }
         return mobileSlide(node, {
-            x: $navDirection === "back" ? -36 : 64,
-            duration: 280,
+            x: $navDirection === "back" ? -36 : 56,
+            duration: 260,
         });
     }
 
@@ -132,9 +177,15 @@
         if (!$isMobile) {
             return desktopDepth(node, { duration: 140, isOut: true, back: $navDirection === "back" });
         }
+        if (mobileTransitionMode === "crossfade") {
+            return mobileCrossfade(node, { duration: 120, isOut: true });
+        }
+        if (mobileTransitionMode === "subtab") {
+            return mobileSlide(node, { x: subtabDelta > 0 ? -28 : 28, duration: 165 });
+        }
         return mobileSlide(node, {
-            x: $navDirection === "back" ? 64 : -36,
-            duration: 220,
+            x: $navDirection === "back" ? 56 : -36,
+            duration: 210,
         });
     }
     import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -160,10 +211,95 @@
 
     // clear search on navigation (only when the view actually changes)
     let _prevView = $currentView;
+    let mobileTopBarHidden = false;
+    let lastObservedScrollTop = 0;
+
     $: if ($currentView !== _prevView) {
         _prevView = $currentView;
+        mobileTopBarHidden = false;
+        lastObservedScrollTop = 0;
         if (isSearching) clearSearch();
         if ($mobileSearchOpen) mobileSearchOpen.set(false);
+    }
+
+    $: if ($mobileSearchOpen || isSearching) {
+        mobileTopBarHidden = false;
+        tick().then(() => mobileSearchInputEl?.focus());
+    }
+
+    function handleMobileContentScroll(e: Event) {
+        if (!$isMobile || !isLibraryView || $mobileSearchOpen || isSearching) return;
+        const target = e.target as HTMLElement | null;
+        if (!target || target.scrollHeight <= target.clientHeight + 48) return;
+        const st = target.scrollTop;
+        const delta = st - lastObservedScrollTop;
+        if (st <= 16) {
+            mobileTopBarHidden = false;
+        } else if (delta > 10 && st > 56) {
+            mobileTopBarHidden = true;
+        } else if (delta < -8) {
+            mobileTopBarHidden = false;
+        }
+        lastObservedScrollTop = st;
+    }
+
+    // Horizontal swipe navigation between Library sub-tabs
+    let libSwipeStartX = 0;
+    let libSwipeStartY = 0;
+    let libSwipeStartTime = 0;
+    let libSwipeActive = false;
+
+    function navigateLibrarySubtab(tab: LibrarySubtab) {
+        switch (tab) {
+            case "library-all":
+                goToLibraryAll();
+                break;
+            case "tracks":
+                goToTracks();
+                break;
+            case "albums":
+                goToAlbums();
+                break;
+            case "artists":
+                goToArtists();
+                break;
+            case "playlists":
+                goToPlaylists();
+                break;
+        }
+    }
+
+    function handleLibrarySwipeStart(e: TouchEvent) {
+        if (!$isMobile || !isLibraryView || isSearching || $mobileSearchOpen || e.touches.length !== 1) return;
+        const target = e.target as HTMLElement | null;
+        // Yield to iOS left-edge back zone, TrackList swipe-to-queue rows, sliders, and horizontal carousels
+        if (e.touches[0].clientX <= 24) return;
+        if (target?.closest('.track-row, .carousel-container, .mobile-library-tabs, [role="slider"]')) return;
+        libSwipeStartX = e.touches[0].clientX;
+        libSwipeStartY = e.touches[0].clientY;
+        libSwipeStartTime = performance.now();
+        libSwipeActive = true;
+    }
+
+    function handleLibrarySwipeEnd(e: TouchEvent) {
+        if (!libSwipeActive || e.changedTouches.length === 0) return;
+        libSwipeActive = false;
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - libSwipeStartX;
+        const dy = touch.clientY - libSwipeStartY;
+        const dt = Math.max(1, performance.now() - libSwipeStartTime);
+        const velocity = Math.abs(dx) / dt;
+
+        if (Math.abs(dx) < Math.abs(dy) * 1.45) return;
+        if (Math.abs(dx) < 56 && !(Math.abs(dx) > 28 && velocity > 0.45)) return;
+
+        const currentIdx = LIBRARY_SUBTABS.indexOf($currentView.type as LibrarySubtab);
+        if (currentIdx === -1) return;
+        const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+        if (nextIdx >= 0 && nextIdx < LIBRARY_SUBTABS.length) {
+            hapticSelection();
+            navigateLibrarySubtab(LIBRARY_SUBTABS[nextIdx]);
+        }
     }
 
     $: showMobileBack =
@@ -821,8 +957,8 @@
     {/if}
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
-    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
-        <header class="mobile-top-bar">
+    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "liked-songs", "playlist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
+        <header class="mobile-top-bar" class:collapsed={mobileTopBarHidden && isLibraryView && !$mobileSearchOpen && !isSearching}>
             {#if $mobileSearchOpen || isSearching}
                 <div
                     class="mobile-search-wrapper"
@@ -961,18 +1097,16 @@
                 >
                     {$_("sidebar.playlists")}
                 </button>
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "liked-songs"}
-                    on:click={goToLikedSongs}
-                >
-                    {$_("library.likedShort", { default: "Liked" })}
-                </button>
             </div>
         </div>
     {/if}
 
-    <div class="view-transition-container">
+    <div
+        class="view-transition-container"
+        on:scroll|capture={handleMobileContentScroll}
+        on:touchstart|passive={handleLibrarySwipeStart}
+        on:touchend|passive={handleLibrarySwipeEnd}
+    >
         {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
@@ -1492,7 +1626,7 @@
 
     .pill-active {
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
+        color: var(--text-on-accent, #ffffff);
         border-color: var(--accent-primary);
     }
 
@@ -1524,10 +1658,20 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--spacing-sm);
-        min-height: 52px;
-        padding: 4px calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 4px calc(var(--spacing-md) + var(--safe-area-left, 0px));
-        background-color: var(--bg-base);
+        min-height: 48px;
+        height: 48px;
+        padding: 2px calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 2px calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        background: var(--chrome-surface, var(--bg-base));
+        backdrop-filter: var(--chrome-blur, none);
+        -webkit-backdrop-filter: var(--chrome-blur, none);
         border-bottom: 1px solid var(--border-subtle);
+        transition: margin-top 200ms var(--ease-spring-smooth, ease), opacity 160ms ease;
+    }
+
+    .mobile-top-bar.collapsed {
+        margin-top: -48px;
+        opacity: 0;
+        pointer-events: none;
     }
 
     .mobile-top-left {
@@ -1663,7 +1807,9 @@
         display: flex;
         align-items: stretch;
         padding: 0 calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-sm) + var(--safe-area-left, 0px));
-        background-color: var(--bg-base);
+        background: var(--chrome-surface, var(--bg-base));
+        backdrop-filter: var(--chrome-blur, none);
+        -webkit-backdrop-filter: var(--chrome-blur, none);
         border-bottom: 1px solid var(--border-subtle);
     }
 
