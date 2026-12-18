@@ -1763,6 +1763,20 @@
     margin-bottom: 0.25rem;
   }
 
+  .scrubber-quality-slot :global(.audio-quality-badge) {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.86);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  .scrubber-quality-slot :global(.audio-quality-badge.clickable:hover) {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+
   .mobile-view .track-title-row {
     display: flex;
     align-items: center;

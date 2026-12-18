@@ -285,23 +285,37 @@
     padding: 3px 9px;
     font-size: 11px;
     border-radius: var(--radius-full, 9999px);
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.86);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
 
-  /* Tier-specific styling — consistent and unified across all tiers */
-  .tier-hires,
-  .tier-lossless {
+  .variant-full.clickable:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+
+  /* Tier-specific styling — keep full variant translucent over fullscreen art */
+  .tier-hires:not(.variant-full),
+  .tier-lossless:not(.variant-full) {
     background: var(--bg-elevated);
     border-color: color-mix(in srgb, var(--text-primary) 18%, transparent);
     color: var(--text-primary);
   }
 
-  .tier-standard {
+  .tier-standard:not(.variant-full) {
     background: var(--bg-elevated);
     border-color: var(--border-color);
     color: var(--text-subdued);
+  }
+
+  .variant-full.tier-hires,
+  .variant-full.tier-lossless {
+    border-color: rgba(255, 255, 255, 0.24);
+    color: rgba(255, 255, 255, 0.95);
   }
 
   .badge-separator {
