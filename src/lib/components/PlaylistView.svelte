@@ -13,6 +13,7 @@
         pickFolder,
     } from "$lib/api/tauri";
     import { playlistCovers } from "$lib/stores/playlistCovers";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
     import { confirm } from "$lib/stores/dialogs";
@@ -482,11 +483,11 @@
         >
             <svelte:fragment slot="cover">
                 <img
-                    src={cover}
+                    src={$failedImageUrls.has(cover) ? generateSvgCover(playlist.name || "Playlist", 512) : cover}
                     alt={playlist.name}
                     loading="lazy"
                     decoding="async"
-                    on:error={(e) => handleImageError(e, playlist)}
+                    on:error={() => markImageFailed(cover)}
                 />
             </svelte:fragment>
         </MediaCard>

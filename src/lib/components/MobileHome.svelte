@@ -612,15 +612,23 @@
                                             style:view-transition-name={$activeHeroKey === (isAlbum ? `album:${item.id}` : `playlist:${item.id}`) ? "active-hero-art" : "none"}
                                         >
                                             {#if isAlbum}
-                                                {#if getAlbumArt(item.data)}
-                                                    <img src={getAlbumArt(item.data)} alt={item.data.name} loading="lazy" decoding="async" />
+                                                {@const albumArt = getAlbumArt(item.data)}
+                                                {#if albumArt && !$failedImageUrls.has(albumArt)}
+                                                    <img src={albumArt} alt={item.data.name} loading="lazy" decoding="async" on:error={() => markImageFailed(albumArt)} />
                                                 {:else}
                                                     <div class="art-placeholder">
                                                         <Icon name="disc" size={24} />
                                                     </div>
                                                 {/if}
                                             {:else}
-                                                <img src={getPlaylistCover(item.data)} alt={item.data.name} loading="lazy" decoding="async" />
+                                                {@const plCover = getPlaylistCover(item.data)}
+                                                <img
+                                                    src={$failedImageUrls.has(plCover) ? generateSvgCover(item.data.name || "Playlist", 256) : plCover}
+                                                    alt={item.data.name}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    on:error={() => markImageFailed(plCover)}
+                                                />
                                             {/if}
                                             <button
                                                 type="button"
@@ -671,20 +679,20 @@
                                     on:click={(e) => handleContainerClick(e, () => goToAlbumDetail(album.id))}
                                     on:keydown={(e) => handleKeydown(e, () => goToAlbumDetail(album.id))}
                                 >
-                                    <button
-                                        type="button"
-                                        class="quick-play-art"
-                                        style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
-                                        aria-label={isNowPlaying ? $_("common.pause") : $_("common.play")}
-                                        on:click|stopPropagation={() => playAlbum(album)}
-                                    >
-                                        {#if getAlbumArt(album)}
-                                            <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
-                                        {:else}
-                                            <div class="art-placeholder-sm">
-                                                <Icon name="disc" size={16} />
-                                            </div>
-                                        {/if}
+                                        <button
+                                            type="button"
+                                            class="quick-play-art"
+                                            style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
+                                            aria-label={isNowPlaying ? $_("common.pause") : $_("common.play")}
+                                            on:click|stopPropagation={() => playAlbum(album)}
+                                        >
+                                            {#if getAlbumArt(album) && !$failedImageUrls.has(getAlbumArt(album) || '')}
+                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" on:error={() => markImageFailed(getAlbumArt(album))} />
+                                            {:else}
+                                                <div class="art-placeholder-sm">
+                                                    <Icon name="disc" size={16} />
+                                                </div>
+                                            {/if}
                                         <span class="quick-play-overlay" class:visible={isNowPlaying || isPaused} aria-hidden="true">
                                             <Icon name={isNowPlaying ? "pause" : "play"} size={14} />
                                         </span>
@@ -718,8 +726,8 @@
                                         on:keydown={(e) => handleKeydown(e, () => handlePlayRecentlyPlayed(i))}
                                     >
                                         <div class="wide-card-art">
-                                            {#if getTrackArt(track)}
-                                                <img src={getTrackArt(track)} alt={track.title} loading="lazy" decoding="async" />
+                                            {#if getTrackArt(track) && !$failedImageUrls.has(getTrackArt(track) || '')}
+                                                <img src={getTrackArt(track)} alt={track.title} loading="lazy" decoding="async" on:error={() => markImageFailed(getTrackArt(track))} />
                                             {:else}
                                                 <div class="art-placeholder-sm">
                                                     <Icon name="music" size={20} />
@@ -769,8 +777,8 @@
                                             handleKeydown(e, () => handlePlayContinueListening(i))}
                                     >
                                         <div class="wide-card-art">
-                                            {#if getTrackArt(track)}
-                                                <img src={getTrackArt(track)} alt={track.album || track.title} loading="lazy" decoding="async" />
+                                            {#if getTrackArt(track) && !$failedImageUrls.has(getTrackArt(track) || '')}
+                                                <img src={getTrackArt(track)} alt={track.album || track.title} loading="lazy" decoding="async" on:error={() => markImageFailed(getTrackArt(track))} />
                                             {:else}
                                                 <div class="art-placeholder-sm">
                                                     <Icon name="music" size={20} />
@@ -813,8 +821,8 @@
                                             class="card-art"
                                             style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
                                         >
-                                            {#if getAlbumArt(album)}
-                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
+                                            {#if getAlbumArt(album) && !$failedImageUrls.has(getAlbumArt(album) || '')}
+                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" on:error={() => markImageFailed(getAlbumArt(album))} />
                                             {:else}
                                                 <div class="art-placeholder">
                                                     <Icon name="disc" size={24} />
@@ -868,8 +876,8 @@
                                     >
                                         <div class="song-rank" class:accent={isNowPlaying || isPaused}>{i + 1}</div>
                                         <div class="song-art">
-                                            {#if getTrackArt(track)}
-                                                <img src={getTrackArt(track)} alt={track.title} loading="lazy" decoding="async" />
+                                            {#if getTrackArt(track) && !$failedImageUrls.has(getTrackArt(track) || '')}
+                                                <img src={getTrackArt(track)} alt={track.title} loading="lazy" decoding="async" on:error={() => markImageFailed(getTrackArt(track))} />
                                             {:else}
                                                 <div class="art-placeholder-xs">
                                                     <Icon name="music" size={16} />
@@ -921,8 +929,8 @@
                                             class="song-art"
                                             style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
                                         >
-                                            {#if getAlbumArt(album)}
-                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" />
+                                            {#if getAlbumArt(album) && !$failedImageUrls.has(getAlbumArt(album) || '')}
+                                                <img src={getAlbumArt(album)} alt={album.name} loading="lazy" decoding="async" on:error={() => markImageFailed(getAlbumArt(album))} />
                                             {:else}
                                                 <div class="art-placeholder-xs">
                                                     <Icon name="disc" size={16} />

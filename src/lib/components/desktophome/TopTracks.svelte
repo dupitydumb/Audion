@@ -7,6 +7,7 @@
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
     export let topTracks: TrackWithCount[];
     export let playingTrackId: number | null;
@@ -86,8 +87,8 @@
                     {/if}
                 </span>
                 <div class="top-track-art">
-                    {#if getTrackAlbumCover(track.id)}
-                        <img src={getTrackAlbumCover(track.id)} alt={track.title} loading="lazy" decoding="async" />
+                    {#if getTrackAlbumCover(track.id) && !$failedImageUrls.has(getTrackAlbumCover(track.id) || '')}
+                        <img src={getTrackAlbumCover(track.id)} alt={track.title} loading="lazy" decoding="async" on:error={() => markImageFailed(getTrackAlbumCover(track.id))} />
                     {:else}
                         <div class="top-track-art-placeholder">
                         <Icon name="music" size={16} />
