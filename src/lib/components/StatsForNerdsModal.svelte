@@ -507,7 +507,15 @@
               </div>
             {/if}
 
-            <!-- 4. Progressive Disclosure: Technical Signal Path & Engine Details -->
+            <!-- 4. Visual Signal Chain (File -> Output) -->
+            <section class="chain-section" aria-label={$_("stats.signalChainHeading", { default: "Signal Chain" })}>
+              <div class="section-micro-header">
+                {$_("stats.signalChainHeading", { default: "Signal Chain" })}
+              </div>
+              <AudionChain compact={true} />
+            </section>
+
+            <!-- 5. Progressive Disclosure: Raw Engine & Stream Details -->
             <section class="tech-disclosure">
               <button
                 type="button"
@@ -516,13 +524,11 @@
                 on:click|stopPropagation={toggleTechExpanded}
               >
                 <span class="tech-chevron" class:open={techExpanded} aria-hidden="true">▸</span>
-                <span>{$_("stats.technicalHeading", { default: "Technical Signal Path & Engine Details" })}</span>
+                <span>{$_("stats.engineDetailsHeading", { default: "Engine & Stream Details" })}</span>
               </button>
 
               {#if techExpanded}
                 <div class="tech-panel" transition:slide={{ duration: 170 }}>
-                  <AudionChain />
-
                   <div class="engine-table" aria-label="Live Engine and Stream Diagnostics">
                     <div class="engine-row">
                       <span class="engine-key">{$_("stats.backendLabel", { default: "Audio Backend" })}</span>
@@ -1152,8 +1158,14 @@
     transform: rotate(90deg);
   }
 
+  .chain-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
   .tech-panel {
-    padding: 0 12px 12px;
+    padding: 10px 12px 12px;
     display: flex;
     flex-direction: column;
     gap: 10px;
