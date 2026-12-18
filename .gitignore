@@ -89,3 +89,4 @@ src-tauri/gen/android/key.properties
 
 # Local planning docs
 docs/
+AGENTS.md

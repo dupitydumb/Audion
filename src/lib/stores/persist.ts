@@ -1,7 +1,7 @@
 // Simple JSON state persistence for player settings
 import { get } from 'svelte/store';
 import {
-    volume, currentTrack, queue, queueIndex, userQueueCount,
+    volume, localVolume, shouldFollowDeviceMediaVolume, currentTrack, queue, queueIndex, userQueueCount,
     shuffle, repeat, shuffledIndices, shuffledIndex,
     playbackContext, currentTime, duration, isPlaying, type PlaybackContext
 } from './player';
@@ -75,7 +75,7 @@ export function savePersistedState(): void {
     try {
         const track = get(currentTrack);
         const state: PersistedState = {
-            volume: get(volume),
+            volume: get(localVolume),
             lyricsVisible: get(lyricsVisible),
             queue: get(queue),
             queueIndex: get(queueIndex),
@@ -112,7 +112,9 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
 
     console.log('[Persist] Restoring state:', state);
 
-    volume.set(state.volume);
+    const initialLocalVolume = shouldFollowDeviceMediaVolume() ? 1.0 : state.volume;
+    localVolume.set(initialLocalVolume);
+    volume.set(initialLocalVolume);
     lyricsVisible.set(state.lyricsVisible);
 
     // Restore queue and playback state
@@ -198,7 +200,7 @@ export function scheduleStateSave(): void {
 
 // Subscribe to store changes for auto-save
 export function setupAutoSave(): void {
-    volume.subscribe(() => scheduleStateSave());
+    localVolume.subscribe(() => scheduleStateSave());
     lyricsVisible.subscribe(() => scheduleStateSave());
     // Trigger save on track change
     currentTrack.subscribe(() => scheduleStateSave());

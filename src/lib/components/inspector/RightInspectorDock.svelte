@@ -620,6 +620,8 @@
                     {telemetry.output_device} ({formatSampleRate(telemetry.device_sample_rate)})
                     {#if telemetry.exclusive_active}
                       <span class="lossless-pill">Exclusive</span>
+                    {:else if telemetry.rate_match_active}
+                      <span class="lossless-pill">Rate-Matched</span>
                     {:else if telemetry.resampler_active}
                       <span class="resampled-pill">Resampled</span>
                     {/if}

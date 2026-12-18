@@ -39,6 +39,7 @@
     }
     import Icon from "$lib/components/Icon.svelte";
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+    import { hapticSelection } from "$lib/utils/haptics";
 
     let menuElement: HTMLDivElement;
     let activeSubmenu: string | null = null;
@@ -94,6 +95,7 @@
 
     // Close on any click (item selection)
     function handleItemClick(action: () => void) {
+        if ($isMobile) hapticSelection();
         action();
         closeMenu();
     }
@@ -199,13 +201,13 @@
                 >
                     <span class="menu-item-icon">
                         {#if item.icon}
-                            <Icon name={item.icon} size={14} />
+                            <Icon name={item.icon} size={$isMobile ? 20 : 14} />
                         {/if}
                     </span>
                     <span class="menu-item-label">{item.label}</span>
                     <Icon
                         name={$isMobile && activeSubmenu === item.label ? "chevron-down" : "chevron-right"}
-                        size={14}
+                        size={$isMobile ? 18 : 14}
                     />
                     {#if activeSubmenu === item.label}
                         <div
@@ -228,7 +230,7 @@
                                     >
                                         <span class="menu-item-icon">
                                             {#if subitem.icon}
-                                                <Icon name={subitem.icon} size={14} />
+                                                <Icon name={subitem.icon} size={$isMobile ? 20 : 14} />
                                             {/if}
                                         </span>
                                         <span class="menu-item-label">{subitem.label}</span>
@@ -251,7 +253,7 @@
                 >
                     <span class="menu-item-icon">
                         {#if item.icon}
-                            <Icon name={item.icon} size={14} />
+                            <Icon name={item.icon} size={$isMobile ? 20 : 14} />
                         {/if}
                     </span>
                     <span class="menu-item-label">{item.label}</span>
@@ -413,7 +415,7 @@
     }
 
     :global(html.layout-mobile) .menu-item-icon {
-        width: 18px;
+        width: 22px;
     }
 
     :global(html.layout-mobile) .submenu {
@@ -426,6 +428,8 @@
         border: none;
         background-color: transparent;
         box-shadow: none;
-        max-height: none;
+        max-height: 260px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
 </style>

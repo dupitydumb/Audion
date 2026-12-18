@@ -40,6 +40,7 @@
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
   import Icon from "$lib/components/Icon.svelte";
+  import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
 
   let albumArt: string | null = null;
   let imageLoadFailed = false;
@@ -87,12 +88,14 @@
   function handleLike(e: Event) {
     e.stopPropagation();
     if ($currentTrack) {
+      hapticSelection();
       toggleLike($currentTrack.id);
     }
   }
 
   function handlePlayPause(e: Event) {
     e.stopPropagation();
+    hapticSelection();
     togglePlay();
   }
 
@@ -262,6 +265,7 @@
   let springRafId: number | null = null;
   let pendingDragX = 0;
   let pendingDragY = 0;
+  let swipeReadyHapticSent = false;
 
   // Track transition state: -1 = next (slide left), +1 = prev (slide right), 0 = none
   let slideDir: -1 | 0 | 1 = 0;
@@ -467,6 +471,7 @@
     rawDx = 0;
     rawDy = 0;
     swipeAxis = null;
+    swipeReadyHapticSent = false;
     isDragging = true;
   }
 
@@ -546,6 +551,7 @@
         return;
       }
       if (action === "dismiss") {
+        hapticImpact("light");
         animateDismissDown(curDragY, vy);
         return;
       }
@@ -557,6 +563,8 @@
       const containerWidth = miniPlayerEl?.clientWidth || 320;
       const skip = evaluateHorizontalSwipe(finalDx, vx, containerWidth);
       if (skip === "next") {
+        if (!swipeReadyHapticSent) hapticImpact("light");
+        swipeReadyHapticSent = false;
         setPendingSlideDir(-1, curDragX);
         dragX = 0;
         dragY = 0;
@@ -565,6 +573,8 @@
         return;
       }
       if (skip === "prev") {
+        if (!swipeReadyHapticSent) hapticImpact("light");
+        swipeReadyHapticSent = false;
         setPendingSlideDir(1, curDragX);
         dragX = 0;
         dragY = 0;
@@ -572,6 +582,7 @@
         previousTrack();
         return;
       }
+      swipeReadyHapticSent = false;
       runSpringSnapBack(curDragX, 0, vx, 0);
       return;
     }
@@ -633,6 +644,13 @@
   $: horizontalSwipeReady =
     swipeAxis === "x" &&
     Math.abs(rawDx) >= Math.max(48, (miniPlayerEl?.clientWidth || 320) * 0.18);
+
+  $: if (isDragging && horizontalSwipeReady && !swipeReadyHapticSent) {
+    swipeReadyHapticSent = true;
+    hapticImpact("light");
+  } else if (!horizontalSwipeReady) {
+    swipeReadyHapticSent = false;
+  }
 </script>
 
 {#if $currentTrack}
@@ -877,17 +895,17 @@
 <style>
   .mobile-mini-player {
     position: fixed;
-    bottom: calc(var(--mobile-nav-height, 64px) + var(--mobile-mini-player-gap, 8px) + var(--safe-area-bottom, 0px));
+    bottom: calc(var(--mobile-nav-height, 56px) + var(--mobile-mini-player-gap, 6px) + var(--safe-area-bottom, 0px));
     left: calc(var(--spacing-sm) + var(--tv-overscan-x, var(--safe-area-left, 0px)));
     right: calc(var(--spacing-sm) + var(--tv-overscan-x, var(--safe-area-right, 0px)));
-    height: var(--mobile-mini-player-height, 64px);
-    background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 88%, transparent);
+    height: var(--mobile-mini-player-height, 58px);
+    background: var(--chrome-surface, color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 88%, transparent));
     color: var(--player-text, var(--text-on-player, var(--text-primary)));
-    backdrop-filter: blur(28px) saturate(190%);
-    -webkit-backdrop-filter: blur(28px) saturate(190%);
-    border: 1px solid var(--border-subtle, color-mix(in srgb, var(--text-primary) 10%, transparent));
+    backdrop-filter: var(--chrome-blur, blur(28px) saturate(190%));
+    -webkit-backdrop-filter: var(--chrome-blur, blur(28px) saturate(190%));
+    border: 1px solid var(--chrome-border-top, var(--border-subtle, color-mix(in srgb, var(--text-primary) 10%, transparent)));
     border-radius: var(--radius-lg, 14px);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--chrome-shadow, var(--shadow-lg));
     z-index: var(--z-mini-player, 900);
     overflow: hidden;
     display: flex;
@@ -902,12 +920,6 @@
   .mobile-mini-player.dragging {
     transition: none;
     will-change: transform;
-  }
-
-  :global(html.platform-android) .mobile-mini-player {
-    background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 96%, transparent);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 
   .mobile-mini-player:focus-visible {
@@ -1190,12 +1202,8 @@
   }
 
   .control-btn.like-btn.liked {
-    color: var(--accent-primary, #e53935);
-    animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
-  }
-
-  .control-btn.like-btn.liked {
     color: var(--accent-primary);
+    animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
   }
 
   .control-btn:focus-visible {

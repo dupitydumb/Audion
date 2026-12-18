@@ -47,7 +47,7 @@ import {
     retryCurrentStreamTrackOnNative, recordStreamFallback,
 } from './playback';
 import { initPlayerBridge } from './player';
-import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
+import { handleRemoteCommand, handleRemotePlayerState, transferPlayback, exitRemoteSession } from './remote';
 import { registerRemoteCallbacks } from './remote';
 import { seek, setVolume, toggleShuffle, cycleRepeat, broadcastState } from './playback';
 import { playTrack, playFromQueue } from './playback';
@@ -467,6 +467,15 @@ export async function initAudioBackend(): Promise<void> {
         }
     });
     audioBackendUnsubscribers.push(unsubWs);
+
+    // Exit remote session and restore local volume if WebSocket disconnects
+    audioBackendUnsubscribers.push(
+        wsStore.subscribe(($ws) => {
+            if (!$ws.connected && get(activeBackend) === 'remote') {
+                exitRemoteSession();
+            }
+        })
+    );
 
     // Tell Android's MainActivity whether WebView must stay awake in the background
     // (only needed for HTML5 <audio> or JS-resolved streaming tracks; local native audio advances in Rust)

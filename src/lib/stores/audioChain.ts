@@ -1,15 +1,21 @@
 import { derived, get, writable } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { isTauri } from '$lib/api/tauri';
+import { isTauri, type AudioTelemetry, type Track } from '$lib/api/tauri';
 import { normalizeStreamBitrateKbps, normalizeStreamFormat } from '$lib/services/stream-format';
 import { activeBackend, currentTrack, volume } from '$lib/stores/player';
-import type { Track } from '$lib/api/tauri';
 import { equalizer } from '$lib/stores/equalizer';
 import { appSettings } from '$lib/stores/settings';
 
 export type ChainVerdict = 'bit_perfect' | 'lossless' | 'processed';
 export type ChainStageStatus = 'untouched' | 'modified' | 'active' | 'bypassed' | 'unknown';
+export type ReasonSeverity = 'info' | 'notice' | 'warning';
+
+export interface StructuredReason {
+    code: string;
+    severity: ReasonSeverity;
+    metrics?: Record<string, string | number | boolean | null>;
+}
 
 export interface ChainDetail {
     label: string;
@@ -30,6 +36,7 @@ export interface AudionChain {
     verdict: ChainVerdict;
     bit_perfect: boolean;
     reasons: string[];
+    structured_reasons?: StructuredReason[];
     stages: ChainStage[];
 }
 
@@ -39,12 +46,50 @@ const EMPTY_CHAIN: AudionChain = {
     verdict: 'processed',
     bit_perfect: false,
     reasons: ['No track playing'],
+    structured_reasons: [],
     stages: [],
 };
 
 const nativeChain = writable<AudionChain>(EMPTY_CHAIN);
+export const audioTelemetry = writable<AudioTelemetry | null>(null);
 let unlistenChain: UnlistenFn | null = null;
 let initPromise: Promise<void> | null = null;
+let telemetryTimer: ReturnType<typeof setInterval> | null = null;
+
+export async function refreshAudioTelemetry(): Promise<AudioTelemetry | null> {
+    if (!isTauri()) {
+        audioTelemetry.set(null);
+        return null;
+    }
+    try {
+        const snapshot = await invoke<AudioTelemetry>('audio_get_telemetry');
+        audioTelemetry.set(snapshot);
+        return snapshot;
+    } catch {
+        return null;
+    }
+}
+
+export function startTelemetryPolling(intervalMs = 1000): void {
+    if (!isTauri()) return;
+    if (typeof document === 'undefined' || !document.hidden) {
+        void refreshAudioTelemetry();
+        void refreshAudioChain();
+    }
+    if (telemetryTimer) return;
+    telemetryTimer = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) {
+            void refreshAudioTelemetry();
+        }
+    }, intervalMs);
+}
+
+export function stopTelemetryPolling(): void {
+    if (telemetryTimer) {
+        clearInterval(telemetryTimer);
+        telemetryTimer = null;
+    }
+}
 
 export async function refreshAudioChain(): Promise<void> {
     if (!isTauri()) return;
@@ -64,10 +109,11 @@ export async function initAudioChainListener(): Promise<void> {
             unlistenChain = await listen<AudionChain>('audio_chain_updated', (event) => {
                 if (event.payload) {
                     nativeChain.set(event.payload);
+                    void refreshAudioTelemetry();
                 }
             });
         }
-        await refreshAudioChain();
+        await Promise.all([refreshAudioChain(), refreshAudioTelemetry()]);
     })();
     return initPromise;
 }
@@ -92,10 +138,34 @@ function buildHtml5Chain(): AudionChain {
     const isUnity = Math.abs(vol - 1.0) <= 0.001;
 
     const reasons: string[] = ['HTML5 / WebView audio pipeline (OS mixer active)'];
-    if (eq.enabled) reasons.push('WebAudio Equalizer active');
-    if (settings.replayGainEnabled) reasons.push('ReplayGain enabled');
-    if (settings.crossfadeSeconds > 0) reasons.push(`Crossfade enabled (${settings.crossfadeSeconds}s)`);
-    if (!isUnity) reasons.push(`Software volume scaling (${Math.round(vol * 100)}%)`);
+    const structured_reasons: StructuredReason[] = [
+        { code: 'html5_pipeline', severity: 'info' },
+    ];
+    if (eq.enabled) {
+        reasons.push('WebAudio Equalizer active');
+        structured_reasons.push({ code: 'eq_active', severity: 'info' });
+    }
+    if (settings.replayGainEnabled) {
+        reasons.push('ReplayGain enabled');
+        structured_reasons.push({ code: 'replay_gain_active', severity: 'info' });
+    }
+    if (settings.crossfadeSeconds > 0) {
+        reasons.push(`Crossfade enabled (${settings.crossfadeSeconds}s)`);
+        structured_reasons.push({
+            code: 'crossfade_active',
+            severity: 'info',
+            metrics: { seconds: settings.crossfadeSeconds, active: false },
+        });
+    }
+    if (!isUnity) {
+        const pct = Math.round(vol * 100);
+        reasons.push(`Software volume scaling (${pct}%)`);
+        structured_reasons.push({
+            code: 'software_volume',
+            severity: 'info',
+            metrics: { volume_pct: pct },
+        });
+    }
 
     return {
         active: true,
@@ -103,6 +173,7 @@ function buildHtml5Chain(): AudionChain {
         verdict: 'processed',
         bit_perfect: false,
         reasons,
+        structured_reasons,
         stages: [
             {
                 id: 'source',

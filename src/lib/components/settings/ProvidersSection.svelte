@@ -135,11 +135,8 @@
     }
   }
 
-  // Count provider statuses for summary
-  // Get telemetry entry for a specific provider
-  function getProviderTelemetry(id: string): ProviderTelemetryEntry | undefined {
-    return telemetry.find((t) => t.id === id);
-  }
+  // Index telemetry by provider ID for reactive lookups in the template
+  $: telemetryById = new Map(telemetry.map((t) => [t.id, t]));
 
   // Count provider statuses for summary
   $: statusCounts = (() => {
@@ -189,6 +186,7 @@
         {:else}
           <div class="settings-card">
             {#each list as prov, idx (prov.id)}
+              {@const tel = telemetryById.get(prov.id)}
               <div class="provider-row" class:disabled={!prov.enabled}>
                 <div class="provider-info">
                   <div class="toggle-container">
@@ -214,18 +212,19 @@
                     >{getCapabilityLabel(section.type, tr)}</span
                   >
                   <div class="provider-status-badges">
-                    {#if true}
-                      {@const tel = getProviderTelemetry(prov.id)}
-                      {#if tel}
-                        <span class="status-badge {tel.status}" title={`${tel.status} (${tel.totalRequests} requests, ${Math.round((tel.errorCount / (tel.successCount + tel.errorCount || 1)) * 100)}% errors)`}>
-                          {tel.status === 'healthy' ? '🟢' : tel.status === 'degraded' ? '🟡' : tel.status === 'offline' ? '🔴' : '⚪'}
-                          {tel.status}
-                        </span>
-                      {:else}
-                        <span class="status-badge idle" title="No telemetry data">
-                          ⚪ Idle
-                        </span>
-                      {/if}
+                    {#if tel}
+                      <span
+                        class="status-badge {tel.status}"
+                        title={`${tel.status} (${tel.totalRequests} requests, ${Math.round((tel.errorCount / (tel.successCount + tel.errorCount || 1)) * 100)}% errors)`}
+                      >
+                        <span class="status-dot" aria-hidden="true"></span>
+                        <span>{tel.status}</span>
+                      </span>
+                    {:else}
+                      <span class="status-badge idle" title="No telemetry data">
+                        <span class="status-dot" aria-hidden="true"></span>
+                        <span>Idle</span>
+                      </span>
                     {/if}
                   </div>
                   <div class="priority-reorder-btns">
@@ -565,9 +564,18 @@
   }
 
   .provider-status-badges .status-badge {
-    font-size: 10px;
+    font-size: 11px;
     padding: 2px 8px;
     min-width: auto;
+    text-transform: capitalize;
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full, 9999px);
+    background: currentColor;
+    flex-shrink: 0;
   }
 
   .priority-reorder-btns {
@@ -708,6 +716,7 @@
   .status-badge {
     display: inline-flex;
     align-items: center;
+    gap: 5px;
     padding: 4px 10px;
     border-radius: var(--radius-full, 9999px);
     font-size: 12px;

@@ -10,6 +10,15 @@ export function isAndroid(): boolean {
     return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 }
 
+// Check if running on iOS / iPadOS
+export function isIOS(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent;
+    if (/iphone|ipad|ipod/i.test(ua)) return true;
+    // iPadOS 13+ reports Macintosh in UA with multi-touch support
+    return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+}
+
 // =============================================================================
 // LINUX PLATFORM DETECTION
 // =============================================================================
@@ -1493,12 +1502,35 @@ export interface AudioTelemetry {
     exclusive_requested: boolean;
     /** verified: the negotiated stream is genuinely exclusive */
     exclusive_active: boolean;
+    exclusive_mode_kind?: 'exclusive' | 'rate_match' | string | null;
+    rate_match_active?: boolean;
     exclusive_supported: boolean;
     /** was exclusive, DAC handed back after pause */
     exclusive_suspended: boolean;
     exclusive_backend: string | null;
     exclusive_format: string | null;
     exclusive_error: string | null;
+    shared_backend?: string | null;
+    shared_format?: string | null;
+    eq_enabled?: boolean;
+    eq_active?: boolean;
+    replay_gain_enabled?: boolean;
+    skip_silence_enabled?: boolean;
+    automix_enabled?: boolean;
+    automix_intensity?: number;
+    crossfade_seconds?: number;
+    crossfade_active?: boolean;
+    volume?: number;
+    source_kind?: 'local' | 'stream' | string;
+    container_format?: string | null;
+    bitrate_kbps?: number | null;
+    file_size_bytes?: number | null;
+    stream_host?: string | null;
+    buffer_ratio?: number | null;
+    dac_badge?: string | null;
+    eq_active_band_count?: number;
+    eq_preamp_db?: number;
+    channel_layout?: string | null;
 }
 
 /** Get live audio engine telemetry. */
@@ -1509,6 +1541,8 @@ export async function getAudioTelemetry(): Promise<AudioTelemetry> {
 export interface ExclusiveStatus {
     requested: boolean;
     active: boolean;
+    mode_kind?: 'exclusive' | 'rate_match' | string | null;
+    rate_match_active?: boolean;
     supported: boolean;
     suspended: boolean;
     backend: string | null;
@@ -1520,6 +1554,7 @@ export interface ExclusiveStatus {
 
 export interface ExclusiveCapability {
     supported: boolean;
+    mode: 'exclusive' | 'rate_match' | 'unsupported' | string;
     backend: string | null;
     reason: string | null;
 }

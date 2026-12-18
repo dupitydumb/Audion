@@ -77,6 +77,8 @@ pub struct AudioEngine {
     /// user preference; `exclusive_active` is the verified state
     pub exclusive_requested: bool,
     pub exclusive_active: bool,
+    pub exclusive_mode_kind: Option<String>,
+    pub rate_match_active: bool,
     pub exclusive_suspended: bool,
     pub exclusive_backend: Option<String>,
     pub exclusive_format: Option<String>,
@@ -145,6 +147,7 @@ pub struct AudioEngine {
     pub output_fallback_active: bool,
     pub output_fallback_reason: Option<String>,
     pub is_external_dac: bool,
+    pub dac_badge: Option<String>,
     pub shared_backend: String,
     pub shared_format: Option<String>,
 }
@@ -168,6 +171,8 @@ fn attach_chain(
         }
         #[cfg(target_os = "windows")]
         OutputSink::Wasapi(sink) => sink.attach(Box::new(source)),
+        #[cfg(target_os = "android")]
+        OutputSink::Android(sink) => sink.attach(Box::new(source)),
         OutputSink::Closed => Err("Audio output is closed".to_string()),
     }
 }
@@ -196,13 +201,25 @@ fn format_label(sample_rate: u32, channels: u16, sample_format: &str) -> String 
     format!("{} Hz / {} ch / {}", sample_rate, channels, sample_format)
 }
 
+struct ExclusiveOpenResult {
+    sink: OutputSink,
+    device_id: String,
+    sample_rate: u32,
+    channels: u16,
+    backend: &'static str,
+    format_label: String,
+    is_rate_match: bool,
+    rate_match_matched: bool,
+}
+
 #[cfg(target_os = "windows")]
 fn open_exclusive(
     host: &cpal::Host,
     preferred_device_id: Option<&str>,
     sample_rate: u32,
     channels: u16,
-) -> Result<(OutputSink, String, &'static str, String), String> {
+    _all_devices: &[cpal::Device],
+) -> Result<ExclusiveOpenResult, String> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
     let endpoint = match preferred_device_id {
@@ -217,12 +234,23 @@ fn open_exclusive(
     let raw_endpoint = endpoint.strip_prefix("wasapi:").unwrap_or(&endpoint);
     let sink =
         output::wasapi::WasapiExclusiveSink::open(Some(raw_endpoint.to_string()), sample_rate, channels)?;
+    let actual_rate = sink.format().sample_rate;
+    let actual_channels = sink.format().channels;
     let label = format_label(
-        sink.format().sample_rate,
-        sink.format().channels,
+        actual_rate,
+        actual_channels,
         &sink.format().sample_format,
     );
-    Ok((OutputSink::Wasapi(sink), endpoint, "wasapi-exclusive", label))
+    Ok(ExclusiveOpenResult {
+        sink: OutputSink::Wasapi(sink),
+        device_id: endpoint,
+        sample_rate: actual_rate,
+        channels: actual_channels,
+        backend: "wasapi-exclusive",
+        format_label: label,
+        is_rate_match: false,
+        rate_match_matched: false,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -231,7 +259,8 @@ fn open_exclusive(
     preferred_device_id: Option<&str>,
     sample_rate: u32,
     channels: u16,
-) -> Result<(OutputSink, String, &'static str, String), String> {
+    _all_devices: &[cpal::Device],
+) -> Result<ExclusiveOpenResult, String> {
     use cpal::traits::{DeviceTrait, HostTrait};
 
     let device_id = match preferred_device_id {
@@ -248,16 +277,91 @@ fn open_exclusive(
     let cpal_id = format!("alsa:{}", hw);
     let (sink, fmt) = output::alsa::open_exclusive(host, &cpal_id, sample_rate, channels)?;
     let label = format_label(fmt.sample_rate, fmt.channels, &fmt.sample_format);
-    Ok((OutputSink::Shared(sink), cpal_id, "alsa-hw", label))
+    Ok(ExclusiveOpenResult {
+        sink: OutputSink::Shared(sink),
+        device_id: cpal_id,
+        sample_rate: fmt.sample_rate,
+        channels: fmt.channels,
+        backend: "alsa-hw",
+        format_label: label,
+        is_rate_match: false,
+        rate_match_matched: false,
+    })
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(target_os = "android")]
+fn open_exclusive(
+    _host: &cpal::Host,
+    _preferred_device_id: Option<&str>,
+    sample_rate: u32,
+    channels: u16,
+    _all_devices: &[cpal::Device],
+) -> Result<ExclusiveOpenResult, String> {
+    let (sink, device_name) =
+        output::android::AndroidExclusiveSink::open(sample_rate, channels, 24)?;
+    let actual_rate = sink.format().sample_rate;
+    let actual_channels = sink.format().channels;
+    let label = format_label(
+        actual_rate,
+        actual_channels,
+        &sink.format().sample_format,
+    );
+    Ok(ExclusiveOpenResult {
+        sink: OutputSink::Android(sink),
+        device_id: device_name,
+        sample_rate: actual_rate,
+        channels: actual_channels,
+        backend: "android-bit-perfect",
+        format_label: label,
+        is_rate_match: false,
+        rate_match_matched: false,
+    })
+}
+
+#[cfg(target_os = "ios")]
+fn open_exclusive(
+    host: &cpal::Host,
+    preferred_device_id: Option<&str>,
+    sample_rate: u32,
+    _channels: u16,
+    all_devices: &[cpal::Device],
+) -> Result<ExclusiveOpenResult, String> {
+    use crate::integrations::ios_audio::{configure_rate_match, IosRateMatchError};
+
+    let res = configure_rate_match(sample_rate).map_err(|e| match e {
+        IosRateMatchError::NotUsbDac => "No USB DAC connected".to_string(),
+        IosRateMatchError::Failed(msg) => msg,
+    })?;
+    let (sink, config, id, _fallback) =
+        output::shared::open_output_stream(host, preferred_device_id, all_devices)?;
+    let actual_rate = config.sample_rate();
+    let actual_channels = config.channels();
+    let matched = res.matched && actual_rate == sample_rate;
+    let label = format_label(
+        actual_rate,
+        actual_channels,
+        &cpal_sample_format_label(config.sample_format()),
+    );
+    Ok(ExclusiveOpenResult {
+        sink: OutputSink::Shared(sink),
+        device_id: id,
+        sample_rate: actual_rate,
+        channels: actual_channels,
+        backend: "ios-coreaudio-rate-match",
+        format_label: label,
+        is_rate_match: true,
+        rate_match_matched: matched,
+    })
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios")))]
 fn open_exclusive(
     _host: &cpal::Host,
     _preferred_device_id: Option<&str>,
     _sample_rate: u32,
     _channels: u16,
-) -> Result<(OutputSink, String, &'static str, String), String> {
+    _all_devices: &[cpal::Device],
+) -> Result<ExclusiveOpenResult, String> {
     Err("Exclusive output is not supported on this platform".to_string())
 }
 
@@ -322,6 +426,8 @@ impl AudioEngine {
 
         let mut exclusive_requested = false;
         let mut exclusive_active = false;
+        let mut exclusive_mode_kind: Option<String> = None;
+        let mut rate_match_active = false;
         let mut exclusive_error = None;
         let mut exclusive_backend = None;
         let mut exclusive_format = None;
@@ -348,17 +454,31 @@ impl AudioEngine {
                     )
                 }
                 OutputMode::Exclusive { sample_rate, channels } => {
-                    match open_exclusive(&host, preferred_device_id.as_deref(), sample_rate, channels) {
-                        Ok((sink, id, backend, format)) => {
+                    match open_exclusive(&host, preferred_device_id.as_deref(), sample_rate, channels, &all_devices) {
+                        Ok(res) => {
                             exclusive_requested = true;
-                            exclusive_active = true;
-                            exclusive_backend = Some(backend.to_string());
-                            exclusive_format = Some(format);
+                            exclusive_backend = Some(res.backend.to_string());
+                            exclusive_format = Some(res.format_label);
+                            if res.is_rate_match {
+                                exclusive_active = false;
+                                rate_match_active = res.rate_match_matched;
+                                exclusive_mode_kind = Some("rate_match".to_string());
+                                if !res.rate_match_matched {
+                                    exclusive_error = Some(format!(
+                                        "USB DAC locked at {} Hz (track is {} Hz)",
+                                        res.sample_rate, sample_rate
+                                    ));
+                                }
+                            } else {
+                                exclusive_active = true;
+                                rate_match_active = false;
+                                exclusive_mode_kind = Some("exclusive".to_string());
+                            }
                             (
-                                sink,
-                                NonZero::new(sample_rate).ok_or("Sample rate is 0")?,
-                                NonZero::new(channels).ok_or("Channel count is 0")?,
-                                Some(id),
+                                res.sink,
+                                NonZero::new(res.sample_rate).ok_or("Sample rate is 0")?,
+                                NonZero::new(res.channels).ok_or("Channel count is 0")?,
+                                Some(res.device_id),
                             )
                         }
                         Err(e) => {
@@ -390,10 +510,12 @@ impl AudioEngine {
                 .as_deref()
                 .is_some_and(|req| selected_device_id.as_deref() != Some(req));
 
-        let is_external_dac = selected_device_id
+        let active_device_info = selected_device_id
             .as_deref()
-            .and_then(|id| cached_device_list.devices.iter().find(|d| d.id == id))
-            .is_some_and(|d| d.is_external_dac);
+            .and_then(|id| cached_device_list.devices.iter().find(|d| d.id == id));
+
+        let is_external_dac = active_device_info.is_some_and(|d| d.is_external_dac);
+        let dac_badge = active_device_info.and_then(|d| d.dac_badge.clone());
 
         let output_label = selected_device_id
             .as_deref()
@@ -451,7 +573,7 @@ impl AudioEngine {
         // one place every real interleaved sample from every gated track passes through
         // exactly once per pull
         let clocked_src = ClockAdvancingSource::new(gated_mixer_output, Arc::clone(&gated_clock));
-        if exclusive_active {
+        if exclusive_active || rate_match_active {
             // no EQ, no limiter, no resampling: the chain goes straight to the sink
             attach_chain(&output, clocked_src)?;
         } else {
@@ -477,6 +599,8 @@ impl AudioEngine {
                 automix_intensity,
                 exclusive_requested,
                 exclusive_active,
+                exclusive_mode_kind,
+                rate_match_active,
                 exclusive_suspended: false,
                 exclusive_backend,
                 exclusive_format,
@@ -510,6 +634,7 @@ impl AudioEngine {
                 output_fallback_active,
                 output_fallback_reason,
                 is_external_dac,
+                dac_badge,
                 shared_backend,
                 shared_format,
             },
@@ -732,7 +857,7 @@ impl AudioEngine {
         if self.paused_since.is_none() {
             self.paused_since = Some(Instant::now());
         }
-        if self.exclusive_active {
+        if self.exclusive_active || self.rate_match_active {
             self.exclusive_idle_deadline = Some(Instant::now() + Duration::from_secs(5));
         } else {
             self.shared_idle_deadline = Some(Instant::now() + Duration::from_secs(10));
@@ -795,7 +920,7 @@ impl AudioEngine {
         self.current_info = None;
         self.paused_flag.store(false, Ordering::Relaxed);
         self.paused_at = None;
-        if self.exclusive_active {
+        if self.exclusive_active || self.rate_match_active {
             self.exclusive_idle_deadline = Some(Instant::now());
         } else {
             self.shared_idle_deadline = Some(Instant::now() + Duration::from_secs(2));
@@ -831,7 +956,7 @@ impl AudioEngine {
     /// alone can't recover it, the stream has to be reopened
     pub fn output_needs_refresh(&self) -> bool {
         const STALE_AFTER: Duration = Duration::from_secs(60);
-        if self.exclusive_active {
+        if self.exclusive_active || self.rate_match_active {
             // exclusive already releases itself after a pause and reacquires on resume
             return false;
         }
@@ -877,10 +1002,16 @@ impl AudioEngine {
         tracing::info!("[AUDIO] Automix intensity set to {}%", clamped);
     }
 
+    pub fn is_dsp_bypassed(&self) -> bool {
+        self.exclusive_active || self.rate_match_active
+    }
+
     pub fn exclusive_status(&self) -> ExclusiveStatus {
         ExclusiveStatus {
             requested: self.exclusive_requested,
             active: self.exclusive_active,
+            mode_kind: self.exclusive_mode_kind.clone(),
+            rate_match_active: self.rate_match_active,
             supported: output::exclusive_capability().supported,
             suspended: self.exclusive_suspended,
             backend: self.exclusive_backend.clone(),
@@ -893,6 +1024,7 @@ impl AudioEngine {
 
     /// stamps engine-owned fields onto the telemetry snapshot built elsewhere
     pub fn apply_telemetry(&self, t: &mut AudioTelemetry) {
+        let dsp_bypassed = self.is_dsp_bypassed();
         t.device_sample_rate = self.device_sample_rate.get();
         t.device_channels = self.device_channels.get();
         t.output_device = self.output_label.clone();
@@ -901,10 +1033,15 @@ impl AudioEngine {
         t.output_fallback_active = self.output_fallback_active;
         t.output_fallback_reason = self.output_fallback_reason.clone();
         t.is_external_dac = self.is_external_dac;
+        t.dac_badge = self.dac_badge.clone().or_else(|| {
+            super::mod_types::classify_audio_device(&self.output_label, "", None, "").1
+        });
         t.resampler_active = t.sample_rate != t.device_sample_rate;
-        t.limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
+        t.limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed) && !dsp_bypassed;
         t.exclusive_requested = self.exclusive_requested;
         t.exclusive_active = self.exclusive_active;
+        t.exclusive_mode_kind = self.exclusive_mode_kind.clone();
+        t.rate_match_active = self.rate_match_active;
         t.exclusive_supported = output::exclusive_capability().supported;
         t.exclusive_suspended = self.exclusive_suspended;
         t.exclusive_backend = self.exclusive_backend.clone();
@@ -912,30 +1049,44 @@ impl AudioEngine {
         t.exclusive_error = self.exclusive_error.clone();
         t.shared_backend = Some(self.shared_backend.clone());
         t.shared_format = self.shared_format.clone();
-        t.eq_enabled = self.eq_settings.enabled && !self.exclusive_active;
+        let active_bands = self
+            .eq_settings
+            .bands
+            .iter()
+            .filter(|b| b.gain.abs() > 0.01)
+            .count();
+        t.eq_enabled = self.eq_settings.enabled && !dsp_bypassed;
+        t.eq_active_band_count = if t.eq_enabled { active_bands } else { 0 };
+        t.eq_preamp_db = if t.eq_enabled {
+            self.eq_settings.preamp_db
+        } else {
+            0.0
+        };
         t.eq_active = t.eq_enabled
-            && (self.eq_settings.preamp_db.abs() > 0.01
-                || self.eq_settings.bands.iter().any(|b| b.gain.abs() > 0.01));
+            && (self.eq_settings.preamp_db.abs() > 0.01 || active_bands > 0);
+        if t.channel_layout.is_none() {
+            t.channel_layout = Some(super::mod_types::format_channel_layout(t.channels));
+        }
         t.replay_gain_enabled =
-            self.replay_gain_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
+            self.replay_gain_enabled.load(Ordering::Relaxed) && !dsp_bypassed;
         t.skip_silence_enabled =
-            self.skip_silence_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
+            self.skip_silence_enabled.load(Ordering::Relaxed) && !dsp_bypassed;
         t.automix_enabled =
-            self.automix_enabled.load(Ordering::Relaxed) && !self.exclusive_active;
+            self.automix_enabled.load(Ordering::Relaxed) && !dsp_bypassed;
         t.automix_intensity =
             self.automix_intensity.load(Ordering::Relaxed);
-        t.crossfade_seconds = if self.exclusive_active {
+        t.crossfade_seconds = if dsp_bypassed {
             0
         } else {
             self.user_crossfade_seconds
         };
-        t.crossfade_active = !self.exclusive_active && self.fading_out.is_some();
+        t.crossfade_active = !dsp_bypassed && self.fading_out.is_some();
         t.volume = self.volume;
     }
 
     /// nothing is playing; schedule the active stream for release
     pub fn mark_idle(&mut self) {
-        if self.exclusive_active {
+        if self.exclusive_active || self.rate_match_active {
             self.exclusive_idle_deadline = Some(Instant::now());
         } else {
             self.shared_idle_deadline = Some(Instant::now() + Duration::from_secs(2));
@@ -965,7 +1116,7 @@ impl AudioEngine {
 
     /// the DAC should be handed back now
     pub fn exclusive_release_due(&self) -> bool {
-        self.exclusive_active
+        (self.exclusive_active || self.rate_match_active)
             && self
                 .exclusive_idle_deadline
                 .is_some_and(|d| Instant::now() >= d)
@@ -986,12 +1137,24 @@ impl AudioEngine {
                     )
                 }
             }
+            #[cfg(target_os = "android")]
+            OutputSink::Android(sink) => {
+                if sink.health().is_active() {
+                    None
+                } else {
+                    Some(
+                        sink.health()
+                            .reason()
+                            .unwrap_or_else(|| "USB DAC exclusive stream stopped".to_string()),
+                    )
+                }
+            }
             _ => None,
         }
     }
 
     pub fn requested_mode(&self) -> OutputMode {
-        if self.exclusive_active {
+        if self.exclusive_active || self.rate_match_active {
             OutputMode::Exclusive {
                 sample_rate: self.device_sample_rate.get(),
                 channels: self.device_channels.get(),
@@ -1016,11 +1179,13 @@ impl AudioEngine {
         let mode = if enabled {
             OutputMode::Exclusive { sample_rate, channels }
         } else {
+            #[cfg(target_os = "ios")]
+            crate::integrations::ios_audio::clear_rate_match();
             OutputMode::Shared
         };
         self.switch_output(device, mode, event_rx_slot, gated_open_result_rx_slot)?;
         if enabled {
-            if !self.exclusive_active {
+            if !self.exclusive_active && !self.rate_match_active {
                 return Err(self
                     .exclusive_error
                     .clone()
@@ -1031,6 +1196,7 @@ impl AudioEngine {
             self.exclusive_requested = false;
             self.exclusive_suspended = false;
             self.exclusive_error = None;
+            self.rate_match_active = false;
         }
         Ok(())
     }
@@ -1041,6 +1207,7 @@ impl AudioEngine {
         self.exclusive_requested = false;
         self.exclusive_suspended = false;
         self.exclusive_error = None;
+        self.rate_match_active = false;
     }
 
     /// hands the DAC back but keeps the preference, so resume can reacquire.
@@ -1051,6 +1218,8 @@ impl AudioEngine {
         event_rx_slot: &mut Receiver<AudioEvent>,
         gated_open_result_rx_slot: &mut Receiver<GatedOpenResult>,
     ) -> Result<(), String> {
+        #[cfg(target_os = "ios")]
+        crate::integrations::ios_audio::clear_rate_match();
         let device = self.selected_device_id.clone();
         self.switch_output(
             device,
@@ -1060,6 +1229,7 @@ impl AudioEngine {
         )?;
         self.exclusive_requested = true;
         self.exclusive_suspended = true;
+        self.rate_match_active = false;
         self.exclusive_error = reason;
         Ok(())
     }
@@ -1275,8 +1445,8 @@ impl AudioEngine {
         new_engine.automix_intensity.store(self.automix_intensity.load(Ordering::Relaxed), Ordering::Relaxed);
         new_engine.repeat_one = repeat_one;
         new_engine.user_crossfade_seconds = crossfade_seconds;
-        if new_engine.exclusive_active {
-            // purity: crossfade stays off while the exclusive stream is live
+        if new_engine.exclusive_active || new_engine.rate_match_active {
+            // purity: crossfade stays off while the exclusive/rate-matched stream is live
             new_engine.set_crossfade_seconds(0);
         } else {
             new_engine.set_crossfade_seconds(crossfade_seconds);
@@ -1285,10 +1455,11 @@ impl AudioEngine {
                 // resume can reacquire; `suspended` is what the UI shows meanwhile
                 new_engine.exclusive_requested = self.exclusive_requested;
                 new_engine.exclusive_suspended =
-                    self.exclusive_requested && !self.exclusive_active;
+                    self.exclusive_requested && !self.exclusive_active && !self.rate_match_active;
                 if new_engine.exclusive_suspended {
                     new_engine.exclusive_error = None;
                 }
+                new_engine.exclusive_mode_kind = self.exclusive_mode_kind.clone();
                 new_engine.exclusive_backend = self.exclusive_backend.clone();
                 new_engine.exclusive_format = self.exclusive_format.clone();
             }

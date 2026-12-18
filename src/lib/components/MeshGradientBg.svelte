@@ -5,7 +5,7 @@
   import { isPlaying } from "$lib/stores/player";
   import { isWindowHidden } from "$lib/stores/offstage";
 
-  export let lite = false; // pass true for android-lite path
+  export let lite = false; // pass true for reduced-effects / low-power path
 
   let canvas: HTMLCanvasElement;
   let worker: Worker;
@@ -13,30 +13,48 @@
   let unsubSettings: () => void;
   let unsubPlaying: () => void;
   let initialized = false;
+  let fallbackTriggered = false;
+
+  $: effectiveLite = lite || fallbackTriggered;
 
   onMount(() => {
-    if (lite) return; // skip worker/canvas entirely on lite path
+    if (effectiveLite) return; // skip worker/canvas entirely on lite path
 
-    worker = new Worker(new URL("./mesh-worker.ts", import.meta.url), {
-      type: "module",
-    });
+    if (
+      !canvas ||
+      typeof canvas.transferControlToOffscreen !== "function" ||
+      typeof Worker === "undefined"
+    ) {
+      fallbackTriggered = true;
+      return;
+    }
 
-    const offscreen = canvas.transferControlToOffscreen();
-    const s = $meshSettings;
-    worker.postMessage(
-      {
-        type: "init",
-        canvas: offscreen,
-        colors: $meshColors,
-        speed: s.speed,
-        quality: s.quality,
-        enabled: s.enabled,
-        spread: s.spread,
-        sharpness: s.sharpness,
-      },
-      [offscreen],
-    );
-    initialized = true;
+    try {
+      worker = new Worker(new URL("./mesh-worker.ts", import.meta.url), {
+        type: "module",
+      });
+
+      const offscreen = canvas.transferControlToOffscreen();
+      const s = $meshSettings;
+      worker.postMessage(
+        {
+          type: "init",
+          canvas: offscreen,
+          colors: $meshColors,
+          speed: s.speed,
+          quality: s.quality,
+          enabled: s.enabled,
+          spread: s.spread,
+          sharpness: s.sharpness,
+        },
+        [offscreen],
+      );
+      initialized = true;
+    } catch {
+      worker?.terminate();
+      fallbackTriggered = true;
+      return;
+    }
 
     unsubColors = meshColors.subscribe((colors) => {
       worker.postMessage({ type: "colors", colors });
@@ -83,8 +101,8 @@
     worker?.terminate();
   });
 
-  // Lite mode: static gradient driven by CSS custom properties
-  $: liteStyle = lite
+  // Lite / fallback mode: static gradient driven by CSS custom properties
+  $: liteStyle = effectiveLite
     ? `--c0:${$meshColors[0]};--c1:${$meshColors[1]};--c2:${$meshColors[2]};--c3:${$meshColors[3]}`
     : "";
 
@@ -93,7 +111,7 @@
     : `opacity: 0;`;
 </script>
 
-{#if lite}
+{#if effectiveLite}
   {#if $meshSettings.enabled}
     <div class="mesh-fallback" class:paused={!$isPlaying} style={liteStyle}></div>
   {/if}
@@ -129,6 +147,13 @@
 
   .mesh-fallback.paused {
     animation-play-state: paused;
+  }
+
+  :global(html.reduced-effects) .mesh-fallback {
+    animation: none !important;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
 
   @media (prefers-reduced-motion: reduce) {

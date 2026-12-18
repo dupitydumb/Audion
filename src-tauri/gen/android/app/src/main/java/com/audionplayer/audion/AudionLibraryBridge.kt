@@ -39,6 +39,8 @@ object AudionLibraryBridge {
     @JvmStatic private external fun setRepeatNative(mode: String)
     @JvmStatic private external fun registerNotificationCallbackNative(callback: NativeNotificationCallback)
     @JvmStatic private external fun registerSafDeleteCallbackNative(callback: SafDeleteCallback)
+    @JvmStatic private external fun registerExclusiveAudioBridgeNative(bridge: Any)
+    @JvmStatic private external fun onAudioRouteChangedNative(hasUsbDac: Boolean)
 
     /**
      * receives "now playing" pushes from rust
@@ -222,6 +224,25 @@ object AudionLibraryBridge {
             items.add(MediaItem(descriptionBuilder.build(), flag))
         }
         return items
+    }
+
+    /** call once from AudionApplication.onCreate to register Android 14+ exclusive USB DAC bridge */
+    fun registerExclusiveAudioBridge(context: Context) {
+        try {
+            AndroidExclusiveAudio.init(context)
+            registerExclusiveAudioBridgeNative(AndroidExclusiveAudio)
+        } catch (e: UnsatisfiedLinkError) {
+            android.util.Log.w("AudionLibraryBridge", "failed to register exclusive audio bridge: .so not loaded yet", e)
+        } catch (e: Exception) {
+            android.util.Log.e("AudionLibraryBridge", "failed to register exclusive audio bridge", e)
+        }
+    }
+
+    fun notifyAudioRouteChanged(hasUsbDac: Boolean) {
+        try {
+            onAudioRouteChangedNative(hasUsbDac)
+        } catch (_: Throwable) {
+        }
     }
 
     private fun trackDescription(context: Context, mediaId: String, track: JSONObject): MediaDescriptionCompat {

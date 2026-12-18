@@ -15,12 +15,15 @@
     import { clearSearch } from "$lib/stores/search";
     import { currentTrack } from "$lib/stores/player";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
-    import { onMount } from "svelte";
+    import { onMount, tick } from "svelte";
+    import { hapticSelection } from "$lib/utils/haptics";
     import Icon from "$lib/components/Icon.svelte";
 
     type MobileTab = "home" | "library" | "discover" | "plugins";
 
+    let navEl: HTMLElement | null = null;
     let pluginSlot: HTMLDivElement;
+    let pillStyle = "";
 
     // Track which library sub-view was last active
     let lastLibraryView: "library-all" | "tracks" | "albums" | "artists" | "playlists" =
@@ -68,7 +71,57 @@
         return null;
     }
 
+    function scrollActiveViewToTop() {
+        if (typeof document === "undefined") return;
+        const candidates = document.querySelectorAll<HTMLElement>(
+            ".mobile-home, .library-all, .view-content, .track-list-container, .app-content.mobile"
+        );
+        for (const el of candidates) {
+            if (el.scrollTop > 0) {
+                el.scrollTo({ top: 0, behavior: "smooth" });
+            }
+        }
+    }
+
+    function updatePillBounds() {
+        if (!navEl || activeTabIndex < 0) {
+            pillStyle = "";
+            return;
+        }
+        const activeBtn = navEl.querySelector<HTMLElement>("button.nav-item.active");
+        if (!activeBtn) {
+            pillStyle = "";
+            return;
+        }
+        const isRail = $isWideMobile || $isTV;
+        if (isRail) {
+            pillStyle = `transform: translate3d(8px, ${activeBtn.offsetTop}px, 0); width: calc(100% - 16px); height: ${activeBtn.offsetHeight}px;`;
+        } else {
+            pillStyle = `transform: translate3d(${activeBtn.offsetLeft}px, 0, 0); width: ${activeBtn.offsetWidth}px; height: 28px;`;
+        }
+    }
+
+    $: {
+        void activeTabIndex;
+        void $isWideMobile;
+        void $isTV;
+        void tick().then(updatePillBounds);
+    }
+
     function handleTabClick(tab: MobileTab) {
+        hapticSelection();
+
+        // Active-tab re-tap shortcut: pop nested view to tab root, or scroll to top
+        if (activeTab === tab && !$mobileSearchOpen) {
+            if (tab === "library" && $currentView.type !== "library-all") {
+                lastLibraryView = "library-all";
+                goToLibraryAll();
+                return;
+            }
+            scrollActiveViewToTop();
+            return;
+        }
+
         // Close search when switching tabs
         mobileSearchOpen.set(false);
         clearSearch();
@@ -126,15 +179,32 @@
         if (pluginSlot) {
             uiSlotManager.registerContainer("mobile:bottomnav", pluginSlot);
         }
+        updatePillBounds();
+        const resizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updatePillBounds) : null;
+        if (navEl && resizeObs) resizeObs.observe(navEl);
+        const mutationObs = typeof MutationObserver !== "undefined" && pluginSlot
+            ? new MutationObserver(updatePillBounds)
+            : null;
+        if (pluginSlot && mutationObs) {
+            mutationObs.observe(pluginSlot, { childList: true, attributes: true });
+        }
         return () => {
+            resizeObs?.disconnect();
+            mutationObs?.disconnect();
             uiSlotManager.unregisterContainer("mobile:bottomnav");
         };
     });
 </script>
 
-<nav class="bottom-nav" class:has-player={!!$currentTrack} style="--active-tab-idx: {activeTabIndex};" on:keydown={handleNavKeydown}>
+<nav
+    class="bottom-nav"
+    class:has-player={!!$currentTrack}
+    bind:this={navEl}
+    style="--active-tab-idx: {activeTabIndex};"
+    on:keydown={handleNavKeydown}
+>
     {#if activeTabIndex >= 0}
-        <div class="active-pill-slider" aria-hidden="true"></div>
+        <div class="active-pill-slider" style={pillStyle} aria-hidden="true"></div>
     {/if}
     <button
         type="button"
@@ -187,17 +257,16 @@
         left: 0;
         right: 0;
         width: 100%;
-        height: calc(var(--mobile-nav-height, 64px) + var(--safe-area-bottom, 0px));
-        background-color: var(--bg-base);
-        background: color-mix(in srgb, var(--bg-base) 88%, transparent);
-        backdrop-filter: blur(28px) saturate(190%);
-        -webkit-backdrop-filter: blur(28px) saturate(190%);
-        border-top: 1px solid var(--border-subtle);
-        box-shadow: var(--shadow-md);
+        height: calc(var(--mobile-nav-height, 56px) + var(--safe-area-bottom, 0px));
+        background: var(--chrome-surface, color-mix(in srgb, var(--bg-base) 88%, transparent));
+        backdrop-filter: var(--chrome-blur, blur(20px) saturate(165%));
+        -webkit-backdrop-filter: var(--chrome-blur, blur(20px) saturate(165%));
+        border-top: 1px solid var(--chrome-border-top, var(--border-subtle));
+        box-shadow: var(--chrome-shadow, var(--shadow-md));
         display: flex;
         justify-content: stretch;
         align-items: flex-start;
-        padding-top: 6px;
+        padding-top: 4px;
         padding-left: var(--tv-overscan-x, var(--safe-area-left, 0px));
         padding-right: var(--tv-overscan-x, var(--safe-area-right, 0px));
         padding-bottom: var(--safe-area-bottom, 0px);
@@ -206,16 +275,10 @@
         user-select: none;
     }
 
-    :global(html.platform-android) .bottom-nav {
-        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
-        backdrop-filter: none;
-        -webkit-backdrop-filter: none;
-    }
-
     .active-pill-slider {
         position: absolute;
-        top: 8px;
-        left: var(--tv-overscan-x, var(--safe-area-left, 0px));
+        top: 6px;
+        left: 0;
         width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 4);
         height: 28px;
         display: flex;
@@ -224,7 +287,7 @@
         z-index: 0;
         pointer-events: none;
         transform: translate3d(calc(var(--active-tab-idx, 0) * 100%), 0, 0);
-        transition: transform 0.32s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+        transition: transform 0.3s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)), width 0.25s ease;
         will-change: transform;
     }
 
@@ -264,11 +327,10 @@
 
     :global(html.layout-wide-mobile) .active-pill-slider,
     :global(html.layout-tv) .active-pill-slider {
-        top: calc(var(--spacing-lg, 24px) + var(--safe-area-top, 0px));
+        top: 0;
         left: 0;
         width: calc(100% - 16px);
         height: 56px;
-        transform: translate3d(8px, calc(var(--active-tab-idx, 0) * 68px), 0);
     }
 
     :global(html.layout-wide-mobile) .active-pill-slider::after,

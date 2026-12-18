@@ -1,16 +1,32 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
-  import { fade } from "svelte/transition";
+  import { onDestroy } from "svelte";
+  import { slide } from "svelte/transition";
+  import { _ } from "svelte-i18n";
   import { isMobile } from "$lib/stores/mobile";
   import {
     modalBackdropTransition,
     responsiveModalInTransition,
     responsiveModalOutTransition,
   } from "$lib/motion";
-  import { getAudioTelemetry, type AudioTelemetry, isTauri } from "$lib/api/tauri";
-  import { nativeAudioListDevices, type DeviceList } from "$lib/services/native-audio";
+  import { isTauri } from "$lib/api/tauri";
+  import {
+    audioChain,
+    audioTelemetry,
+    startTelemetryPolling,
+    stopTelemetryPolling,
+  } from "$lib/stores/audioChain";
+  import {
+    buildAdvisorTips,
+    buildDiagnosticsText,
+    buildVerdictPresentation,
+    formatBytes,
+    formatHzShort,
+  } from "$lib/services/stats-advisor";
+  import { navigateToAudioSetting } from "$lib/stores/settingsNavigation";
+  import { normalizeStreamBitrateKbps, normalizeStreamFormat } from "$lib/services/stream-format";
   import { appSettings } from "$lib/stores/settings";
-  import { currentTrack, activeBackend, isPlaying, currentTime, duration } from "$lib/stores/player";
+  import { currentTrack, activeBackend, currentTime, duration } from "$lib/stores/player";
+  import { equalizer } from "$lib/stores/equalizer";
   import { isStatsForNerdsOpen } from "$lib/stores/ui";
   import Icon from "$lib/components/Icon.svelte";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
@@ -24,11 +40,27 @@
     isStatsForNerdsOpen.set(false);
   };
 
-  let telemetry: AudioTelemetry | null = null;
-  let intervalId: any = null;
-  let activeTab: 'audio' | 'providers' = 'audio';
+  const TECH_EXPANDED_KEY = "audion_stats_tech_expanded";
+
+  let activeTab: "audio" | "providers" = "audio";
   let pingingKey: string | null = null;
   let isPingingAll = false;
+  let copied = false;
+  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let techExpanded = false;
+  if (typeof localStorage !== "undefined") {
+    try {
+      techExpanded = localStorage.getItem(TECH_EXPANDED_KEY) === "true";
+    } catch {}
+  }
+
+  function toggleTechExpanded() {
+    techExpanded = !techExpanded;
+    try {
+      localStorage.setItem(TECH_EXPANDED_KEY, String(techExpanded));
+    } catch {}
+  }
 
   function handleClose() {
     open = false;
@@ -72,45 +104,16 @@
     }
   }
 
-  async function updateTelemetry() {
-    if (!open) return;
-    try {
-      if (isTauri()) {
-        telemetry = await getAudioTelemetry();
-      }
-    } catch (e) {
-      // Audio engine may be initializing or stopped
-    }
-  }
-
-  $: if (open && activeTab === "audio" && (typeof document === "undefined" || !document.hidden)) {
-    updateTelemetry();
-    if (!intervalId) {
-      intervalId = setInterval(() => {
-        if (typeof document === "undefined" || !document.hidden) {
-          updateTelemetry();
-        }
-      }, 1000);
-    }
+  $: if (open && activeTab === "audio") {
+    startTelemetryPolling(1000);
   } else {
-    if (intervalId) {
-      clearInterval(intervalId);
-      intervalId = null;
-    }
+    stopTelemetryPolling();
   }
 
   onDestroy(() => {
-    if (intervalId) clearInterval(intervalId);
+    stopTelemetryPolling();
+    if (copyTimer) clearTimeout(copyTimer);
   });
-
-  function formatSampleRate(hz?: number | null): string {
-    if (!hz || hz <= 0) return "—";
-    if (hz >= 1000) {
-      const khz = (hz / 1000).toFixed(hz % 1000 === 0 ? 0 : 1);
-      return `${khz} kHz (${hz.toLocaleString()} Hz)`;
-    }
-    return `${hz} Hz`;
-  }
 
   function formatTime(sec: number): string {
     if (!sec || isNaN(sec) || sec <= 0) return "0:00";
@@ -127,64 +130,146 @@
     }
   }
 
-  // Purely computed codec name (no placeholder)
-  $: resolvedCodec = (() => {
-    if (!telemetry && !$currentTrack) return "—";
-    if (telemetry?.codec && telemetry.codec !== "None") {
-      return telemetry.codec.toUpperCase();
-    }
-    if ($currentTrack?.format) {
-      return $currentTrack.format.toUpperCase();
-    }
-    return $currentTrack ? "Unknown Codec" : "—";
-  })();
-
-  // Bit depth only from real decoder telemetry — never guessed from the format
-  $: resolvedBitDepth =
-    telemetry?.bit_depth && telemetry.bit_depth > 0
-      ? `${telemetry.bit_depth}-bit PCM`
-      : "—";
-
-  // Telemetry only describes a live decoder once a track path is set
-  $: live = !!telemetry?.path;
-
   const BACKEND_LABELS: Record<string, string> = {
-    native: "Rust Rodio / Symphonia (Native)",
-    html5: "WebAudio API / HTML5",
-    remote: "Remote Device (Network)",
-    none: "Idle (No Backend)",
+    native: "Native Rust (Rodio / Symphonia)",
+    html5: "WebView HTML5 / WebAudio",
+    remote: "Remote Device",
+    none: "Idle",
   };
   $: backendLabel = BACKEND_LABELS[$activeBackend] ?? $activeBackend;
 
-  let deviceList: DeviceList | null = null;
-  let devicesLoaded = false;
-  async function loadDevices() {
-    if (devicesLoaded || !isTauri()) return;
-    try {
-      deviceList = await nativeAudioListDevices();
-      devicesLoaded = true;
-    } catch {
-      // device enumeration unavailable
-    }
-  }
-  $: if (open) loadDevices();
+  $: t = $audioTelemetry;
+  $: track = $currentTrack;
+  $: isNative = $activeBackend === "native" && isTauri();
 
-  $: outputDeviceLabel = (() => {
-    if ($appSettings.audioBackend === "html5") return "Browser Default (HTML5)";
-    const configuredId = $appSettings.outputDevice;
-    if (!configuredId) return "System Default Device";
-    const device = deviceList?.devices.find((d) => d.id === configuredId);
-    return device?.name || "Custom Device";
+  $: resolvedCodec = (() => {
+    if (isNative && t?.codec && t.codec !== "None") {
+      return t.codec.toUpperCase();
+    }
+    if (track?.format) {
+      return (normalizeStreamFormat(track.format) || track.format).toUpperCase();
+    }
+    return track ? "UNKNOWN" : "—";
   })();
 
-  // True total duration in seconds
+  $: isLosslessCodec = (() => {
+    const c = resolvedCodec.toLowerCase();
+    return (
+      c.includes("flac") ||
+      c.includes("alac") ||
+      c.includes("wav") ||
+      c.includes("pcm") ||
+      c.includes("aiff") ||
+      c.includes("wv") ||
+      c.includes("ape") ||
+      c.includes("dsd")
+    );
+  })();
+
+  $: resolvedContainer = (() => {
+    const c = t?.container_format;
+    if (!c) return null;
+    if (c.toUpperCase() === resolvedCodec) return null;
+    return c;
+  })();
+
+  $: resolvedSampleRateHz = isNative && t?.sample_rate ? t.sample_rate : null;
+  $: resolvedBitDepth = isNative && t?.bit_depth && t.bit_depth > 0 ? t.bit_depth : null;
+
+  $: resolvedBitrateKbps = (() => {
+    if (isNative && t?.bitrate_kbps && t.bitrate_kbps > 0) {
+      return t.bitrate_kbps;
+    }
+    if (track?.bitrate) {
+      return normalizeStreamBitrateKbps(track.bitrate, track.format) ?? null;
+    }
+    return null;
+  })();
+
+  $: isStreamSource = (() => {
+    if (isNative && t?.source_kind) return t.source_kind === "stream";
+    if (!track?.path) return false;
+    return (
+      track.path.startsWith("http://") ||
+      track.path.startsWith("https://") ||
+      track.path.includes("://")
+    );
+  })();
+
+  $: formattedSize = isNative ? formatBytes(t?.file_size_bytes) : null;
+  $: bufferPct =
+    isNative && isStreamSource && t?.buffer_ratio !== undefined && t?.buffer_ratio !== null
+      ? Math.max(0, Math.min(100, Math.round(t.buffer_ratio * 100)))
+      : null;
+
+  $: outputDeviceLabel = (() => {
+    if (!isNative) return "System / WebAudio";
+    if (t?.output_device) return t.output_device;
+    return "System Default";
+  })();
+
+  $: outputModeLabel = (() => {
+    if (!isNative) return "Shared";
+    if (t?.exclusive_active) return "Exclusive";
+    if (t?.rate_match_active) return "Rate-Matched";
+    if (t?.exclusive_suspended) return "Suspended (Shared)";
+    return "Shared";
+  })();
+
+  $: dacBadge = isNative ? t?.dac_badge ?? (t?.is_external_dac ? "DAC" : null) : null;
+
   $: totalDurationSec = (() => {
     if ($duration && $duration > 0) return $duration;
-    if ($currentTrack?.duration) {
-      return $currentTrack.duration > 1000 ? Math.round($currentTrack.duration / 1000) : $currentTrack.duration;
+    if (track?.duration) {
+      return track.duration > 1000 ? Math.round(track.duration / 1000) : track.duration;
     }
     return 0;
   })();
+
+  $: advisorCtx = {
+    chain: $audioChain,
+    telemetry: t,
+    track,
+    isMobile: $isMobile,
+    isTauri: isTauri(),
+    backend: $activeBackend,
+  };
+
+  $: verdict = buildVerdictPresentation(advisorCtx);
+  $: advisorTips = buildAdvisorTips(advisorCtx);
+
+  async function handleCopyDiagnostics() {
+    if (!track) return;
+    const text = buildDiagnosticsText({
+      verdict,
+      trackTitle: track.title || "Unknown Title",
+      trackArtist: track.artist || "Unknown Artist",
+      codec: resolvedCodec,
+      container: resolvedContainer,
+      sampleRateHz: resolvedSampleRateHz,
+      bitDepth: resolvedBitDepth,
+      bitrateKbps: resolvedBitrateKbps,
+      channels: t?.channel_layout ?? null,
+      sourceLabel: isStreamSource
+        ? `Stream${t?.stream_host ? ` (${t.stream_host})` : ""}${bufferPct !== null ? ` · ${bufferPct}% buffered` : ""}`
+        : `Local File${formattedSize ? ` (${formattedSize})` : ""}`,
+      outputDevice: outputDeviceLabel,
+      dacBadge,
+      outputMode: outputModeLabel,
+      backendLabel,
+      tips: advisorTips,
+    });
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+      if (copyTimer) clearTimeout(copyTimer);
+      copyTimer = setTimeout(() => {
+        copied = false;
+      }, 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  }
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
@@ -208,28 +293,43 @@
       out:responsiveModalOutTransition
       role="dialog"
       aria-modal="true"
-      aria-label="Stats for Nerds Telemetry"
+      aria-label={$_("stats.title", { default: "Stats for Nerds" })}
     >
       {#if $isMobile}
         <div class="sheet-handle-zone" aria-hidden="true">
           <div class="sheet-handle"></div>
         </div>
       {/if}
+
       <!-- Header -->
       <div class="hud-header">
         <div class="hud-title-group">
-          <span class="hud-badge">HUD</span>
-          <span class="hud-title">Stats for Nerds</span>
+          <span class="hud-title">{$_("stats.title", { default: "Stats for Nerds" })}</span>
         </div>
-        <button
-          type="button"
-          class="btn-hud-close"
-          on:click|stopPropagation={handleClose}
-          aria-label="Close Stats HUD"
-          title="Close (Esc)"
-        >
-          <Icon name="x" size={16} />
-        </button>
+        <div class="hud-header-actions">
+          {#if track}
+            <button
+              type="button"
+              class="btn-hud-copy"
+              class:is-copied={copied}
+              on:click|stopPropagation={handleCopyDiagnostics}
+              title={$_("stats.copyDiagnostics", { default: "Copy diagnostics" })}
+              aria-label={$_("stats.copyDiagnostics", { default: "Copy diagnostics" })}
+            >
+              <Icon name={copied ? "check" : "copy"} size={14} />
+              <span>{copied ? $_("stats.copied", { default: "Copied" }) : ""}</span>
+            </button>
+          {/if}
+          <button
+            type="button"
+            class="btn-hud-close"
+            on:click|stopPropagation={handleClose}
+            aria-label="Close Stats HUD"
+            title="Close (Esc)"
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
       </div>
 
       <!-- Tab Switcher -->
@@ -238,43 +338,299 @@
           type="button"
           role="tab"
           id="tab-audio"
-          aria-selected={activeTab === 'audio'}
+          aria-selected={activeTab === "audio"}
           aria-controls="panel-audio"
           class="hud-tab"
-          class:active={activeTab === 'audio'}
-          on:click|stopPropagation={() => activeTab = 'audio'}
+          class:active={activeTab === "audio"}
+          on:click|stopPropagation={() => (activeTab = "audio")}
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12h3l2-6 4 12 3-8 2 2h4" />
           </svg>
-          <span>Audion Chain</span>
+          <span>{$_("stats.tabAudio", { default: "Audio & Signal" })}</span>
         </button>
         <button
           type="button"
           role="tab"
           id="tab-providers"
-          aria-selected={activeTab === 'providers'}
+          aria-selected={activeTab === "providers"}
           aria-controls="panel-providers"
           class="hud-tab"
-          class:active={activeTab === 'providers'}
-          on:click|stopPropagation={() => activeTab = 'providers'}
+          class:active={activeTab === "providers"}
+          on:click|stopPropagation={() => (activeTab = "providers")}
         >
           <Icon name="radio" size={12} />
-          <span>Providers Matrix ({$providerTelemetryStore.length})</span>
+          <span>{$_("stats.tabProviders", { default: "Providers Matrix" })} ({$providerTelemetryStore.length})</span>
         </button>
       </div>
 
-      <!-- Tab Panel 1: Audion Chain Signal Path -->
-      {#if activeTab === 'audio'}
+      <!-- Tab Panel 1: Audio & Signal -->
+      {#if activeTab === "audio"}
         <div id="panel-audio" role="tabpanel" aria-labelledby="tab-audio" class="hud-body">
-          <AudionChain />
+          {#if !track}
+            <div class="hud-empty">
+              <Icon name="music" size={24} />
+              <span class="empty-title">{$_("stats.emptyTitle", { default: "No track playing" })}</span>
+              <small>{$_("stats.emptyDesc", { default: "Play any local track or stream to inspect live quality, buffering, and hardware signal path." })}</small>
+              <button
+                type="button"
+                class="btn-empty-settings"
+                on:click|stopPropagation={() =>
+                  navigateToAudioSetting({ tab: "sound", targetElementId: "setting-output-device" })}
+              >
+                <span>{$_("stats.openAudioSettings", { default: "Open Audio Settings" })}</span>
+                <Icon name="arrow-right" size={13} />
+              </button>
+            </div>
+          {:else}
+            <!-- 1. Plain-English Verdict Hero -->
+            <section class="verdict-hero tone-{verdict.tone}" aria-label="Audio Quality Verdict">
+              <div class="verdict-badge-row">
+                <span class="verdict-tag tone-{verdict.tone}">
+                  <span aria-hidden="true">{verdict.glyph}</span>
+                  <span>{$_(verdict.labelKey, { default: verdict.defaultLabel })}</span>
+                </span>
+                {#if dacBadge}
+                  <span class="hardware-badge">{dacBadge}</span>
+                {/if}
+              </div>
+              <p class="verdict-summary">
+                {$_(verdict.summaryKey, { values: verdict.summaryValues, default: verdict.defaultSummary })}
+              </p>
+            </section>
+
+            <!-- 2. At-a-Glance Track & Stream Strip -->
+            <section class="spec-grid" aria-label="Track and Stream Specifications">
+              <div class="spec-cell">
+                <span class="spec-label">{$_("stats.specFormatCodec", { default: "Format & Codec" })}</span>
+                <div class="spec-value">
+                  <span class="num-strong">{resolvedCodec}</span>
+                  <span class="unit-muted">
+                    {isLosslessCodec ? "Lossless" : "Lossy"}{resolvedContainer ? ` · ${resolvedContainer}` : ""}
+                  </span>
+                </div>
+              </div>
+
+              <div class="spec-cell">
+                <span class="spec-label">{$_("stats.specResolution", { default: "Resolution & Bitrate" })}</span>
+                <div class="spec-value tabular">
+                  {#if resolvedSampleRateHz}
+                    <span class="num-strong">{formatHzShort(resolvedSampleRateHz)}</span>
+                    {#if resolvedBitDepth}
+                      <span class="unit-muted">· {resolvedBitDepth}-bit</span>
+                    {/if}
+                    {#if resolvedBitrateKbps}
+                      <span class="unit-muted">· {resolvedBitrateKbps.toLocaleString()} kbps</span>
+                    {/if}
+                  {:else if resolvedBitrateKbps}
+                    <span class="num-strong">{resolvedBitrateKbps.toLocaleString()}</span>
+                    <span class="unit-muted">kbps</span>
+                  {:else}
+                    <span class="unit-muted">—</span>
+                  {/if}
+                </div>
+              </div>
+
+              <div class="spec-cell">
+                <span class="spec-label">{$_("stats.specSource", { default: "Source & Stream" })}</span>
+                <div class="spec-value tabular">
+                  {#if isStreamSource}
+                    <span class="num-strong">{$_("stats.remoteStream", { default: "Remote Stream" })}</span>
+                    {#if bufferPct !== null}
+                      <span class="unit-muted">· {$_("stats.buffered", { values: { pct: bufferPct }, default: `${bufferPct}% Buffered` })}</span>
+                    {/if}
+                    {#if t?.stream_host}
+                      <span class="unit-muted spec-subline truncate">{t.stream_host}</span>
+                    {/if}
+                  {:else}
+                    <span class="num-strong">{$_("stats.localFile", { default: "Local File" })}</span>
+                    {#if formattedSize}
+                      <span class="unit-muted">· {formattedSize}</span>
+                    {/if}
+                  {/if}
+                </div>
+              </div>
+
+              <div class="spec-cell">
+                <span class="spec-label">{$_("stats.specOutput", { default: "Output Hardware" })}</span>
+                <div class="spec-value">
+                  <span class="num-strong truncate" title={outputDeviceLabel}>{outputDeviceLabel}</span>
+                  <span class="unit-muted">· {outputModeLabel}</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- 3. Plain-English Notes & Actionable Tips -->
+            {#if advisorTips.length > 0}
+              <section class="advisor-section" aria-label="Signal Notes and Tips">
+                <div class="section-micro-header">
+                  {$_("stats.notesHeading", { default: "Signal Notes & Tips" })}
+                </div>
+                <div class="advisor-list">
+                  {#each advisorTips as tip (tip.code)}
+                    <div class="advisor-row severity-{tip.severity}">
+                      <div class="advisor-text">
+                        <div class="advisor-title">
+                          {$_(tip.titleKey, { values: tip.titleValues, default: tip.defaultTitle })}
+                        </div>
+                        <p class="advisor-tip">
+                          {$_(tip.tipKey, { values: tip.tipValues, default: tip.defaultTip })}
+                        </p>
+                      </div>
+                      {#if tip.action}
+                        <button
+                          type="button"
+                          class="btn-setting-link"
+                          on:click|stopPropagation={() => navigateToAudioSetting(tip.action!.target)}
+                        >
+                          <span>{$_(tip.action.labelKey, { default: tip.action.defaultLabel })}</span>
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+              </section>
+            {/if}
+
+            {#if !isNative}
+              <div class="parity-note">
+                {$_("stats.html5ParityNote", {
+                  default: "Hardware-level telemetry (exclusive access, decoded bit depth, and resampler ratio) requires the Native Rust engine.",
+                })}
+              </div>
+            {:else if $isMobile}
+              <div class="parity-note">
+                {$_("stats.mobileExclusiveNote", {
+                  default: "Direct hardware Exclusive Mode is desktop-only; mobile playback uses the OS audio session.",
+                })}
+              </div>
+            {/if}
+
+            <!-- 4. Visual Signal Chain (File -> Output) -->
+            <section class="chain-section" aria-label={$_("stats.signalChainHeading", { default: "Signal Chain" })}>
+              <div class="section-micro-header">
+                {$_("stats.signalChainHeading", { default: "Signal Chain" })}
+              </div>
+              <AudionChain compact={true} />
+            </section>
+
+            <!-- 5. Progressive Disclosure: Raw Engine & Stream Details -->
+            <section class="tech-disclosure">
+              <button
+                type="button"
+                class="tech-toggle"
+                aria-expanded={techExpanded}
+                on:click|stopPropagation={toggleTechExpanded}
+              >
+                <span class="tech-chevron" class:open={techExpanded} aria-hidden="true">▸</span>
+                <span>{$_("stats.engineDetailsHeading", { default: "Engine & Stream Details" })}</span>
+              </button>
+
+              {#if techExpanded}
+                <div class="tech-panel" transition:slide={{ duration: 170 }}>
+                  <div class="engine-table" aria-label="Live Engine and Stream Diagnostics">
+                    <div class="engine-row">
+                      <span class="engine-key">{$_("stats.backendLabel", { default: "Audio Backend" })}</span>
+                      <span class="engine-val">{backendLabel}</span>
+                    </div>
+                    {#if isNative && t}
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.hardwareFormatLabel", { default: "Output Format" })}</span>
+                        <span class="engine-val tabular">
+                          {formatHzShort(t.device_sample_rate)}
+                          {(t.exclusive_active || t.rate_match_active) && t.exclusive_format
+                            ? ` · ${t.exclusive_format}`
+                            : t.shared_format
+                              ? ` · ${t.shared_format}`
+                              : ""}
+                        </span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.resamplerLabel", { default: "Resampler" })}</span>
+                        <span class="engine-val tabular">
+                          {#if t.resampler_active}
+                            Rubato ({formatHzShort(t.sample_rate)} → {formatHzShort(t.device_sample_rate)})
+                          {:else}
+                            Bypassed (1:1)
+                          {/if}
+                        </span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.channelsLabel", { default: "Channel Layout" })}</span>
+                        <span class="engine-val tabular">{t.channel_layout ?? `${t.channels} ch`}</span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.replayGainLabel", { default: "ReplayGain" })}</span>
+                        <span class="engine-val tabular">
+                          {#if t.replay_gain_enabled && t.replay_gain_db !== null}
+                            {t.replay_gain_db > 0 ? "+" : ""}{t.replay_gain_db.toFixed(1)} dB
+                          {:else if t.replay_gain_enabled}
+                            Armed (No tag)
+                          {:else}
+                            Off
+                          {/if}
+                        </span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.equalizerLabel", { default: "Equalizer" })}</span>
+                        <span class="engine-val tabular">
+                          {#if t.eq_active}
+                            {t.eq_active_band_count ?? 0} bands · {(t.eq_preamp_db ?? 0) > 0 ? "+" : ""}{(t.eq_preamp_db ?? 0).toFixed(1)} dB
+                          {:else if t.eq_enabled}
+                            Flat
+                          {:else}
+                            Off
+                          {/if}
+                        </span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.limiterLabel", { default: "Safety Limiter" })}</span>
+                        <span class="engine-val">{t.limiter_enabled ? "On" : "Off"}</span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.transitionsLabel", { default: "Transitions & DSP" })}</span>
+                        <span class="engine-val tabular">
+                          {[
+                            t.crossfade_seconds ? `Crossfade ${t.crossfade_seconds}s` : null,
+                            t.skip_silence_enabled ? "Skip Silence" : null,
+                            t.automix_enabled ? "Automix" : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "None"}
+                        </span>
+                      </div>
+                    {:else}
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.equalizerLabel", { default: "Equalizer" })}</span>
+                        <span class="engine-val">{$equalizer.enabled ? "WebAudio EQ" : "Off"}</span>
+                      </div>
+                      <div class="engine-row">
+                        <span class="engine-key">{$_("stats.transitionsLabel", { default: "Transitions & DSP" })}</span>
+                        <span class="engine-val tabular">
+                          {$appSettings.crossfadeSeconds > 0 ? `Crossfade ${$appSettings.crossfadeSeconds}s` : "None"}
+                        </span>
+                      </div>
+                    {/if}
+                    <div class="engine-row">
+                      <span class="engine-key">{$_("stats.positionLabel", { default: "Live Position" })}</span>
+                      <span class="engine-val tabular">
+                        {formatTime($currentTime)} / {formatTime(totalDurationSec)}
+                        {bufferPct !== null ? ` · ${bufferPct}% buf` : ""}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              {/if}
+            </section>
+          {/if}
         </div>
       {:else}
         <!-- Tab Panel 2: Providers Matrix -->
         <div id="panel-providers" role="tabpanel" aria-labelledby="tab-providers" class="hud-body providers-body">
           <div class="providers-toolbar">
             <span class="providers-count-label">
-              {$providerTelemetryStore.length} {$providerTelemetryStore.length === 1 ? 'Provider' : 'Providers'} Registered
+              {$providerTelemetryStore.length} {$providerTelemetryStore.length === 1 ? "Provider" : "Providers"} Registered
             </span>
             <button
               type="button"
@@ -283,8 +639,8 @@
               on:click|stopPropagation={handlePingAll}
               title="Ping all registered providers to check live connectivity"
             >
-              <Icon name="refresh-cw" size={11} className={isPingingAll ? 'spin' : ''} />
-              <span>{isPingingAll ? 'Pinging...' : 'Ping All'}</span>
+              <Icon name="refresh-cw" size={11} className={isPingingAll ? "spin" : ""} />
+              <span>{isPingingAll ? "Pinging..." : "Ping All"}</span>
             </button>
           </div>
 
@@ -303,7 +659,12 @@
                   role="button"
                   tabindex="0"
                   on:click|stopPropagation={() => handlePing(provider)}
-                  on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handlePing(provider); } }}
+                  on:keydown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      handlePing(provider);
+                    }
+                  }}
                   title="Click anywhere to ping '{provider.name}' and test live response latency"
                 >
                   <div class="provider-card-top">
@@ -319,14 +680,14 @@
                       disabled={pingingKey === `${provider.type}-${provider.id}` || isPingingAll}
                       on:click|stopPropagation={() => handlePing(provider)}
                     >
-                      <Icon name="refresh-cw" size={11} className={pingingKey === `${provider.type}-${provider.id}` ? 'spin' : ''} />
+                      <Icon name="refresh-cw" size={11} className={pingingKey === `${provider.type}-${provider.id}` ? "spin" : ""} />
                     </button>
                   </div>
 
                   <div class="provider-card-stats">
                     <div class="provider-stat-col">
                       <span class="stat-micro-label">Latency</span>
-                      <span class="stat-micro-val">
+                      <span class="stat-micro-val tabular">
                         {#if provider.lastLatencyMs !== null}
                           <span
                             class="latency-pill"
@@ -334,7 +695,7 @@
                             class:med={provider.lastLatencyMs >= 400 && provider.lastLatencyMs < 1200}
                             class:slow={provider.lastLatencyMs >= 1200}
                           >
-                            {provider.lastLatencyMs}ms
+                            {provider.lastLatencyMs} ms
                           </span>
                         {:else}
                           <span class="text-subdued">—</span>
@@ -343,13 +704,13 @@
                     </div>
                     <div class="provider-stat-col">
                       <span class="stat-micro-label">Avg Latency</span>
-                      <span class="stat-micro-val mono">
-                        {provider.avgLatencyMs !== null ? `${provider.avgLatencyMs}ms` : '—'}
+                      <span class="stat-micro-val tabular">
+                        {provider.avgLatencyMs !== null ? `${provider.avgLatencyMs} ms` : "—"}
                       </span>
                     </div>
                     <div class="provider-stat-col">
                       <span class="stat-micro-label">Success Rate</span>
-                      <span class="stat-micro-val">
+                      <span class="stat-micro-val tabular">
                         {#if provider.totalRequests > 0}
                           {Math.round((provider.successCount / provider.totalRequests) * 100)}% ({provider.totalRequests})
                         {:else}
@@ -391,7 +752,7 @@
 
   .stats-hud-card {
     background: var(--bg-elevated);
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-subtle, var(--border-color));
     border-radius: var(--radius-lg, 12px);
     box-shadow: var(--shadow-lg);
     color: var(--text-primary);
@@ -399,14 +760,13 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    max-width: 380px;
+    max-width: 420px;
     width: calc(100vw - 32px);
     max-height: calc(100dvh - 80px);
     pointer-events: auto;
   }
 
   .hud-header {
-    position: relative;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -422,20 +782,44 @@
     gap: 8px;
   }
 
-  .hud-badge {
-    background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
-    font-size: 0.625rem;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 4px;
-    letter-spacing: 0.05em;
+  .hud-title {
+    font-size: 0.9rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
   }
 
-  .hud-title {
-    font-size: 0.875rem;
+  .hud-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .btn-hud-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 7px;
+    font-size: 0.72rem;
     font-weight: 600;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .btn-hud-copy:hover {
     color: var(--text-primary);
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+  }
+
+  .btn-hud-copy.is-copied {
+    color: var(--accent-success, var(--accent-primary));
+    border-color: color-mix(in srgb, var(--accent-success, var(--accent-primary)) 35%, transparent);
+    background: color-mix(in srgb, var(--accent-success, var(--accent-primary)) 10%, transparent);
   }
 
   .btn-hud-close {
@@ -478,7 +862,7 @@
     background: transparent;
     border: none;
     padding: 10px 12px;
-    font-size: 0.75rem;
+    font-size: 0.76rem;
     font-weight: 600;
     color: var(--text-secondary);
     cursor: pointer;
@@ -501,15 +885,375 @@
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    font-size: 0.75rem;
+    gap: 10px;
+    font-size: 0.78rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     min-height: 0;
   }
 
+  .tabular {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 1. Verdict Hero */
+  .verdict-hero {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 10px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .verdict-badge-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .verdict-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .verdict-tag.tone-bit_perfect {
+    color: var(--accent-success, var(--accent-primary));
+  }
+
+  .verdict-tag.tone-lossless {
+    color: #38bdf8;
+  }
+
+  .verdict-tag.tone-processed {
+    color: var(--accent-warning, #f59e0b);
+  }
+
+  .verdict-tag.tone-warning {
+    color: var(--error-color, #ef4444);
+  }
+
+  .verdict-tag.tone-idle {
+    color: var(--text-secondary);
+  }
+
+  .hardware-badge {
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+    color: var(--accent-primary);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 28%, transparent);
+  }
+
+  .verdict-summary {
+    margin: 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
+  }
+
+  /* 2. Specification Grid */
+  .spec-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 10px;
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .spec-cell {
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    border-bottom: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .spec-cell:nth-child(odd) {
+    border-right: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .spec-cell:nth-last-child(-n + 2) {
+    border-bottom: none;
+  }
+
+  .spec-label {
+    font-size: 0.65rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-subdued);
+  }
+
+  .spec-value {
+    font-size: 0.77rem;
+    line-height: 1.35;
+    color: var(--text-primary);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .num-strong {
+    font-weight: 650;
+    color: var(--text-primary);
+  }
+
+  .unit-muted {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+  }
+
+  .spec-subline {
+    width: 100%;
+    font-size: 0.69rem;
+  }
+
+  /* 3. Advisor Notes & Action Links */
+  .advisor-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .section-micro-header {
+    font-size: 0.67rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-subdued);
+    padding: 0 2px;
+  }
+
+  .advisor-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 10px;
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .advisor-row {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-bottom: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .advisor-row:last-child {
+    border-bottom: none;
+  }
+
+  .advisor-row.severity-warning {
+    border-left: 3px solid var(--error-color, #ef4444);
+  }
+
+  .advisor-row.severity-notice {
+    border-left: 3px solid var(--accent-warning, #f59e0b);
+  }
+
+  .advisor-row.severity-info {
+    border-left: 3px solid var(--border-color);
+  }
+
+  .advisor-title {
+    font-size: 0.78rem;
+    font-weight: 650;
+    color: var(--text-primary);
+    line-height: 1.3;
+  }
+
+  .advisor-tip {
+    margin: 2px 0 0;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--text-secondary);
+  }
+
+  .btn-setting-link {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 6px;
+    color: var(--accent-primary);
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 4px 9px;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .btn-setting-link:hover {
+    background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+    border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+  }
+
+  .parity-note {
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--text-subdued);
+    padding: 8px 10px;
+    border: 1px dashed var(--border-subtle, var(--border-color));
+    border-radius: 8px;
+  }
+
+  /* 4. Technical Disclosure */
+  .tech-disclosure {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 10px;
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .tech-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 12px;
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    font-size: 0.77rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.15s ease;
+  }
+
+  .tech-toggle:hover {
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+  }
+
+  .tech-chevron {
+    display: inline-block;
+    font-size: 0.75rem;
+    color: var(--text-secondary);
+    transition: transform 0.16s ease;
+  }
+
+  .tech-chevron.open {
+    transform: rotate(90deg);
+  }
+
+  .chain-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .tech-panel {
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    border-top: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .engine-table {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 8px;
+    background: var(--bg-base);
+    overflow: hidden;
+  }
+
+  .engine-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .engine-row:last-child {
+    border-bottom: none;
+  }
+
+  .engine-key {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .engine-val {
+    font-size: 0.72rem;
+    color: var(--text-primary);
+    text-align: right;
+    min-width: 0;
+  }
+
+  /* Empty State */
+  .hud-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 24px 14px;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    text-align: center;
+  }
+
+  .empty-title {
+    font-weight: 650;
+    color: var(--text-primary);
+  }
+
+  .hud-empty small {
+    font-size: 0.74rem;
+    color: var(--text-subdued);
+    max-width: 280px;
+    line-height: 1.4;
+  }
+
+  .btn-empty-settings {
+    margin-top: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 8px;
+    color: var(--text-primary);
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 7px 12px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+  }
+
+  .btn-empty-settings:hover {
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+  }
+
+  /* Providers Matrix */
   .providers-body {
-    max-height: 360px;
+    max-height: 380px;
   }
 
   .providers-toolbar {
@@ -532,7 +1276,7 @@
     align-items: center;
     gap: 5px;
     background: var(--surface-subtle, var(--bg-surface));
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-subtle, var(--border-color));
     border-radius: 6px;
     color: var(--text-primary);
     font-size: 0.7rem;
@@ -551,71 +1295,11 @@
     cursor: not-allowed;
   }
 
-  .hud-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .hud-label {
-    color: var(--text-secondary);
-    font-size: 0.75rem;
-    white-space: nowrap;
-  }
-
-  .hud-val {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.75rem;
-    color: var(--text-primary);
-    text-align: right;
-  }
-
   .truncate {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 210px;
-  }
-
-  .highlight {
-    color: var(--text-primary);
-    background: var(--surface-subtle-hover, var(--bg-surface));
-    border: 1px solid var(--border-subtle, var(--border-color));
-    padding: 2px 7px;
-    border-radius: 4px;
-    font-weight: 600;
-  }
-
-  .accent-val {
-    color: var(--accent-primary);
-    font-weight: 600;
-  }
-
-  .ok-val {
-    color: var(--accent-success);
-    font-weight: 600;
-  }
-
-  .warn-val {
-    color: var(--accent-warning);
-    font-weight: 600;
-  }
-
-  .hud-empty {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 6px;
-    padding: 24px 10px;
-    color: var(--text-secondary);
-    font-size: 0.8rem;
-    text-align: center;
-  }
-
-  .hud-empty small {
-    font-size: 0.72rem;
-    color: var(--text-subdued);
+    max-width: 190px;
   }
 
   .provider-matrix-list {
@@ -682,7 +1366,7 @@
     font-size: 0.78rem;
     font-weight: 600;
     color: var(--text-primary);
-    max-width: 160px;
+    max-width: 170px;
   }
 
   .provider-type-tag {
@@ -698,7 +1382,7 @@
 
   .btn-ping {
     background: var(--surface-subtle, var(--bg-elevated));
-    border: 1px solid var(--border-color);
+    border: 1px solid var(--border-subtle, var(--border-color));
     border-radius: 6px;
     color: var(--text-secondary);
     padding: 6px 8px;
@@ -734,6 +1418,7 @@
     flex-wrap: wrap;
     gap: 8px;
     background: var(--bg-base);
+    border: 1px solid var(--border-subtle, var(--border-color));
     border-radius: 6px;
     padding: 6px 10px;
   }
@@ -753,12 +1438,7 @@
 
   .stat-micro-val {
     font-size: 0.72rem;
-    font-family: ui-monospace, monospace;
     color: var(--text-primary);
-  }
-
-  .stat-micro-val.mono {
-    font-family: ui-monospace, monospace;
   }
 
   .latency-pill {
@@ -802,6 +1482,7 @@
 
   /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
   :global(html.layout-mobile) .stats-hud-card.mobile-menu-sheet {
+    max-width: none;
     padding-bottom: 0;
   }
 
@@ -809,9 +1490,8 @@
     padding: 4px 16px 12px;
   }
 
-  :global(html.layout-mobile) .btn-hud-close {
-    width: 44px;
-    height: 44px;
+  :global(html.layout-mobile) .btn-hud-close,
+  :global(html.layout-mobile) .btn-hud-copy {
     min-width: 44px;
     min-height: 44px;
   }
@@ -823,7 +1503,7 @@
 
   :global(html.layout-mobile) .hud-body {
     padding: 14px 16px calc(16px + var(--safe-area-bottom, 0px));
-    gap: 10px;
+    gap: 12px;
     font-size: 0.8125rem;
   }
 
@@ -831,15 +1511,10 @@
     max-height: none;
   }
 
-  :global(html.layout-mobile) .hud-label {
-    flex-shrink: 0;
-    font-size: 0.8125rem;
-  }
-
-  :global(html.layout-mobile) .hud-val {
-    font-size: 0.8125rem;
-    min-width: 0;
-    flex: 1;
+  :global(html.layout-mobile) .btn-setting-link,
+  :global(html.layout-mobile) .tech-toggle,
+  :global(html.layout-mobile) .btn-empty-settings {
+    min-height: 44px;
   }
 
   :global(html.layout-mobile) .truncate {

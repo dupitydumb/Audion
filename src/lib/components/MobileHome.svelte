@@ -38,11 +38,13 @@
     } from "$lib/stores/view";
     import { contextMenu, isStatsWrappedOpen } from "$lib/stores/ui";
     import { isScanning } from "$lib/stores/progressiveScan";
-    import { isTV } from "$lib/stores/mobile";
+    import { isTV, mobileSearchOpen } from "$lib/stores/mobile";
     import { subsonicConnected } from "$lib/stores/subsonic";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { appSettings } from "$lib/stores/settings";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
+    import { uiSlotManager } from "$lib/plugins/ui-slots";
+    import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
     import { likedTrackIds } from "$lib/stores/liked";
     import { pinnedItems } from "$lib/stores/pinned";
     import { playlistCovers } from "$lib/stores/playlistCovers";
@@ -80,8 +82,88 @@
     let charts: ChartData[] = [];
     let loadingCharts = true;
     let expandedCharts: Record<string, boolean> = {};
+    let hasPluginActions = false;
+
+    // Pull-to-refresh rescan gesture state
+    let homeScrollEl: HTMLDivElement | null = null;
+    let ptrStartY = 0;
+    let ptrPull = 0;
+    let ptrActive = false;
+    let ptrReady = false;
+
+    function handlePtrStart(e: TouchEvent) {
+        if ($isScanning || e.touches.length !== 1) return;
+        if (homeScrollEl && homeScrollEl.scrollTop > 1) return;
+        ptrStartY = e.touches[0].clientY;
+        ptrPull = 0;
+        ptrReady = false;
+        ptrActive = true;
+    }
+
+    function handlePtrMove(e: TouchEvent) {
+        if (!ptrActive || e.touches.length !== 1) return;
+        if (homeScrollEl && homeScrollEl.scrollTop > 1) {
+            ptrActive = false;
+            ptrPull = 0;
+            return;
+        }
+        const dy = e.touches[0].clientY - ptrStartY;
+        if (dy <= 6) {
+            ptrPull = 0;
+            return;
+        }
+        ptrPull = Math.min(76, dy * 0.45);
+        const nowReady = ptrPull >= 52;
+        if (nowReady && !ptrReady) {
+            ptrReady = true;
+            hapticImpact("light");
+        } else if (!nowReady && ptrReady) {
+            ptrReady = false;
+        }
+    }
+
+    function handlePtrEnd() {
+        if (!ptrActive) return;
+        const trigger = ptrReady && !$isScanning;
+        ptrActive = false;
+        ptrReady = false;
+        ptrPull = 0;
+        if (trigger) {
+            void handleRescan();
+        }
+    }
+
+    function openHomeLibraryMenu(e: MouseEvent) {
+        hapticSelection();
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: [
+                {
+                    label: $_("settings.addFolder", { default: "Add Music Folder" }),
+                    icon: "folder",
+                    disabled: $isScanning,
+                    action: () => {
+                        void handleAddFolder();
+                    },
+                },
+                {
+                    label: $isScanning
+                        ? $_("common.scanning")
+                        : $_("settings.rescan", { default: "Rescan Library" }),
+                    icon: "refresh",
+                    disabled: $isScanning,
+                    action: () => {
+                        void handleRescan();
+                    },
+                },
+            ],
+        });
+    }
 
     onMount(async () => {
+        hasPluginActions = uiSlotManager.getSlotContent("playerbar:menu").length > 0;
         loadActivityData();
         try {
             charts = await getCachedCharts();
@@ -322,8 +404,30 @@
     }
 </script>
 
-<div class="mobile-home" use:syncTvArtistTabindex={$isTV}>
-    <!-- Top Greeting + Actions, Customize, Settings -->
+<div
+    class="mobile-home"
+    bind:this={homeScrollEl}
+    use:syncTvArtistTabindex={$isTV}
+    on:touchstart|passive={handlePtrStart}
+    on:touchmove|passive={handlePtrMove}
+    on:touchend|passive={handlePtrEnd}
+    on:touchcancel|passive={handlePtrEnd}
+>
+    {#if ptrPull > 8}
+        <div
+            class="ptr-indicator"
+            class:ready={ptrReady}
+            style="height: {ptrPull}px; opacity: {Math.min(1, ptrPull / 48)};"
+            aria-hidden="true"
+        >
+            <span class="ptr-icon" style="transform: rotate({Math.round(ptrPull * 3.2)}deg);">
+                <Icon name="refresh" size={16} />
+            </span>
+            <span>{ptrReady ? $_("settings.rescan", { default: "Release to rescan" }) : $_("common.pullToRefresh", { default: "Pull to rescan" })}</span>
+        </div>
+    {/if}
+
+    <!-- Top Greeting + Search, Actions, Customize, Settings -->
     <header class="home-header">
         <h1>{$_(`home.${greetingKey}`)}</h1>
         <div class="header-actions">
@@ -337,12 +441,26 @@
             <button
                 type="button"
                 class="header-icon-btn"
-                on:click={() => pluginDrawerOpen.set(true)}
-                title={$_("nav.actions")}
-                aria-label={$_("nav.actions")}
+                on:click={() => {
+                    hapticSelection();
+                    mobileSearchOpen.set(true);
+                }}
+                title={$_("common.search")}
+                aria-label={$_("common.search")}
             >
-                <Icon name="zap" size={20} />
+                <Icon name="search" size={20} />
             </button>
+            {#if hasPluginActions}
+                <button
+                    type="button"
+                    class="header-icon-btn"
+                    on:click={() => pluginDrawerOpen.set(true)}
+                    title={$_("nav.actions")}
+                    aria-label={$_("nav.actions")}
+                >
+                    <Icon name="zap" size={20} />
+                </button>
+            {/if}
             {#if !isLibraryEmpty}
                 <button
                     type="button"
@@ -352,6 +470,15 @@
                     aria-label={$_("home.customize")}
                 >
                     <Icon name="sliders" size={20} />
+                </button>
+                <button
+                    type="button"
+                    class="header-icon-btn"
+                    on:click={openHomeLibraryMenu}
+                    title={$_("common.more", { default: "Library actions" })}
+                    aria-label={$_("common.more", { default: "Library actions" })}
+                >
+                    <Icon name="more-vertical" size={20} />
                 </button>
             {/if}
             <button
@@ -388,7 +515,7 @@
             />
         {/if}
     {:else}
-        <!-- Compact Single-Row Shortcut Strip (Liked Songs, Recap, Subsonic, ListenBrainz) -->
+        <!-- Single-Row Listening Shortcut Strip (Liked Songs, Recap, Subsonic, ListenBrainz) -->
         <div class="quick-access-chips" aria-label="Quick shortcuts">
             <button type="button" class="quick-chip" on:click={goToLikedSongs}>
                 <span class="chip-icon accent">
@@ -405,31 +532,6 @@
                     <Icon name="star" size={16} />
                 </span>
                 <span>{$_("home.recap", { values: { month: currentMonthName } })}</span>
-            </button>
-
-            <button
-                type="button"
-                class="quick-chip"
-                disabled={$isScanning}
-                on:click={handleAddFolder}
-                aria-label={$_("sidebar.addMusicFolder")}
-            >
-                <span class="chip-icon">
-                    <Icon name="folder" size={16} />
-                </span>
-                <span>{$_("settings.addFolder", { default: "Add Folder" })}</span>
-            </button>
-
-            <button
-                type="button"
-                class="quick-chip"
-                disabled={$isScanning}
-                on:click={handleRescan}
-            >
-                <span class="chip-icon" class:spinning={$isScanning}>
-                    <Icon name="refresh" size={15} />
-                </span>
-                <span>{$isScanning ? $_("common.scanning") : $_("settings.rescan", { default: "Rescan" })}</span>
             </button>
 
             {#if $subsonicConnected}
@@ -937,7 +1039,28 @@
         -webkit-tap-highlight-color: transparent;
         user-select: none;
         scroll-padding-block: 16px;
-        padding-bottom: calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+        padding-bottom: var(--spacing-lg);
+    }
+
+    .ptr-indicator {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-subdued);
+        overflow: hidden;
+    }
+
+    .ptr-indicator.ready {
+        color: var(--accent-primary);
+    }
+
+    .ptr-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
 
     .home-header {
@@ -949,8 +1072,9 @@
     }
 
     .home-header h1 {
-        font-size: 1.5rem;
+        font-size: 1.5625rem;
         font-weight: var(--font-weight-bold);
+        letter-spacing: -0.025em;
         color: var(--text-primary);
         margin: 0;
         min-width: 0;
@@ -1018,27 +1142,34 @@
         to { transform: rotate(360deg); }
     }
 
-    /* ===== Compact Wrapping Shortcut Strip ===== */
+    /* ===== Single-Row Horizontal Listening Shortcut Strip ===== */
     .quick-access-chips {
         display: flex;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
+        overflow-x: auto;
         align-items: center;
         gap: 8px;
         padding: 2px var(--home-pad-x) var(--spacing-md);
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .quick-access-chips::-webkit-scrollbar {
+        display: none;
     }
 
     .quick-chip {
         flex: 0 0 auto;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        min-height: 38px;
-        padding: 6px 12px;
+        gap: 7px;
+        min-height: 44px;
+        padding: 8px 14px;
         border-radius: var(--radius-full);
         background-color: var(--bg-surface);
-        border: 1px solid var(--border-color);
+        border: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
         color: var(--text-primary);
-        font-size: 0.8125rem;
+        font-size: 0.84rem;
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
         white-space: nowrap;
@@ -1096,7 +1227,7 @@
         align-items: center;
         gap: 10px;
         background-color: var(--bg-surface);
-        border: 1px solid var(--border-color);
+        border: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
         border-radius: var(--radius-md);
         overflow: hidden;
         height: 56px;
@@ -1174,8 +1305,9 @@
     }
 
     .section-title {
-        font-size: 1.1875rem;
+        font-size: 1.25rem;
         font-weight: var(--font-weight-bold);
+        letter-spacing: -0.02em;
         color: var(--text-primary);
         padding: 0 var(--home-pad-x);
         margin: 0 0 var(--spacing-sm);
@@ -1201,8 +1333,8 @@
         flex: 0 0 auto;
         width: 148px;
         scroll-snap-align: start;
-        background-color: var(--bg-surface);
-        border: 1px solid var(--border-color);
+        background-color: var(--bg-elevated);
+        border: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
         border-radius: var(--radius-md);
         padding: 10px;
         transition: background-color 0.2s ease;
@@ -1236,16 +1368,18 @@
         position: absolute;
         bottom: 6px;
         right: 6px;
-        width: 38px;
-        height: 38px;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
         border-radius: 50%;
         border: none;
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
+        color: var(--text-on-accent, #ffffff);
         display: flex;
         align-items: center;
         justify-content: center;
-        opacity: 0.92;
+        opacity: 0.94;
         cursor: pointer;
         box-shadow: var(--shadow-md);
         transition: transform 0.15s ease;
@@ -1292,8 +1426,8 @@
         flex: 0 0 auto;
         width: 240px;
         scroll-snap-align: start;
-        background-color: var(--bg-surface);
-        border: 1px solid var(--border-color);
+        background-color: var(--bg-elevated);
+        border: 1px solid color-mix(in srgb, var(--border-color) 40%, transparent);
         border-radius: var(--radius-md);
         display: flex;
         align-items: center;
@@ -1414,8 +1548,8 @@
     /* ===== Charts Carousel ===== */
     .chart-card {
         width: 280px;
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        border: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
         border-radius: var(--radius-lg);
         padding: 14px;
         flex-shrink: 0;
@@ -1441,8 +1575,8 @@
     .chart-expand-btn {
         background: none;
         border: none;
-        padding: 4px 8px;
-        min-height: 32px;
+        padding: 6px 10px;
+        min-height: 44px;
         font-size: var(--font-size-xs);
         font-weight: var(--font-weight-semibold);
         color: var(--accent-primary);

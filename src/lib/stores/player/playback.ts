@@ -45,7 +45,7 @@ import {
 } from '$lib/services/ios-audio';
 import {
     activeBackend, currentTrack, currentTime, duration, bufferedProgress, isPlaying, isTrackLoading,
-    queue, queueIndex, userQueueCount, volume, shuffle, repeat,
+    queue, queueIndex, userQueueCount, volume, localVolume, shuffle, repeat,
     shuffledIndices, shuffledIndex, playbackContext, pluginEvents,
     classifyAudioPath, isStreaming, sliderToAudioVolume,
     nativeAudioUsed, NATIVE_ERROR_FALLBACK_THRESHOLD,
@@ -62,7 +62,7 @@ import {
     updateSmtcMetadata, updateSmtcPlaybackState,
 } from './media-session';
 import { _advanceQueueIndex, shuffleArray, registerReorderCallback } from './queue';
-import { sendRemoteCommand, throttledRemoteCommand } from './remote';
+import { sendRemoteCommand, throttledRemoteCommand, exitRemoteSession } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
 import {
@@ -745,7 +745,9 @@ export async function playTrack(
     duration.set(track.duration || 0);
     // Clear activeBackend before stopping HTML5 so html5Stop()'s pause event does not flicker MediaSession/SMTC
     const prevBackend = get(activeBackend);
-    if (prevBackend === 'html5' || prevBackend === 'native') {
+    if (prevBackend === 'remote') {
+        exitRemoteSession();
+    } else if (prevBackend === 'html5' || prevBackend === 'native') {
         activeBackend.set('none');
     }
     if (prevBackend === 'html5') {
@@ -1699,6 +1701,7 @@ export async function setVolume(sliderValue: number): Promise<void> {
         return;
     }
 
+    localVolume.set(clamped);
     volume.set(clamped);
     const vol = sliderToAudioVolume(clamped);
 

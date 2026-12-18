@@ -31,7 +31,8 @@
     cycleRepeat,
     playbackContext,
   } from "$lib/stores/player";
-  import { isMobile, isCompactLandscape, isWideMobile, registerBackHandler } from "$lib/stores/mobile";
+  import { isMobile, isCompactLandscape, isWideMobile, lowPowerVisuals, registerBackHandler } from "$lib/stores/mobile";
+  import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
   import { lyricsVisible, toggleLyrics } from "$lib/stores/lyrics";
   import { goToArtistDetail, goToAlbumDetail, goToSettings } from "$lib/stores/view";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
@@ -313,6 +314,118 @@
   let dismissRafId: number | null = null;
   let pendingSheetY = 0;
 
+  // --- Horizontal Artwork Swipe-to-Skip ---
+  let artSwipeX = 0;
+  let isArtSwiping = false;
+  let artSwipeLocked: "horizontal" | "vertical" | null = null;
+  let artSwipeStartX = 0;
+  let artSwipeStartY = 0;
+  let artSwipeHistory: Array<{ x: number; time: number }> = [];
+  let artSwipeReady = false;
+  let artSwipeContainerWidth = 300;
+
+  $: dragProgress = sheetTranslateY > 0
+    ? Math.min(1, sheetTranslateY / (typeof window !== "undefined" ? Math.max(320, window.innerHeight * 0.72) : 520))
+    : 0;
+  $: mobileSheetRadius = Math.round(dragProgress * 26);
+  $: mobileScrimOpacity = Math.max(0, 1 - dragProgress * 0.92);
+
+  function handleArtTouchStart(e: TouchEvent) {
+    if (e.touches.length !== 1 || isDismissAnimating) return;
+    const el = e.currentTarget as HTMLElement | null;
+    artSwipeContainerWidth = el?.clientWidth || 300;
+    artSwipeStartX = e.touches[0].clientX;
+    artSwipeStartY = e.touches[0].clientY;
+    artSwipeHistory = [{ x: artSwipeStartX, time: performance.now() }];
+    artSwipeLocked = null;
+    artSwipeReady = false;
+    isArtSwiping = true;
+  }
+
+  function handleArtTouchMove(e: TouchEvent) {
+    if (!isArtSwiping || e.touches.length !== 1) return;
+    const currentX = e.touches[0].clientX;
+    const currentY = e.touches[0].clientY;
+    const dx = currentX - artSwipeStartX;
+    const dy = currentY - artSwipeStartY;
+
+    if (artSwipeLocked === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+        artSwipeLocked = "horizontal";
+        // Cancel any vertical dismiss drag that started at the same touch
+        isDismissDragging = false;
+        sheetTranslateY = 0;
+      } else {
+        artSwipeLocked = "vertical";
+        isArtSwiping = false;
+        artSwipeX = 0;
+        return;
+      }
+    }
+
+    if (artSwipeLocked !== "horizontal") return;
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+
+    const now = performance.now();
+    artSwipeHistory.push({ x: currentX, time: now });
+    if (artSwipeHistory.length > 8) artSwipeHistory.shift();
+
+    const maxDrag = Math.min(140, artSwipeContainerWidth * 0.45);
+    artSwipeX = Math.max(-maxDrag, Math.min(maxDrag, dx * 0.85));
+
+    const threshold = Math.max(48, artSwipeContainerWidth * 0.18);
+    const nowReady = Math.abs(artSwipeX) >= threshold;
+    if (nowReady && !artSwipeReady) {
+      artSwipeReady = true;
+      hapticImpact("light");
+    } else if (!nowReady && artSwipeReady) {
+      artSwipeReady = false;
+    }
+  }
+
+  function handleArtTouchEnd(e: TouchEvent) {
+    if (!isArtSwiping) return;
+    const wasHorizontal = artSwipeLocked === "horizontal";
+    isArtSwiping = false;
+    artSwipeLocked = null;
+
+    if (!wasHorizontal) {
+      artSwipeX = 0;
+      artSwipeReady = false;
+      return;
+    }
+
+    e.stopPropagation();
+    const now = performance.now();
+    const recent = artSwipeHistory.filter((pt) => now - pt.time < 120);
+    let vx = 0;
+    if (recent.length >= 2) {
+      const first = recent[0];
+      const last = recent[recent.length - 1];
+      const dt = last.time - first.time;
+      if (dt > 8) vx = (last.x - first.x) / dt;
+    }
+
+    const threshold = Math.max(48, artSwipeContainerWidth * 0.18);
+    const shouldSkip =
+      Math.abs(artSwipeX) >= threshold ||
+      (Math.abs(vx) > 0.42 && Math.abs(artSwipeX) > 20);
+
+    if (shouldSkip) {
+      if (!artSwipeReady) hapticImpact("light");
+      if (artSwipeX < 0) {
+        nextTrack();
+      } else {
+        previousTrack();
+      }
+    }
+
+    artSwipeX = 0;
+    artSwipeReady = false;
+  }
+
   function cancelSpringAnimation() {
     if (dismissRafId !== null) {
       cancelAnimationFrame(dismissRafId);
@@ -410,6 +523,7 @@
       sheetTranslateY > thresholdDist ||
       (velocityY > thresholdVel && sheetTranslateY > 25)
     ) {
+      hapticImpact("light");
       animateDismiss(velocityY);
     } else {
       runSpringSnapBack(sheetTranslateY, velocityY);
@@ -505,12 +619,28 @@
 {#if $isFullScreen}
   <div
     class="fullscreen-player"
-    class:android-lite={isAndroid && $isMobile}
-    transition:fade={{ duration: ($nativeTransitionActive || isLinux || isReducedMotion()) ? 0 : (isAndroid ? 180 : 300) }}
+    class:mobile-mode={$isMobile}
+    class:reduced-effects-player={$lowPowerVisuals && $isMobile}
+    transition:fade={{
+      duration:
+        $nativeTransitionActive || isLinux || dismissedByDrag || isReducedMotion()
+          ? 0
+          : $lowPowerVisuals
+            ? 160
+            : 260,
+    }}
   >
-    <!-- Animated blurred background -->
-    <MeshGradientBg lite={$isMobile} />
-    <div class="backdrop-layer"></div>
+    {#if $isMobile}
+      <div
+        class="mobile-dismiss-scrim"
+        style="opacity: {mobileScrimOpacity};"
+        aria-hidden="true"
+      ></div>
+    {:else}
+      <!-- Animated blurred background (Desktop) -->
+      <MeshGradientBg lite={$lowPowerVisuals} />
+      <div class="backdrop-layer"></div>
+    {/if}
 
     {#if !$isMobile}
       {#if !showMeshSettings}
@@ -529,18 +659,36 @@
     {/if}
 
     {#if $isMobile}
-      <!-- Mobile interactive player sheet container with spring-dismiss physics -->
+      <!-- Mobile interactive player sheet container with full-surface spring-dismiss physics -->
       <div
         class="mobile-player-container"
         class:is-dragging={isDismissDragging || isDismissAnimating}
-        style={sheetTranslateY !== 0 ? `transform: translate3d(0, ${sheetTranslateY}px, 0);` : ""}
-        in:fly={{ y: 120, duration: ($nativeTransitionActive || isReducedMotion()) ? 0 : (isAndroid ? 180 : 320), easing: cubicOut }}
-        out:fly={{ y: 120, duration: ($nativeTransitionActive || dismissedByDrag || isReducedMotion()) ? 0 : (isAndroid ? 180 : 240), easing: cubicOut }}
+        style={sheetTranslateY !== 0
+          ? `transform: translate3d(0, ${sheetTranslateY}px, 0); border-top-left-radius: ${mobileSheetRadius}px; border-top-right-radius: ${mobileSheetRadius}px;`
+          : ""}
+        in:fly={{
+          y: 120,
+          duration: $nativeTransitionActive || isReducedMotion() ? 0 : $lowPowerVisuals ? 180 : 300,
+          easing: cubicOut,
+        }}
+        out:fly={{
+          y: 120,
+          duration:
+            $nativeTransitionActive || dismissedByDrag || isReducedMotion()
+              ? 0
+              : $lowPowerVisuals
+                ? 160
+                : 240,
+          easing: cubicOut,
+        }}
         on:touchstart={handleMobileTouchStart}
         on:touchmove={handleMobileTouchMove}
         on:touchend={handleMobileTouchEnd}
         on:touchcancel={handleMobileTouchEnd}
       >
+        <!-- Full-surface animated background moves WITH the draggable player sheet -->
+        <MeshGradientBg lite={$lowPowerVisuals && $isMobile} />
+        <div class="backdrop-layer"></div>
         <!-- Mobile header zone with drag pill -->
         <div class="mobile-header-zone">
         <div class="mobile-drag-pill" aria-hidden="true"></div>
@@ -598,12 +746,29 @@
           <div
             class="art-container"
             class:playing={$isPlaying}
+            class:art-swiping={isArtSwiping && artSwipeLocked === "horizontal"}
+            style={artSwipeX !== 0
+              ? `transform: translate3d(${artSwipeX}px, 0, 0) rotate(${(artSwipeX * 0.025).toFixed(2)}deg) scale(${$isPlaying ? 1 : 0.93});`
+              : ""}
+            on:touchstart={handleArtTouchStart}
+            on:touchmove={handleArtTouchMove}
+            on:touchend={handleArtTouchEnd}
+            on:touchcancel={handleArtTouchEnd}
             in:fly={{
-              y: isAndroid ? 8 : 16,
-              duration: isReducedMotion() ? 0 : (isAndroid ? 160 : 240),
+              y: $lowPowerVisuals ? 8 : 16,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 240),
               easing: cubicOut,
             }}
           >
+            {#if artSwipeX < -18}
+              <div class="art-swipe-hint right" class:ready={artSwipeReady} aria-hidden="true">
+                <Icon name="skip-forward" size={22} />
+              </div>
+            {:else if artSwipeX > 18}
+              <div class="art-swipe-hint left" class:ready={artSwipeReady} aria-hidden="true">
+                <Icon name="skip-back" size={22} />
+              </div>
+            {/if}
             {#if albumArt}
               {#key albumArt}
                 <img
@@ -645,7 +810,12 @@
                 type="button"
                 class="mobile-like-btn"
                 class:liked={isCurrentLiked}
-                on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+                on:click={() => {
+                  if ($currentTrack) {
+                    hapticSelection();
+                    toggleLike($currentTrack.id);
+                  }
+                }}
                 aria-label={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
               >
                 <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
@@ -686,8 +856,8 @@
           <div
             class="mobile-lyrics-wrapper"
             use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true, scrollSelector: '.lyrics-content' }}
-            in:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300) }}
-            out:fade={{ duration: isReducedMotion() ? 0 : (isAndroid ? 120 : 200) }}
+            in:fade={{ duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 140 : 260) }}
+            out:fade={{ duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 180) }}
           >
             {#if $lyricsLoading && !($lyricsData?.lines && $lyricsData.lines.length > 0)}
               <div class="no-lyrics">
@@ -696,8 +866,8 @@
             {:else if $lyricsData?.lines && $lyricsData.lines.length > 0}
               <LyricsView
                 transparent
-                reducedMotion={isAndroid}
-                style={(isAndroid
+                reducedMotion={$lowPowerVisuals}
+                style={($lowPowerVisuals
                   ? "--lyrics-content-padding: 0.75rem 0; --lyrics-font-size: 1.15rem; --lyrics-active-font-size: 1.45rem; --lyrics-line-padding: 0.5rem 0; --label-beam-max-width: 180px;"
                   : $isWideMobile
                     ? "--lyrics-content-padding: 1.5rem 0; --lyrics-font-size: clamp(1.25rem, 2.2vh, 1.75rem); --lyrics-active-font-size: clamp(1.5rem, 2.7vh, 2.1rem); --lyrics-line-padding: 0.7rem 0; --label-beam-max-width: 220px;"
@@ -813,7 +983,7 @@
               type="button"
               class="icon-btn shuffle-repeat"
               class:active={$shuffle}
-              on:click={toggleShuffle}
+              on:click={() => { hapticSelection(); toggleShuffle(); }}
               aria-label={$_('player.shuffle')}
             >
               {#key $shuffle}
@@ -825,7 +995,7 @@
             <button
               type="button"
               class="icon-btn large"
-              on:click={previousTrack}
+              on:click={() => { hapticImpact('light'); previousTrack(); }}
               aria-label={$_('player.previous')}
             >
               <Icon name="skip-back" size={32} />
@@ -834,7 +1004,7 @@
               type="button"
               class="play-btn large"
               class:loading={$isTrackLoading}
-              on:click={togglePlay}
+              on:click={() => { hapticSelection(); togglePlay(); }}
               aria-label={$isPlaying ? $_('common.pause') : $_('common.play')}
               aria-busy={$isTrackLoading}
             >
@@ -849,7 +1019,7 @@
             <button
               type="button"
               class="icon-btn large"
-              on:click={nextTrack}
+              on:click={() => { hapticImpact('light'); nextTrack(); }}
               aria-label={$_('player.next')}
             >
               <Icon name="skip-forward" size={32} />
@@ -858,7 +1028,7 @@
               type="button"
               class="icon-btn shuffle-repeat"
               class:active={$repeat !== "none"}
-              on:click={cycleRepeat}
+              on:click={() => { hapticSelection(); cycleRepeat(); }}
               aria-label="Repeat"
             >
               {#key $repeat}
@@ -897,14 +1067,14 @@
                 class="compact-line"
                 class:current={isCurrent}
                 class:dimmed={!isCurrent}
-                animate:flip={{ duration: isReducedMotion() ? 0 : (isAndroid ? 150 : 300) }}
+                animate:flip={{ duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 280) }}
                 in:fly={{
-                  y: isAndroid ? 6 : 20,
-                  duration: isReducedMotion() ? 0 : (isAndroid ? 160 : 300),
+                  y: $lowPowerVisuals ? 6 : 18,
+                  duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 280),
                 }}
                 out:fly={{
-                  y: isAndroid ? -6 : -20,
-                  duration: isReducedMotion() ? 0 : (isAndroid ? 140 : 300),
+                  y: $lowPowerVisuals ? -6 : -18,
+                  duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 140 : 260),
                 }}
               >
                 {#if isCurrent && hasWordSync && line.words}
@@ -1165,6 +1335,19 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .fullscreen-player.mobile-mode {
+    background-color: transparent;
+  }
+
+  .mobile-dismiss-scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.72);
+    z-index: 1;
+    pointer-events: none;
+    transition: opacity 0.08s linear;
   }
 
   .mesh-settings-toggle {
@@ -1596,10 +1779,13 @@
     position: relative;
     z-index: 10;
     touch-action: pan-y;
+    background-color: #000000;
+    overflow: hidden;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.55);
   }
 
   .mobile-player-container.is-dragging {
-    will-change: transform;
+    will-change: transform, border-radius;
   }
 
   .mobile-header-zone {
@@ -1785,6 +1971,44 @@
     box-shadow: 0 22px 52px -10px rgba(0, 0, 0, 0.75);
   }
 
+  .mobile-view .art-container.art-swiping {
+    transition: none;
+    will-change: transform;
+  }
+
+  .art-swipe-hint {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 12;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(14, 14, 18, 0.72);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    pointer-events: none;
+    transition: background 140ms ease, transform 140ms ease;
+  }
+
+  .art-swipe-hint.left {
+    left: 14px;
+  }
+
+  .art-swipe-hint.right {
+    right: 14px;
+  }
+
+  .art-swipe-hint.ready {
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #ffffff);
+    border-color: var(--accent-primary);
+    transform: translateY(-50%) scale(1.08);
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .mobile-view .art-container,
     .mobile-view .art-container.playing {
@@ -1868,7 +2092,7 @@
     color: var(--fs-text-muted);
     background: none;
     border: none;
-    min-height: 40px;
+    min-height: 44px;
     padding: 6px 4px;
     margin: -4px -4px;
     display: inline-flex;
@@ -1885,8 +2109,8 @@
     color: var(--fs-text-subdued);
     background: none;
     border: none;
-    min-height: 40px;
-    line-height: 40px;
+    min-height: 44px;
+    line-height: 44px;
     padding: 0 4px;
     margin: -4px -4px 0;
     cursor: pointer;
@@ -2215,13 +2439,14 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    padding: 5px 12px;
-    min-height: 30px;
+    padding: 0 14px;
+    min-height: 44px;
+    min-width: 44px;
     border-radius: var(--radius-full, 9999px);
     border: 1px solid var(--fs-border, rgba(255, 255, 255, 0.16));
     background: var(--fs-surface, rgba(255, 255, 255, 0.08));
-    color: var(--fs-text-muted, rgba(255, 255, 255, 0.7));
-    font-size: 0.74rem;
+    color: var(--fs-text-muted, rgba(255, 255, 255, 0.78));
+    font-size: 0.78rem;
     font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
@@ -2231,11 +2456,11 @@
   .mobile-source-pill.active {
     background: var(--accent-primary);
     border-color: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
   }
 
   .mobile-source-pill.retry-pill {
-    padding: 5px 10px;
+    padding: 0 12px;
   }
 
   .compact-lyrics-mobile {
@@ -2302,21 +2527,19 @@
   }
 
   /*
-   * Android webview fallback: lighter composition to avoid transition
-   * glitches
-   * now handled by LyricsView's own 'reducedMotion' prop
+   * Reduced-effects fallback (low-power devices or user-enabled reduced motion)
    */
-  .fullscreen-player.android-lite .title-marquee,
-  .fullscreen-player.android-lite .artist-marquee {
+  .fullscreen-player.reduced-effects-player .title-marquee,
+  .fullscreen-player.reduced-effects-player .artist-marquee {
     mask-image: none;
     -webkit-mask-image: none;
   }
 
-  .fullscreen-player.android-lite .compact-line {
+  .fullscreen-player.reduced-effects-player .compact-line {
     transition: opacity 0.2s ease;
   }
 
-  .fullscreen-player.android-lite .mobile-lyrics-wrapper {
+  .fullscreen-player.reduced-effects-player .mobile-lyrics-wrapper {
     margin-top: 0;
     padding-bottom: 0.5rem;
   }
