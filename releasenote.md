@@ -17,6 +17,8 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - Fixed the mobile context menu's expanded "Add to Playlist" submenu overlapping subsequent menu items by preventing flex-shrinking on mobile menu rows.
 - Fixed extra empty top spacing on mobile views without a top title header (`AlbumDetail`, `ArtistDetail`, `LikedSongs`, `PlaylistDetail`, and `Settings`) caused by duplicate safe-area top padding.
 - Added a **Save All** button to Discover Artist pages to save all top songs to the library at once (matching **Save Album** on Discover Album pages), and silenced per-track toast spam during batch saves.
+- Fixed Settings rows with wide inline controls (such as USB DAC Sample-Rate Matching / Exclusive DAC Mode on mobile) squishing title and description text into a narrow column, and ensured all setting titles and sub-texts wrap cleanly across screen sizes and platforms.
+- Disabled accidental pinch-to-zoom on mobile WebViews (Android and iOS).
 
 ### Mobile & UI Improvements
 
@@ -28,7 +30,7 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - **Native Gestures & Motion**: Improved Full-Screen Player drag-to-dismiss with a unified sheet background, reactive scrim, and rounded top corners; added velocity-aware horizontal artwork swipe-to-skip; added iOS left-edge swipe-back navigation; and improved scrollable bottom-sheet drag and scrollable mobile context submenus.
 - **Haptic Feedback**: Added cross-platform tactile feedback (with reduced-motion support) across playback controls, swipe thresholds, long-press, bottom navigation, and context menus.
 - **Navigation & Shortcuts**: Added a Search shortcut and pull-to-refresh rescan on Mobile Home, moved Add Folder/Rescan into a header actions menu, made quick-access chips a single scrollable row, added active-tab re-tap to pop Library views or scroll to top, and added horizontal swipe between Library sub-tabs with semantic view transitions and auto-collapsing top bar.
-- **Visual Polish & Accessibility**: Compacted mobile nav/mini-player chrome, unified light-mode violet accents and `--text-on-accent` contrast, added platform-tuned surface tokens and scoped reduced-effects mode (`$lowPowerVisuals`), added an iOS-safe CSS fallback for the mesh gradient background, raised touch targets to `44px` minimum, and restored pinch-to-zoom accessibility.
+- **Visual Polish & Accessibility**: Compacted mobile nav/mini-player chrome, unified light-mode violet accents and `--text-on-accent` contrast, added platform-tuned surface tokens and scoped reduced-effects mode (`$lowPowerVisuals`), added an iOS-safe CSS fallback for the mesh gradient background, and raised touch targets to `44px` minimum.
 
 ### Stats for Nerds & Audio Telemetry
 

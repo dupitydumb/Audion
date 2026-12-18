@@ -329,6 +329,7 @@
       description={exclusiveDescription}
       disabled={exclusiveDisabled}
       disabledReason={outputDeviceDisabled ? 'Requires Native or Rodio driver' : exclusiveCapability?.reason ?? undefined}
+      controlLayout={isRateMatchMode || !!(exclusiveError || telemetry?.exclusive_error) ? 'stack' : 'inline'}
     >
       <div class="exclusive-control">
         {#if isRateMatchMode}
@@ -637,13 +638,28 @@
   .exclusive-control {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 8px;
+    max-width: 100%;
   }
 
   .exclusive-error {
     color: var(--danger-text, #e5484d);
     font-size: 11px;
-    max-width: 220px;
+    max-width: min(260px, 100%);
+    overflow-wrap: break-word;
+    text-align: right;
+  }
+
+  :global(html.layout-mobile) .exclusive-control {
+    justify-content: flex-start;
+  }
+
+  :global(html.layout-mobile) .exclusive-error {
+    flex-basis: 100%;
+    max-width: 100%;
+    text-align: left;
   }
 
   .device-dropdown-trigger {

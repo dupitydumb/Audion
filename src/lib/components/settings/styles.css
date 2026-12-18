@@ -176,6 +176,9 @@ html.layout-mobile .view-header h1 {
   color: var(--text-primary);
   line-height: 1.3;
   display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
 }
 
 .setting-description {
@@ -185,7 +188,9 @@ html.layout-mobile .view-header h1 {
   line-height: 1.4;
   margin-top: 2px;
   display: block;
-  max-width: 60ch;
+  min-width: 0;
+  max-width: min(60ch, 100%);
+  overflow-wrap: break-word;
 }
 
 /* Theme Mode Buttons */
