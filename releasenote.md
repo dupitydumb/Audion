@@ -13,6 +13,10 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - Fixed the Stats for Nerds specification grid collapsing vertically (`Format & Codec` / `Resolution & Bitrate`) and resolved missing translation keys in the signal chain view.
 - Fixed MusicBrainz API requests frequently returning HTTP 503 by adding a global 1.15 s rate-limit gate, automatic 503/429 backoff retries, and an in-memory TTL response cache (15 min for searches, 1 hour for details and Wikipedia summaries).
 - Fixed external artwork and avatar URLs (such as `yt3.googleusercontent.com`) staying broken when rate-limited by showing the SVG placeholder immediately and automatically retrying in the background with exponential backoff.
+- Fixed the mobile fullscreen player's compact lyrics preview card clipping the active lyric line vertically by letting the card size to its content instead of using a fixed height.
+- Fixed the mobile context menu's expanded "Add to Playlist" submenu overlapping subsequent menu items by preventing flex-shrinking on mobile menu rows.
+- Fixed extra empty top spacing on mobile views without a top title header (`AlbumDetail`, `ArtistDetail`, `LikedSongs`, `PlaylistDetail`, and `Settings`) caused by duplicate safe-area top padding.
+- Added a **Save All** button to Discover Artist pages to save all top songs to the library at once (matching **Save Album** on Discover Album pages), and silenced per-track toast spam during batch saves.
 
 ### Mobile & UI Improvements
 

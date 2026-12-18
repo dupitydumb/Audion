@@ -398,12 +398,17 @@
         padding: var(--spacing-md);
         font-size: var(--font-size-md);
         min-height: 48px;
+        flex-shrink: 0;
         display: flex;
         align-items: center;
         gap: var(--spacing-md);
         border-radius: var(--radius-md);
         transition: background-color var(--transition-fast),
                     transform 120ms var(--ease-spring-snappy);
+    }
+
+    :global(html.layout-mobile) .menu-separator {
+        flex-shrink: 0;
     }
 
     :global(html.layout-mobile) .menu-item:active {

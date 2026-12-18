@@ -2962,12 +2962,13 @@
 
   .compact-lyrics-mobile {
     width: 100%;
-    height: 106px;
+    min-height: 106px;
+    height: auto;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 10px 14px;
+    padding: 10px 14px 12px;
     border-radius: 14px;
     background: var(--fs-surface);
     border: 1px solid var(--fs-border);
@@ -3010,11 +3011,8 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
-    overflow: hidden;
     overflow-wrap: break-word;
     word-break: break-word;
-    mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
   }
 
   .compact-line {

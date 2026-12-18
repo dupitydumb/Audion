@@ -102,6 +102,7 @@
     let savedDiscoverKeys = new Set<string>();
     let savingId: string | null = null;
     let isSavingAlbum = false;
+    let isSavingArtist = false;
 
     $: isCurrentAlbumSaved =
         !!currentAlbumDetail &&
@@ -109,6 +110,12 @@
             (currentAlbumDetail.tracks?.length
                 ? currentAlbumDetail.tracks.every((t) => isTrackSaved(t))
                 : false));
+
+    $: isCurrentArtistSaved =
+        !!currentArtistDetail &&
+        (currentArtistDetail.tracks?.length
+            ? currentArtistDetail.tracks.every((t) => isTrackSaved(t))
+            : false);
 
     function discoverTrackKey(track: MetadataTrackItem): string {
         return track.external_id || track.id || track.title;
@@ -123,6 +130,7 @@
         fallbackAlbum?: string,
         fallbackCover?: string,
         fallbackArtist?: string,
+        silent = false,
     ) {
         const key = discoverTrackKey(track);
         if (savingId === key) return;
@@ -174,12 +182,18 @@
                 addExternalTrackToLibrary({ ...libraryTrack, id: dbId });
             }
 
-            addToast("Saved to library", "success");
+            if (!silent) {
+                addToast("Saved to library", "success");
+            }
         } catch (e) {
             console.error("[Discover] saveTrackToLibrary failed:", e);
             savedDiscoverKeys.delete(key);
             savedDiscoverKeys = new Set(savedDiscoverKeys);
-            addToast("Failed to save track", "error");
+            if (!silent) {
+                addToast("Failed to save track", "error");
+            } else {
+                throw e;
+            }
         } finally {
             savingId = null;
         }
@@ -201,6 +215,7 @@
                     album.title,
                     album.cover_url,
                     album.artist,
+                    true,
                 );
                 savedCount++;
             }
@@ -210,6 +225,35 @@
             addToast("Failed to save some tracks from album", "error");
         } finally {
             isSavingAlbum = false;
+        }
+    }
+
+    async function saveArtistToLibrary(artist: MetadataArtistItem) {
+        if (!artist || !artist.tracks || artist.tracks.length === 0) {
+            addToast("No tracks for artist to save", "error");
+            return;
+        }
+        if (isSavingArtist) return;
+        isSavingArtist = true;
+
+        try {
+            let savedCount = 0;
+            for (const track of artist.tracks) {
+                await saveTrackToLibrary(
+                    track,
+                    track.album,
+                    track.cover_url || artist.avatar_url,
+                    track.artist || artist.name,
+                    true,
+                );
+                savedCount++;
+            }
+            addToast(`Saved ${savedCount} top songs by "${artist.name}"`, "success");
+        } catch (e) {
+            console.error("[Discover] saveArtistToLibrary failed:", e);
+            addToast("Failed to save some tracks from artist", "error");
+        } finally {
+            isSavingArtist = false;
         }
     }
 
@@ -1555,6 +1599,25 @@
                                         <Icon name="play" size={18} />
                                         {$_("discover.play")}
                                         {$_("discover.topSongs")}
+                                    </button>
+                                    <button
+                                        class="btn-secondary"
+                                        on:click={() =>
+                                            currentArtistDetail &&
+                                            saveArtistToLibrary(currentArtistDetail)}
+                                        disabled={isSavingArtist}
+                                        title={isCurrentArtistSaved ? "Top songs saved in library" : "Save all top songs to library"}
+                                    >
+                                        {#if isSavingArtist}
+                                            <div class="spinner-tiny"></div>
+                                            <span>Saving...</span>
+                                        {:else if isCurrentArtistSaved}
+                                            <Icon name="heart-filled" size={16} />
+                                            <span>Saved</span>
+                                        {:else}
+                                            <Icon name="heart" size={16} />
+                                            <span>Save All</span>
+                                        {/if}
                                     </button>
                                 {/if}
                                 {#if isArtistInLibrary(currentArtistDetail.name)}

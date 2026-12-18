@@ -1612,16 +1612,11 @@
     }
 
     /* ── Mobile ── */
-    :global(html.layout-mobile) .sticky-action-bar {
-        padding-top: var(--safe-area-top, 0px);
-        height: calc(56px + var(--safe-area-top, 0px));
-    }
-
     :global(html.layout-mobile) .artist-header {
         flex-direction: column;
         align-items: stretch;
         text-align: left;
-        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        padding: calc(56px + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
     }
 
