@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { tick } from 'svelte';
-import { isTauri, isAndroid, getIsLinux } from '$lib/api/tauri';
+import { isTauri, isAndroid, getIsLinux, type Track, type Album, type Playlist } from '$lib/api/tauri';
 
 export const isFullScreen = writable(false);
 export const isMiniPlayer = writable(false);
@@ -8,6 +8,33 @@ export const isQueueVisible = writable(false);
 export const isSettingsOpen = writable(false);
 export const isStatsWrappedOpen = writable(false);
 export const isStatsForNerdsOpen = writable(false);
+export const shareSongTrack = writable<Track | null>(null);
+
+export function openShareSongModal(track: Track) {
+    shareSongTrack.set(track);
+}
+
+export function closeShareSongModal() {
+    shareSongTrack.set(null);
+}
+
+export type ShareCollectionTarget =
+    | { kind: 'album'; album: Album; tracks?: Track[] }
+    | { kind: 'playlist'; playlist: Playlist; tracks?: Track[] };
+
+export const shareCollectionTarget = writable<ShareCollectionTarget | null>(null);
+
+export function openShareAlbumModal(album: Album, tracks?: Track[]) {
+    shareCollectionTarget.set({ kind: 'album', album, tracks });
+}
+
+export function openSharePlaylistModal(playlist: Playlist, tracks?: Track[]) {
+    shareCollectionTarget.set({ kind: 'playlist', playlist, tracks });
+}
+
+export function closeShareCollectionModal() {
+    shareCollectionTarget.set(null);
+}
 
 // Prevent overlapping PiP transitions that can cause inconsistent window state.
 let miniPlayerTransitionInFlight = false;

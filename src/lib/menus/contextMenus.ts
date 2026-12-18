@@ -14,6 +14,7 @@
  */
 
 import type { ContextMenuItem } from '$lib/stores/ui';
+import { openShareSongModal, openShareAlbumModal, openSharePlaylistModal } from '$lib/stores/ui';
 import type { Track, Album, Artist, Playlist } from '$lib/api/tauri';
 import type { PlaybackContext } from '$lib/stores/player';
 import {
@@ -639,6 +640,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 },
             },
             likeItem,
+            {
+                label: t('contextMenu.shareSong'),
+                icon: 'share',
+                action: () => openShareSongModal(track),
+            },
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists),
             {
@@ -667,6 +673,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             likeItem,
             SEP,
             addToPlaylistItem,
+            {
+                label: t('contextMenu.shareSong'),
+                icon: 'share',
+                action: () => openShareSongModal(track),
+            },
             SEP,
             {
                 label: t('contextMenu.deleteFromLibrary'),
@@ -775,6 +786,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             label: t('contextMenu.showMoreInfo'),
             icon: 'info',
             action: () => opts.onMetadataOpen?.(track),
+        },
+        {
+            label: t('contextMenu.shareSong'),
+            icon: 'share',
+            action: () => openShareSongModal(track),
         },
     ];
 
@@ -954,6 +970,11 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             SEP,
         ] : []),
         ...(showChangeArtwork ? [buildChangeArtworkItem(t, 'album', album.id)] : []),
+        {
+            label: t('contextMenu.shareAlbum'),
+            icon: 'share',
+            action: () => openShareAlbumModal(album),
+        },
         ...(showGoToArtist ? [
             ...(showChangeArtwork ? [SEP] : []),
             {
@@ -1150,6 +1171,11 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             SEP,
         ] : []),
         buildPinItem(t, 'playlist', playlist.id),
+        {
+            label: t('contextMenu.sharePlaylist'),
+            icon: 'share',
+            action: () => openSharePlaylistModal(playlist, tracks),
+        },
         SEP,
         { ...renameItem, icon: 'edit' },
         buildChangeCoverItem(t, playlist.id, coverInput),

@@ -97,7 +97,7 @@
         if (isRail) {
             pillStyle = `transform: translate3d(8px, ${activeBtn.offsetTop}px, 0); width: calc(100% - 16px); height: ${activeBtn.offsetHeight}px;`;
         } else {
-            pillStyle = `transform: translate3d(${activeBtn.offsetLeft}px, 0, 0); width: ${activeBtn.offsetWidth}px; height: 28px;`;
+            pillStyle = `transform: translate3d(${activeBtn.offsetLeft}px, 0, 0); width: ${activeBtn.offsetWidth}px; height: 3px;`;
         }
     }
 
@@ -277,17 +277,17 @@
 
     .active-pill-slider {
         position: absolute;
-        top: 6px;
+        top: 0;
         left: 0;
         width: calc((100% - var(--tv-overscan-x, var(--safe-area-left, 0px)) - var(--tv-overscan-x, var(--safe-area-right, 0px))) / 4);
-        height: 28px;
+        height: 3px;
         display: flex;
         justify-content: center;
-        align-items: center;
-        z-index: 0;
+        align-items: flex-start;
+        z-index: 2;
         pointer-events: none;
         transform: translate3d(calc(var(--active-tab-idx, 0) * 100%), 0, 0);
-        transition: transform 0.3s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)), width 0.25s ease;
+        transition: transform 0.28s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)), width 0.25s ease;
         will-change: transform;
     }
 
@@ -338,6 +338,8 @@
         width: 100%;
         height: 100%;
         border-radius: var(--radius-md, 10px);
+        background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+        box-shadow: none;
     }
 
     :global(html.layout-wide-mobile) .nav-item,
@@ -353,10 +355,11 @@
 
     .active-pill-slider::after {
         content: "";
-        width: 52px;
-        height: 28px;
-        background: var(--surface-subtle-hover);
-        border-radius: var(--radius-full, 9999px);
+        width: 28px;
+        height: 3px;
+        background: var(--accent-primary);
+        border-radius: 0 0 9999px 9999px;
+        box-shadow: 0 2px 10px color-mix(in srgb, var(--accent-primary) 55%, transparent);
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -408,12 +411,12 @@
     }
 
     .nav-item.active {
-        color: var(--text-primary);
+        color: var(--accent-primary);
         font-weight: var(--font-weight-semibold);
     }
 
     .nav-item.active :global(.nav-icon) {
-        color: var(--text-primary);
+        color: var(--accent-primary);
     }
 
     .nav-icon {

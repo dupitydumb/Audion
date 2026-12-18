@@ -52,6 +52,10 @@
     setMiniPlayer,
     isStatsForNerdsOpen,
     isStatsWrappedOpen,
+    shareSongTrack,
+    closeShareSongModal,
+    shareCollectionTarget,
+    closeShareCollectionModal,
   } from "$lib/stores/ui";
   import {
     confirmDialogStore,
@@ -65,6 +69,8 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import PromptDialog from "$lib/components/PromptDialog.svelte";
   import StatsForNerdsModal from "$lib/components/StatsForNerdsModal.svelte";
+  import SongCardModal from "$lib/components/SongCardModal.svelte";
+  import CollectionCardModal from "$lib/components/CollectionCardModal.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import LinuxResizeHandles from "$lib/components/LinuxResizeHandles.svelte";
   import ProgressiveScanStatus from "$lib/components/ProgressiveScanStatus.svelte";
@@ -610,6 +616,8 @@
 {/if}
 
 <StatsForNerdsModal open={$isStatsForNerdsOpen} onClose={() => isStatsForNerdsOpen.set(false)} />
+<SongCardModal open={$shareSongTrack !== null} track={$shareSongTrack} onClose={closeShareSongModal} />
+<CollectionCardModal target={$shareCollectionTarget} onClose={closeShareCollectionModal} />
 {/if}
 
 <style>

@@ -15,6 +15,8 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 ### Mobile & UI Improvements
 
 - **Fullscreen Mobile Player Overhaul**: Redesigned the mobile fullscreen player with a symmetric 3-column top bar (`Close`, centered source title, `More`), a thumb-zone bottom action bar (`Connect`, `Lyrics`, `Queue`), a full-width scrubber with buffered progress track and floating seek-time tooltip, centered audio quality badge in the timestamp row, a fixed-height framed lyrics preview card, and a sticky mini track header with compact playback controls in portrait full-lyrics mode.
+- **Share Song, Album & Playlist Cards**: Added shareable card composers for songs, albums, and playlists across both desktop and mobile (matching the Lyric Card's *Poster*, *Vinyl*, *Print*, and *Swiss* themes in `1:1` Square and `9:16` Story formats), complete with 2×2 playlist cover collages, customizable detail toggles (album/duration/audio format/track count/tracklist preview), and one-click Save, Copy, and Share actions.
+- **Mobile Bottom Navbar Highlight**: Replaced the floating gray icon pill in the mobile bottom navigation bar with a sliding top accent indicator bar and accented active icon/label styling.
 
 - **Native Gestures & Motion**: Improved Full-Screen Player drag-to-dismiss with a unified sheet background, reactive scrim, and rounded top corners; added velocity-aware horizontal artwork swipe-to-skip; added iOS left-edge swipe-back navigation; and improved scrollable bottom-sheet drag and scrollable mobile context submenus.
 - **Haptic Feedback**: Added cross-platform tactile feedback (with reduced-motion support) across playback controls, swipe thresholds, long-press, bottom navigation, and context menus.

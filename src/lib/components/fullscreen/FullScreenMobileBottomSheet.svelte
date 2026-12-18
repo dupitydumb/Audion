@@ -11,7 +11,7 @@
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { get } from "svelte/store";
   import { currentTrack, addToQueue } from "$lib/stores/player";
-  import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
+  import { toggleFullScreen, isStatsForNerdsOpen, openShareSongModal } from "$lib/stores/ui";
   import { lyricsData } from "$lib/stores/lyrics";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
   import { playlists, albums, adjustPlaylistTrackCount } from "$lib/stores/library";
@@ -339,6 +339,18 @@
       <Icon name="sliders" size={22} />
       <span>{$_('settings.equalizer')}</span>
     </button>
+
+    <!-- Share Song Card -->
+    {#if $currentTrack}
+      <button
+        type="button"
+        class="sheet-item"
+        on:click={() => { showMobileMenu = false; if ($currentTrack) openShareSongModal($currentTrack); }}
+      >
+        <Icon name="share" size={22} />
+        <span>{$_('player.shareSongCard', { default: 'Share Song Card' })}</span>
+      </button>
+    {/if}
 
     <!-- Share Lyric Card -->
     {#if $lyricsData?.lines?.length}
