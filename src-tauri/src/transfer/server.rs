@@ -438,6 +438,7 @@ async fn handle_offer(
     }
 
     let offer_id = uuid::Uuid::new_v4().to_string();
+    let track_count = req.track_ids.len();
     let offer = IncomingTransferOffer {
         offer_id: offer_id.clone(),
         from_device_id: session.device_id,
@@ -446,7 +447,7 @@ async fn handle_offer(
         from_port: req.from_port,
         pull_token: req.pull_token,
         track_ids: req.track_ids,
-        track_count: req.track_ids.len(),
+        track_count,
         total_bytes: req.total_bytes,
         playlist_name: req.playlist_name,
         preview_titles: req.preview_titles,
