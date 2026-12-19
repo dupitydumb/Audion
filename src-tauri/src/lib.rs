@@ -9,6 +9,7 @@ mod integrations;
 mod scanner;
 mod security;
 mod sync;
+mod transfer;
 mod utils;
 
 // =============================================================================
@@ -1069,6 +1070,7 @@ pub fn run() {
                 });
             }
             app.manage(commands::listenbrainz::ListenBrainzState::new());
+            app.manage(transfer::TransferManager::new());
             {
                 let subsonic_state = commands::subsonic::SubsonicState::new();
                 let app_handle = app.handle().clone();
@@ -1740,6 +1742,20 @@ pub fn run() {
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
                     commands::subsonic_sync_library,
+                    // LAN Wi-Fi transfer commands
+                    commands::transfer_start_server,
+                    commands::transfer_stop_server,
+                    commands::transfer_get_status,
+                    commands::transfer_start_discovery,
+                    commands::transfer_stop_discovery,
+                    commands::transfer_get_peers,
+                    commands::transfer_pair_peer,
+                    commands::transfer_get_peer_manifest,
+                    commands::transfer_pull_tracks,
+                    commands::transfer_send_offer,
+                    commands::transfer_respond_offer,
+                    commands::transfer_cancel_job,
+                    commands::transfer_get_default_dest_dir,
                     commands::subsonic_purge_library,
                     commands::subsonic_fetch_cover_data,
                     commands::subsonic_get_playlist_mappings,
@@ -2049,6 +2065,20 @@ pub fn run() {
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
                     commands::subsonic_sync_library,
+                    // LAN Wi-Fi transfer commands
+                    commands::transfer_start_server,
+                    commands::transfer_stop_server,
+                    commands::transfer_get_status,
+                    commands::transfer_start_discovery,
+                    commands::transfer_stop_discovery,
+                    commands::transfer_get_peers,
+                    commands::transfer_pair_peer,
+                    commands::transfer_get_peer_manifest,
+                    commands::transfer_pull_tracks,
+                    commands::transfer_send_offer,
+                    commands::transfer_respond_offer,
+                    commands::transfer_cancel_job,
+                    commands::transfer_get_default_dest_dir,
                     commands::subsonic_purge_library,
                     commands::subsonic_fetch_cover_data,
                     commands::subsonic_get_playlist_mappings,

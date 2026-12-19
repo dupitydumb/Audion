@@ -231,6 +231,30 @@ async fn handle_track_import(
     track_data: queries::TrackInsert,
     overwrite: bool,
 ) -> Result<queries::Track, String> {
+    import_track_data_sync(&db, track_data, overwrite)
+}
+
+pub(crate) fn import_audio_file_sync(
+    db: &Database,
+    file_path: &str,
+    overwrite: bool,
+) -> Result<queries::Track, String> {
+    let path_buf = PathBuf::from(file_path);
+    let canonical = path_buf.canonicalize().unwrap_or(path_buf);
+    let file_str = canonical.to_string_lossy().to_string();
+    if !std::path::Path::new(&file_str).exists() {
+        return Err(format!("file_not_found: {}", file_str));
+    }
+    let track_data = crate::scanner::extract_metadata(&file_str)
+        .ok_or_else(|| format!("Failed to extract metadata for {}", file_str))?;
+    import_track_data_sync(db, track_data, overwrite)
+}
+
+pub(crate) fn import_track_data_sync(
+    db: &Database,
+    track_data: queries::TrackInsert,
+    overwrite: bool,
+) -> Result<queries::Track, String> {
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
 
     // Check duplicate by content_hash

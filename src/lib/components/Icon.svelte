@@ -70,6 +70,7 @@
     MoreHorizontal,
     Shield,
     Radio,
+    Wifi,
     Flame,
     Compass,
     Library,
@@ -205,6 +206,7 @@
     | 'more-horizontal'
     | 'shield'
     | 'radio'
+    | 'wifi'
     | 'flame'
     | 'compass'
     | 'library'
@@ -326,6 +328,7 @@
     'more-horizontal': MoreHorizontal,
     shield: Shield,
     radio: Radio,
+    wifi: Wifi,
     flame: Flame,
     compass: Compass,
     library: Library,

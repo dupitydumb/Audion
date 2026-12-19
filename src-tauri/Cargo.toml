@@ -108,6 +108,13 @@ rayon = "1.12"
  # Thread-safe channels
 crossbeam = "0.8"
 
+# LAN Music Transfer (pure-Rust HTTP server, streaming IO, LAN IP, mDNS, QR SVG)
+axum = "0.7"
+tokio-util = { version = "0.7", features = ["io"] }
+local-ip-address = "0.6"
+mdns-sd = "0.11"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
 # Move files to trash instead of permanent deletion (security, desktop only)
 # trash is in [target.'cfg(desktop)'.dependencies]
 

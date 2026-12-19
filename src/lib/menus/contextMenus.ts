@@ -15,6 +15,7 @@
 
 import type { ContextMenuItem } from '$lib/stores/ui';
 import { openShareSongModal, openShareAlbumModal, openSharePlaylistModal } from '$lib/stores/ui';
+import { openLanTransferModal } from '$lib/stores/transfer';
 import type { Track, Album, Artist, Playlist } from '$lib/api/tauri';
 import type { PlaybackContext } from '$lib/stores/player';
 import {
@@ -645,6 +646,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 icon: 'share',
                 action: () => openShareSongModal(track),
             },
+            ...((!track.source_type || track.source_type === 'local') ? [{
+                label: 'Send to Device (Wi-Fi)',
+                icon: 'wifi',
+                action: () => openLanTransferModal('send', [track.id]),
+            }] : []),
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists),
             {
@@ -678,6 +684,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 icon: 'share',
                 action: () => openShareSongModal(track),
             },
+            ...((!track.source_type || track.source_type === 'local') ? [{
+                label: 'Send to Device (Wi-Fi)',
+                icon: 'wifi',
+                action: () => openLanTransferModal('send', [track.id]),
+            }] : []),
             SEP,
             {
                 label: t('contextMenu.deleteFromLibrary'),
@@ -792,6 +803,16 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             icon: 'share',
             action: () => openShareSongModal(track),
         },
+        ...(() => {
+            const localIds = targetTracks
+                .filter((tr) => !tr.source_type || tr.source_type === 'local')
+                .map((tr) => tr.id);
+            return localIds.length > 0 ? [{
+                label: localIds.length === 1 ? 'Send to Device (Wi-Fi)' : `Send ${localIds.length} Tracks to Device (Wi-Fi)`,
+                icon: 'wifi',
+                action: () => openLanTransferModal('send', localIds),
+            }] : [];
+        })(),
     ];
 
     if (playlistId) {
@@ -974,6 +995,21 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             label: t('contextMenu.shareAlbum'),
             icon: 'share',
             action: () => openShareAlbumModal(album),
+        },
+        {
+            label: 'Send Album to Device (Wi-Fi)',
+            icon: 'wifi',
+            action: async () => {
+                const tracks = await getTracksByAlbum(album.id);
+                const localIds = tracks
+                    .filter((tr) => !tr.source_type || tr.source_type === 'local')
+                    .map((tr) => tr.id);
+                if (localIds.length === 0) {
+                    addToast('No local audio files found in this album', 'warning');
+                    return;
+                }
+                openLanTransferModal('send', localIds);
+            },
         },
         ...(showGoToArtist ? [
             ...(showChangeArtwork ? [SEP] : []),
@@ -1176,6 +1212,16 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             icon: 'share',
             action: () => openSharePlaylistModal(playlist, tracks),
         },
+        ...(() => {
+            const localIds = (tracks ?? [])
+                .filter((tr) => !tr.source_type || tr.source_type === 'local')
+                .map((tr) => tr.id);
+            return localIds.length > 0 ? [{
+                label: 'Send Playlist to Device (Wi-Fi)',
+                icon: 'wifi',
+                action: () => openLanTransferModal('send', localIds, playlist.name),
+            }] : [];
+        })(),
         SEP,
         { ...renameItem, icon: 'edit' },
         buildChangeCoverItem(t, playlist.id, coverInput),

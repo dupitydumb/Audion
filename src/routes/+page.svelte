@@ -10,6 +10,8 @@
   import RightInspectorDock from "$lib/components/inspector/RightInspectorDock.svelte";
   import FullScreenPlayer from "$lib/components/fullscreen/FullScreenPlayer.svelte";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
+  import LanTransferModal from "$lib/components/LanTransferModal.svelte";
+  import { initLanTransferListeners } from "$lib/stores/transfer";
   import QueuePanel from "$lib/components/QueuePanel.svelte";
   import MiniPlayer from "$lib/components/MiniPlayer.svelte";
   import KeyboardShortcuts from "$lib/components/KeyboardShortcuts.svelte";
@@ -56,6 +58,7 @@
     // it stashes the track id (get_pending_play_track) we resolve it here
     let pendingJumpListTrackId: number | null = null;
     if (isTauri()) {
+      initLanTransferListeners();
       try {
         const pendingId = await invoke<string | null>("get_pending_play_track");
         if (pendingId) {
@@ -74,6 +77,7 @@
     // check for a cold start file association open
     // stashed the same way as the jump list track above, for the same cold start race
     if (isTauri()) {
+      initLanTransferListeners();
       try {
         const pendingFile = await invoke<string | null>("get_pending_open_file");
         if (pendingFile) {
@@ -247,6 +251,7 @@
       <KeyboardShortcutsHelp />
       <PluginDrawer />
       <ToastContainer />
+      <LanTransferModal />
       {#if $pluginStore.pendingUpdates.length > 0}
         <PluginUpdateDialog
           on:close={() => pluginStore.clearPendingUpdates()}

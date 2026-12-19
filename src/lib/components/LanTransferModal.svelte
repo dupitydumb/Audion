@@ -1,0 +1,1088 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { open as openDialog } from "@tauri-apps/plugin-dialog";
+  import Icon from "$lib/components/Icon.svelte";
+  import { isMobile } from "$lib/stores/mobile";
+  import { addToast } from "$lib/stores/toast";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import {
+    modalBackdropTransition,
+    responsiveModalInTransition,
+    responsiveModalOutTransition,
+  } from "$lib/motion";
+  import {
+    activeTransferJobs,
+    cancelTransferJob,
+    closeLanTransferModal,
+    discoveredPeers,
+    fetchPeerManifest,
+    formatBytes,
+    getDefaultTransferDestDir,
+    incomingOffers,
+    lanTransferModal,
+    pairWithPeer,
+    parseLanQrPayload,
+    pullTracksFromPeer,
+    refreshLanStatus,
+    respondToOffer,
+    sendTracksOffer,
+    serverStatus,
+    startLanServer,
+    startPeerDiscovery,
+    stopLanServer,
+    stopPeerDiscovery,
+    type PeerManifest,
+    type TransferPeer,
+  } from "$lib/stores/transfer";
+
+  let activeTab: "receive" | "browse" | "send" = "receive";
+  let destDir = "";
+  let skipDuplicates = true;
+  let serverBusy = false;
+
+  // Manual pairing form
+  let manualInput = "";
+  let manualHost = "";
+  let manualPort = "";
+  let manualPin = "";
+  let pairingPeerId: string | null = null;
+  let pairingBusy = false;
+
+  // Remote manifest browser
+  let activePeer: TransferPeer | null = null;
+  let manifest: PeerManifest | null = null;
+  let manifestLoading = false;
+  let manifestView: "tracks" | "playlists" = "tracks";
+  let searchQuery = "";
+  let hideExisting = true;
+  let selectedTrackIds = new Set<number>();
+
+  let wasOpen = false;
+  $: {
+    const isOpen = $lanTransferModal.open;
+    if (isOpen && !wasOpen) {
+      if ($lanTransferModal.preselectedTrackIds.length > 0) {
+        activeTab = "send";
+      } else if ($lanTransferModal.mode) {
+        activeTab = $lanTransferModal.mode;
+      }
+    }
+    wasOpen = isOpen;
+  }
+
+  $: jobs = Object.values($activeTransferJobs);
+  $: filteredTracks = (manifest?.tracks ?? []).filter((t) => {
+    if (hideExisting && t.alreadyExists) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.trim().toLowerCase();
+    return (
+      t.title.toLowerCase().includes(q) ||
+      t.artist.toLowerCase().includes(q) ||
+      t.album.toLowerCase().includes(q)
+    );
+  });
+
+  $: selectedBytes = (manifest?.tracks ?? [])
+    .filter((t) => selectedTrackIds.has(t.id))
+    .reduce((acc, t) => acc + t.sizeBytes, 0);
+
+  onMount(async () => {
+    try {
+      await refreshLanStatus();
+      destDir = await getDefaultTransferDestDir();
+      await startPeerDiscovery();
+    } catch (err) {
+      console.warn("[LanTransferModal] init error:", err);
+    }
+  });
+
+  onDestroy(() => {
+    stopPeerDiscovery().catch(() => {});
+  });
+
+  function handleKeydown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      closeLanTransferModal();
+    }
+  }
+
+  async function toggleServer() {
+    serverBusy = true;
+    try {
+      if ($serverStatus?.isRunning) {
+        await stopLanServer();
+      } else {
+        await startLanServer();
+      }
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      serverBusy = false;
+    }
+  }
+
+  async function pickDestFolder() {
+    try {
+      const selected = await openDialog({
+        directory: true,
+        multiple: false,
+        title: "Select Music Transfer Folder",
+      });
+      if (typeof selected === "string" && selected.trim()) {
+        if (selected.startsWith("content://")) {
+          addToast("Use a direct folder path (e.g. /storage/emulated/0/Music/Audion Transfers)", "warning");
+          return;
+        }
+        destDir = selected;
+      }
+    } catch {
+      // Fallback: user can edit the path field directly
+    }
+  }
+
+  async function copyShareLink() {
+    if (!$serverStatus?.qrPayload) return;
+    try {
+      await navigator.clipboard.writeText($serverStatus.qrPayload);
+      addToast("Pairing link copied", "success");
+    } catch {
+      addToast("Could not copy pairing link", "error");
+    }
+  }
+
+  function handlePastePairingLink() {
+    const parsed = parseLanQrPayload(manualInput);
+    if (parsed) {
+      manualHost = parsed.host;
+      manualPort = String(parsed.port);
+      manualPin = parsed.pin;
+    }
+  }
+
+  async function handleManualPair() {
+    const parsed = parseLanQrPayload(manualInput);
+    const host = parsed?.host ?? manualHost.trim();
+    const port = parsed?.port ?? Number(manualPort);
+    const pin = parsed?.pin ?? manualPin.trim();
+
+    if (!host || !Number.isFinite(port) || port <= 0 || !pin) {
+      addToast("Enter host IP, port, and 6-digit PIN (or paste pairing link)", "warning");
+      return;
+    }
+
+    pairingBusy = true;
+    try {
+      const peer = await pairWithPeer(host, port, pin);
+      addToast(`Paired with ${peer.deviceName}`, "success");
+      manualInput = "";
+      manualPin = "";
+      if (activeTab === "browse") {
+        await openPeerLibrary(peer);
+      }
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      pairingBusy = false;
+    }
+  }
+
+  async function handleDiscoveredPair(peer: TransferPeer) {
+    if (!manualPin.trim()) {
+      pairingPeerId = peer.deviceId;
+      manualHost = peer.host;
+      manualPort = String(peer.port);
+      return;
+    }
+    pairingBusy = true;
+    try {
+      const paired = await pairWithPeer(peer.host, peer.port, manualPin.trim());
+      addToast(`Paired with ${paired.deviceName}`, "success");
+      pairingPeerId = null;
+      manualPin = "";
+      if (activeTab === "browse") {
+        await openPeerLibrary(paired);
+      }
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      pairingBusy = false;
+    }
+  }
+
+  async function openPeerLibrary(peer: TransferPeer) {
+    activePeer = peer;
+    manifestLoading = true;
+    selectedTrackIds = new Set();
+    try {
+      manifest = await fetchPeerManifest(peer.deviceId);
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      manifestLoading = false;
+    }
+  }
+
+  function toggleTrack(id: number) {
+    const next = new Set(selectedTrackIds);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    selectedTrackIds = next;
+  }
+
+  function selectAllFiltered() {
+    selectedTrackIds = new Set(filteredTracks.map((t) => t.id));
+  }
+
+  function clearSelection() {
+    selectedTrackIds = new Set();
+  }
+
+  async function startPullSelected(playlistTrackIds?: number[], playlistName?: string) {
+    if (!activePeer) return;
+    const ids = playlistTrackIds ?? Array.from(selectedTrackIds);
+    if (ids.length === 0) {
+      addToast("Select at least one track to download", "warning");
+      return;
+    }
+    const targetDir = destDir.trim() || (await getDefaultTransferDestDir());
+    try {
+      await pullTracksFromPeer(
+        activePeer.deviceId,
+        ids,
+        targetDir,
+        skipDuplicates,
+        playlistName ?? null,
+      );
+      addToast(`Started downloading ${ids.length} track${ids.length === 1 ? "" : "s"}`, "info");
+    } catch (err) {
+      addToast(String(err), "error");
+    }
+  }
+
+  async function handleSendToPeer(peer: TransferPeer) {
+    const ids = $lanTransferModal.preselectedTrackIds;
+    if (ids.length === 0) return;
+
+    try {
+      if (!$serverStatus?.isRunning) {
+        await startLanServer();
+      }
+      await sendTracksOffer(
+        peer.deviceId,
+        ids,
+        $lanTransferModal.preselectedPlaylistName,
+      );
+      addToast(`Transfer offer sent to ${peer.deviceName}`, "success");
+    } catch (err) {
+      addToast(String(err), "error");
+    }
+  }
+
+  async function handleOfferAction(offerId: string, accept: boolean) {
+    try {
+      await respondToOffer(offerId, accept, destDir.trim() || null, skipDuplicates);
+      if (accept) {
+        addToast("Accepted incoming transfer", "info");
+      }
+    } catch (err) {
+      addToast(String(err), "error");
+    }
+  }
+</script>
+
+<svelte:window on:keydown={handleKeydown} />
+
+{#if $lanTransferModal.open}
+  <div
+    class="transfer-backdrop"
+    class:mobile={$isMobile}
+    role="presentation"
+    transition:modalBackdropTransition
+    on:click|self={closeLanTransferModal}
+  >
+    <div
+      class="transfer-modal"
+      class:mobile={$isMobile}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Local Wi-Fi Music Transfer"
+      in:responsiveModalInTransition
+      out:responsiveModalOutTransition
+      use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeLanTransferModal }}
+    >
+      {#if $isMobile}
+        <div class="sheet-handle-zone" aria-hidden="true"><div class="sheet-handle"></div></div>
+      {/if}
+
+      <header class="modal-header">
+        <div class="title-wrap">
+          <Icon name="wifi" size={18} />
+          <div>
+            <h2>Wi-Fi Music Transfer</h2>
+            <p class="subtitle">Transfer local tracks &amp; playlists on the same network</p>
+          </div>
+        </div>
+        <button class="icon-btn" on:click={closeLanTransferModal} aria-label="Close">
+          <Icon name="x" size={18} />
+        </button>
+      </header>
+
+      <nav class="tab-bar" role="tablist">
+        <button
+          role="tab"
+          aria-selected={activeTab === "receive"}
+          class:active={activeTab === "receive"}
+          on:click={() => (activeTab = "receive")}
+        >
+          This Device
+        </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === "browse"}
+          class:active={activeTab === "browse"}
+          on:click={() => (activeTab = "browse")}
+        >
+          Browse &amp; Pull
+        </button>
+        {#if $lanTransferModal.preselectedTrackIds.length > 0}
+          <button
+            role="tab"
+            aria-selected={activeTab === "send"}
+            class:active={activeTab === "send"}
+            on:click={() => (activeTab = "send")}
+          >
+            Send ({$lanTransferModal.preselectedTrackIds.length})
+          </button>
+        {/if}
+      </nav>
+
+      <div class="modal-body">
+        {#if $incomingOffers.length > 0}
+          <section class="offer-stack">
+            {#each $incomingOffers as offer (offer.offerId)}
+              <div class="offer-card">
+                <div class="offer-info">
+                  <strong>{offer.fromDeviceName}</strong> wants to send
+                  <span>{offer.trackCount} track{offer.trackCount === 1 ? "" : "s"} ({formatBytes(offer.totalBytes)})</span>
+                  {#if offer.playlistName}
+                    <span class="pill">Playlist: {offer.playlistName}</span>
+                  {/if}
+                </div>
+                <div class="offer-actions">
+                  <button class="btn-secondary" on:click={() => handleOfferAction(offer.offerId, false)}>
+                    Decline
+                  </button>
+                  <button class="btn-primary" on:click={() => handleOfferAction(offer.offerId, true)}>
+                    Accept &amp; Save
+                  </button>
+                </div>
+              </div>
+            {/each}
+          </section>
+        {/if}
+
+        {#if jobs.length > 0}
+          <section class="jobs-section">
+            {#each jobs as job (job.jobId)}
+              {@const pct = job.totalBytes > 0 ? Math.min(100, Math.round((job.bytesTransferred / job.totalBytes) * 100)) : 0}
+              <div class="job-card">
+                <div class="job-top">
+                  <span>
+                    {job.status === "running" ? "Downloading from" : job.status.toUpperCase() + ":"}
+                    <strong>{job.peerName}</strong>
+                    ({job.completedTracks}/{job.totalTracks} tracks)
+                  </span>
+                  <span>{formatBytes(job.bytesTransferred)} / {formatBytes(job.totalBytes)} ({pct}%)</span>
+                </div>
+                <div class="progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                  <div class="progress-fill" style="width: {pct}%"></div>
+                </div>
+                <div class="job-bottom">
+                  <span class="truncate">{job.currentFile ?? (job.skippedTracks ? `${job.skippedTracks} duplicates skipped` : "Ready")}</span>
+                  {#if job.status === "running"}
+                    <button class="link-btn danger" on:click={() => cancelTransferJob(job.jobId)}>
+                      Cancel
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </section>
+        {/if}
+
+        {#if activeTab === "receive"}
+          <section class="panel-card">
+            <div class="row-between">
+              <div>
+                <h3>Share &amp; Receive on Wi-Fi</h3>
+                <p class="muted">Let nearby Audion devices pair with this device to browse or send music.</p>
+              </div>
+              <button
+                class:btn-primary={!$serverStatus?.isRunning}
+                class:btn-secondary={$serverStatus?.isRunning}
+                disabled={serverBusy}
+                on:click={toggleServer}
+              >
+                {$serverStatus?.isRunning ? "Stop Sharing" : "Start Sharing"}
+              </button>
+            </div>
+
+            {#if $serverStatus?.isRunning}
+              <div class="pairing-grid">
+                {#if $serverStatus.qrSvg}
+                  <div class="qr-box" aria-label="Pairing QR code">
+                    {@html $serverStatus.qrSvg}
+                  </div>
+                {/if}
+                <div class="pairing-details">
+                  <div class="detail-item">
+                    <span class="label">Device Name</span>
+                    <span class="val">{$serverStatus.deviceName}</span>
+                  </div>
+                  <div class="detail-item">
+                    <span class="label">Address</span>
+                    <span class="val mono">{$serverStatus.lanIp ?? "Local IP"}:{$serverStatus.port}</span>
+                  </div>
+                  <div class="detail-item">
+                    <span class="label">6-Digit Pairing PIN</span>
+                    <span class="pin-badge">{$serverStatus.pin}</span>
+                  </div>
+                  {#if $serverStatus.qrPayload}
+                    <button class="btn-secondary small" on:click={copyShareLink}>
+                      Copy Pairing Link
+                    </button>
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          </section>
+
+          <section class="panel-card">
+            <h3>Destination Folder</h3>
+            <p class="muted">Incoming tracks are saved as <code>Artist / Album / Track</code> and added to your library automatically.</p>
+            <div class="dest-row">
+              <input class="input" type="text" bind:value={destDir} placeholder="Music/Audion Transfers" />
+              <button class="btn-secondary" on:click={pickDestFolder}>Browse</button>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" bind:checked={skipDuplicates} />
+              <span>Skip tracks already in my library (matched by content hash)</span>
+            </label>
+          </section>
+
+        {:else if activeTab === "browse"}
+          {#if !manifest}
+            <section class="panel-card">
+              <h3>Nearby Audion Devices</h3>
+              {#if $discoveredPeers.length === 0}
+                <p class="muted">Searching local network via mDNS... Make sure the other device enabled "Start Sharing".</p>
+              {:else}
+                <div class="peer-list">
+                  {#each $discoveredPeers as peer (peer.deviceId)}
+                    <div class="peer-row">
+                      <div>
+                        <strong>{peer.deviceName}</strong>
+                        <div class="muted small">{peer.platform} · {peer.host}:{peer.port}</div>
+                      </div>
+                      <div class="peer-actions">
+                        {#if peer.isPaired}
+                          <button class="btn-primary small" on:click={() => openPeerLibrary(peer)}>
+                            Browse Library
+                          </button>
+                        {:else}
+                          <button class="btn-secondary small" on:click={() => handleDiscoveredPair(peer)}>
+                            Pair with PIN
+                          </button>
+                        {/if}
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+
+              {#if pairingPeerId}
+                <div class="inline-pin-box">
+                  <span>Enter PIN shown on <strong>{manualHost}:{manualPort}</strong>:</span>
+                  <div class="dest-row">
+                    <input class="input" type="text" bind:value={manualPin} placeholder="6-digit PIN" maxlength="6" />
+                    <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>Connect</button>
+                  </div>
+                </div>
+              {/if}
+            </section>
+
+            <section class="panel-card">
+              <h3>Connect Manually (IP &amp; PIN)</h3>
+              <p class="muted">Useful if your router or hotspot blocks automatic discovery.</p>
+              <div class="dest-row">
+                <input
+                  class="input"
+                  type="text"
+                  bind:value={manualInput}
+                  on:input={handlePastePairingLink}
+                  placeholder="Paste audion-lan://... pairing link (optional)"
+                />
+              </div>
+              <div class="manual-grid">
+                <input class="input" type="text" bind:value={manualHost} placeholder="IP (e.g. 192.168.1.42)" />
+                <input class="input" type="number" bind:value={manualPort} placeholder="Port" />
+                <input class="input" type="text" bind:value={manualPin} placeholder="6-digit PIN" maxlength="6" />
+                <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>
+                  {pairingBusy ? "Pairing..." : "Pair"}
+                </button>
+              </div>
+            </section>
+          {:else}
+            <section class="browser-toolbar">
+              <button class="btn-secondary small" on:click={() => { manifest = null; activePeer = null; }}>
+                ← Devices
+              </button>
+              <strong class="truncate">{manifest.deviceName}</strong>
+              <div class="subtabs">
+                <button class:active={manifestView === "tracks"} on:click={() => (manifestView = "tracks")}>
+                  Tracks ({manifest.tracks.length})
+                </button>
+                <button class:active={manifestView === "playlists"} on:click={() => (manifestView = "playlists")}>
+                  Playlists ({manifest.playlists.length})
+                </button>
+              </div>
+            </section>
+
+            {#if manifestLoading}
+              <p class="muted">Loading remote library...</p>
+            {:else if manifestView === "tracks"}
+              <div class="filter-bar">
+                <input class="input" type="search" bind:value={searchQuery} placeholder="Search remote tracks, artists, albums..." />
+                <label class="checkbox-row compact">
+                  <input type="checkbox" bind:checked={hideExisting} />
+                  <span>Hide already on device</span>
+                </label>
+              </div>
+
+              <div class="selection-bar">
+                <div class="sel-btns">
+                  <button class="link-btn" on:click={selectAllFiltered}>Select all ({filteredTracks.length})</button>
+                  <button class="link-btn" on:click={clearSelection}>Clear</button>
+                </div>
+                <button
+                  class="btn-primary small"
+                  disabled={selectedTrackIds.size === 0}
+                  on:click={() => startPullSelected()}
+                >
+                  Download {selectedTrackIds.size} ({formatBytes(selectedBytes)})
+                </button>
+              </div>
+
+              <div class="remote-list">
+                {#each filteredTracks.slice(0, 300) as track (track.id)}
+                  <label class="track-row" class:disabled={track.alreadyExists}>
+                    <input
+                      type="checkbox"
+                      checked={selectedTrackIds.has(track.id)}
+                      on:change={() => toggleTrack(track.id)}
+                    />
+                    <div class="track-meta">
+                      <span class="truncate">{track.title}</span>
+                      <span class="muted small truncate">{track.artist} · {track.album}</span>
+                    </div>
+                    <div class="track-right">
+                      {#if track.alreadyExists}
+                        <span class="pill">On device</span>
+                      {:else}
+                        <span class="muted small">{formatBytes(track.sizeBytes)}</span>
+                      {/if}
+                    </div>
+                  </label>
+                {/each}
+                {#if filteredTracks.length > 300}
+                  <p class="muted small" style="padding: 6px 4px;">
+                    Showing first 300 of {filteredTracks.length} tracks — use search to filter.
+                  </p>
+                {/if}
+              </div>
+            {:else}
+              <div class="remote-list">
+                {#each manifest.playlists as pl (pl.id)}
+                  <div class="peer-row">
+                    <div>
+                      <strong>{pl.name}</strong>
+                      <div class="muted small">{pl.trackIds.length} tracks</div>
+                    </div>
+                    <button
+                      class="btn-primary small"
+                      on:click={() => startPullSelected(pl.trackIds, pl.name)}
+                    >
+                      Sync Playlist
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          {/if}
+
+        {:else if activeTab === "send"}
+          <section class="panel-card">
+            <h3>
+              Send {$lanTransferModal.preselectedTrackIds.length} Track{$lanTransferModal.preselectedTrackIds.length === 1 ? "" : "s"}
+              {#if $lanTransferModal.preselectedPlaylistName}
+                ({$lanTransferModal.preselectedPlaylistName})
+              {/if}
+            </h3>
+            <p class="muted">Pick a paired Audion device on your Wi-Fi network, or pair one below.</p>
+
+            {#if $discoveredPeers.length > 0}
+              <div class="peer-list">
+                {#each $discoveredPeers as peer (peer.deviceId)}
+                  <div class="peer-row">
+                    <div>
+                      <strong>{peer.deviceName}</strong>
+                      <div class="muted small">{peer.platform} · {peer.host}:{peer.port}</div>
+                    </div>
+                    {#if peer.isPaired}
+                      <button class="btn-primary small" on:click={() => handleSendToPeer(peer)}>
+                        Send Now
+                      </button>
+                    {:else}
+                      <button class="btn-secondary small" on:click={() => handleDiscoveredPair(peer)}>
+                        Pair First
+                      </button>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            <div class="manual-grid" style="margin-top: 12px;">
+              <input class="input" type="text" bind:value={manualHost} placeholder="IP (e.g. 192.168.1.42)" />
+              <input class="input" type="number" bind:value={manualPort} placeholder="Port" />
+              <input class="input" type="text" bind:value={manualPin} placeholder="6-digit PIN" maxlength="6" />
+              <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>
+                {pairingBusy ? "Pairing..." : "Pair"}
+              </button>
+            </div>
+          </section>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .transfer-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1200;
+    padding: 16px;
+  }
+
+  .transfer-backdrop.mobile {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .transfer-modal {
+    width: min(680px, 100%);
+    max-height: 86vh;
+    background: var(--bg-elevated, #18181b);
+    color: var(--text-primary, #f4f4f5);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  }
+
+  .transfer-modal.mobile {
+    width: 100%;
+    max-height: 90dvh;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 12px);
+  }
+
+  .sheet-handle-zone {
+    display: flex;
+    justify-content: center;
+    padding: 10px 0 2px;
+  }
+
+  .sheet-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.25);
+  }
+
+  .modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  }
+
+  .title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 650;
+  }
+
+  h3 {
+    margin: 0 0 4px;
+    font-size: 0.94rem;
+    font-weight: 600;
+  }
+
+  .subtitle, .muted {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary, #a1a1aa);
+  }
+
+  .small {
+    font-size: 0.78rem;
+  }
+
+  .icon-btn {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary, #a1a1aa);
+    cursor: pointer;
+    padding: 6px;
+    border-radius: 8px;
+  }
+
+  .icon-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary, #fff);
+  }
+
+  .tab-bar {
+    display: flex;
+    gap: 6px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+  }
+
+  .tab-bar button {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary, #a1a1aa);
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .tab-bar button.active {
+    background: var(--bg-surface, rgba(255, 255, 255, 0.1));
+    color: var(--text-primary, #fff);
+    border-color: var(--border-color, rgba(255, 255, 255, 0.12));
+  }
+
+  .modal-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .panel-card, .job-card, .offer-card {
+    background: var(--bg-surface, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+    border-radius: 12px;
+    padding: 14px;
+  }
+
+  .row-between {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .pairing-grid {
+    display: flex;
+    gap: 16px;
+    margin-top: 14px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .qr-box {
+    background: #fff;
+    padding: 8px;
+    border-radius: 10px;
+    width: 156px;
+    height: 156px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .qr-box :global(svg) {
+    width: 100%;
+    height: 100%;
+  }
+
+  .pairing-details {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+    min-width: 200px;
+  }
+
+  .detail-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .detail-item .label {
+    font-size: 0.75rem;
+    color: var(--text-secondary, #a1a1aa);
+  }
+
+  .detail-item .val {
+    font-size: 0.9rem;
+    font-weight: 500;
+  }
+
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .pin-badge {
+    display: inline-block;
+    width: fit-content;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: rgba(29, 185, 84, 0.16);
+    color: var(--accent-primary, #1db954);
+  }
+
+  .dest-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .manual-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 0.7fr 0.9fr auto;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  @media (max-width: 600px) {
+    .manual-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .input {
+    width: 100%;
+    min-width: 0;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
+    border-radius: 8px;
+    color: var(--text-primary, #fff);
+    padding: 8px 10px;
+    font-size: 0.85rem;
+  }
+
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 0.84rem;
+    color: var(--text-secondary, #d4d4d8);
+    cursor: pointer;
+  }
+
+  .checkbox-row.compact {
+    margin-top: 0;
+    white-space: nowrap;
+  }
+
+  .btn-primary, .btn-secondary {
+    border: none;
+    border-radius: 8px;
+    padding: 8px 14px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .btn-primary {
+    background: var(--accent-primary, #1db954);
+    color: #000;
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .btn-secondary {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary, #fff);
+  }
+
+  .btn-primary.small, .btn-secondary.small {
+    padding: 6px 10px;
+    font-size: 0.8rem;
+  }
+
+  .peer-list, .remote-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .remote-list {
+    max-height: 300px;
+    overflow-y: auto;
+  }
+
+  .peer-row, .track-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+  }
+
+  .track-row {
+    justify-content: flex-start;
+    cursor: pointer;
+  }
+
+  .track-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .truncate {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pill {
+    font-size: 0.72rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-secondary, #d4d4d8);
+  }
+
+  .browser-toolbar, .filter-bar, .selection-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .subtabs {
+    display: flex;
+    gap: 4px;
+  }
+
+  .subtabs button {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary, #a1a1aa);
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 0.82rem;
+  }
+
+  .subtabs button.active {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-primary, #fff);
+  }
+
+  .link-btn {
+    background: transparent;
+    border: none;
+    color: var(--accent-primary, #1db954);
+    cursor: pointer;
+    font-size: 0.82rem;
+    padding: 2px 4px;
+  }
+
+  .link-btn.danger {
+    color: #f87171;
+  }
+
+  .progress-track {
+    height: 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+    margin: 8px 0 6px;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent-primary, #1db954);
+    transition: width 150ms ease;
+  }
+
+  .job-top, .job-bottom {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.8rem;
+  }
+
+  .offer-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    border-color: rgba(29, 185, 84, 0.4);
+  }
+
+  .offer-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .inline-pin-box {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+    font-size: 0.84rem;
+  }
+</style>

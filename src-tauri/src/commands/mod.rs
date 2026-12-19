@@ -19,6 +19,7 @@ pub mod export;
 pub mod logs;
 pub mod subsonic;
 pub mod skins;
+pub mod transfer;
 
 pub use activity::*;
 pub use app_settings::*;
@@ -40,3 +41,4 @@ pub use export::*;
 pub use logs::*;
 pub use subsonic::*;
 pub use skins::*;
+pub use transfer::*;

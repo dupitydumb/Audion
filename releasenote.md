@@ -39,6 +39,13 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 - **Navigation & Shortcuts**: Added a Search shortcut and pull-to-refresh rescan on Mobile Home, moved Add Folder/Rescan into a header actions menu, made quick-access chips a single scrollable row, added active-tab re-tap to pop Library views or scroll to top, and added horizontal swipe between Library sub-tabs with semantic view transitions and auto-collapsing top bar.
 - **Visual Polish & Accessibility**: Compacted mobile nav/mini-player chrome, unified light-mode violet accents and `--text-on-accent` contrast, added platform-tuned surface tokens and scoped reduced-effects mode (`$lowPowerVisuals`), added an iOS-safe CSS fallback for the mesh gradient background, and raised touch targets to `44px` minimum.
 
+### Local Wi-Fi Music Transfer
+
+- **Push & Pull/Sync Over LAN**: Transfer local tracks, albums, and playlists directly between Audion devices on the same Wi-Fi network (Desktop ↔ Android / iOS / Desktop) with no cloud upload required.
+- **Discovery & Secure Pairing**: Supports automatic mDNS device discovery (`_audion-transfer._tcp.local.`) alongside QR code, `audion-lan://` link, and manual IP + 6-digit PIN pairing (with 5-attempt lockout and scoped offer pull tokens).
+- **Smart Import & Deduplication**: Streams audio files to disk with `.part` temp files and SHA-256 checksum verification, skips duplicates by `content_hash`, organizes into `Artist / Album / Track`, recreates synced playlists, registers custom destination folders so rescans keep transferred files, and imports tracks live into the library.
+- **Cross-Platform Responsive UI**: Accessible from **Connect → Wi-Fi Music Transfer**, **Settings → Storage → Open Transfer**, and context menus (**Send to Device (Wi-Fi)** for tracks, multi-select, albums, and playlists) as a centered dialog on desktop and a swipe-dismissable bottom sheet on mobile.
+
 ### Stats for Nerds & Audio Telemetry
 
 - **Plain-English Quality Verdict & Tips**: Redesigned the Stats for Nerds HUD with a clear quality verdict (*Bit-Perfect*, *Lossless*, *Processed*, or fallback warning), plain-English explanations for active DSP/resampling/output modes, and one-click Copy Diagnostics export.

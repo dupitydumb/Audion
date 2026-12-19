@@ -33,6 +33,7 @@
   import { resolveTrackCover } from "$lib/stores/library";
   import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import { openLanTransferModal } from "$lib/stores/transfer";
 
   const dispatch = createEventDispatcher();
 
@@ -189,6 +190,24 @@
           <span></span><span></span><span></span>
         </div>
       {/if}
+    </div>
+
+    <div class="device-section">
+      <button
+        class="wifi-transfer-banner"
+        type="button"
+        on:click={() => {
+          close();
+          openLanTransferModal("receive");
+        }}
+      >
+        <Icon name="wifi" size={18} />
+        <div class="wifi-banner-text">
+          <strong>Wi-Fi Music Transfer</strong>
+          <span>Send or download local tracks on the same network</span>
+        </div>
+        <Icon name="chevron-right" size={16} />
+      </button>
     </div>
 
     <div class="device-section">
@@ -364,6 +383,38 @@
     max-height: 85dvh;
     overflow: hidden;
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  }
+
+  .wifi-transfer-banner {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    margin-bottom: 12px;
+  }
+
+  .wifi-transfer-banner:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .wifi-banner-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.85rem;
+  }
+
+  .wifi-banner-text span {
+    font-size: 0.76rem;
+    opacity: 0.7;
   }
 
   .connect-header {

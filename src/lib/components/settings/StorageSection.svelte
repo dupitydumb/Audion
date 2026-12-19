@@ -26,6 +26,7 @@
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SettingToggle from "./SettingToggle.svelte";
+  import { openLanTransferModal } from "$lib/stores/transfer";
 
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
@@ -451,6 +452,21 @@
   </div>
   <div class="section-body">
     <div class="settings-card">
+        <div class="inner-section" id="setting-lan-transfer">
+          <div class="folder-section-header">
+            <div>
+              <span class="setting-title">Wi-Fi Music Transfer</span>
+              <div class="setting-description">Send or pull local tracks &amp; playlists between Audion devices on the same network.</div>
+            </div>
+            <button class="selector-btn" on:click={() => openLanTransferModal("receive")}>
+              <Icon name="wifi" size={14} />
+              <span>Open Transfer</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="inner-section" id="setting-download-location">
           <span class="setting-title">{$_('settings.downloadLocation')}</span>
           <div class="path-selector">
