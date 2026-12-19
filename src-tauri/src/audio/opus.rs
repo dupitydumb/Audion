@@ -200,9 +200,10 @@ impl OpusSource {
         replay_gain_enabled: Arc<AtomicBool>,
         device_channels: NonZero<u16>,
     ) -> Result<Self, String> {
-        let media_src = super::stream_source::open_media_source_with_progress(
+        let (media_src, _) = super::stream_source::open_media_source_with_diagnostics(
             path,
             Some(event_tx.clone()),
+            generation,
         )?;
         let byte_len = media_src.byte_len().or_else(|| std::fs::metadata(path).ok().map(|m| m.len()));
         let container_format = super::mod_types::normalize_container_format(None, path);

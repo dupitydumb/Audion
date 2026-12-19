@@ -93,13 +93,9 @@
     isPingingAll = true;
     try {
       const items = $providerTelemetryStore;
-      for (const item of items) {
-        try {
-          await globalProviders.pingProvider(item.type, item.id);
-        } catch {
-          // continue pinging next
-        }
-      }
+      await Promise.allSettled(
+        items.map((item) => globalProviders.pingProvider(item.type, item.id)),
+      );
     } finally {
       isPingingAll = false;
     }
@@ -306,6 +302,14 @@
       <div class="hud-header">
         <div class="hud-title-group">
           <span class="hud-title">{$_("stats.title", { default: "Stats for Nerds" })}</span>
+          {#if track}
+            <span
+              class="hud-track-subtitle truncate"
+              title={[track.artist, track.title].filter(Boolean).join(" — ") || track.path}
+            >
+              {[track.artist, track.title].filter(Boolean).join(" — ") || track.path}
+            </span>
+          {/if}
         </div>
         <div class="hud-header-actions">
           {#if track}
@@ -345,9 +349,7 @@
           class:active={activeTab === "audio"}
           on:click|stopPropagation={() => (activeTab = "audio")}
         >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 12h3l2-6 4 12 3-8 2 2h4" />
-          </svg>
+          <Icon name="activity" size={13} />
           <span>{$_("stats.tabAudio", { default: "Audio & Signal" })}</span>
         </button>
         <button
@@ -443,6 +445,22 @@
                     {#if t?.stream_host}
                       <span class="unit-muted spec-subline truncate">{t.stream_host}</span>
                     {/if}
+                    {#if bufferPct !== null}
+                      <div
+                        class="buffer-meter"
+                        role="progressbar"
+                        aria-label={$_("stats.streamBuffer", { default: "Stream buffer" })}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={bufferPct}
+                      >
+                        <div
+                          class="buffer-meter-fill"
+                          class:complete={bufferPct >= 100}
+                          style="width: {bufferPct}%"
+                        ></div>
+                      </div>
+                    {/if}
                   {:else}
                     <span class="num-strong">{$_("stats.localFile", { default: "Local File" })}</span>
                     {#if formattedSize}
@@ -504,7 +522,9 @@
                 aria-expanded={techExpanded}
                 on:click|stopPropagation={toggleTechExpanded}
               >
-                <span class="tech-chevron" class:open={techExpanded} aria-hidden="true">▸</span>
+                <span class="tech-chevron" class:open={techExpanded} aria-hidden="true">
+                  <Icon name="chevron-right" size={13} />
+                </span>
                 <span>{$_("stats.engineDetailsHeading", { default: "Engine & Stream Details" })}</span>
               </button>
 
@@ -634,20 +654,7 @@
           {:else}
             <div class="provider-matrix-list">
               {#each $providerTelemetryStore as provider (`${provider.type}-${provider.id}`)}
-                <!-- svelte-ignore a11y_click_events_have_key_events -->
-                <div
-                  class="provider-matrix-card clickable"
-                  role="button"
-                  tabindex="0"
-                  on:click|stopPropagation={() => handlePing(provider)}
-                  on:keydown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      handlePing(provider);
-                    }
-                  }}
-                  title="Click anywhere to ping '{provider.name}' and test live response latency"
-                >
+                <div class="provider-matrix-card">
                   <div class="provider-card-top">
                     <div class="provider-card-name-group">
                       <span class="provider-status-dot status-{provider.status}" title="Status: {provider.status}"></span>
@@ -657,7 +664,8 @@
                     <button
                       type="button"
                       class="btn-ping"
-                      title="Ping provider test request"
+                      title="Ping '{provider.name}' to test live response latency"
+                      aria-label="Ping {provider.name}"
                       disabled={pingingKey === `${provider.type}-${provider.id}` || isPingingAll}
                       on:click|stopPropagation={() => handlePing(provider)}
                     >
@@ -751,29 +759,41 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 10px;
     padding: 12px 14px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border-subtle, var(--border-color));
     flex-shrink: 0;
+    min-width: 0;
   }
 
   .hud-title-group {
     display: flex;
-    align-items: center;
-    gap: 8px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
   }
 
   .hud-title {
     font-size: 0.9rem;
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--text-primary);
+  }
+
+  .hud-track-subtitle {
+    font-size: 0.71rem;
+    color: var(--text-secondary);
+    max-width: 100%;
   }
 
   .hud-header-actions {
     display: flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
   }
 
   .btn-hud-copy {
@@ -925,6 +945,18 @@
     color: var(--error-color, #ef4444);
   }
 
+  :global(:root[data-theme="light"]) .verdict-tag.tone-lossless {
+    color: #0369a1;
+  }
+
+  :global(:root[data-theme="light"]) .verdict-tag.tone-processed {
+    color: #b45309;
+  }
+
+  :global(:root[data-theme="light"]) .verdict-tag.tone-warning {
+    color: #b91c1c;
+  }
+
   .verdict-tag.tone-idle {
     color: var(--text-secondary);
   }
@@ -995,8 +1027,10 @@
   }
 
   .num-strong {
-    font-weight: 650;
+    font-weight: 700;
     color: var(--text-primary);
+    min-width: 0;
+    max-width: 100%;
   }
 
   .unit-muted {
@@ -1007,6 +1041,26 @@
   .spec-subline {
     width: 100%;
     font-size: 0.69rem;
+  }
+
+  .buffer-meter {
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--text-subdued) 22%, transparent);
+    overflow: hidden;
+    margin-top: 3px;
+  }
+
+  .buffer-meter-fill {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--accent-primary);
+    transition: width 0.25s ease;
+  }
+
+  .buffer-meter-fill.complete {
+    background: var(--accent-success, var(--accent-primary));
   }
 
   /* 3. Signal Chain Header */
@@ -1083,10 +1137,12 @@
   }
 
   .tech-chevron {
-    display: inline-block;
-    font-size: 0.75rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     color: var(--text-secondary);
     transition: transform 0.16s ease;
+    flex-shrink: 0;
   }
 
   .tech-chevron.open {
@@ -1155,7 +1211,7 @@
   }
 
   .empty-title {
-    font-weight: 650;
+    font-weight: 600;
     color: var(--text-primary);
   }
 
@@ -1249,15 +1305,6 @@
     border-radius: 8px;
     padding: 10px 12px;
     transition: background-color 0.15s ease, border-color 0.15s ease;
-  }
-
-  .provider-matrix-card.clickable {
-    cursor: pointer;
-  }
-
-  .provider-matrix-card.clickable:hover {
-    background: var(--surface-subtle-hover, var(--bg-highlight));
-    border-color: var(--border-color);
   }
 
   .provider-card-top {
@@ -1386,6 +1433,10 @@
 
   .latency-pill.med {
     color: var(--accent-warning);
+  }
+
+  :global(:root[data-theme="light"]) .latency-pill.med {
+    color: #b45309;
   }
 
   .latency-pill.slow {

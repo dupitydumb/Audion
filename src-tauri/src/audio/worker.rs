@@ -153,15 +153,26 @@ impl PlaybackStateSync {
             };
 
             // engine-owned fields win over whatever the per-track telemetry says
-            let publish_engine_telemetry = |engine: &AudioEngine| {
+            let publish_engine_telemetry = |engine: &AudioEngine,
+                                            buffer_ratios: &std::collections::HashMap<u64, f32>| {
                 let mut snapshot = if let Some(mut t) = engine.decision.current_telemetry() {
                     engine.apply_telemetry(&mut t);
+                    if t.source_kind == "stream" {
+                        if let Some(&ratio) = buffer_ratios.get(&engine.current_generation) {
+                            t.buffer_ratio = Some(ratio);
+                        }
+                    }
                     if let Ok(mut lock) = telemetry_clone.lock() {
                         *lock = t.clone();
                     }
                     Some(t)
                 } else if let Ok(mut lock) = telemetry_clone.lock() {
                     engine.apply_telemetry(&mut lock);
+                    if lock.source_kind == "stream" {
+                        if let Some(&ratio) = buffer_ratios.get(&engine.current_generation) {
+                            lock.buffer_ratio = Some(ratio);
+                        }
+                    }
                     Some(lock.clone())
                 } else {
                     None
@@ -200,7 +211,7 @@ impl PlaybackStateSync {
                         promoted_gen = Some(generation);
                     }
                     engine.fading_out = outgoing;
-                    publish_engine_telemetry(engine);
+                    publish_engine_telemetry(engine, buffer_ratios);
                     emit(evt);
                     if let Some(generation) = promoted_gen {
                         if let Some(&ratio) = buffer_ratios.get(&generation) {
@@ -304,7 +315,7 @@ impl PlaybackStateSync {
                                                 "Output '{}' disconnected; fell back to '{}'.",
                                                 old_name, engine.output_label
                                             ));
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ActiveDeviceChanged {
                                                 device_id: engine.selected_device_id.clone(),
                                                 device_name: engine.output_label.clone(),
@@ -342,7 +353,7 @@ impl PlaybackStateSync {
                                         &mut gated_open_result_rx,
                                     ) {
                                         Ok(()) => {
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ExclusiveStateChanged {
                                                 status: engine.exclusive_status(),
                                             });
@@ -411,7 +422,7 @@ impl PlaybackStateSync {
                                     ) {
                                         tracing::error!("[AUDIO] Play: failed to reopen parked output: {}", e);
                                     } else {
-                                        publish_engine_telemetry(engine);
+                                        publish_engine_telemetry(engine, &buffer_ratios);
                                     }
                                 }
                                 // exclusive streams at the track's own rate: rebuild first
@@ -458,7 +469,7 @@ impl PlaybackStateSync {
                                             // the rebuild re-dispatches the track with pending_paused
                                             // set from the old paused state; this resume must win
                                             engine.pending_paused = false;
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ActiveDeviceChanged {
                                                 device_id: engine.selected_device_id.clone(),
                                                 device_name: engine.output_label.clone(),
@@ -499,33 +510,33 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::SetVolume(v) => {
                                 engine.set_volume(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetEq(s) => {
                                 eq_settings = s.clone();
                                 engine.set_eq(&s);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetRepeatOne(v) => engine.set_repeat_one(v),
                             AudioCommand::SetReplayGainEnabled(v) => {
                                 engine.set_replay_gain_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetLimiterEnabled(v) => {
                                 engine.set_limiter_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetSkipSilence(v) => {
                                 engine.set_skip_silence_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetAutomix(v) => {
                                 engine.set_automix_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetAutomixIntensity(v) => {
                                 engine.set_automix_intensity(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetExclusiveMode { enabled, reply } => {
                                 let result = if enabled {
@@ -581,7 +592,7 @@ impl PlaybackStateSync {
                                 if enabled && result.is_err() {
                                     engine.clear_exclusive_preference();
                                 }
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                                 emit(AudioEvent::ExclusiveStateChanged {
                                     status: engine.exclusive_status(),
                                 });
@@ -598,7 +609,7 @@ impl PlaybackStateSync {
                                         &mut gated_open_result_rx,
                                     ) {
                                         Ok(()) => {
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ExclusiveStateChanged {
                                                 status: engine.exclusive_status(),
                                             });
@@ -614,7 +625,7 @@ impl PlaybackStateSync {
                                             &mut gated_open_result_rx,
                                             &emit,
                                         );
-                                        publish_engine_telemetry(engine);
+                                        publish_engine_telemetry(engine, &buffer_ratios);
                                     }
                                 }
                             }
@@ -642,11 +653,11 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::SetCrossfadeSeconds(secs) => {
                                 engine.set_crossfade_seconds(secs);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetCrossfadeCurve(curve) => {
                                 engine.set_crossfade_curve(curve);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::TriggerCrossfade => {
                                 engine.trigger_crossfade();
@@ -754,7 +765,7 @@ impl PlaybackStateSync {
                                                 engine.paused_at = Some(engine.gated_clock.now());
                                             }
                                             engine.decision.load_current(slot);
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             tracing::info!(
                                                 "[AUDIO] fade-resume incoming: decision.load_current done — \
                                                  decision.current().is_some()={}",
@@ -879,7 +890,7 @@ impl PlaybackStateSync {
                                     }
 
                                     engine.decision.load_current(slot);
-                                    publish_engine_telemetry(engine);
+                                    publish_engine_telemetry(engine, &buffer_ratios);
 
                                     if !started_paused {
                                         emit(AudioEvent::StateChanged {
