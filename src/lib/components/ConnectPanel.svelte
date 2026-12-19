@@ -590,6 +590,19 @@
   .device-count {
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 9999px;
+    background: var(--bg-highlight, rgba(255, 255, 255, 0.1));
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+    flex-shrink: 0;
+    aspect-ratio: 1 / 1;
   }
 
   .device-list {

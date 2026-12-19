@@ -56,10 +56,36 @@
   let activePeer: TransferPeer | null = null;
   let manifest: PeerManifest | null = null;
   let manifestLoading = false;
-  let manifestView: "tracks" | "playlists" = "tracks";
+  let manifestView: "albums" | "tracks" | "playlists" = "albums";
   let searchQuery = "";
   let hideExisting = true;
   let selectedTrackIds = new Set<number>();
+  let showManualForm = false;
+
+  interface RemoteAlbumGroup {
+    key: string;
+    album: string;
+    artist: string;
+    trackIds: number[];
+    newTrackIds: number[];
+    totalBytes: number;
+    newBytes: number;
+    formatLabel: string;
+  }
+
+  function formatDuration(sec: number | null): string {
+    if (!sec || sec <= 0) return "";
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function formatTrackBadge(format: string | null, bitrate: number | null): string {
+    const parts: string[] = [];
+    if (format) parts.push(format.toUpperCase());
+    if (bitrate && bitrate > 0) parts.push(`${bitrate}k`);
+    return parts.join(" · ");
+  }
 
   let wasOpen = false;
   $: {
@@ -89,6 +115,47 @@
   $: selectedBytes = (manifest?.tracks ?? [])
     .filter((t) => selectedTrackIds.has(t.id))
     .reduce((acc, t) => acc + t.sizeBytes, 0);
+
+  $: allRemoteTracks = manifest?.tracks ?? [];
+  $: newRemoteTracks = allRemoteTracks.filter((t) => !t.alreadyExists);
+  $: existingRemoteCount = allRemoteTracks.length - newRemoteTracks.length;
+  $: newRemoteBytes = newRemoteTracks.reduce((acc, t) => acc + t.sizeBytes, 0);
+
+  $: filteredAlbums = (() => {
+    const groups = new Map<string, RemoteAlbumGroup>();
+    const q = searchQuery.trim().toLowerCase();
+    for (const t of allRemoteTracks) {
+      const artist = t.albumArtist || t.artist || "Unknown Artist";
+      const album = t.album || "Unknown Album";
+      const key = `${artist}::${album}`;
+      if (q && !album.toLowerCase().includes(q) && !artist.toLowerCase().includes(q) && !t.title.toLowerCase().includes(q)) {
+        continue;
+      }
+      let g = groups.get(key);
+      if (!g) {
+        g = {
+          key,
+          album,
+          artist,
+          trackIds: [],
+          newTrackIds: [],
+          totalBytes: 0,
+          newBytes: 0,
+          formatLabel: t.format ? t.format.toUpperCase() : "",
+        };
+        groups.set(key, g);
+      }
+      g.trackIds.push(t.id);
+      g.totalBytes += t.sizeBytes;
+      if (!t.alreadyExists) {
+        g.newTrackIds.push(t.id);
+        g.newBytes += t.sizeBytes;
+      }
+    }
+    return Array.from(groups.values())
+      .filter((g) => !hideExisting || g.newTrackIds.length > 0)
+      .sort((a, b) => a.artist.localeCompare(b.artist) || a.album.localeCompare(b.album));
+  })();
 
   $: if (!$appSettings.remoteControlEnabled && $serverStatus?.isRunning) {
     stopLanServer().catch(() => {});
@@ -573,47 +640,125 @@
                   <h3>{$_("transfer.manualTitle")}</h3>
                   <p class="muted">{$_("transfer.manualDesc")}</p>
                 </div>
-                <button type="button" class="btn-secondary small qr-scan-btn" on:click={() => (showQrScanner = true)}>
-                  <Icon name="qr-code" size={14} />
-                  <span>{$_("transfer.scanQr")}</span>
-                </button>
+                <div class="manual-header-actions">
+                  <button type="button" class="btn-secondary small qr-scan-btn" on:click={() => (showQrScanner = true)}>
+                    <Icon name="qr-code" size={14} />
+                    <span>{$_("transfer.scanQr")}</span>
+                  </button>
+                  <button type="button" class="btn-secondary small" on:click={() => (showManualForm = !showManualForm)}>
+                    {showManualForm ? "Hide" : "IP / PIN"}
+                  </button>
+                </div>
               </div>
-              <div class="dest-row">
-                <input
-                  class="input"
-                  type="text"
-                  bind:value={manualInput}
-                  on:input={handlePastePairingLink}
-                  placeholder={$_("transfer.pasteLinkPlaceholder")}
-                />
-              </div>
-              <div class="manual-grid">
-                <input class="input" type="text" bind:value={manualHost} placeholder={$_("transfer.ipPlaceholder")} />
-                <input class="input" type="number" bind:value={manualPort} placeholder={$_("transfer.portPlaceholder")} />
-                <input class="input" type="text" bind:value={manualPin} placeholder={$_("transfer.pinPlaceholder")} maxlength="6" />
-                <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>
-                  {pairingBusy ? $_("transfer.pairing") : $_("transfer.pair")}
-                </button>
-              </div>
+              {#if showManualForm}
+                <div class="dest-row">
+                  <input
+                    class="input"
+                    type="text"
+                    bind:value={manualInput}
+                    on:input={handlePastePairingLink}
+                    placeholder={$_("transfer.pasteLinkPlaceholder")}
+                  />
+                </div>
+                <div class="manual-grid">
+                  <input class="input" type="text" bind:value={manualHost} placeholder={$_("transfer.ipPlaceholder")} />
+                  <input class="input" type="number" bind:value={manualPort} placeholder={$_("transfer.portPlaceholder")} />
+                  <input class="input" type="text" bind:value={manualPin} placeholder={$_("transfer.pinPlaceholder")} maxlength="6" />
+                  <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>
+                    {pairingBusy ? $_("transfer.pairing") : $_("transfer.pair")}
+                  </button>
+                </div>
+              {/if}
             </section>
           {:else}
             <section class="browser-toolbar">
-              <button class="btn-secondary small" on:click={() => { manifest = null; activePeer = null; }}>
-                {$_("transfer.backToDevices")}
-              </button>
-              <strong class="truncate">{manifest.deviceName}</strong>
-              <div class="subtabs">
-                <button class:active={manifestView === "tracks"} on:click={() => (manifestView = "tracks")}>
-                  {$_("transfer.tracksCount", { values: { count: manifest.tracks.length } })}
+              <div class="toolbar-left">
+                <button class="btn-secondary small" on:click={() => { manifest = null; activePeer = null; }}>
+                  {$_("transfer.backToDevices")}
                 </button>
-                <button class:active={manifestView === "playlists"} on:click={() => (manifestView = "playlists")}>
-                  {$_("transfer.playlistsCount", { values: { count: manifest.playlists.length } })}
+                <strong class="truncate">{manifest.deviceName}</strong>
+              </div>
+              <div class="toolbar-right">
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Refresh remote library"
+                  aria-label="Refresh remote library"
+                  disabled={manifestLoading}
+                  on:click={() => activePeer && openPeerLibrary(activePeer)}
+                >
+                  <Icon name="refresh" size={15} />
                 </button>
+                <div class="subtabs">
+                  <button class:active={manifestView === "albums"} on:click={() => (manifestView = "albums")}>
+                    Albums ({filteredAlbums.length})
+                  </button>
+                  <button class:active={manifestView === "tracks"} on:click={() => (manifestView = "tracks")}>
+                    {$_("transfer.tracksCount", { values: { count: manifest.tracks.length } })}
+                  </button>
+                  <button class:active={manifestView === "playlists"} on:click={() => (manifestView = "playlists")}>
+                    {$_("transfer.playlistsCount", { values: { count: manifest.playlists.length } })}
+                  </button>
+                </div>
               </div>
             </section>
 
+            <div class="summary-strip">
+              <span class="muted small">
+                <strong>{newRemoteTracks.length}</strong> new · {existingRemoteCount} {$_("transfer.onDevice").toLowerCase()}
+                {#if newRemoteTracks.length > 0}
+                  · {formatBytes(newRemoteBytes)}
+                {/if}
+              </span>
+              {#if newRemoteTracks.length > 0}
+                <button
+                  type="button"
+                  class="btn-primary small"
+                  on:click={() => startPullSelected(newRemoteTracks.map((t) => t.id))}
+                >
+                  Download All New ({newRemoteTracks.length})
+                </button>
+              {/if}
+            </div>
+
             {#if manifestLoading}
               <p class="muted">{$_("transfer.loadingRemote")}</p>
+            {:else if manifestView === "albums"}
+              <div class="filter-bar">
+                <input class="input" type="search" bind:value={searchQuery} placeholder={$_("transfer.searchRemotePlaceholder")} />
+                <label class="checkbox-row compact">
+                  <input type="checkbox" bind:checked={hideExisting} />
+                  <span>{$_("transfer.hideExisting")}</span>
+                </label>
+              </div>
+
+              <div class="remote-list">
+                {#each filteredAlbums.slice(0, 200) as alb (alb.key)}
+                  <div class="peer-row album-row">
+                    <div class="track-meta">
+                      <span class="truncate"><strong>{alb.album}</strong></span>
+                      <span class="muted small truncate">
+                        {alb.artist} · {alb.trackIds.length} tracks
+                        {#if alb.formatLabel} · <span class="fmt-tag">{alb.formatLabel}</span>{/if}
+                      </span>
+                    </div>
+                    <div class="album-actions">
+                      {#if alb.newTrackIds.length === 0}
+                        <span class="pill">{$_("transfer.onDevice")}</span>
+                      {:else}
+                        <span class="muted small">{formatBytes(alb.newBytes)}</span>
+                        <button
+                          type="button"
+                          class="btn-primary small"
+                          on:click={() => startPullSelected(alb.newTrackIds)}
+                        >
+                          {alb.newTrackIds.length === alb.trackIds.length ? "Download" : `Get ${alb.newTrackIds.length} New`}
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+                {/each}
+              </div>
             {:else if manifestView === "tracks"}
               <div class="filter-bar">
                 <input class="input" type="search" bind:value={searchQuery} placeholder={$_("transfer.searchRemotePlaceholder")} />
@@ -639,7 +784,13 @@
 
               <div class="remote-list">
                 {#each filteredTracks.slice(0, 300) as track (track.id)}
-                  <label class="track-row" class:disabled={track.alreadyExists}>
+                  {@const badge = formatTrackBadge(track.format, track.bitrate)}
+                  {@const dur = formatDuration(track.duration)}
+                  <label
+                    class="track-row"
+                    class:selected={selectedTrackIds.has(track.id)}
+                    class:disabled={track.alreadyExists}
+                  >
                     <input
                       type="checkbox"
                       checked={selectedTrackIds.has(track.id)}
@@ -647,9 +798,15 @@
                     />
                     <div class="track-meta">
                       <span class="truncate">{track.title}</span>
-                      <span class="muted small truncate">{track.artist} · {track.album}</span>
+                      <span class="muted small truncate">
+                        {track.artist} · {track.album}
+                        {#if badge} · <span class="fmt-tag">{badge}</span>{/if}
+                      </span>
                     </div>
                     <div class="track-right">
+                      {#if dur}
+                        <span class="muted small mono">{dur}</span>
+                      {/if}
                       {#if track.alreadyExists}
                         <span class="pill">{$_("transfer.onDevice")}</span>
                       {:else}
@@ -1078,6 +1235,55 @@
     justify-content: flex-start;
     flex-wrap: nowrap;
     cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+
+  .track-row:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .track-row.selected {
+    background: rgba(29, 185, 84, 0.12);
+    border-color: rgba(29, 185, 84, 0.35);
+  }
+
+  .track-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .fmt-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary, #e4e4e7);
+  }
+
+  .manual-header-actions,
+  .toolbar-left,
+  .toolbar-right,
+  .album-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .summary-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
   }
 
   .track-meta {
