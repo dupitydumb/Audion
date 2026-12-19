@@ -561,10 +561,6 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_initData
     _class: JClass<'local>,
     app_data_dir: JString<'local>,
 ) {
-    // Initialize ndk_context for cpal/AAudio BEFORE cold-starting the audio engine
-    // This must happen before any thread tries to create AudioEngine
-    let _ = crate::android_audio_context::init_once(&env, env.get_class("android/app/Application").unwrap().into());
-    
     let path = read_jstring(&mut env, &app_data_dir);
     init_database_cold_start(&path);
 }

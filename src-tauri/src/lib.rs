@@ -1122,19 +1122,6 @@ pub fn run() {
                     tracing::info!("Reusing audio engine initialized during android cold start");
                     (pb, pl)
                 } else {
-                    // On Android, ensure ndk_context is initialized before creating AudioEngine
-                    #[cfg(target_os = "android")]
-                    {
-                        // Initialize ndk_context for cpal/AAudio if not already done
-                        // This is a no-op if already initialized
-                        crate::android_audio_context::init_once(
-                            &unsafe { jni::JNIEnv::from_raw(jni::sys::JNI_GetDefaultJavaVM().unwrap().get_java_vm_pointer() as *mut _) }.unwrap(),
-                            // We don't have a context here, but ndk_context only needs to be initialized once
-                            // The MainActivity's initAudioContext will have already called this
-                            // So we just need to ensure the Once is set
-                        );
-                    }
-                    
                     // player.rs needs to observe the same TrackAdvanced/TrackFinished events the
                     // frontend gets over audio://event
                     // without owning the audio thread itself
