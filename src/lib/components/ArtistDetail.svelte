@@ -13,7 +13,7 @@
         type MbSimilarArtist,
         type MbDiscographyItem,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import {
         goToArtists,
         goToAlbumDetail,
@@ -181,13 +181,12 @@
 
     function handleShufflePlay() {
         if (tracks.length === 0) return;
-        shuffle.set(true);
         const randomIndex = Math.floor(Math.random() * tracks.length);
         playTracks(tracks, randomIndex, {
             type: "artist",
             artistName,
             displayName: artistName,
-        });
+        }, { shuffle: true });
     }
 
     function handlePlayAll() {
@@ -196,7 +195,7 @@
                 type: "artist",
                 artistName: artistName,
                 displayName: artistName,
-            });
+            }, { shuffle: false });
         }
     }
 

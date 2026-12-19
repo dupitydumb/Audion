@@ -1342,8 +1342,21 @@ export async function playTrackById(trackId: number): Promise<void> {
 export function playTracks(
     tracks: Track[],
     startIndex: number = 0,
-    context?: PlaybackContext
+    context?: PlaybackContext,
+    options?: { shuffle?: boolean }
 ): void {
+    if (options?.shuffle !== undefined && get(shuffle) !== options.shuffle) {
+        shuffle.set(options.shuffle);
+        if (isTauri()) {
+            invoke('player_set_shuffle_mode', { enabled: options.shuffle }).catch(console.error);
+        }
+        updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { shuffle: options.shuffle });
+        broadcastState(true);
+    }
+
+    const safeStart = tracks.length === 0
+        ? 0
+        : Math.max(0, Math.min(startIndex, tracks.length - 1));
     const currentQueue = get(queue);
 
     let isSameQueue = false;
@@ -1363,7 +1376,7 @@ export function playTracks(
         queue.set(tracks);
     }
 
-    queueIndex.set(startIndex);
+    queueIndex.set(safeStart);
     userQueueCount.set(0);
 
     playbackContext.set(context ?? null);
@@ -1371,32 +1384,29 @@ export function playTracks(
         recordRecentPlayContext(context);
     }
 
-    if (get(shuffle)) {
-        if (!isTauri()) {
-            // Non-Tauri: generate shuffle locally
-            const allIndices = tracks.map((_, i) => i);
-            const otherIndices = allIndices.filter(i => i !== startIndex);
-            const shuffledOthers = shuffleArray(otherIndices);
-            const newShuffledIndices = [startIndex, ...shuffledOthers];
+    if (tracks.length === 0) {
+        shuffledIndices.set([]);
+        shuffledIndex.set(0);
+        smartShuffleGeneration++;
+    } else if (get(shuffle)) {
+        const allIndices = tracks.map((_, i) => i);
+        const otherIndices = allIndices.filter(i => i !== safeStart);
+        const shuffledOthers = shuffleArray(otherIndices);
+        const newShuffledIndices = [safeStart, ...shuffledOthers];
 
-            console.log(`Regenerating shuffle with forced start: ${startIndex}`);
-            shuffledIndices.set(newShuffledIndices);
-            shuffledIndex.set(0);
-            void scheduleSmartShuffleUpgrade(tracks, startIndex);
-        } else {
-            // Tauri: Rust will regenerate shuffle on SetShuffleMode or SyncQueue
-            // Just sync the queue state; Rust handles shuffle order
-            smartShuffleGeneration++;
-        }
+        console.log(`Regenerating shuffle with forced start: ${safeStart}`);
+        shuffledIndices.set(newShuffledIndices);
+        shuffledIndex.set(0);
+        void scheduleSmartShuffleUpgrade(tracks, safeStart);
     } else {
         smartShuffleGeneration++;
     }
 
-    pluginEvents.emit('queueChange', { queue: tracks, index: startIndex });
+    pluginEvents.emit('queueChange', { queue: tracks, index: safeStart });
     syncPlayerQueue();
 
-    if (tracks.length > 0 && startIndex < tracks.length) {
-        playTrack(tracks[startIndex]);
+    if (tracks.length > 0 && safeStart < tracks.length) {
+        playTrack(tracks[safeStart]);
     }
 }
 
@@ -1792,14 +1802,28 @@ export function toggleShuffle(): void {
         if (newState) {
             const q = get(queue);
             const currentIdx = get(queueIndex);
-            const indices = q.map((_, i) => i);
-            const shuffled = shuffleArray(indices);
+            const uCount = get(userQueueCount);
 
-            console.log('Regenerating shuffle in toggleShuffle');
-            shuffledIndices.set(shuffled);
+            if (q.length === 0) {
+                shuffledIndices.set([]);
+                shuffledIndex.set(0);
+            } else {
+                const safeCurrent = currentIdx >= 0 && currentIdx < q.length ? currentIdx : 0;
+                const priorityIndices: number[] = [];
+                for (let offset = 1; offset <= uCount; offset++) {
+                    const pIdx = safeCurrent + offset;
+                    if (pIdx < q.length) priorityIndices.push(pIdx);
+                }
+                const prioritySet = new Set<number>([safeCurrent, ...priorityIndices]);
+                const remainingIndices = q
+                    .map((_, i) => i)
+                    .filter(i => !prioritySet.has(i));
+                const shuffled = [safeCurrent, ...priorityIndices, ...shuffleArray(remainingIndices)];
 
-            const ptr = shuffled.indexOf(currentIdx);
-            shuffledIndex.set(ptr !== -1 ? ptr : 0);
+                console.log('Regenerating shuffle in toggleShuffle');
+                shuffledIndices.set(shuffled);
+                shuffledIndex.set(0);
+            }
         }
 
         return newState;
@@ -1872,12 +1896,29 @@ export function playFromQueue(index: number): void {
     const userCount = get(userQueueCount);
 
     if (index >= 0 && index < q.length) {
-        const userQueueEnd = currentIdx + 1 + userCount;
-        if (index > currentIdx && index <= userQueueEnd) {
-            const skipped = index - currentIdx;
-            userQueueCount.update(c => Math.max(0, c - skipped));
-        } else if (index > userQueueEnd) {
-            userQueueCount.set(0);
+        if (get(shuffle)) {
+            const sIndices = get(shuffledIndices);
+            const curShufPos = get(shuffledIndex);
+            const targetShufPos = sIndices.indexOf(index);
+            if (targetShufPos !== -1) {
+                const userQueueEnd = curShufPos + 1 + userCount;
+                if (targetShufPos > curShufPos && targetShufPos <= userQueueEnd) {
+                    const skipped = targetShufPos - curShufPos;
+                    userQueueCount.update(c => Math.max(0, c - skipped));
+                } else if (targetShufPos > userQueueEnd || targetShufPos < curShufPos) {
+                    userQueueCount.set(0);
+                }
+            } else {
+                userQueueCount.set(0);
+            }
+        } else {
+            const userQueueEnd = currentIdx + 1 + userCount;
+            if (index > currentIdx && index <= userQueueEnd) {
+                const skipped = index - currentIdx;
+                userQueueCount.update(c => Math.max(0, c - skipped));
+            } else if (index > userQueueEnd || index < currentIdx) {
+                userQueueCount.set(0);
+            }
         }
 
         if (!isTauri()) {

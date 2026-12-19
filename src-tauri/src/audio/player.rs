@@ -360,8 +360,12 @@ impl PlayerStateSync {
                                 state.index = index.min(state.tracks.len().saturating_sub(1));
                                 state.repeat = repeat;
                                 state.shuffle = shuffle;
-                                state.shuffled_indices = shuffled_indices;
-                                state.shuffled_index = shuffled_index;
+                                if state.shuffle && !state.tracks.is_empty() && shuffled_indices.len() != state.tracks.len() {
+                                    state.regenerate_shuffle();
+                                } else {
+                                    state.shuffled_indices = shuffled_indices;
+                                    state.shuffled_index = shuffled_index.min(state.shuffled_indices.len().saturating_sub(1));
+                                }
                             }
 
                             PlayerCommand::Advance { direction } => {

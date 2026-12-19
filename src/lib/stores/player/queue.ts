@@ -109,10 +109,19 @@ export function addToQueue(tracks: Track[]): void {
 
     if (get(shuffle)) {
         console.log('Updating shuffle in addToQueue');
+        const preInsertLength = get(queue).length - addedCount;
         shuffledIndices.update(indices => {
-            const shifted = indices.map(i => i >= insertPosition ? i + addedCount : i);
+            const baseIndices = indices.length === preInsertLength
+                ? indices
+                : Array.from({ length: preInsertLength }, (_, i) => i);
+            const shifted = baseIndices.map(i => i >= insertPosition ? i + addedCount : i);
             const newIndices = Array.from({ length: addedCount }, (_, i) => insertPosition + i);
-            const curShufIdx = get(shuffledIndex);
+            const curShufIdx = baseIndices.length === indices.length
+                ? get(shuffledIndex)
+                : Math.max(0, shifted.indexOf(currentIdx));
+            if (baseIndices.length !== indices.length) {
+                shuffledIndex.set(curShufIdx);
+            }
             const insertShufPos = Math.min(curShufIdx + 1 + userCount, shifted.length);
             const copy = [...shifted];
             copy.splice(insertShufPos, 0, ...newIndices);
@@ -138,6 +147,20 @@ export function removeFromQueue(index: number): void {
 
     if (index < currentIdx) {
         queueIndex.update(i => i - 1);
+    }
+
+    const uCount = get(userQueueCount);
+    if (uCount > 0) {
+        if (get(shuffle)) {
+            const sIndices = get(shuffledIndices);
+            const curShufPos = get(shuffledIndex);
+            const removedShufPos = sIndices.indexOf(index);
+            if (removedShufPos > curShufPos && removedShufPos <= curShufPos + uCount) {
+                userQueueCount.update(c => Math.max(0, c - 1));
+            }
+        } else if (index > currentIdx && index <= currentIdx + uCount) {
+            userQueueCount.update(c => Math.max(0, c - 1));
+        }
     }
 
     if (get(shuffle)) {

@@ -1,7 +1,7 @@
 <script lang="ts">
     import { getLikedTracks, exportLikedSongsZip, type Track } from "$lib/api/tauri";
     import { likedTrackIds } from "$lib/stores/liked";
-    import { playTracks, shuffle, addToQueue, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
+    import { playTracks, addToQueue, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
     import { addToast } from "$lib/stores/toast";
     import { isMobile } from "$lib/stores/mobile";
@@ -54,16 +54,14 @@
 
     function handlePlayAll() {
         if (tracks.length > 0) {
-            shuffle.set(false);
-            playTracks(tracks, 0);
+            playTracks(tracks, 0, undefined, { shuffle: false });
         }
     }
 
     function handleShufflePlay() {
         if (tracks.length > 0) {
-            shuffle.set(true);
             const randomIndex = Math.floor(Math.random() * tracks.length);
-            playTracks(tracks, randomIndex);
+            playTracks(tracks, randomIndex, undefined, { shuffle: true });
         }
     }
 

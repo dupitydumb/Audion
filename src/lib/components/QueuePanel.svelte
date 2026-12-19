@@ -103,14 +103,15 @@
         // In shuffle mode, "Previous" button goes back in shuffle history.
         // So we should show shuffle history?
 
-        if (isShuffle) {
+        if (isShuffle && sIndices.length === q.length && q.length > 0) {
+            const safeSIdx = Math.max(0, Math.min(sIdx, sIndices.length - 1));
             historyTracks = sIndices
-                .slice(0, sIdx)
+                .slice(0, safeSIdx)
                 .map((idx) => ({ track: q[idx], index: idx }))
                 .filter((item) => !!item.track);
 
             upcomingTracks = sIndices
-                .slice(sIdx + 1)
+                .slice(safeSIdx + 1)
                 .map((idx, i) => ({
                     track: q[idx],
                     index: idx,
@@ -118,15 +119,16 @@
                 }))
                 .filter((item) => !!item.track);
         } else {
+            const safeQIdx = Math.max(0, Math.min(qIdx, q.length - 1));
             historyTracks = q
-                .slice(0, qIdx)
+                .slice(0, safeQIdx)
                 .map((t, i) => ({ track: t, index: i }));
 
             upcomingTracks = q
-                .slice(qIdx + 1)
+                .slice(safeQIdx + 1)
                 .map((t, i) => ({
                     track: t,
-                    index: qIdx + 1 + i,
+                    index: safeQIdx + 1 + i,
                     isPriority: i < uCount,
                 }))
                 .filter((item) => !!item.track);

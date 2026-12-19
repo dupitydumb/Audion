@@ -17,7 +17,6 @@
     currentTrack,
     isPlaying,
     addToQueue,
-    shuffle,
     type PlaybackContext,
   } from "$lib/stores/player";
   import { contextMenu, isFullScreen } from "$lib/stores/ui";
@@ -622,14 +621,21 @@
     openTrackContextMenu(rect.left, rect.bottom, track, index);
   }
 
+  function handleMobilePlayAll() {
+    const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
+    const playable = list.filter((t) => !getCachedUnavailable(t));
+    if (playable.length === 0) return;
+    const startIdx = list.findIndex((t) => t.id === playable[0].id);
+    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext, { shuffle: false });
+  }
+
   function handleMobileShuffleAll() {
     const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
-    shuffle.set(true);
     const randomTrack = playable[Math.floor(Math.random() * playable.length)];
     const startIdx = list.findIndex((t) => t.id === randomTrack.id);
-    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext);
+    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext, { shuffle: true });
   }
 
   function sortFieldLabel(field: SortField): string {
@@ -1585,14 +1591,24 @@
           </button>
         </div>
       {:else}
-        <button
-          type="button"
-          class="mobile-bar-btn primary-pill"
-          on:click={handleMobileShuffleAll}
-        >
-          <Icon name="shuffle" size={16} />
-          <span>{$_("liked.shuffle")}</span>
-        </button>
+        <div class="mobile-bar-actions">
+          <button
+            type="button"
+            class="mobile-bar-btn primary-pill"
+            on:click={handleMobilePlayAll}
+          >
+            <Icon name="play" size={16} />
+            <span>{$_("artist.playAll")}</span>
+          </button>
+          <button
+            type="button"
+            class="mobile-bar-btn"
+            on:click={handleMobileShuffleAll}
+          >
+            <Icon name="shuffle" size={16} />
+            <span>{$_("liked.shuffle")}</span>
+          </button>
+        </div>
         <div class="mobile-bar-actions">
           <button
             type="button"
@@ -1776,6 +1792,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: var(--spacing-sm);
     padding: var(--spacing-xs) var(--spacing-md);
     min-height: 48px;

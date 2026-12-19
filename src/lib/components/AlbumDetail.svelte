@@ -12,7 +12,7 @@
         convertFileSrc,
         type MbReleaseInfo,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
@@ -198,13 +198,12 @@
 
     function handleShufflePlay() {
         if (tracks.length === 0 || !album) return;
-        shuffle.set(true);
         const randomIndex = Math.floor(Math.random() * tracks.length);
         playTracks(tracks, randomIndex, {
             type: "album",
             albumId: album.id,
             displayName: album.name,
-        });
+        }, { shuffle: true });
     }
 
     function handlePlayAll() {
@@ -213,7 +212,7 @@
                 type: "album",
                 albumId: album.id,
                 displayName: album.name,
-            });
+            }, { shuffle: false });
         }
     }
 

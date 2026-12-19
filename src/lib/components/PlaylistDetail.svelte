@@ -13,7 +13,7 @@
     import { pinnedItems } from "$lib/stores/pinned";
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
-    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
     import EmptyState from "./EmptyState.svelte";
     import { goToPlaylists, goToTracksMultiSelect, activeHeroKey } from "$lib/stores/view";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
@@ -274,13 +274,12 @@
 
     function handleShufflePlay() {
         if (tracks.length === 0 || !playlist) return;
-        shuffle.set(true);
         const randomIndex = Math.floor(Math.random() * tracks.length);
         playTracks(tracks, randomIndex, {
             type: "playlist",
             playlistId,
             displayName: playlist.name,
-        });
+        }, { shuffle: true });
     }
 
     function handlePlayAll() {
@@ -289,7 +288,7 @@
                 type: "playlist",
                 playlistId: playlistId,
                 displayName: playlist?.name ?? "Playlist",
-            });
+            }, { shuffle: false });
         }
     }
 
