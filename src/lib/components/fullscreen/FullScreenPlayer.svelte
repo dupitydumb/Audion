@@ -712,6 +712,9 @@
             aria-label="More options"
           >
             <Icon name="more-vertical" size={20} />
+            {#if connectedDevices > 0}
+              <span class="device-dot" aria-hidden="true"></span>
+            {/if}
           </button>
         </div>
       </div>
@@ -720,6 +723,7 @@
         class="player-content mobile-view"
         class:compact-landscape={$isCompactLandscape}
         class:wide-mobile={$isWideMobile}
+        class:has-compact-lyrics={!$lyricsVisible && !$isCompactLandscape && !$isWideMobile && Boolean($lyricsData?.lines)}
         class:lyrics-mode={$lyricsVisible && !$isCompactLandscape && !$isWideMobile}
       >
         {#if $lyricsVisible && !$isCompactLandscape && !$isWideMobile}
@@ -831,6 +835,9 @@
                     {$currentTrack?.title || $_('player.unknownTitle')}
                   </h1>
                 </MarqueeText>
+                <div class="quality-badge-wrapper mobile-quality-badge">
+                  <AudioQualityBadge variant="compact" />
+                </div>
               </div>
               <button
                 type="button"
@@ -1016,9 +1023,6 @@
             </div>
             <div class="scrubber-meta-row">
               <span class="time elapsed" class:seeking={isSeeking}>{formatDuration(displayCurrentTime)}</span>
-              <div class="scrubber-quality-slot">
-                <AudioQualityBadge variant="compact" />
-              </div>
               <span class="time total">{formatDuration($duration)}</span>
             </div>
           </div>
@@ -1260,25 +1264,6 @@
       <!-- Thumb-Zone Bottom Action Bar -->
       <div class="mobile-bottom-dock" class:compact-dock={$isCompactLandscape}>
         <div class="mobile-bottom-dock-inner">
-          <button
-            type="button"
-            class="dock-action-btn"
-            class:active={connectedDevices > 0}
-            on:click={() => {
-              hapticSelection();
-              showConnectPanel = true;
-            }}
-            aria-label={$_('player.connect')}
-          >
-            <span class="dock-icon-wrap">
-              <Icon name="connect" size={20} />
-              {#if connectedDevices > 0}
-                <span class="device-dot" aria-hidden="true"></span>
-              {/if}
-            </span>
-            <span class="dock-label">{$_('player.connect')}</span>
-          </button>
-
           <button
             type="button"
             class="dock-action-btn"
@@ -1763,7 +1748,7 @@
     margin-bottom: 0.25rem;
   }
 
-  .scrubber-quality-slot :global(.audio-quality-badge) {
+  .mobile-quality-badge :global(.audio-quality-badge) {
     background: rgba(255, 255, 255, 0.1);
     border-color: rgba(255, 255, 255, 0.16);
     color: rgba(255, 255, 255, 0.86);
@@ -1771,7 +1756,7 @@
     -webkit-backdrop-filter: blur(12px);
   }
 
-  .scrubber-quality-slot :global(.audio-quality-badge.clickable:hover) {
+  .mobile-quality-badge :global(.audio-quality-badge.clickable:hover) {
     background: rgba(255, 255, 255, 0.16);
     border-color: rgba(255, 255, 255, 0.28);
     color: #ffffff;
@@ -2094,11 +2079,31 @@
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    padding: 0.25rem calc(20px + var(--safe-area-right, 0px)) 0.25rem calc(20px + var(--safe-area-left, 0px));
+    justify-content: safe center;
+    padding: 0.25rem calc(20px + var(--safe-area-right, 0px)) 0.5rem calc(20px + var(--safe-area-left, 0px));
     gap: clamp(0.6rem, 1.6dvh, 1.15rem);
     z-index: 10;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .player-content.mobile-view::-webkit-scrollbar {
+    display: none;
+  }
+
+  .player-content.mobile-view.has-compact-lyrics {
+    gap: clamp(0.45rem, 1.2dvh, 0.85rem);
+  }
+
+  .player-content.mobile-view.has-compact-lyrics .art-container {
+    width: min(100%, 34dvh);
+  }
+
+  @media (max-height: 700px) {
+    .player-content.mobile-view.has-compact-lyrics .art-container {
+      width: min(100%, 28dvh);
+    }
   }
 
   .player-content.mobile-view.lyrics-mode {
@@ -2300,6 +2305,12 @@
     min-width: 0;
   }
 
+  .mobile-quality-badge {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+  }
+
   .mobile-view .track-title {
     white-space: nowrap;
     font-size: clamp(1.3rem, 2.8dvh, 1.65rem);
@@ -2427,23 +2438,12 @@
   }
 
   .mobile-view .scrubber-meta-row {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    gap: 8px;
-    margin-top: -8px;
-    min-height: 24px;
-  }
-
-  .mobile-view .scrubber-meta-row.compact-meta-row {
-    grid-template-columns: 1fr 1fr;
-  }
-
-  .mobile-view .scrubber-quality-slot {
-    justify-self: center;
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: -2px;
+    min-height: 20px;
   }
 
   .mobile-view .progress-track {
@@ -2673,6 +2673,16 @@
     position: relative;
   }
 
+  .chevron-btn.more-btn .device-dot {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-primary);
+  }
+
   .mobile-mini-header {
     display: flex;
     align-items: center;
@@ -2805,10 +2815,10 @@
   }
 
   .mobile-bottom-dock-inner {
-    max-width: 520px;
+    max-width: 360px;
     margin: 0 auto;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     align-items: center;
     gap: 8px;
   }
@@ -2856,16 +2866,6 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-  }
-
-  .dock-icon-wrap .device-dot {
-    position: absolute;
-    top: -2px;
-    right: -4px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--accent-primary);
   }
 
   .dock-label {
@@ -2962,13 +2962,13 @@
 
   .compact-lyrics-mobile {
     width: 100%;
-    min-height: 106px;
+    min-height: 88px;
     height: auto;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 10px 14px 12px;
+    padding: 8px 12px 10px;
     border-radius: 14px;
     background: var(--fs-surface);
     border: 1px solid var(--fs-border);
