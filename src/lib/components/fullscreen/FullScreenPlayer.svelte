@@ -1,7 +1,7 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import { _ } from "svelte-i18n";
-  import { fade, fly } from "svelte/transition";
+  import { fade, fly, scale } from "svelte/transition";
   import { cubicInOut, cubicOut } from "svelte/easing";
   import { artCrossfadeIn, artCrossfadeOut, iconPopTransition, isReducedMotion } from "$lib/motion";
   import { flip } from "svelte/animate";
@@ -741,8 +741,13 @@
               }
             }}
             in:fly={{
-              y: $lowPowerVisuals ? -6 : -12,
-              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 140 : 220),
+              y: $lowPowerVisuals ? -8 : -16,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 260),
+              easing: cubicOut,
+            }}
+            out:fly={{
+              y: $lowPowerVisuals ? -6 : -14,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 180),
               easing: cubicOut,
             }}
           >
@@ -787,9 +792,16 @@
             on:touchmove={handleArtTouchMove}
             on:touchend={handleArtTouchEnd}
             on:touchcancel={handleArtTouchEnd}
-            in:fly={{
-              y: $lowPowerVisuals ? 8 : 16,
-              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 240),
+            in:scale={{
+              start: 0.94,
+              opacity: 0,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 280),
+              easing: cubicOut,
+            }}
+            out:scale={{
+              start: 0.94,
+              opacity: 0,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 200),
               easing: cubicOut,
             }}
           >
@@ -822,7 +834,17 @@
         {/if}
 
         {#if !$lyricsVisible || $isWideMobile}
-          <div class="track-info">
+          <div
+            class="track-info"
+            in:fly={{
+              y: $lowPowerVisuals ? 6 : 12,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 260),
+              easing: cubicOut,
+            }}
+            out:fade={{
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 110 : 180),
+            }}
+          >
             <div class="track-title-row">
               <div class="track-title-meta">
                 <MarqueeText
@@ -889,8 +911,16 @@
           <div
             class="mobile-lyrics-wrapper"
             use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true, scrollSelector: '.lyrics-content' }}
-            in:fade={{ duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 140 : 260) }}
-            out:fade={{ duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 180) }}
+            in:fly={{
+              y: $lowPowerVisuals ? 10 : 28,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 300),
+              easing: cubicOut,
+            }}
+            out:fly={{
+              y: $lowPowerVisuals ? 8 : 22,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 220),
+              easing: cubicOut,
+            }}
           >
             {#if $lyricsLoading && !($lyricsData?.lines && $lyricsData.lines.length > 0)}
               <div class="no-lyrics">
@@ -969,7 +999,17 @@
         {/if}
 
         {#if !$lyricsVisible || $isWideMobile}
-        <div class="player-controls">
+        <div
+          class="player-controls"
+          in:fly={{
+            y: $lowPowerVisuals ? 6 : 12,
+            duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 260),
+            easing: cubicOut,
+          }}
+          out:fade={{
+            duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 110 : 180),
+          }}
+        >
           <div class="progress-bar-container mobile-scrubber-stack">
             <div
               class="progress-bar hairline-scrubber"
@@ -1097,8 +1137,13 @@
           <div
             class="mobile-compact-controls"
             in:fly={{
-              y: $lowPowerVisuals ? 8 : 16,
-              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 220),
+              y: $lowPowerVisuals ? 10 : 24,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 280),
+              easing: cubicOut,
+            }}
+            out:fly={{
+              y: $lowPowerVisuals ? 8 : 18,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 200),
               easing: cubicOut,
             }}
           >
@@ -1209,7 +1254,14 @@
                 handleMobileLyricsToggle();
               }
             }}
-            transition:fade={{ duration: isReducedMotion() ? 0 : 180 }}
+            in:fly={{
+              y: $lowPowerVisuals ? 8 : 16,
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 260),
+              easing: cubicOut,
+            }}
+            out:fade={{
+              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 110 : 180),
+            }}
           >
             <div class="compact-lyrics-header">
               <span class="compact-lyrics-label">{$_('player.lyrics')}</span>
@@ -2072,6 +2124,7 @@
   }
 
   .player-content.mobile-view {
+    position: relative;
     flex: 1;
     min-height: 0;
     width: 100%;
@@ -2093,16 +2146,17 @@
   }
 
   .player-content.mobile-view.has-compact-lyrics {
-    gap: clamp(0.45rem, 1.2dvh, 0.85rem);
+    gap: clamp(0.35rem, 1.05dvh, 0.75rem);
+    padding-bottom: clamp(10px, 1.4dvh, 16px);
   }
 
   .player-content.mobile-view.has-compact-lyrics .art-container {
-    width: min(100%, 34dvh);
+    width: min(100%, 28dvh);
   }
 
   @media (max-height: 700px) {
     .player-content.mobile-view.has-compact-lyrics .art-container {
-      width: min(100%, 28dvh);
+      width: min(100%, 23dvh);
     }
   }
 
@@ -2110,6 +2164,62 @@
     justify-content: flex-start;
     gap: 0.5rem;
     padding-bottom: 0;
+  }
+
+  /* Keep outgoing elements out of flex flow during portrait player <-> lyrics transitions */
+  .player-content.mobile-view.lyrics-mode > .art-container,
+  .player-content.mobile-view.lyrics-mode > .track-info,
+  .player-content.mobile-view.lyrics-mode > .player-controls,
+  .player-content.mobile-view.lyrics-mode > .compact-lyrics-mobile {
+    position: absolute;
+    left: calc(20px + var(--safe-area-left, 0px));
+    right: calc(20px + var(--safe-area-right, 0px));
+    pointer-events: none;
+  }
+
+  .player-content.mobile-view.lyrics-mode > .art-container {
+    top: 4%;
+    margin: 0 auto;
+  }
+
+  .player-content.mobile-view.lyrics-mode > .track-info {
+    top: 52%;
+  }
+
+  .player-content.mobile-view.lyrics-mode > .player-controls {
+    bottom: 120px;
+  }
+
+  .player-content.mobile-view.lyrics-mode > .compact-lyrics-mobile {
+    bottom: 12px;
+  }
+
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile):not(.lyrics-mode) > .mobile-mini-header {
+    position: absolute;
+    top: 0.25rem;
+    left: calc(20px + var(--safe-area-left, 0px));
+    right: calc(20px + var(--safe-area-right, 0px));
+    pointer-events: none;
+    z-index: 15;
+  }
+
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile):not(.lyrics-mode) > .mobile-lyrics-wrapper {
+    position: absolute;
+    top: 68px;
+    bottom: 132px;
+    left: calc(20px + var(--safe-area-left, 0px));
+    right: calc(20px + var(--safe-area-right, 0px));
+    pointer-events: none;
+    z-index: 15;
+  }
+
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile):not(.lyrics-mode) > .mobile-compact-controls {
+    position: absolute;
+    bottom: 0.5rem;
+    left: calc(20px + var(--safe-area-left, 0px));
+    right: calc(20px + var(--safe-area-right, 0px));
+    pointer-events: none;
+    z-index: 15;
   }
 
   .player-content.mobile-view.compact-landscape {
@@ -2806,7 +2916,7 @@
     width: 100%;
     flex-shrink: 0;
     z-index: 20;
-    padding: 4px calc(20px + var(--safe-area-right, 0px)) calc(10px + var(--safe-area-bottom, 0px)) calc(20px + var(--safe-area-left, 0px));
+    padding: 8px calc(20px + var(--safe-area-right, 0px)) calc(10px + var(--safe-area-bottom, 0px)) calc(20px + var(--safe-area-left, 0px));
   }
 
   .mobile-bottom-dock.compact-dock {
@@ -2962,13 +3072,15 @@
 
   .compact-lyrics-mobile {
     width: 100%;
-    min-height: 88px;
+    min-height: 76px;
+    max-height: 104px;
     height: auto;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px 12px 10px;
+    padding: 8px 12px;
+    margin-bottom: 2px;
     border-radius: 14px;
     background: var(--fs-surface);
     border: 1px solid var(--fs-border);
@@ -3011,6 +3123,7 @@
     display: flex;
     flex-direction: column;
     justify-content: center;
+    overflow: hidden;
     overflow-wrap: break-word;
     word-break: break-word;
   }
