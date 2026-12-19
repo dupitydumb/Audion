@@ -11,6 +11,7 @@
     type Track,
   } from "$lib/api/tauri";
   import Icon from "$lib/components/Icon.svelte";
+  import { seenHints, dismissHint } from "$lib/stores/onboarding";
 
   export let track: Track | null = null;
   export let variant: "compact" | "pill" | "full" = "pill";
@@ -206,6 +207,7 @@
   function handleClick(e: MouseEvent) {
     if (!clickable) return;
     e.stopPropagation();
+    dismissHint("audio-chain-badge");
     isStatsForNerdsOpen.update((v) => !v);
   }
 </script>
@@ -215,6 +217,7 @@
     type="button"
     class="audio-quality-badge tier-{badgeTier} variant-{variant} {className}"
     class:clickable
+    class:has-chain-hint={clickable && isLossless && !$seenHints.includes("audio-chain-badge")}
     on:click={handleClick}
     title={clickable
       ? "Audio Quality (Click for Audion Chain)"
@@ -337,5 +340,22 @@
 
   .audio-quality-badge:hover :global(.badge-info-icon) {
     opacity: 1;
+  }
+
+  .audio-quality-badge.has-chain-hint {
+    position: relative;
+  }
+
+  .audio-quality-badge.has-chain-hint::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--accent-primary);
+    box-shadow: 0 0 0 1.5px var(--bg-base);
+    pointer-events: none;
   }
 </style>

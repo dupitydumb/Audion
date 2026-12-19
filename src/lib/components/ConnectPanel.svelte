@@ -33,6 +33,8 @@
   import { resolveTrackCover } from "$lib/stores/library";
   import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import FeatureHint from "$lib/components/FeatureHint.svelte";
+  import { dismissHint } from "$lib/stores/onboarding";
   import { openLanTransferModal } from "$lib/stores/transfer";
 
   const dispatch = createEventDispatcher();
@@ -194,10 +196,21 @@
 
     {#if $appSettings.remoteControlEnabled}
       <div class="device-section">
+        <div class="transfer-hint-wrap">
+          <FeatureHint
+            id="lan-transfer"
+            icon="wifi"
+            placement="inline"
+            text={$_('onboarding.lanTransferHint', {
+              default: 'Tip: Send tracks over local Wi-Fi or pair quickly with QR.',
+            })}
+          />
+        </div>
         <button
           class="wifi-transfer-banner"
           type="button"
           on:click={() => {
+            dismissHint("lan-transfer");
             close();
             openLanTransferModal("receive");
           }}
@@ -941,5 +954,9 @@
 
   :global(html.layout-mobile) .text-btn {
     padding: 0 8px;
+  }
+
+  .transfer-hint-wrap {
+    margin-bottom: 8px;
   }
 </style>

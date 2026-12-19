@@ -25,6 +25,7 @@
     import LyricsView from "./LyricsView.svelte";
     import LyricCardModal from "./LyricCardModal.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { seenHints, dismissHint } from "$lib/stores/onboarding";
 
     let showLyricCardModal = false;
 
@@ -382,12 +383,18 @@
                 <!-- Share Lyric Card -->
                 {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
                     <button
-                        class="icon-btn"
+                        class="icon-btn share-card-hint-btn"
                         title={$_('lyrics.shareCard') || 'Share Lyric Card'}
                         aria-label="Share Lyric Card"
-                        on:click={() => showLyricCardModal = true}
+                        on:click={() => {
+                            dismissHint("lyric-card-share");
+                            showLyricCardModal = true;
+                        }}
                     >
                         <Icon name="share" size={19} />
+                        {#if !$seenHints.includes("lyric-card-share")}
+                            <span class="hint-dot" aria-hidden="true"></span>
+                        {/if}
                     </button>
                 {/if}
 
@@ -1024,6 +1031,22 @@
         right: 0;
         left: auto;
         max-width: calc(100vw - 32px);
+    }
+
+    .share-card-hint-btn {
+        position: relative;
+    }
+
+    .hint-dot {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        width: 7px;
+        height: 7px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--accent-primary);
+        box-shadow: 0 0 0 2px var(--bg-base);
+        pointer-events: none;
     }
 
 </style>
