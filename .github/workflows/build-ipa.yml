@@ -73,9 +73,16 @@ jobs:
           $PB -c "Delete :NSPhotoLibraryAddUsageDescription" "$PLIST" 2>/dev/null || true
           $PB -c "Add :NSPhotoLibraryAddUsageDescription string 'Audion needs permission to save cover art and lyric cards to your Photos library.'" "$PLIST"
 
+          # Camera access for scanning LAN transfer pairing QR codes
+          $PB -c "Delete :NSCameraUsageDescription" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSCameraUsageDescription string 'Audion uses your camera to scan QR codes for local Wi-Fi music transfer.'" "$PLIST"
+
           # LAN / self-hosted servers & cleartext HTTP streams (equivalent to INTERNET + usesCleartextTraffic)
           $PB -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :NSLocalNetworkUsageDescription string 'Audion uses your local network to connect to self-hosted music servers and audio devices.'" "$PLIST"
+          $PB -c "Add :NSLocalNetworkUsageDescription string 'Audion uses your local network to connect to self-hosted music servers, audio devices, and local Wi-Fi music transfer.'" "$PLIST"
+          $PB -c "Delete :NSBonjourServices" "$PLIST" 2>/dev/null || true
+          $PB -c "Add :NSBonjourServices array" "$PLIST"
+          $PB -c "Add :NSBonjourServices:0 string '_audion-transfer._tcp'" "$PLIST"
           $PB -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
           $PB -c "Add :NSAppTransportSecurity dict" "$PLIST"
           $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
