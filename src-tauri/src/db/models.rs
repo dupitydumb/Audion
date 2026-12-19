@@ -59,6 +59,8 @@ pub struct Album {
     /// see attach_album_artists callers for which ones fill this in
     #[serde(default)]
     pub artists: Vec<String>,
+    #[serde(default)]
+    pub last_modified: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +68,8 @@ pub struct Artist {
     pub name: String,
     pub track_count: i32,
     pub album_count: i32,
+    #[serde(default)]
+    pub last_modified: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

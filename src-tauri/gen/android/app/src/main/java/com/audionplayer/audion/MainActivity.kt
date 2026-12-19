@@ -352,6 +352,35 @@ class MainActivity : TauriActivity() {
         launchFolderPicker()
       }
     }
+
+    @JavascriptInterface
+    fun hasAllFilesAccess(): Boolean {
+      return if (Build.VERSION.SDK_INT >= 30) {
+        android.os.Environment.isExternalStorageManager()
+      } else {
+        true
+      }
+    }
+
+    @JavascriptInterface
+    fun requestAllFilesAccess() {
+      if (Build.VERSION.SDK_INT < 30) return
+      runOnUiThread {
+        try {
+          val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+            setData(Uri.parse("package:${packageName}"))
+          }
+          startActivity(intent)
+        } catch (e: Exception) {
+          try {
+            val fallback = Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            startActivity(fallback)
+          } catch (fallbackErr: Exception) {
+            android.util.Log.e("MainActivity", "Failed to open All Files Access settings", fallbackErr)
+          }
+        }
+      }
+    }
   }
 
   inner class FileSaverInterface(private val context: Context) {

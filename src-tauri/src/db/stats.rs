@@ -170,6 +170,7 @@ pub fn get_top_albums(conn: &Connection, limit: i32) -> Result<Vec<AlbumWithCoun
                     art_data: row.get(3)?,
                     art_path: row.get(4)?,
                     artists: Vec::new(),
+                    last_modified: None,
                 },
                 play_count: row.get(5)?,
             })

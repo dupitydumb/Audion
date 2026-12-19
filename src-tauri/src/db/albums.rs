@@ -31,6 +31,7 @@ pub fn get_all_albums(conn: &Connection) -> Result<Vec<Album>> {
                 art_data: row.get(3)?,
                 art_path: row.get(4)?,
             artists: Vec::new(),
+            last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -63,6 +64,7 @@ pub fn get_all_albums_lightweight(conn: &Connection) -> Result<Vec<Album>> {
                 art_data: None,
                 art_path: None,
             artists: Vec::new(),
+            last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -84,8 +86,16 @@ pub fn get_all_albums_lightweight(conn: &Connection) -> Result<Vec<Album>> {
 pub fn get_all_albums_with_paths(conn: &Connection) -> Result<Vec<Album>> {
     let query_start = Instant::now();
 
-    let mut stmt =
-        conn.prepare("SELECT id, name, artist, art_path FROM albums ORDER BY artist, name")?;
+    let mut stmt = conn.prepare(
+        "SELECT albums.id, albums.name, albums.artist, albums.art_path, tm.last_modified
+         FROM albums
+         LEFT JOIN (
+             SELECT album_id, MAX(COALESCE(mtime, CAST(strftime('%s', date_added) AS INTEGER) * 1000)) AS last_modified
+             FROM tracks
+             GROUP BY album_id
+         ) tm ON tm.album_id = albums.id
+         ORDER BY albums.artist, albums.name",
+    )?;
 
     let albums = stmt
         .query_map([], |row| {
@@ -96,6 +106,7 @@ pub fn get_all_albums_with_paths(conn: &Connection) -> Result<Vec<Album>> {
                 art_data: None,
                 art_path: row.get(3)?,
             artists: Vec::new(),
+            last_modified: row.get(4)?,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -118,8 +129,14 @@ pub fn get_albums_paginated(conn: &Connection, limit: i32, offset: i32) -> Resul
     let query_start = Instant::now();
 
     let mut stmt = conn.prepare(
-        "SELECT id, name, artist, art_path FROM albums 
-         ORDER BY artist, name
+        "SELECT albums.id, albums.name, albums.artist, albums.art_path, tm.last_modified
+         FROM albums
+         LEFT JOIN (
+             SELECT album_id, MAX(COALESCE(mtime, CAST(strftime('%s', date_added) AS INTEGER) * 1000)) AS last_modified
+             FROM tracks
+             GROUP BY album_id
+         ) tm ON tm.album_id = albums.id
+         ORDER BY albums.artist, albums.name
          LIMIT ?1 OFFSET ?2",
     )?;
 
@@ -132,6 +149,7 @@ pub fn get_albums_paginated(conn: &Connection, limit: i32, offset: i32) -> Resul
                 art_data: None,
                 art_path: row.get(3)?,
             artists: Vec::new(),
+            last_modified: row.get(4)?,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -157,7 +175,8 @@ pub fn get_all_artists(conn: &Connection) -> Result<Vec<Artist>> {
     // grouped via track_artists rather than GROUP BY tracks.artist
     // to support multiple artists and not create separate artist strings for each track with multiple artists
     let mut stmt = conn.prepare(
-        "SELECT a.name, COUNT(DISTINCT ta.track_id) as track_count, COUNT(DISTINCT t.album_id) as album_count
+        "SELECT a.name, COUNT(DISTINCT ta.track_id) as track_count, COUNT(DISTINCT t.album_id) as album_count,
+                MAX(COALESCE(t.mtime, CAST(strftime('%s', t.date_added) AS INTEGER) * 1000)) as last_modified
          FROM artists a
          JOIN track_artists ta ON ta.artist_id = a.id
          JOIN tracks t ON t.id = ta.track_id
@@ -171,6 +190,7 @@ pub fn get_all_artists(conn: &Connection) -> Result<Vec<Artist>> {
                 name: row.get(0)?,
                 track_count: row.get(1)?,
                 album_count: row.get(2)?,
+                last_modified: row.get(3)?,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -204,6 +224,7 @@ pub fn search_albums_by_name(conn: &Connection, query: &str, limit: i32) -> Resu
                 art_data: None,
                 art_path: row.get(3)?,
                 artists: Vec::new(),
+                last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -229,6 +250,7 @@ pub fn search_artists_by_name(conn: &Connection, query: &str, limit: i32) -> Res
                 name: row.get(0)?,
                 track_count: row.get(1)?,
                 album_count: row.get(2)?,
+                last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -330,6 +352,7 @@ pub fn get_album_by_id(conn: &Connection, album_id: i64) -> Result<Option<Album>
                     art_data: row.get(3)?,
                     art_path: row.get(4)?,
                     artists: Vec::new(),
+                    last_modified: None,
                 })
             },
         )
@@ -362,6 +385,7 @@ pub fn get_recently_added_albums(conn: &Connection, limit: i32) -> Result<Vec<Al
                 art_data: row.get(3)?,
                 art_path: row.get(4)?,
             artists: Vec::new(),
+            last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;

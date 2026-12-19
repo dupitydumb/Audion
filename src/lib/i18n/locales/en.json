@@ -157,6 +157,7 @@
     "musicCharts": "Music Charts",
     "folderUriUnsupported": "Folder URI not supported yet. Please pick a local Music folder.",
     "scanCompleteNoTracks": "Scan complete — no new tracks found",
+    "scanCompleteNoTracksNomedia": "No tracks found. If your music folder has a .nomedia file, enable All Files Access in Settings → Music Folders.",
     "welcomeDescription": "Add a music folder to start listening",
     "welcomeTitle": "Welcome to Audion",
     "recentlyPlayed": "Recently Played"
@@ -850,6 +851,13 @@
     "saving": "Saving…",
     "usageLimits": "Usage Limits",
     "folderUriNotSupported": "Folder URI is not supported yet. Please pick a local Music folder path.",
+    "folderAddedNoTracksNomedia": "Folder added, but no tracks were found. If this folder has a .nomedia file, enable All Files Access below and rescan.",
+    "folderRescannedNoTracksNomedia": "No tracks found. If this folder has a .nomedia file, enable All Files Access below and rescan.",
+    "allFilesAccessTitle": "All Files Access (.nomedia folders)",
+    "allFilesAccessDesc": "Required on Android 11+ to discover audio inside folders with a .nomedia file.",
+    "allFilesAccessGrantedDesc": "Granted. Audion can scan folders containing .nomedia files and external storage.",
+    "allFilesAccessGrant": "Grant Access",
+    "allFilesAccessManage": "Manage",
     "removeFolder": "Remove Folder",
     "removeFolderConfirm": "Remove \"{path}\" from your library? Tracks from this folder will be deleted from the database (the files on disk are not affected).",
     "folderRemovedWithCount": "Folder removed, {count} track(s) deleted from library.",
@@ -1375,9 +1383,15 @@
     "toToggleHelp": "to toggle this help ·",
     "unboundLabel": "unbound"
   },
+  "sort": {
+    "recentlyModified": "Recently Modified"
+  },
   "scanStatus": {
     "importingFolder": "Importing folder...",
     "scanningLibrary": "Scanning library...",
+    "discoveringFiles": "Discovering audio files...",
+    "expand": "Expand scan details",
+    "minimize": "Minimize scan details",
     "batchInfo": "Batch #{batch} ({size} tracks)",
     "elapsed": "{elapsed} elapsed",
     "etaRemaining": "{eta} remaining",

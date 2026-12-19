@@ -200,12 +200,14 @@ export interface Album {
     artists?: string[];
     art_data?: string | null; // old - base64 album art
     art_path?: string | null; // File path to album art
+    last_modified?: number | null;
 }
 
 export interface Artist {
     name: string;
     track_count: number;
     album_count: number;
+    last_modified?: number | null;
 }
 
 export interface UserInfo {
@@ -975,6 +977,27 @@ export async function pickFolder(): Promise<string | null> {
         return await invoke<string | null>('ios_pick_folder');
     }
     return _pickFolderDesktop();
+}
+
+export function hasAndroidAllFilesAccess(): boolean {
+    if (!isAndroid()) return true;
+    const picker = (window as any).AndroidFolderPicker;
+    if (typeof picker?.hasAllFilesAccess === 'function') {
+        try {
+            return Boolean(picker.hasAllFilesAccess());
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function requestAndroidAllFilesAccess(): void {
+    if (!isAndroid()) return;
+    const picker = (window as any).AndroidFolderPicker;
+    if (typeof picker?.requestAllFilesAccess === 'function') {
+        picker.requestAllFilesAccess();
+    }
 }
 
 // save file dialog

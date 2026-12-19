@@ -1,4 +1,4 @@
-import { pickFolder, addFolder, rescanMusic } from '$lib/api/tauri';
+import { pickFolder, addFolder, rescanMusic, isAndroid, hasAndroidAllFilesAccess } from '$lib/api/tauri';
 import { loadAlbumsAndArtists, loadPlaylists } from '$lib/stores/library';
 import { loadActivityData } from '$lib/stores/activity';
 import { progressiveScan } from '$lib/stores/progressiveScan';
@@ -38,15 +38,22 @@ function notifyScanSummary(
         parts.push(t('scanStatus.tracksDeleted', { values: { count: result.tracks_deleted } }));
     }
 
+    const missingAllFilesHint =
+        parts.length === 0 && isAndroid() && !hasAndroidAllFilesAccess();
+
     const message =
         parts.length > 0
             ? t('menu.scanComplete', { values: { parts: parts.join(', ') } })
-            : t('home.scanCompleteNoTracks');
+            : missingAllFilesHint
+              ? t('home.scanCompleteNoTracksNomedia', {
+                    default: 'No tracks found. If your music folder has a .nomedia file, enable All Files Access in Settings → Music Folders.',
+                })
+              : t('home.scanCompleteNoTracks');
 
     addToast(
         message,
-        result.tracks_failed > 0 ? 'warning' : 'success',
-        result.tracks_failed > 0 ? 7000 : 4000
+        result.tracks_failed > 0 || missingAllFilesHint ? 'warning' : 'success',
+        result.tracks_failed > 0 || missingAllFilesHint ? 7000 : 4000
     );
 }
 

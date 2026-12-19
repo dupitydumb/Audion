@@ -11,6 +11,9 @@
     scanFolder,
     removeFolder,
     getMusicFolders,
+    isAndroid,
+    hasAndroidAllFilesAccess,
+    requestAndroidAllFilesAccess,
     type MergeCoverResult,
   } from "$lib/api/tauri";
   import { loadLibrary, purgeFetchedCovers } from "$lib/stores/library";
@@ -83,6 +86,14 @@
     }
   }
 
+  const onAndroid = isAndroid();
+  let allFilesAccessGranted = onAndroid ? hasAndroidAllFilesAccess() : true;
+
+  function refreshAllFilesAccess() {
+    if (!onAndroid) return;
+    allFilesAccessGranted = hasAndroidAllFilesAccess();
+  }
+
   function formatScanResultMessage(
     result: { tracks_added: number; tracks_updated: number; tracks_duplicates: number; tracks_failed: number; tracks_deleted: number },
     addedMessage: string,
@@ -121,11 +132,16 @@
       await refreshMusicFolders();
       await loadLibrary();
 
+      const noTracksHint =
+        onAndroid && !allFilesAccessGranted && result.tracks_added === 0 && result.tracks_updated === 0 && result.tracks_duplicates === 0
+          ? $_('settings.folderAddedNoTracksNomedia', { default: 'Folder added, but no tracks were found. If this folder has a .nomedia file, enable All Files Access below and rescan.' })
+          : $_('settings.folderAddedNoTracks', { default: "Folder added. No tracks found." });
+
       folderListSuccess = true;
       folderListMessage = formatScanResultMessage(
         result,
         $_('settings.folderAdded', { default: "Folder added" }),
-        $_('settings.folderAddedNoTracks', { default: "Folder added. No tracks found." }),
+        noTracksHint,
       );
     } catch (error) {
       folderListSuccess = false;
@@ -150,11 +166,16 @@
       const result = await scanFolder(path);
       await loadLibrary();
 
+      const noChangesHint =
+        onAndroid && !allFilesAccessGranted && result.tracks_added === 0 && result.tracks_updated === 0 && result.tracks_duplicates === 0
+          ? $_('settings.folderRescannedNoTracksNomedia', { default: 'No tracks found. If this folder has a .nomedia file, enable All Files Access below and rescan.' })
+          : $_('settings.folderRescannedNoChanges', { default: "Folder rescanned. No changes detected." });
+
       folderListSuccess = true;
       folderListMessage = formatScanResultMessage(
         result,
         $_('settings.folderRescanned', { default: "Folder rescanned" }),
-        $_('settings.folderRescannedNoChanges', { default: "Folder rescanned. No changes detected." }),
+        noChangesHint,
       );
     } catch (error) {
       folderListSuccess = false;
@@ -215,11 +236,16 @@
       const result = await rescanMusic();
       await loadLibrary();
 
+      const noChangesHint =
+        onAndroid && !allFilesAccessGranted && result.tracks_added === 0 && result.tracks_updated === 0 && result.tracks_duplicates === 0
+          ? $_('settings.folderRescannedNoTracksNomedia', { default: 'No tracks found. If this folder has a .nomedia file, enable All Files Access below and rescan.' })
+          : "Rescanned all folders. No changes detected.";
+
       folderListSuccess = true;
       folderListMessage = formatScanResultMessage(
         result,
         "Rescanned all folders",
-        "Rescanned all folders. No changes detected.",
+        noChangesHint,
       );
     } catch (error) {
       folderListSuccess = false;
@@ -259,6 +285,9 @@
   onMount(async () => {
     // load registered music folders
     refreshMusicFolders();
+    refreshAllFilesAccess();
+    window.addEventListener("focus", refreshAllFilesAccess);
+    document.addEventListener("visibilitychange", refreshAllFilesAccess);
 
     unlistenSync = await listen("migration-batch-ready", (event) => {
       const data = event.payload as { progress: MigrationProgressUpdate };
@@ -277,6 +306,8 @@
   });
 
   onDestroy(() => {
+    window.removeEventListener("focus", refreshAllFilesAccess);
+    document.removeEventListener("visibilitychange", refreshAllFilesAccess);
     if (unlistenSync) unlistenSync();
     if (unlistenMerge) unlistenMerge();
   });
@@ -487,6 +518,30 @@
 
           {#if folderListMessage}
             <div class="sync-message {folderListSuccess ? 'success' : 'error'}">{folderListMessage}</div>
+          {/if}
+
+          {#if onAndroid}
+            <div class="toggle-container" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle);" id="setting-android-all-files-access">
+              <div class="toggle-info">
+                <span class="setting-title">
+                  {$_('settings.allFilesAccessTitle', { default: 'All Files Access (.nomedia folders)' })}
+                </span>
+                <span class="setting-description">
+                  {allFilesAccessGranted
+                    ? $_('settings.allFilesAccessGrantedDesc', { default: 'Granted. Audion can scan folders containing .nomedia files and external storage.' })
+                    : $_('settings.allFilesAccessDesc', { default: 'Required on Android 11+ to discover audio inside folders with a .nomedia file.' })}
+                </span>
+              </div>
+              <button
+                class="btn-folder-action"
+                class:primary={!allFilesAccessGranted}
+                on:click={requestAndroidAllFilesAccess}
+              >
+                {allFilesAccessGranted
+                  ? $_('settings.allFilesAccessManage', { default: 'Manage' })
+                  : $_('settings.allFilesAccessGrant', { default: 'Grant Access' })}
+              </button>
+            </div>
           {/if}
         </div>
 

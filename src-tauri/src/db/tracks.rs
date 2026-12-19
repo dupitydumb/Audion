@@ -500,6 +500,7 @@ pub fn search_related(
                 art_data: None,
                 art_path: row.get(3)?,
                 artists: Vec::new(),
+                last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
@@ -520,6 +521,7 @@ pub fn search_related(
                 name: row.get(0)?,
                 track_count: row.get(1)?,
                 album_count: row.get(2)?,
+                last_modified: None,
             })
         })?
         .collect::<Result<Vec<_>>>()?;
