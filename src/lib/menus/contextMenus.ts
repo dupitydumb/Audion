@@ -647,7 +647,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 action: () => openShareSongModal(track),
             },
             ...((!track.source_type || track.source_type === 'local') ? [{
-                label: 'Send to Device (Wi-Fi)',
+                label: t('transfer.sendToDevice'),
                 icon: 'wifi',
                 action: () => openLanTransferModal('send', [track.id]),
             }] : []),
@@ -685,7 +685,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 action: () => openShareSongModal(track),
             },
             ...((!track.source_type || track.source_type === 'local') ? [{
-                label: 'Send to Device (Wi-Fi)',
+                label: t('transfer.sendToDevice'),
                 icon: 'wifi',
                 action: () => openLanTransferModal('send', [track.id]),
             }] : []),
@@ -808,7 +808,9 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 .filter((tr) => !tr.source_type || tr.source_type === 'local')
                 .map((tr) => tr.id);
             return localIds.length > 0 ? [{
-                label: localIds.length === 1 ? 'Send to Device (Wi-Fi)' : `Send ${localIds.length} Tracks to Device (Wi-Fi)`,
+                label: localIds.length === 1
+                    ? t('transfer.sendToDevice')
+                    : t('transfer.sendTracksToDevice', { values: { count: localIds.length } }),
                 icon: 'wifi',
                 action: () => openLanTransferModal('send', localIds),
             }] : [];
@@ -997,7 +999,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             action: () => openShareAlbumModal(album),
         },
         {
-            label: 'Send Album to Device (Wi-Fi)',
+            label: t('transfer.sendAlbumToDevice'),
             icon: 'wifi',
             action: async () => {
                 const tracks = await getTracksByAlbum(album.id);
@@ -1005,7 +1007,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
                     .filter((tr) => !tr.source_type || tr.source_type === 'local')
                     .map((tr) => tr.id);
                 if (localIds.length === 0) {
-                    addToast('No local audio files found in this album', 'warning');
+                    addToast(t('transfer.noLocalInAlbum'), 'warning');
                     return;
                 }
                 openLanTransferModal('send', localIds);
@@ -1217,7 +1219,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
                 .filter((tr) => !tr.source_type || tr.source_type === 'local')
                 .map((tr) => tr.id);
             return localIds.length > 0 ? [{
-                label: 'Send Playlist to Device (Wi-Fi)',
+                label: t('transfer.sendPlaylistToDevice'),
                 icon: 'wifi',
                 action: () => openLanTransferModal('send', localIds, playlist.name),
             }] : [];

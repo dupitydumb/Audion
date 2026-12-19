@@ -203,8 +203,8 @@
       >
         <Icon name="wifi" size={18} />
         <div class="wifi-banner-text">
-          <strong>Wi-Fi Music Transfer</strong>
-          <span>Send or download local tracks on the same network</span>
+          <strong>{$_('transfer.title')}</strong>
+          <span>{$_('transfer.bannerDesc')}</span>
         </div>
         <Icon name="chevron-right" size={16} />
       </button>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
+  import { _ } from "svelte-i18n";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Icon from "$lib/components/Icon.svelte";
   import { isMobile } from "$lib/stores/mobile";
@@ -130,7 +131,7 @@
       });
       if (typeof selected === "string" && selected.trim()) {
         if (selected.startsWith("content://")) {
-          addToast("Use a direct folder path (e.g. /storage/emulated/0/Music/Audion Transfers)", "warning");
+          addToast($_("transfer.toastContentUri"), "warning");
           return;
         }
         destDir = selected;
@@ -144,9 +145,9 @@
     if (!$serverStatus?.qrPayload) return;
     try {
       await navigator.clipboard.writeText($serverStatus.qrPayload);
-      addToast("Pairing link copied", "success");
+      addToast($_("transfer.toastLinkCopied"), "success");
     } catch {
-      addToast("Could not copy pairing link", "error");
+      addToast($_("transfer.toastLinkCopyFailed"), "error");
     }
   }
 
@@ -166,14 +167,14 @@
     const pin = parsed?.pin ?? manualPin.trim();
 
     if (!host || !Number.isFinite(port) || port <= 0 || !pin) {
-      addToast("Enter host IP, port, and 6-digit PIN (or paste pairing link)", "warning");
+      addToast($_("transfer.toastEnterPairing"), "warning");
       return;
     }
 
     pairingBusy = true;
     try {
       const peer = await pairWithPeer(host, port, pin);
-      addToast(`Paired with ${peer.deviceName}`, "success");
+      addToast($_("transfer.toastPaired", { values: { name: peer.deviceName } }), "success");
       manualInput = "";
       manualPin = "";
       if (activeTab === "browse") {
@@ -196,7 +197,7 @@
     pairingBusy = true;
     try {
       const paired = await pairWithPeer(peer.host, peer.port, manualPin.trim());
-      addToast(`Paired with ${paired.deviceName}`, "success");
+      addToast($_("transfer.toastPaired", { values: { name: paired.deviceName } }), "success");
       pairingPeerId = null;
       manualPin = "";
       if (activeTab === "browse") {
@@ -241,7 +242,7 @@
     if (!activePeer) return;
     const ids = playlistTrackIds ?? Array.from(selectedTrackIds);
     if (ids.length === 0) {
-      addToast("Select at least one track to download", "warning");
+      addToast($_("transfer.toastSelectTrack"), "warning");
       return;
     }
     const targetDir = destDir.trim() || (await getDefaultTransferDestDir());
@@ -253,7 +254,7 @@
         skipDuplicates,
         playlistName ?? null,
       );
-      addToast(`Started downloading ${ids.length} track${ids.length === 1 ? "" : "s"}`, "info");
+      addToast($_("transfer.toastDownloadStarted", { values: { count: ids.length } }), "info");
     } catch (err) {
       addToast(String(err), "error");
     }
@@ -272,7 +273,7 @@
         ids,
         $lanTransferModal.preselectedPlaylistName,
       );
-      addToast(`Transfer offer sent to ${peer.deviceName}`, "success");
+      addToast($_("transfer.toastOfferSent", { values: { name: peer.deviceName } }), "success");
     } catch (err) {
       addToast(String(err), "error");
     }
@@ -282,7 +283,7 @@
     try {
       await respondToOffer(offerId, accept, destDir.trim() || null, skipDuplicates);
       if (accept) {
-        addToast("Accepted incoming transfer", "info");
+        addToast($_("transfer.toastOfferAccepted"), "info");
       }
     } catch (err) {
       addToast(String(err), "error");
@@ -305,7 +306,7 @@
       class:mobile={$isMobile}
       role="dialog"
       aria-modal="true"
-      aria-label="Local Wi-Fi Music Transfer"
+      aria-label={$_("transfer.title")}
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
       use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeLanTransferModal }}
@@ -318,11 +319,11 @@
         <div class="title-wrap">
           <Icon name="wifi" size={18} />
           <div>
-            <h2>Wi-Fi Music Transfer</h2>
-            <p class="subtitle">Transfer local tracks &amp; playlists on the same network</p>
+            <h2>{$_("transfer.title")}</h2>
+            <p class="subtitle">{$_("transfer.subtitle")}</p>
           </div>
         </div>
-        <button class="icon-btn" on:click={closeLanTransferModal} aria-label="Close">
+        <button class="icon-btn" on:click={closeLanTransferModal} aria-label={$_("transfer.close")}>
           <Icon name="x" size={18} />
         </button>
       </header>
@@ -334,7 +335,7 @@
           class:active={activeTab === "receive"}
           on:click={() => (activeTab = "receive")}
         >
-          This Device
+          {$_("transfer.tabThisDevice")}
         </button>
         <button
           role="tab"
@@ -342,7 +343,7 @@
           class:active={activeTab === "browse"}
           on:click={() => (activeTab = "browse")}
         >
-          Browse &amp; Pull
+          {$_("transfer.tabBrowse")}
         </button>
         {#if $lanTransferModal.preselectedTrackIds.length > 0}
           <button
@@ -351,7 +352,7 @@
             class:active={activeTab === "send"}
             on:click={() => (activeTab = "send")}
           >
-            Send ({$lanTransferModal.preselectedTrackIds.length})
+            {$_("transfer.tabSend", { values: { count: $lanTransferModal.preselectedTrackIds.length } })}
           </button>
         {/if}
       </nav>
@@ -362,18 +363,23 @@
             {#each $incomingOffers as offer (offer.offerId)}
               <div class="offer-card">
                 <div class="offer-info">
-                  <strong>{offer.fromDeviceName}</strong> wants to send
-                  <span>{offer.trackCount} track{offer.trackCount === 1 ? "" : "s"} ({formatBytes(offer.totalBytes)})</span>
+                  <strong>{offer.fromDeviceName}</strong> {$_("transfer.offerWantsToSend")}
+                  <span>
+                    {offer.trackCount === 1
+                      ? $_("transfer.offerTracks", { values: { count: offer.trackCount } })
+                      : $_("transfer.offerTracksPlural", { values: { count: offer.trackCount } })}
+                    ({formatBytes(offer.totalBytes)})
+                  </span>
                   {#if offer.playlistName}
-                    <span class="pill">Playlist: {offer.playlistName}</span>
+                    <span class="pill">{$_("transfer.offerPlaylist", { values: { name: offer.playlistName } })}</span>
                   {/if}
                 </div>
                 <div class="offer-actions">
                   <button class="btn-secondary" on:click={() => handleOfferAction(offer.offerId, false)}>
-                    Decline
+                    {$_("transfer.decline")}
                   </button>
                   <button class="btn-primary" on:click={() => handleOfferAction(offer.offerId, true)}>
-                    Accept &amp; Save
+                    {$_("transfer.acceptSave")}
                   </button>
                 </div>
               </div>
@@ -388,9 +394,9 @@
               <div class="job-card">
                 <div class="job-top">
                   <span>
-                    {job.status === "running" ? "Downloading from" : job.status.toUpperCase() + ":"}
+                    {job.status === "running" ? $_("transfer.downloadingFrom") : job.status.toUpperCase() + ":"}
                     <strong>{job.peerName}</strong>
-                    ({job.completedTracks}/{job.totalTracks} tracks)
+                    ({job.completedTracks}/{job.totalTracks})
                   </span>
                   <span>{formatBytes(job.bytesTransferred)} / {formatBytes(job.totalBytes)} ({pct}%)</span>
                 </div>
@@ -398,10 +404,10 @@
                   <div class="progress-fill" style="width: {pct}%"></div>
                 </div>
                 <div class="job-bottom">
-                  <span class="truncate">{job.currentFile ?? (job.skippedTracks ? `${job.skippedTracks} duplicates skipped` : "Ready")}</span>
+                  <span class="truncate">{job.currentFile ?? (job.skippedTracks ? $_("transfer.duplicatesSkipped", { values: { count: job.skippedTracks } }) : $_("transfer.ready"))}</span>
                   {#if job.status === "running"}
                     <button class="link-btn danger" on:click={() => cancelTransferJob(job.jobId)}>
-                      Cancel
+                      {$_("transfer.cancel")}
                     </button>
                   {/if}
                 </div>
@@ -414,8 +420,8 @@
           <section class="panel-card">
             <div class="row-between">
               <div>
-                <h3>Share &amp; Receive on Wi-Fi</h3>
-                <p class="muted">Let nearby Audion devices pair with this device to browse or send music.</p>
+                <h3>{$_("transfer.shareTitle")}</h3>
+                <p class="muted">{$_("transfer.shareDesc")}</p>
               </div>
               <button
                 class:btn-primary={!$serverStatus?.isRunning}
@@ -423,33 +429,33 @@
                 disabled={serverBusy}
                 on:click={toggleServer}
               >
-                {$serverStatus?.isRunning ? "Stop Sharing" : "Start Sharing"}
+                {$serverStatus?.isRunning ? $_("transfer.stopSharing") : $_("transfer.startSharing")}
               </button>
             </div>
 
             {#if $serverStatus?.isRunning}
               <div class="pairing-grid">
                 {#if $serverStatus.qrSvg}
-                  <div class="qr-box" aria-label="Pairing QR code">
+                  <div class="qr-box" aria-label={$_("transfer.qrAriaLabel")}>
                     {@html $serverStatus.qrSvg}
                   </div>
                 {/if}
                 <div class="pairing-details">
                   <div class="detail-item">
-                    <span class="label">Device Name</span>
+                    <span class="label">{$_("transfer.deviceName")}</span>
                     <span class="val">{$serverStatus.deviceName}</span>
                   </div>
                   <div class="detail-item">
-                    <span class="label">Address</span>
+                    <span class="label">{$_("transfer.address")}</span>
                     <span class="val mono">{$serverStatus.lanIp ?? "Local IP"}:{$serverStatus.port}</span>
                   </div>
                   <div class="detail-item">
-                    <span class="label">6-Digit Pairing PIN</span>
+                    <span class="label">{$_("transfer.pinLabel")}</span>
                     <span class="pin-badge">{$serverStatus.pin}</span>
                   </div>
                   {#if $serverStatus.qrPayload}
                     <button class="btn-secondary small" on:click={copyShareLink}>
-                      Copy Pairing Link
+                      {$_("transfer.copyPairingLink")}
                     </button>
                   {/if}
                 </div>
@@ -458,24 +464,24 @@
           </section>
 
           <section class="panel-card">
-            <h3>Destination Folder</h3>
-            <p class="muted">Incoming tracks are saved as <code>Artist / Album / Track</code> and added to your library automatically.</p>
+            <h3>{$_("transfer.destFolder")}</h3>
+            <p class="muted">{$_("transfer.destFolderDesc")}</p>
             <div class="dest-row">
               <input class="input" type="text" bind:value={destDir} placeholder="Music/Audion Transfers" />
-              <button class="btn-secondary" on:click={pickDestFolder}>Browse</button>
+              <button class="btn-secondary" on:click={pickDestFolder}>{$_("transfer.browse")}</button>
             </div>
             <label class="checkbox-row">
               <input type="checkbox" bind:checked={skipDuplicates} />
-              <span>Skip tracks already in my library (matched by content hash)</span>
+              <span>{$_("transfer.skipDuplicates")}</span>
             </label>
           </section>
 
         {:else if activeTab === "browse"}
           {#if !manifest}
             <section class="panel-card">
-              <h3>Nearby Audion Devices</h3>
+              <h3>{$_("transfer.nearbyTitle")}</h3>
               {#if $discoveredPeers.length === 0}
-                <p class="muted">Searching local network via mDNS... Make sure the other device enabled "Start Sharing".</p>
+                <p class="muted">{$_("transfer.searchingPeers")}</p>
               {:else}
                 <div class="peer-list">
                   {#each $discoveredPeers as peer (peer.deviceId)}
@@ -487,11 +493,11 @@
                       <div class="peer-actions">
                         {#if peer.isPaired}
                           <button class="btn-primary small" on:click={() => openPeerLibrary(peer)}>
-                            Browse Library
+                            {$_("transfer.browseLibrary")}
                           </button>
                         {:else}
                           <button class="btn-secondary small" on:click={() => handleDiscoveredPair(peer)}>
-                            Pair with PIN
+                            {$_("transfer.pairWithPin")}
                           </button>
                         {/if}
                       </div>
@@ -502,74 +508,74 @@
 
               {#if pairingPeerId}
                 <div class="inline-pin-box">
-                  <span>Enter PIN shown on <strong>{manualHost}:{manualPort}</strong>:</span>
+                  <span>{$_("transfer.enterPinOn", { values: { host: manualHost, port: manualPort } })}</span>
                   <div class="dest-row">
-                    <input class="input" type="text" bind:value={manualPin} placeholder="6-digit PIN" maxlength="6" />
-                    <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>Connect</button>
+                    <input class="input" type="text" bind:value={manualPin} placeholder={$_("transfer.pinPlaceholder")} maxlength="6" />
+                    <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>{$_("transfer.connect")}</button>
                   </div>
                 </div>
               {/if}
             </section>
 
             <section class="panel-card">
-              <h3>Connect Manually (IP &amp; PIN)</h3>
-              <p class="muted">Useful if your router or hotspot blocks automatic discovery.</p>
+              <h3>{$_("transfer.manualTitle")}</h3>
+              <p class="muted">{$_("transfer.manualDesc")}</p>
               <div class="dest-row">
                 <input
                   class="input"
                   type="text"
                   bind:value={manualInput}
                   on:input={handlePastePairingLink}
-                  placeholder="Paste audion-lan://... pairing link (optional)"
+                  placeholder={$_("transfer.pasteLinkPlaceholder")}
                 />
               </div>
               <div class="manual-grid">
-                <input class="input" type="text" bind:value={manualHost} placeholder="IP (e.g. 192.168.1.42)" />
-                <input class="input" type="number" bind:value={manualPort} placeholder="Port" />
-                <input class="input" type="text" bind:value={manualPin} placeholder="6-digit PIN" maxlength="6" />
+                <input class="input" type="text" bind:value={manualHost} placeholder={$_("transfer.ipPlaceholder")} />
+                <input class="input" type="number" bind:value={manualPort} placeholder={$_("transfer.portPlaceholder")} />
+                <input class="input" type="text" bind:value={manualPin} placeholder={$_("transfer.pinPlaceholder")} maxlength="6" />
                 <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>
-                  {pairingBusy ? "Pairing..." : "Pair"}
+                  {pairingBusy ? $_("transfer.pairing") : $_("transfer.pair")}
                 </button>
               </div>
             </section>
           {:else}
             <section class="browser-toolbar">
               <button class="btn-secondary small" on:click={() => { manifest = null; activePeer = null; }}>
-                ← Devices
+                {$_("transfer.backToDevices")}
               </button>
               <strong class="truncate">{manifest.deviceName}</strong>
               <div class="subtabs">
                 <button class:active={manifestView === "tracks"} on:click={() => (manifestView = "tracks")}>
-                  Tracks ({manifest.tracks.length})
+                  {$_("transfer.tracksCount", { values: { count: manifest.tracks.length } })}
                 </button>
                 <button class:active={manifestView === "playlists"} on:click={() => (manifestView = "playlists")}>
-                  Playlists ({manifest.playlists.length})
+                  {$_("transfer.playlistsCount", { values: { count: manifest.playlists.length } })}
                 </button>
               </div>
             </section>
 
             {#if manifestLoading}
-              <p class="muted">Loading remote library...</p>
+              <p class="muted">{$_("transfer.loadingRemote")}</p>
             {:else if manifestView === "tracks"}
               <div class="filter-bar">
-                <input class="input" type="search" bind:value={searchQuery} placeholder="Search remote tracks, artists, albums..." />
+                <input class="input" type="search" bind:value={searchQuery} placeholder={$_("transfer.searchRemotePlaceholder")} />
                 <label class="checkbox-row compact">
                   <input type="checkbox" bind:checked={hideExisting} />
-                  <span>Hide already on device</span>
+                  <span>{$_("transfer.hideExisting")}</span>
                 </label>
               </div>
 
               <div class="selection-bar">
                 <div class="sel-btns">
-                  <button class="link-btn" on:click={selectAllFiltered}>Select all ({filteredTracks.length})</button>
-                  <button class="link-btn" on:click={clearSelection}>Clear</button>
+                  <button class="link-btn" on:click={selectAllFiltered}>{$_("transfer.selectAll", { values: { count: filteredTracks.length } })}</button>
+                  <button class="link-btn" on:click={clearSelection}>{$_("transfer.clear")}</button>
                 </div>
                 <button
                   class="btn-primary small"
                   disabled={selectedTrackIds.size === 0}
                   on:click={() => startPullSelected()}
                 >
-                  Download {selectedTrackIds.size} ({formatBytes(selectedBytes)})
+                  {$_("transfer.downloadSelected", { values: { count: selectedTrackIds.size, size: formatBytes(selectedBytes) } })}
                 </button>
               </div>
 
@@ -587,7 +593,7 @@
                     </div>
                     <div class="track-right">
                       {#if track.alreadyExists}
-                        <span class="pill">On device</span>
+                        <span class="pill">{$_("transfer.onDevice")}</span>
                       {:else}
                         <span class="muted small">{formatBytes(track.sizeBytes)}</span>
                       {/if}
@@ -596,7 +602,7 @@
                 {/each}
                 {#if filteredTracks.length > 300}
                   <p class="muted small" style="padding: 6px 4px;">
-                    Showing first 300 of {filteredTracks.length} tracks — use search to filter.
+                    {$_("transfer.showingCap", { values: { count: filteredTracks.length } })}
                   </p>
                 {/if}
               </div>
@@ -606,13 +612,13 @@
                   <div class="peer-row">
                     <div>
                       <strong>{pl.name}</strong>
-                      <div class="muted small">{pl.trackIds.length} tracks</div>
+                      <div class="muted small">{$_("transfer.tracksMeta", { values: { count: pl.trackIds.length } })}</div>
                     </div>
                     <button
                       class="btn-primary small"
                       on:click={() => startPullSelected(pl.trackIds, pl.name)}
                     >
-                      Sync Playlist
+                      {$_("transfer.syncPlaylist")}
                     </button>
                   </div>
                 {/each}
@@ -623,12 +629,14 @@
         {:else if activeTab === "send"}
           <section class="panel-card">
             <h3>
-              Send {$lanTransferModal.preselectedTrackIds.length} Track{$lanTransferModal.preselectedTrackIds.length === 1 ? "" : "s"}
+              {$lanTransferModal.preselectedTrackIds.length === 1
+                ? $_("transfer.sendHeader", { values: { count: $lanTransferModal.preselectedTrackIds.length } })
+                : $_("transfer.sendHeaderPlural", { values: { count: $lanTransferModal.preselectedTrackIds.length } })}
               {#if $lanTransferModal.preselectedPlaylistName}
                 ({$lanTransferModal.preselectedPlaylistName})
               {/if}
             </h3>
-            <p class="muted">Pick a paired Audion device on your Wi-Fi network, or pair one below.</p>
+            <p class="muted">{$_("transfer.sendDesc")}</p>
 
             {#if $discoveredPeers.length > 0}
               <div class="peer-list">
@@ -640,11 +648,11 @@
                     </div>
                     {#if peer.isPaired}
                       <button class="btn-primary small" on:click={() => handleSendToPeer(peer)}>
-                        Send Now
+                        {$_("transfer.sendNow")}
                       </button>
                     {:else}
                       <button class="btn-secondary small" on:click={() => handleDiscoveredPair(peer)}>
-                        Pair First
+                        {$_("transfer.pairFirst")}
                       </button>
                     {/if}
                   </div>
@@ -653,11 +661,11 @@
             {/if}
 
             <div class="manual-grid" style="margin-top: 12px;">
-              <input class="input" type="text" bind:value={manualHost} placeholder="IP (e.g. 192.168.1.42)" />
-              <input class="input" type="number" bind:value={manualPort} placeholder="Port" />
-              <input class="input" type="text" bind:value={manualPin} placeholder="6-digit PIN" maxlength="6" />
+              <input class="input" type="text" bind:value={manualHost} placeholder={$_("transfer.ipPlaceholder")} />
+              <input class="input" type="number" bind:value={manualPort} placeholder={$_("transfer.portPlaceholder")} />
+              <input class="input" type="text" bind:value={manualPin} placeholder={$_("transfer.pinPlaceholder")} maxlength="6" />
               <button class="btn-primary" disabled={pairingBusy} on:click={handleManualPair}>
-                {pairingBusy ? "Pairing..." : "Pair"}
+                {pairingBusy ? $_("transfer.pairing") : $_("transfer.pair")}
               </button>
             </div>
           </section>
@@ -686,7 +694,7 @@
   }
 
   .transfer-modal {
-    width: min(680px, 100%);
+    width: min(720px, 100%);
     max-height: 86vh;
     background: var(--bg-elevated, #18181b);
     color: var(--text-primary, #f4f4f5);
@@ -700,7 +708,7 @@
 
   .transfer-modal.mobile {
     width: 100%;
-    max-height: 90dvh;
+    max-height: 92dvh;
     border-radius: 18px 18px 0 0;
     padding-bottom: env(safe-area-inset-bottom, 12px);
   }
@@ -773,6 +781,13 @@
     gap: 6px;
     padding: 10px 18px;
     border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .tab-bar::-webkit-scrollbar {
+    display: none;
   }
 
   .tab-bar button {
@@ -784,6 +799,8 @@
     font-size: 0.85rem;
     font-weight: 500;
     cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .tab-bar button.active {
@@ -844,7 +861,7 @@
     flex-direction: column;
     gap: 8px;
     flex: 1;
-    min-width: 200px;
+    min-width: 0;
   }
 
   .detail-item {
@@ -975,10 +992,12 @@
     padding: 8px 10px;
     border-radius: 8px;
     background: rgba(255, 255, 255, 0.03);
+    flex-wrap: wrap;
   }
 
   .track-row {
     justify-content: flex-start;
+    flex-wrap: nowrap;
     cursor: pointer;
   }
 
@@ -1061,8 +1080,9 @@
   .job-top, .job-bottom {
     display: flex;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
     font-size: 0.8rem;
+    flex-wrap: wrap;
   }
 
   .offer-card {
@@ -1077,6 +1097,7 @@
   .offer-actions {
     display: flex;
     gap: 8px;
+    flex-wrap: wrap;
   }
 
   .inline-pin-box {
@@ -1084,5 +1105,91 @@
     padding-top: 12px;
     border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
     font-size: 0.84rem;
+  }
+
+  /* Responsive tweaks across phones, small tablets, and short landscape screens */
+  @media (max-width: 520px) {
+    .modal-header {
+      padding: 12px 14px;
+    }
+
+    .tab-bar {
+      padding: 8px 14px;
+    }
+
+    .modal-body {
+      padding: 12px 14px;
+      gap: 12px;
+    }
+
+    .panel-card, .job-card, .offer-card {
+      padding: 12px;
+    }
+
+    .pairing-grid {
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+
+    .pairing-details {
+      width: 100%;
+      align-items: center;
+    }
+
+    .detail-item {
+      align-items: center;
+    }
+
+    .dest-row {
+      flex-direction: column;
+    }
+
+    .manual-grid {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .manual-grid input:first-child,
+    .manual-grid button {
+      grid-column: 1 / -1;
+    }
+
+    .offer-actions {
+      width: 100%;
+    }
+
+    .offer-actions button {
+      flex: 1;
+      min-height: 40px;
+    }
+
+    .transfer-modal.mobile .btn-primary,
+    .transfer-modal.mobile .btn-secondary,
+    .transfer-modal.mobile .tab-bar button {
+      min-height: 40px;
+    }
+
+    .transfer-modal.mobile .icon-btn {
+      min-width: 40px;
+      min-height: 40px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .remote-list {
+      max-height: 46dvh;
+    }
+  }
+
+  @media (max-height: 520px) {
+    .transfer-modal,
+    .transfer-modal.mobile {
+      max-height: 94dvh;
+    }
+
+    .remote-list {
+      max-height: 180px;
+    }
   }
 </style>

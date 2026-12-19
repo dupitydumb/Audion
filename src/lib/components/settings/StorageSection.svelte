@@ -455,12 +455,12 @@
         <div class="inner-section" id="setting-lan-transfer">
           <div class="folder-section-header">
             <div>
-              <span class="setting-title">Wi-Fi Music Transfer</span>
-              <div class="setting-description">Send or pull local tracks &amp; playlists between Audion devices on the same network.</div>
+              <span class="setting-title">{$_('transfer.title')}</span>
+              <div class="setting-description">{$_('transfer.settingsDesc')}</div>
             </div>
             <button class="selector-btn" on:click={() => openLanTransferModal("receive")}>
               <Icon name="wifi" size={14} />
-              <span>Open Transfer</span>
+              <span>{$_('transfer.openTransfer')}</span>
             </button>
           </div>
         </div>
