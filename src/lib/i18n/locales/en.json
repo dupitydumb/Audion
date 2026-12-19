@@ -414,7 +414,7 @@
     "accentColor": "Accent color",
     "privacy": "Privacy",
     "remoteControl": "Remote control",
-    "remoteControlDesc": "Other devices can discover and control this app",
+    "remoteControlDesc": "Other devices can discover, control playback, and transfer local music over Wi-Fi",
     "developerMode": "Developer mode",
     "developerModeDesc": "Enable inspection tools and debug menus",
     "dangerZone": "Danger zone",
@@ -1617,6 +1617,14 @@
     "toastDownloadStarted": "Started downloading {count} track(s)",
     "toastOfferSent": "Transfer offer sent to {name}",
     "toastOfferAccepted": "Accepted incoming transfer",
-    "toastContentUri": "Use a direct folder path (e.g. /storage/emulated/0/Music/Audion Transfers)"
+    "toastContentUri": "Use a direct folder path (e.g. /storage/emulated/0/Music/Audion Transfers)",
+    "scanQr": "Scan QR Code",
+    "scanQrTitle": "Scan Pairing QR Code",
+    "scanQrHint": "Point your camera at the QR code shown under \"This Device\" on the other device.",
+    "scanFromPhoto": "Scan from Photo",
+    "cameraUnavailable": "Camera preview is unavailable on this device. You can pick a screenshot or photo instead.",
+    "cameraDenied": "Could not open camera ({error}). Try \"Scan from Photo\" instead.",
+    "qrNotFound": "No QR code found in that image.",
+    "toastInvalidQr": "Scanned QR code is not a valid Audion pairing link."
   }
 }

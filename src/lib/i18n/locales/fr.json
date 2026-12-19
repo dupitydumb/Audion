@@ -231,7 +231,7 @@
     "accentColor": "Couleur d'accentuation",
     "privacy": "Confidentialité",
     "remoteControl": "Contrôle à distance",
-    "remoteControlDesc": "D'autres appareils peuvent découvrir et contrôler cette application",
+    "remoteControlDesc": "D'autres appareils peuvent découvrir, contrôler la lecture et transférer de la musique locale en Wi-Fi",
     "developerMode": "Mode développeur",
     "developerModeDesc": "Activez les outils d'inspection et les menus de débogage",
     "dangerZone": "Zone de danger",
@@ -689,6 +689,14 @@
     "toastDownloadStarted": "Téléchargement démarré ({count} morceau(x))",
     "toastOfferSent": "Offre envoyée à {name}",
     "toastOfferAccepted": "Transfert entrant accepté",
-    "toastContentUri": "Utilisez un chemin direct (ex. /storage/emulated/0/Music/Audion Transfers)"
+    "toastContentUri": "Utilisez un chemin direct (ex. /storage/emulated/0/Music/Audion Transfers)",
+    "scanQr": "Scanner le QR code",
+    "scanQrTitle": "Scanner le QR code",
+    "scanQrHint": "Pointez la caméra vers le QR code affiché dans « Cet appareil » sur l'autre appareil.",
+    "scanFromPhoto": "Depuis une photo",
+    "cameraUnavailable": "La caméra n'est pas disponible sur cet appareil. Vous pouvez choisir une photo.",
+    "cameraDenied": "Impossible d'ouvrir la caméra ({error}). Essayez « Depuis une photo ».",
+    "qrNotFound": "Aucun QR code trouvé dans cette image.",
+    "toastInvalidQr": "Ce QR code n'est pas un lien d'association Audion valide."
   }
 }

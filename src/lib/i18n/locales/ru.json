@@ -373,7 +373,7 @@
     "privacy": "Конфиденциальность",
     "privacySubtitle": "Аналитика, удалённое управление и диагностические логи",
     "remoteControl": "Удалённое управление",
-    "remoteControlDesc": "Другие устройства могут обнаружить и управлять этим приложением",
+    "remoteControlDesc": "Другие устройства могут находить это приложение, управлять воспроизведением и передавать локальную музыку по Wi-Fi",
     "developerMode": "Режим разработчика",
     "developerModeDesc": "Включить инструменты инспекции и отладочные меню",
     "dangerZone": "Опасная зона",
@@ -1209,6 +1209,14 @@
     "toastDownloadStarted": "Начата загрузка {count} треков",
     "toastOfferSent": "Предложение отправлено на {name}",
     "toastOfferAccepted": "Входящая передача принята",
-    "toastContentUri": "Укажите прямой путь (напр. /storage/emulated/0/Music/Audion Transfers)"
+    "toastContentUri": "Укажите прямой путь (напр. /storage/emulated/0/Music/Audion Transfers)",
+    "scanQr": "Сканировать QR",
+    "scanQrTitle": "Сканировать QR-код",
+    "scanQrHint": "Наведите камеру на QR-код в разделе «Это устройство» на другом устройстве.",
+    "scanFromPhoto": "Из фото",
+    "cameraUnavailable": "Камера недоступна на этом устройстве. Можно выбрать скриншот или фото.",
+    "cameraDenied": "Не удалось открыть камеру ({error}). Попробуйте «Из фото».",
+    "qrNotFound": "QR-код на изображении не найден.",
+    "toastInvalidQr": "QR-код не является корректной ссылкой подключения Audion."
   }
 }

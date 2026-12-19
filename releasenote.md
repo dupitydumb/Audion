@@ -1,6 +1,6 @@
 ## Audion v1.6.4
 
-Streaming tracks from YouTube and other plugins now start playing right away instead of waiting for the full song to finish downloading, and the download progress bar in the player stays accurate.
+**Highlights:** Send and download local music & playlists directly between Audion devices over Wi-Fi (with QR code scanning on Android, iOS, and Desktop), and streaming tracks from YouTube and other plugins now start playing right away instead of waiting for the full song to finish downloading.
 
 ### Bug Fixes
 
@@ -42,7 +42,7 @@ Streaming tracks from YouTube and other plugins now start playing right away ins
 ### Local Wi-Fi Music Transfer
 
 - **Push & Pull/Sync Over LAN**: Transfer local tracks, albums, and playlists directly between Audion devices on the same Wi-Fi network (Desktop ↔ Android / iOS / Desktop) with no cloud upload required.
-- **Discovery & Secure Pairing**: Supports automatic mDNS device discovery (`_audion-transfer._tcp.local.`) alongside QR code, `audion-lan://` link, and manual IP + 6-digit PIN pairing (with 5-attempt lockout and scoped offer pull tokens).
+- **Discovery & Secure Pairing**: Supports automatic mDNS device discovery (`_audion-transfer._tcp.local.`), in-app **QR code scanning** (live camera + photo fallback on Android, iOS, and Desktop via `BarcodeDetector` / `jsqr`), `audion-lan://` pairing links, and manual IP + 6-digit PIN pairing (with 5-attempt lockout and scoped offer pull tokens).
 - **Smart Import & Deduplication**: Streams audio files to disk with `.part` temp files and SHA-256 checksum verification, skips duplicates by `content_hash`, organizes into `Artist / Album / Track`, recreates synced playlists, registers custom destination folders so rescans keep transferred files, and imports tracks live into the library.
 - **Cross-Platform Responsive UI**: Accessible from **Connect → Wi-Fi Music Transfer**, **Settings → Storage → Open Transfer**, and context menus (**Send to Device (Wi-Fi)** for tracks, multi-select, albums, and playlists) as a centered dialog on desktop and a swipe-dismissable bottom sheet on mobile.
 

@@ -43,6 +43,7 @@ import { pluginStore } from '$lib/stores/plugin-store';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
 import { globalProviders } from '$lib/plugins/providers';
+import { appSettings } from '$lib/stores/settings';
 
 async function prepareTracksForDeletion(trackIds: Set<number>): Promise<void> {
     const playing = get(currentTrack);
@@ -646,7 +647,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 icon: 'share',
                 action: () => openShareSongModal(track),
             },
-            ...((!track.source_type || track.source_type === 'local') ? [{
+            ...(get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local') ? [{
                 label: t('transfer.sendToDevice'),
                 icon: 'wifi',
                 action: () => openLanTransferModal('send', [track.id]),
@@ -684,7 +685,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 icon: 'share',
                 action: () => openShareSongModal(track),
             },
-            ...((!track.source_type || track.source_type === 'local') ? [{
+            ...(get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local') ? [{
                 label: t('transfer.sendToDevice'),
                 icon: 'wifi',
                 action: () => openLanTransferModal('send', [track.id]),
@@ -804,6 +805,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             action: () => openShareSongModal(track),
         },
         ...(() => {
+            if (!get(appSettings).remoteControlEnabled) return [];
             const localIds = targetTracks
                 .filter((tr) => !tr.source_type || tr.source_type === 'local')
                 .map((tr) => tr.id);
@@ -998,7 +1000,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             icon: 'share',
             action: () => openShareAlbumModal(album),
         },
-        {
+        ...(get(appSettings).remoteControlEnabled ? [{
             label: t('transfer.sendAlbumToDevice'),
             icon: 'wifi',
             action: async () => {
@@ -1012,7 +1014,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
                 }
                 openLanTransferModal('send', localIds);
             },
-        },
+        }] : []),
         ...(showGoToArtist ? [
             ...(showChangeArtwork ? [SEP] : []),
             {
@@ -1215,6 +1217,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             action: () => openSharePlaylistModal(playlist, tracks),
         },
         ...(() => {
+            if (!get(appSettings).remoteControlEnabled) return [];
             const localIds = (tracks ?? [])
                 .filter((tr) => !tr.source_type || tr.source_type === 'local')
                 .map((tr) => tr.id);

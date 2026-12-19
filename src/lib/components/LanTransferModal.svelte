@@ -3,7 +3,9 @@
   import { _ } from "svelte-i18n";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Icon from "$lib/components/Icon.svelte";
+  import QrScannerModal from "$lib/components/QrScannerModal.svelte";
   import { isMobile } from "$lib/stores/mobile";
+  import { appSettings } from "$lib/stores/settings";
   import { addToast } from "$lib/stores/toast";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import {
@@ -48,6 +50,7 @@
   let manualPin = "";
   let pairingPeerId: string | null = null;
   let pairingBusy = false;
+  let showQrScanner = false;
 
   // Remote manifest browser
   let activePeer: TransferPeer | null = null;
@@ -87,11 +90,21 @@
     .filter((t) => selectedTrackIds.has(t.id))
     .reduce((acc, t) => acc + t.sizeBytes, 0);
 
+  $: if (!$appSettings.remoteControlEnabled && $serverStatus?.isRunning) {
+    stopLanServer().catch(() => {});
+  }
+
+  $: if ($lanTransferModal.open && !$appSettings.remoteControlEnabled) {
+    stopPeerDiscovery().catch(() => {});
+  }
+
   onMount(async () => {
     try {
       await refreshLanStatus();
       destDir = await getDefaultTransferDestDir();
-      await startPeerDiscovery();
+      if ($appSettings.remoteControlEnabled) {
+        await startPeerDiscovery();
+      }
     } catch (err) {
       console.warn("[LanTransferModal] init error:", err);
     }
@@ -107,7 +120,20 @@
     }
   }
 
+  async function enableRemoteControl() {
+    appSettings.update((s) => ({ ...s, remoteControlEnabled: true }));
+    try {
+      await startPeerDiscovery();
+    } catch {
+      // Non-fatal; manual IP/PIN/QR still works
+    }
+  }
+
   async function toggleServer() {
+    if (!$appSettings.remoteControlEnabled) {
+      addToast($_("connect.remoteControlDisabledHint"), "warning");
+      return;
+    }
     serverBusy = true;
     try {
       if ($serverStatus?.isRunning) {
@@ -158,6 +184,21 @@
       manualPort = String(parsed.port);
       manualPin = parsed.pin;
     }
+  }
+
+  async function handleQrScanned(e: CustomEvent<string>) {
+    showQrScanner = false;
+    const raw = e.detail;
+    const parsed = parseLanQrPayload(raw);
+    if (!parsed) {
+      addToast($_("transfer.toastInvalidQr"), "warning");
+      return;
+    }
+    manualInput = raw;
+    manualHost = parsed.host;
+    manualPort = String(parsed.port);
+    manualPin = parsed.pin;
+    await handleManualPair();
   }
 
   async function handleManualPair() {
@@ -358,6 +399,15 @@
       </nav>
 
       <div class="modal-body">
+        {#if !$appSettings.remoteControlEnabled}
+          <section class="panel-card" style="text-align: center; padding: 24px 18px;">
+            <h3>{$_("connect.remoteControlDisabled")}</h3>
+            <p class="muted" style="margin: 6px 0 14px;">{$_("connect.remoteControlDisabledHint")}</p>
+            <button type="button" class="btn-primary" on:click={enableRemoteControl}>
+              {$_("settings.remoteControl")}
+            </button>
+          </section>
+        {:else}
         {#if $incomingOffers.length > 0}
           <section class="offer-stack">
             {#each $incomingOffers as offer (offer.offerId)}
@@ -518,8 +568,16 @@
             </section>
 
             <section class="panel-card">
-              <h3>{$_("transfer.manualTitle")}</h3>
-              <p class="muted">{$_("transfer.manualDesc")}</p>
+              <div class="row-between">
+                <div>
+                  <h3>{$_("transfer.manualTitle")}</h3>
+                  <p class="muted">{$_("transfer.manualDesc")}</p>
+                </div>
+                <button type="button" class="btn-secondary small qr-scan-btn" on:click={() => (showQrScanner = true)}>
+                  <Icon name="qr-code" size={14} />
+                  <span>{$_("transfer.scanQr")}</span>
+                </button>
+              </div>
               <div class="dest-row">
                 <input
                   class="input"
@@ -660,7 +718,14 @@
               </div>
             {/if}
 
-            <div class="manual-grid" style="margin-top: 12px;">
+            <div class="row-between" style="margin-top: 12px;">
+              <span class="muted small">{$_("transfer.manualTitle")}</span>
+              <button type="button" class="btn-secondary small qr-scan-btn" on:click={() => (showQrScanner = true)}>
+                <Icon name="qr-code" size={14} />
+                <span>{$_("transfer.scanQr")}</span>
+              </button>
+            </div>
+            <div class="manual-grid">
               <input class="input" type="text" bind:value={manualHost} placeholder={$_("transfer.ipPlaceholder")} />
               <input class="input" type="number" bind:value={manualPort} placeholder={$_("transfer.portPlaceholder")} />
               <input class="input" type="text" bind:value={manualPin} placeholder={$_("transfer.pinPlaceholder")} maxlength="6" />
@@ -670,9 +735,17 @@
             </div>
           </section>
         {/if}
+        {/if}
       </div>
     </div>
   </div>
+{/if}
+
+{#if showQrScanner}
+  <QrScannerModal
+    on:scan={handleQrScanned}
+    on:close={() => (showQrScanner = false)}
+  />
 {/if}
 
 <style>
@@ -970,6 +1043,12 @@
   .btn-primary.small, .btn-secondary.small {
     padding: 6px 10px;
     font-size: 0.8rem;
+  }
+
+  .qr-scan-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .peer-list, .remote-list {

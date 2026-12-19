@@ -192,23 +192,25 @@
       {/if}
     </div>
 
-    <div class="device-section">
-      <button
-        class="wifi-transfer-banner"
-        type="button"
-        on:click={() => {
-          close();
-          openLanTransferModal("receive");
-        }}
-      >
-        <Icon name="wifi" size={18} />
-        <div class="wifi-banner-text">
-          <strong>{$_('transfer.title')}</strong>
-          <span>{$_('transfer.bannerDesc')}</span>
-        </div>
-        <Icon name="chevron-right" size={16} />
-      </button>
-    </div>
+    {#if $appSettings.remoteControlEnabled}
+      <div class="device-section">
+        <button
+          class="wifi-transfer-banner"
+          type="button"
+          on:click={() => {
+            close();
+            openLanTransferModal("receive");
+          }}
+        >
+          <Icon name="wifi" size={18} />
+          <div class="wifi-banner-text">
+            <strong>{$_('transfer.title')}</strong>
+            <span>{$_('transfer.bannerDesc')}</span>
+          </div>
+          <Icon name="chevron-right" size={16} />
+        </button>
+      </div>
+    {/if}
 
     <div class="device-section">
       <div class="section-header">

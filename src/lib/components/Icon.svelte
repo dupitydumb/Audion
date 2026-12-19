@@ -71,6 +71,8 @@
     Shield,
     Radio,
     Wifi,
+    QrCode,
+    Camera,
     Flame,
     Compass,
     Library,
@@ -207,6 +209,8 @@
     | 'shield'
     | 'radio'
     | 'wifi'
+    | 'qr-code'
+    | 'camera'
     | 'flame'
     | 'compass'
     | 'library'
@@ -329,6 +333,8 @@
     shield: Shield,
     radio: Radio,
     wifi: Wifi,
+    'qr-code': QrCode,
+    camera: Camera,
     flame: Flame,
     compass: Compass,
     library: Library,
