@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy } from "svelte";
   import { _ } from "svelte-i18n";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import Icon from "$lib/components/Icon.svelte";
@@ -87,6 +87,34 @@
     return parts.join(" · ");
   }
 
+  let discoveryActive = false;
+
+  async function syncDiscoveryState(shouldRun: boolean) {
+    if (shouldRun && !discoveryActive) {
+      discoveryActive = true;
+      try {
+        await startPeerDiscovery();
+      } catch (err) {
+        discoveryActive = false;
+        console.warn("[LanTransferModal] startPeerDiscovery error:", err);
+      }
+    } else if (!shouldRun && discoveryActive) {
+      discoveryActive = false;
+      stopPeerDiscovery().catch(() => {});
+    }
+  }
+
+  async function initWhenOpened() {
+    try {
+      await refreshLanStatus();
+      if (!destDir) {
+        destDir = await getDefaultTransferDestDir();
+      }
+    } catch (err) {
+      console.warn("[LanTransferModal] init error:", err);
+    }
+  }
+
   let wasOpen = false;
   $: {
     const isOpen = $lanTransferModal.open;
@@ -96,6 +124,7 @@
       } else if ($lanTransferModal.mode) {
         activeTab = $lanTransferModal.mode;
       }
+      initWhenOpened();
     }
     wasOpen = isOpen;
   }
@@ -161,23 +190,10 @@
     stopLanServer().catch(() => {});
   }
 
-  $: if ($lanTransferModal.open && !$appSettings.remoteControlEnabled) {
-    stopPeerDiscovery().catch(() => {});
-  }
-
-  onMount(async () => {
-    try {
-      await refreshLanStatus();
-      destDir = await getDefaultTransferDestDir();
-      if ($appSettings.remoteControlEnabled) {
-        await startPeerDiscovery();
-      }
-    } catch (err) {
-      console.warn("[LanTransferModal] init error:", err);
-    }
-  });
+  $: syncDiscoveryState($lanTransferModal.open && $appSettings.remoteControlEnabled);
 
   onDestroy(() => {
+    discoveryActive = false;
     stopPeerDiscovery().catch(() => {});
   });
 
@@ -188,12 +204,8 @@
   }
 
   async function enableRemoteControl() {
-    appSettings.update((s) => ({ ...s, remoteControlEnabled: true }));
-    try {
-      await startPeerDiscovery();
-    } catch {
-      // Non-fatal; manual IP/PIN/QR still works
-    }
+    appSettings.setRemoteControlEnabled(true);
+    await syncDiscoveryState($lanTransferModal.open);
   }
 
   async function toggleServer() {

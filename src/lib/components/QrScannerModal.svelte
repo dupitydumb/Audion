@@ -67,6 +67,43 @@
     }
   }
 
+  async function openCameraStream(): Promise<MediaStream> {
+    const attempts: MediaStreamConstraints[] = [
+      {
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      },
+      {
+        video: { facingMode: "environment" },
+        audio: false,
+      },
+      {
+        video: true,
+        audio: false,
+      },
+    ];
+
+    let lastErr: unknown;
+    for (let i = 0; i < attempts.length; i++) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(attempts[i]);
+      } catch (err) {
+        lastErr = err;
+        const name = err instanceof Error ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          throw err;
+        }
+        // Retry with looser constraints on OverconstrainedError / TypeError / NotFoundError
+        if (i === attempts.length - 1) throw err;
+      }
+    }
+    throw lastErr ?? new Error("Camera unavailable");
+  }
+
   async function startCamera() {
     cameraError = null;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -75,27 +112,31 @@
     }
 
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: "environment" },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-        },
-        audio: false,
-      });
+      stream = await openCameraStream();
 
       if (!videoEl) {
         stopCamera();
         return;
       }
 
+      videoEl.muted = true;
+      videoEl.playsInline = true;
+      videoEl.setAttribute("playsinline", "true");
+      videoEl.setAttribute("webkit-playsinline", "true");
       videoEl.srcObject = stream;
       await videoEl.play();
       scanning = true;
       tickScan();
     } catch (err) {
+      const name = err instanceof Error ? err.name : "";
       const msg = err instanceof Error ? err.message : String(err);
-      cameraError = $_("transfer.cameraDenied", { values: { error: msg } });
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        cameraError = $_("transfer.cameraDenied", {
+          values: { error: `${msg} — check Settings → Audion → Camera` },
+        });
+      } else {
+        cameraError = $_("transfer.cameraDenied", { values: { error: msg } });
+      }
     }
   }
 

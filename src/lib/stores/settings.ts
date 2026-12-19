@@ -113,7 +113,7 @@ const defaultSettings: AppSettings = {
     lastFmEnabled: false,
     lastFmConnected: false,
     lastFmUsername: '',
-    remoteControlEnabled: true,
+    remoteControlEnabled: false,
     showResonate: true,
     showKofi: true,
     showPatreon: true,
