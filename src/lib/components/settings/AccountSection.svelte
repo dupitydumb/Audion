@@ -304,7 +304,7 @@
             <div class="plan-strip-actions">
               <button
                 type="button"
-                class="btn-outline-compact"
+                class={$isSupporter && !$isOnTrial ? "btn-outline-compact" : "btn-primary-compact account-upgrade-btn"}
                 disabled={openingPortal}
                 on:click={handleOpenSubscribePortal}
               >
@@ -449,10 +449,23 @@
     flex-shrink: 0;
   }
 
-  .plan-strip-actions > .btn-outline-compact {
+  .plan-strip-actions > .btn-outline-compact,
+  .plan-strip-actions > .account-upgrade-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .account-upgrade-btn {
+    border: none;
+    cursor: pointer;
+    padding: 7px 14px;
+    font-size: 0.8125rem;
+  }
+
+  .account-upgrade-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
   }
 
   .plan-strip-main {
@@ -519,7 +532,8 @@
     width: 100%;
   }
 
-  :global(html.layout-mobile) .plan-strip-actions > .btn-outline-compact {
+  :global(html.layout-mobile) .plan-strip-actions > .btn-outline-compact,
+  :global(html.layout-mobile) .plan-strip-actions > .account-upgrade-btn {
     flex: 1 1 130px;
     min-height: 44px;
     justify-content: center;

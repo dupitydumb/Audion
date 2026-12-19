@@ -75,6 +75,7 @@
   import LinuxResizeHandles from "$lib/components/LinuxResizeHandles.svelte";
   import ProgressiveScanStatus from "$lib/components/ProgressiveScanStatus.svelte";
   import SyncProgressOverlay from "$lib/components/SyncProgressOverlay.svelte";
+  import TrialStatusStrip from "$lib/components/TrialStatusStrip.svelte";
   import LoginModal from "$lib/components/LoginModal.svelte";
   import SkinStudioModal from "$lib/components/settings/SkinStudioModal.svelte";
   import { initSync, destroySync } from "$lib/stores/sync";
@@ -546,6 +547,7 @@
 <PromptDialog />
 <ProgressiveScanStatus />
 <SyncProgressOverlay />
+<TrialStatusStrip />
 <LoginModal />
 <SkinStudioModal />
 
