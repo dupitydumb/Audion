@@ -1,0 +1,3 @@
+files:
+  - source: /src/lib/i18n/locales/en.json
+    translation: /src/lib/i18n/locales/%locale%.json
