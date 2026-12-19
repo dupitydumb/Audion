@@ -151,7 +151,7 @@ object AndroidExclusiveAudio {
         }
 
         val activeAttrs = try {
-            audioManager.getMixerAttributes(mediaAttrs, usbDevice)
+            audioManager.getPreferredMixerAttributes(mediaAttrs, usbDevice)
         } catch (_: Exception) {
             null
         }
