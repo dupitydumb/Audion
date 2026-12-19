@@ -49,7 +49,7 @@ let originalWindowState: {
 } | null = null;
 
 // PIP mode dimensions - Island Mini-Player floating stage (miniplayer.md §2 & §10)
-export type IslandWindowState = 'idle' | 'compact' | 'peek' | 'expanded' | 'hud';
+export type IslandWindowState = 'idle' | 'compact' | 'peek' | 'expanded' | 'lyrics' | 'hud';
 export type IslandDisplayMode = 'floating' | 'notch';
 
 export const ISLAND_WINDOW_WIDTH = 396;
@@ -59,6 +59,7 @@ export const ISLAND_WINDOW_SIZES: Record<IslandWindowState, { w: number; h: numb
     compact: { w: ISLAND_WINDOW_WIDTH, h: 56 },
     peek: { w: ISLAND_WINDOW_WIDTH, h: 60 },
     expanded: { w: ISLAND_WINDOW_WIDTH, h: 180 },
+    lyrics: { w: ISLAND_WINDOW_WIDTH, h: 296 },
     hud: { w: ISLAND_WINDOW_WIDTH, h: 60 },
 };
 
@@ -69,6 +70,7 @@ const ISLAND_PILL_SIZES: Record<IslandWindowState, { w: number; h: number }> = {
     compact: { w: 220, h: 40 },
     peek: { w: 300, h: 44 },
     expanded: { w: 380, h: 160 },
+    lyrics: { w: 380, h: 276 },
     hud: { w: 260, h: 44 },
 };
 

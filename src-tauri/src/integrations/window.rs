@@ -238,9 +238,9 @@ pub fn set_island_window_bounds(
                     let rpw = (pw_val as f64 * scale_factor).round() as i32;
                     let rph = (ph_val as f64 * scale_factor).round() as i32;
 
-                    // Add a small margin (2px physical) around the pill so mouse-enter
-                    // events fire slightly before the cursor visually touches the pill.
-                    let margin = (2.0 * scale_factor).round() as i32;
+                    // Add a forgiving margin (8px logical) around the pill so hover/scroll
+                    // events hit cleanly even near the edges or during hover scale(1.04).
+                    let margin = (8.0 * scale_factor).round() as i32;
                     let rgn = CreateRectRgn(
                         (rpx - margin).max(0),
                         (rpy - margin).max(0),

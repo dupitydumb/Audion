@@ -21,6 +21,8 @@
 - Fixed Artist and Album grid sort selections resetting when switching pages by persisting them across navigation, and added a **Recently Modified** sort option to both grids.
 - Fixed the remaining overlap between the mobile fullscreen player's compact lyrics card and the bottom action dock on iPhone 14, and added smooth portrait page transitions when switching to and from full-screen lyrics.
 - Fixed the mobile context menu's expanded "Add to Playlist" submenu overlapping subsequent menu items by preventing flex-shrinking on mobile menu rows.
+- Fixed desktop PiP (Dynamic Island) scroll-to-volume being hard to trigger by widening the Windows hit-test margin around the pill (`2px` → `8px`), switching to a non-passive window wheel listener, and ignoring horizontal/zero-delta scroll events.
+- Replaced the **Stats for Nerds** button in the desktop PiP mini player with a persisted **Lyrics** toggle that expands the island to show a 3-line synced lyrics view (with click-to-seek) or scrollable unsynced lyrics while keeping compact mode minimal.
 - Fixed extra empty top spacing on mobile views without a top title header (`AlbumDetail`, `ArtistDetail`, `LikedSongs`, `PlaylistDetail`, and `Settings`) caused by duplicate safe-area top padding.
 - Added a **Save All** button to Discover Artist pages to save all top songs to the library at once (matching **Save Album** on Discover Album pages), and silenced per-track toast spam during batch saves.
 - Fixed Settings rows with wide inline controls (such as USB DAC Sample-Rate Matching / Exclusive DAC Mode on mobile) squishing title and description text into a narrow column, and ensured all setting titles and sub-texts wrap cleanly across screen sizes and platforms.
