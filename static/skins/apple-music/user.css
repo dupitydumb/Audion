@@ -1,71 +1,58 @@
 /* ============================================================
    Apple Music Theme Skin (Engine v2)
-   Source of Truth: DESIGN.md (Target: 90%+ match)
+   Authentic Cupertino experience across Desktop, Tablet, TV, and Mobile
    ============================================================ */
 
 /* ------------------------------------------------------------
-   2. COLOR TOKENS & TYPOGRAPHY
+   1. COLOR TOKENS & TYPOGRAPHY (Scheme-aware via --skin-*)
    ------------------------------------------------------------ */
 :root {
-  /* Accent Tokens */
-  --am-red: #fa243c;
+  /* Accent & semantic tokens (inherits active scheme from skin.ini) */
+  --am-red: var(--skin-accent, #fa243c);
   --am-green: #34c759;
   --am-danger: #ff453a;
 
-  /* Dark Theme Tokens */
-  --am-bg: #1e1e1e;
-  --am-bg-elevated: #2a2a2c;
-  --am-sidebar: rgba(30, 30, 30, 0.72);
-  --am-text: #ffffff;
-  --am-text-2: rgba(235, 235, 245, 0.60);
-  --am-text-3: rgba(235, 235, 245, 0.30);
-  --am-fill: rgba(255, 255, 255, 0.10);
-  --am-fill-hover: rgba(255, 255, 255, 0.16);
-  --am-separator: rgba(255, 255, 255, 0.08);
+  /* Surface & text tokens (inherits Dark, OLED Noir, Classical, Sing, etc.) */
+  --am-bg: var(--skin-bg-base, #1e1e1e);
+  --am-bg-elevated: var(--skin-bg-elevated, #2a2a2c);
+  --am-bg-surface: var(--skin-bg-surface, #2a2a2c);
+  --am-sidebar: var(--skin-sidebar-bg, rgba(30, 30, 30, 0.72));
+  --am-player: var(--skin-player-bg, rgba(30, 30, 30, 0.85));
+  --am-text: var(--skin-text-primary, #ffffff);
+  --am-text-2: var(--skin-text-secondary, rgba(235, 235, 245, 0.60));
+  --am-text-3: var(--skin-text-subdued, rgba(235, 235, 245, 0.30));
+  --am-fill: var(--skin-bg-highlight, rgba(255, 255, 255, 0.10));
+  --am-fill-hover: color-mix(in srgb, var(--am-text) 16%, transparent);
+  --am-separator: var(--skin-border, rgba(255, 255, 255, 0.08));
   --am-stripe: rgba(255, 255, 255, 0.03);
+  --am-glass-menu: color-mix(in srgb, var(--am-bg-elevated) 84%, transparent);
+  --am-progress-fill: rgba(255, 255, 255, 0.82);
+  --am-thumb-bg: #ffffff;
+  --am-focus-ring: color-mix(in srgb, var(--am-red) 28%, transparent);
 
-  /* Fallback aliases for app components */
-  --skin-accent: var(--am-red);
-  --skin-bg-base: var(--am-bg);
-  --skin-bg-elevated: var(--am-bg-elevated);
-  --skin-sidebar-bg: var(--am-sidebar);
-  --skin-text-primary: var(--am-text);
-  --skin-text-secondary: var(--am-text-2);
-  --skin-text-subdued: var(--am-text-3);
-  --skin-border: var(--am-separator);
-  --skin-player-bg: rgba(30, 30, 30, 0.85);
-
-  /* 3. Typography Stack */
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Segoe UI", Roboto, system-ui, sans-serif !important;
+  /* Typography Stack */
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "Segoe UI", Roboto, system-ui, sans-serif !important;
   -webkit-font-smoothing: antialiased !important;
 }
 
 :root[data-theme="light"] {
-  /* Light Theme Tokens */
-  --am-bg: #ffffff;
-  --am-bg-elevated: #f6f6f6;
-  --am-sidebar: rgba(246, 246, 246, 0.78);
-  --am-text: #1d1d1f;
-  --am-text-2: rgba(60, 60, 67, 0.60);
-  --am-text-3: rgba(60, 60, 67, 0.30);
-  --am-fill: rgba(0, 0, 0, 0.06);
-  --am-fill-hover: rgba(0, 0, 0, 0.10);
-  --am-separator: rgba(0, 0, 0, 0.08);
+  --am-fill-hover: color-mix(in srgb, var(--am-text) 10%, transparent);
   --am-stripe: rgba(0, 0, 0, 0.025);
+  --am-glass-menu: color-mix(in srgb, var(--am-bg-elevated) 88%, transparent);
+  --am-progress-fill: rgba(0, 0, 0, 0.72);
+  --am-thumb-bg: #1d1d1f;
+}
 
-  --skin-accent: var(--am-red);
-  --skin-bg-base: var(--am-bg);
-  --skin-bg-elevated: var(--am-bg-elevated);
-  --skin-sidebar-bg: var(--am-sidebar);
-  --skin-text-primary: var(--am-text);
-  --skin-text-secondary: var(--am-text-2);
-  --skin-text-subdued: var(--am-text-3);
-  --skin-border: var(--am-separator);
-  --skin-player-bg: rgba(246, 246, 246, 0.85);
+/* Tabular numerals for Apple-style aligned timestamps & counters */
+.time,
+.wide-time,
+.track-duration,
+.nav-count {
+  font-variant-numeric: tabular-nums !important;
 }
 
 /* ------------------------------------------------------------
-   5.1 TITLEBAR & SEARCH
+   2. TITLEBAR & SEARCH
    ------------------------------------------------------------ */
 .titlebar {
   background: color-mix(in srgb, var(--am-bg) 78%, transparent) !important;
@@ -81,13 +68,13 @@
   border-radius: 8px !important;
   height: 28px !important;
   padding: 0 10px !important;
-  transition: box-shadow 140ms ease !important;
+  transition: box-shadow 140ms ease, background-color 140ms ease !important;
 }
 
 .search-wrapper-outer:focus-within .search-input-wrapper {
   background: var(--am-fill) !important;
   border: none !important;
-  box-shadow: 0 0 0 3px rgba(250, 36, 60, 0.25) !important;
+  box-shadow: 0 0 0 3px var(--am-focus-ring) !important;
 }
 
 .search-input {
@@ -115,7 +102,7 @@
 }
 
 /* ------------------------------------------------------------
-   5.2 SIDEBAR
+   3. SIDEBAR (Desktop)
    ------------------------------------------------------------ */
 .sidebar {
   background: var(--am-sidebar) !important;
@@ -134,7 +121,7 @@
   padding: 12px 14px 4px 14px !important;
 }
 
-.nav-item {
+.sidebar .nav-item {
   border-radius: 6px !important;
   margin: 1px 8px !important;
   padding: 6px 10px !important;
@@ -145,23 +132,23 @@
   transform: none !important;
 }
 
-.nav-item:hover:not(.active) {
-  background-color: color-mix(in srgb, var(--am-fill) 50%, transparent) !important;
+.sidebar .nav-item:hover:not(.active) {
+  background-color: color-mix(in srgb, var(--am-fill) 55%, transparent) !important;
   color: var(--am-text) !important;
   transform: none !important;
 }
 
 /* Neutral gray selection, red icon only */
-.nav-item.active {
+.sidebar .nav-item.active {
   background-color: var(--am-fill) !important;
   color: var(--am-text) !important;
   font-weight: 500 !important;
   transform: none !important;
 }
 
-.nav-item.active svg,
-.nav-item.active .icon,
-.nav-item.active :global(svg) {
+.sidebar .nav-item.active svg,
+.sidebar .nav-item.active .icon,
+.sidebar .nav-item.active :global(svg) {
   color: var(--am-red) !important;
 }
 
@@ -175,9 +162,63 @@
 }
 
 /* ------------------------------------------------------------
-   5.3 ARTWORK CARDS (Grids, Home, Discover, Search)
+   4. HOME, HEADERS & ARTWORK CARDS (All Screens)
    ------------------------------------------------------------ */
-.media-card, .card {
+.home-header .greeting,
+.mobile-home .home-header h1,
+.view-header h1,
+.page-title {
+  font-weight: 700 !important;
+  letter-spacing: -0.025em !important;
+  color: var(--am-text) !important;
+}
+
+.home-section .section-title,
+.carousel-section .section-title,
+.result-section .section-title {
+  font-weight: 700 !important;
+  letter-spacing: -0.018em !important;
+  color: var(--am-text) !important;
+}
+
+.quick-chip,
+.customize-home-btn,
+.recap-launch-btn,
+.header-icon-btn {
+  background: var(--am-fill) !important;
+  border: none !important;
+  color: var(--am-text) !important;
+  box-shadow: none !important;
+  transition: background-color 140ms ease, opacity 140ms ease !important;
+}
+
+.quick-chip:hover,
+.customize-home-btn:hover,
+.recap-launch-btn:hover,
+.header-icon-btn:hover {
+  background: var(--am-fill-hover) !important;
+  transform: none !important;
+}
+
+.quick-chip .chip-icon.accent,
+.quick-chip .chip-icon.accent svg {
+  color: var(--am-red) !important;
+}
+
+.quick-play-card {
+  background: var(--am-fill) !important;
+  border: none !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+.quick-play-card:hover {
+  background: var(--am-fill-hover) !important;
+}
+
+.media-card,
+.card,
+.spotify-card {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -186,7 +227,9 @@
   padding: 0 !important;
 }
 
-.media-card:hover, .card:hover {
+.media-card:hover,
+.card:hover,
+.spotify-card:hover {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -194,22 +237,31 @@
 }
 
 /* Shadow lives on the artwork only */
-.media-card .cover, .card .cover, .cover {
-  border-radius: 6px !important;
+.media-card .cover,
+.card .cover,
+.cover,
+.spotify-card .card-art,
+.carousel-card-wrapper .cover-art {
+  border-radius: 8px !important;
   aspect-ratio: 1 !important;
   overflow: hidden !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24) !important;
   border: none !important;
   transition: filter 140ms ease !important;
 }
 
 :root[data-theme="light"] .media-card .cover,
 :root[data-theme="light"] .card .cover,
-:root[data-theme="light"] .cover {
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.18) !important;
+:root[data-theme="light"] .cover,
+:root[data-theme="light"] .spotify-card .card-art,
+:root[data-theme="light"] .carousel-card-wrapper .cover-art {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
 }
 
-.media-card .card-title, .card .card-title, .carousel-card-wrapper .card-title {
+.media-card .card-title,
+.card .card-title,
+.carousel-card-wrapper .card-title,
+.spotify-card .card-title {
   font-size: 13px !important;
   font-weight: 500 !important;
   color: var(--am-text) !important;
@@ -219,7 +271,14 @@
   text-overflow: ellipsis !important;
 }
 
-.media-card .card-subtitle, .card .card-subtitle, .carousel-card-wrapper .card-subtitle {
+.spotify-card .card-title.accent {
+  color: var(--am-red) !important;
+}
+
+.media-card .card-subtitle,
+.card .card-subtitle,
+.carousel-card-wrapper .card-subtitle,
+.spotify-card .card-subtitle {
   font-size: 12px !important;
   font-weight: 400 !important;
   color: var(--am-text-2) !important;
@@ -229,11 +288,12 @@
   text-overflow: ellipsis !important;
 }
 
-.play-button {
-  background-color: rgba(255, 255, 255, 0.95) !important;
+.play-button,
+.card-play-btn {
+  background-color: rgba(255, 255, 255, 0.94) !important;
   color: #1d1d1f !important;
   border-radius: 50% !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) !important;
   transform: none !important;
 }
 
@@ -246,7 +306,7 @@
 }
 
 /* ------------------------------------------------------------
-   5.4 DETAIL HEADERS (Album, Artist, Playlist, Liked Songs)
+   5. DETAIL HEADERS (Album, Artist, Playlist, Liked Songs)
    ------------------------------------------------------------ */
 .album-header,
 .artist-header,
@@ -262,29 +322,30 @@
 }
 
 .liked-header {
-  background: linear-gradient(180deg, rgba(250, 36, 60, 0.10) 0px, transparent 240px) !important;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--am-red) 12%, transparent) 0px, transparent 240px) !important;
 }
 
 .album-cover,
 .playlist-cover,
 .liked-header .cover-art {
-  border-radius: 8px !important;
+  border-radius: 10px !important;
   overflow: hidden !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.30) !important;
   border: none !important;
 }
 
-.artist-avatar, .artist-picture {
+.artist-avatar,
+.artist-picture {
   border-radius: 50% !important;
   overflow: hidden !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.30) !important;
   border: none !important;
 }
 
 .album-title,
 .playlist-title,
 .liked-title {
-  font-size: 28px !important;
+  font-size: clamp(22px, 3vw, 28px) !important;
   font-weight: 700 !important;
   letter-spacing: -0.02em !important;
   line-height: 1.2 !important;
@@ -293,7 +354,7 @@
 }
 
 .artist-name {
-  font-size: 32px !important;
+  font-size: clamp(24px, 3.5vw, 32px) !important;
   font-weight: 700 !important;
   letter-spacing: -0.02em !important;
   line-height: 1.15 !important;
@@ -303,7 +364,7 @@
 
 .album-artist.link,
 .album-meta .link {
-  font-size: 20px !important;
+  font-size: clamp(16px, 2vw, 20px) !important;
   font-weight: 500 !important;
   color: var(--am-red) !important;
   text-decoration: none !important;
@@ -328,15 +389,16 @@
 }
 
 /* ------------------------------------------------------------
-   5.5 BUTTONS
+   6. BUTTONS
    ------------------------------------------------------------ */
 .album-actions .play-all-btn,
 .artist-actions .play-all-btn,
 .playlist-actions .play-all-btn,
 .liked-controls .play-all-btn,
-.liked-controls .shuffle-btn {
-  height: 32px !important;
-  line-height: 32px !important;
+.liked-controls .shuffle-btn,
+.shuffle-all-btn {
+  height: 34px !important;
+  line-height: 34px !important;
   border-radius: 8px !important;
   padding: 0 20px !important;
   background: var(--am-fill) !important;
@@ -358,6 +420,7 @@
 .playlist-actions .play-all-btn svg,
 .liked-controls .play-all-btn svg,
 .liked-controls .shuffle-btn svg,
+.shuffle-all-btn svg,
 .album-actions .play-all-btn :global(svg),
 .artist-actions .play-all-btn :global(svg),
 .playlist-actions .play-all-btn :global(svg),
@@ -370,7 +433,8 @@
 .artist-actions .play-all-btn:hover,
 .playlist-actions .play-all-btn:hover,
 .liked-controls .play-all-btn:hover,
-.liked-controls .shuffle-btn:hover {
+.liked-controls .shuffle-btn:hover,
+.shuffle-all-btn:hover {
   background: var(--am-fill-hover) !important;
   transform: none !important;
   box-shadow: none !important;
@@ -380,7 +444,8 @@
 .artist-actions .play-all-btn:active,
 .playlist-actions .play-all-btn:active,
 .liked-controls .play-all-btn:active,
-.liked-controls .shuffle-btn:active {
+.liked-controls .shuffle-btn:active,
+.shuffle-all-btn:active {
   opacity: 0.8 !important;
   transform: none !important;
 }
@@ -389,8 +454,8 @@
 .artist-actions .download-btn,
 .playlist-actions .download-btn,
 .playlist-actions .add-songs-btn {
-  height: 32px !important;
-  line-height: 32px !important;
+  height: 34px !important;
+  line-height: 34px !important;
   border-radius: 8px !important;
   padding: 0 16px !important;
   background: var(--am-fill) !important;
@@ -449,7 +514,7 @@
 }
 
 /* ------------------------------------------------------------
-   5.6 SEGMENTED TABS & CHIPS
+   7. SEGMENTED TABS & CHIPS
    ------------------------------------------------------------ */
 .artist-detail .tabs,
 .plugin-view .tabs {
@@ -517,10 +582,10 @@
 }
 
 /* ------------------------------------------------------------
-   5.7 PLAYER
+   8. DESKTOP PLAYER BAR
    ------------------------------------------------------------ */
 .player-bar {
-  background: color-mix(in srgb, var(--am-bg) 78%, transparent) !important;
+  background: color-mix(in srgb, var(--am-player) 82%, transparent) !important;
   backdrop-filter: blur(30px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
   border-top: 1px solid var(--am-separator) !important;
@@ -567,55 +632,56 @@
 
 .controls-buttons .icon-btn.active,
 .controls-buttons .icon-btn.active svg,
-.controls-buttons .icon-btn.active :global(svg) {
+.controls-buttons .icon-btn.active :global(svg),
+.controls-buttons .icon-btn .repeat-one,
+.like-btn.liked,
+.like-btn.active {
   color: var(--am-red) !important;
 }
 
-/* Progress bar: 3px tall, track --am-fill, fill white at 80% (NOT RED!) */
-.progress-bar {
+/* Progress bar: 3px tall, track --am-fill, fill neutral white/black (not red) */
+.player-bar .progress-bar {
   height: 3px !important;
   border-radius: 2px !important;
   background-color: var(--am-fill) !important;
   transition: none !important;
 }
 
-.progress-bar:hover, .progress-bar.seeking {
+.player-bar .progress-bar:hover,
+.player-bar .progress-bar.seeking {
   height: 3px !important;
 }
 
-.progress-fill {
+.player-bar .progress-track {
+  background-color: var(--am-fill) !important;
   border-radius: 2px !important;
-  background: rgba(255, 255, 255, 0.80) !important;
 }
 
-:root[data-theme="light"] .progress-fill {
-  background: rgba(0, 0, 0, 0.70) !important;
+.player-bar .progress-fill {
+  border-radius: 2px !important;
+  background: var(--am-progress-fill) !important;
 }
 
-.progress-thumb {
+.player-bar .progress-thumb {
   width: 8px !important;
   height: 8px !important;
   border-radius: 50% !important;
-  background: #ffffff !important;
+  background: var(--am-thumb-bg) !important;
   box-shadow: none !important;
   opacity: 0 !important;
   transform: none !important;
   transition: opacity 120ms ease !important;
 }
 
-:root[data-theme="light"] .progress-thumb {
-  background: #1d1d1f !important;
-}
-
-.progress-bar:hover .progress-thumb,
-.progress-bar.seeking .progress-thumb {
+.player-bar .progress-bar:hover .progress-thumb,
+.player-bar .progress-bar.seeking .progress-thumb {
   opacity: 1 !important;
   transform: none !important;
 }
 
-.album-art {
-  border-radius: 4px !important;
-  box-shadow: none !important;
+.player-bar .album-art {
+  border-radius: 6px !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.22) !important;
 }
 
 .volume-bar {
@@ -626,18 +692,14 @@
 
 .volume-fill {
   border-radius: 2px !important;
-  background: rgba(255, 255, 255, 0.80) !important;
-}
-
-:root[data-theme="light"] .volume-fill {
-  background: rgba(0, 0, 0, 0.70) !important;
+  background: var(--am-progress-fill) !important;
 }
 
 /* ------------------------------------------------------------
-   5.8 TRACK LISTS
+   9. TRACK LISTS
    ------------------------------------------------------------ */
 .track-row {
-  min-height: 36px !important;
+  min-height: 38px !important;
   border-radius: 6px !important;
   margin: 0 !important;
   border: none !important;
@@ -709,12 +771,28 @@
   border: none !important;
 }
 
+.mobile-bar-btn.primary-pill {
+  background: var(--am-red) !important;
+  color: #ffffff !important;
+  border: none !important;
+}
+
+.jump-glyph.active,
+.scrubber-letter.active {
+  color: var(--am-red) !important;
+}
+
+.jump-bubble {
+  background: var(--am-red) !important;
+  color: #ffffff !important;
+}
+
 /* ------------------------------------------------------------
-   5.9 MENUS & DROPDOWNS
+   10. MENUS, DROPDOWNS, SIDE PANELS, MODALS & TOASTS
    ------------------------------------------------------------ */
 .context-menu,
 .dropdown-menu {
-  background: rgba(40, 40, 42, 0.82) !important;
+  background: var(--am-glass-menu) !important;
   backdrop-filter: blur(30px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
   border: 0.5px solid var(--am-separator) !important;
@@ -725,14 +803,13 @@
 
 :root[data-theme="light"] .context-menu,
 :root[data-theme="light"] .dropdown-menu {
-  background: rgba(246, 246, 246, 0.85) !important;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15) !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14) !important;
 }
 
 .menu-item,
 .dropdown-item {
-  border-radius: 5px !important;
-  padding: 5px 10px !important;
+  border-radius: 6px !important;
+  padding: 6px 10px !important;
   font-size: 13px !important;
   font-weight: 400 !important;
   color: var(--am-text) !important;
@@ -761,8 +838,27 @@
   margin: 4px 6px !important;
 }
 
+.queue-panel,
+.lyrics-panel,
+.connect-panel {
+  background: color-mix(in srgb, var(--am-bg) 84%, transparent) !important;
+  backdrop-filter: blur(30px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
+  border-color: var(--am-separator) !important;
+}
+
+.toast {
+  background: var(--am-glass-menu) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+  border: 0.5px solid var(--am-separator) !important;
+  border-radius: 12px !important;
+  color: var(--am-text) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25) !important;
+}
+
 /* ------------------------------------------------------------
-   5.10 SETTINGS
+   11. SETTINGS
    ------------------------------------------------------------ */
 .settings-sidebar {
   background: var(--am-sidebar) !important;
@@ -778,7 +874,7 @@
 }
 
 .settings-search-input:focus {
-  box-shadow: 0 0 0 3px rgba(250, 36, 60, 0.25) !important;
+  box-shadow: 0 0 0 3px var(--am-focus-ring) !important;
 }
 
 .sidebar-tab-btn {
@@ -804,7 +900,7 @@
 }
 
 .category-title {
-  font-size: 28px !important;
+  font-size: clamp(22px, 3vw, 28px) !important;
   font-weight: 700 !important;
   letter-spacing: -0.02em !important;
   color: var(--am-text) !important;
@@ -820,7 +916,7 @@
 .inner-section {
   background: color-mix(in srgb, var(--am-fill) 50%, transparent) !important;
   border: none !important;
-  border-radius: 10px !important;
+  border-radius: 12px !important;
   padding: 16px !important;
   margin-bottom: 16px !important;
   box-shadow: none !important;
@@ -841,51 +937,188 @@
 }
 
 /* ------------------------------------------------------------
-   5.11 FULLSCREEN PLAYER & LYRICS
+   12. FULLSCREEN PLAYER & LYRICS (Desktop, Tablet, TV, Mobile)
    ------------------------------------------------------------ */
-.fullscreen-player .lyric-line {
-  filter: blur(2.5px) !important;
-  opacity: 0.35 !important;
-  font-size: 34px !important;
+.fullscreen-player .art-container img,
+.fullscreen-player .desktop-art-wrapper img,
+.fullscreen-player .art-flip {
+  border-radius: 14px !important;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.48) !important;
+}
+
+.fullscreen-player .mini-header-art,
+.fullscreen-player .mini-header-art img {
+  border-radius: 6px !important;
+}
+
+.fullscreen-player .track-title,
+.fullscreen-player .desktop-title {
   font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  color: #ffffff !important;
+}
+
+.fullscreen-player .track-artist,
+.fullscreen-player .desktop-subtitle {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+.fullscreen-player .track-album,
+.fullscreen-player .desktop-album-context {
+  color: rgba(255, 255, 255, 0.54) !important;
+}
+
+/* Apple Music Now Playing scrubber */
+.fullscreen-player .progress-track {
+  background: rgba(255, 255, 255, 0.22) !important;
+  border-radius: 9999px !important;
+}
+
+.fullscreen-player .progress-fill {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border-radius: 9999px !important;
+}
+
+.fullscreen-player .progress-thumb {
+  background: #ffffff !important;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35) !important;
+}
+
+.fullscreen-player .scrubber-meta-row .time {
+  color: rgba(255, 255, 255, 0.62) !important;
+}
+
+/* Apple Music Now Playing transport: crisp white glyphs, pill active state */
+.fullscreen-player .play-btn,
+.fullscreen-player .play-btn.large,
+.fullscreen-player .play-btn.compact-play-btn {
+  background: transparent !important;
+  color: #ffffff !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+.fullscreen-player .player-controls .icon-btn,
+.fullscreen-player .compact-transport-buttons .icon-btn {
+  color: rgba(255, 255, 255, 0.78) !important;
+  background: transparent !important;
+}
+
+.fullscreen-player .player-controls .icon-btn.active,
+.fullscreen-player .player-controls .icon-btn.shuffle-repeat.active {
+  background: rgba(255, 255, 255, 0.20) !important;
+  color: #ffffff !important;
+  border-radius: 10px !important;
+}
+
+.fullscreen-player .mobile-like-btn.liked,
+.fullscreen-player .action-btn.liked {
+  color: var(--am-red) !important;
+}
+
+/* Desktop Fullscreen segmented tabs (Lyrics / Queue) */
+.fullscreen-player .tab-switcher {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border-radius: 9999px !important;
+  padding: 3px !important;
+  border: none !important;
+}
+
+.fullscreen-player .tab-switcher .tab-btn {
+  border-radius: 9999px !important;
+  color: rgba(255, 255, 255, 0.70) !important;
+  font-weight: 500 !important;
+}
+
+.fullscreen-player .tab-switcher .tab-btn.active {
+  background: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
+
+/* Mobile Fullscreen compact lyrics preview card & bottom dock */
+.fullscreen-player .compact-lyrics-mobile {
+  background: rgba(255, 255, 255, 0.12) !important;
+  backdrop-filter: blur(20px) saturate(160%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(160%) !important;
+  border: none !important;
+  border-radius: 14px !important;
+}
+
+.fullscreen-player .dock-action-btn {
+  color: rgba(255, 255, 255, 0.68) !important;
+  border-radius: 12px !important;
+}
+
+.fullscreen-player .dock-action-btn.active {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+
+.fullscreen-player .dock-active-indicator {
+  display: none !important;
+}
+
+/* Synced Lyrics (responsive across phones, tablets, TVs, and desktops) */
+.fullscreen-player .lyric-line {
+  filter: blur(2px) !important;
+  opacity: 0.38 !important;
+  font-size: clamp(22px, 3.2vw, 34px) !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.015em !important;
   text-align: left !important;
   transform: none !important;
-  transition: filter 220ms ease, opacity 220ms ease !important;
+  transition: filter 220ms ease, opacity 220ms ease, transform 220ms ease !important;
+}
+
+html.layout-mobile .fullscreen-player .lyric-line {
+  font-size: clamp(20px, 5.5vw, 26px) !important;
+  filter: blur(1.5px) !important;
 }
 
 .fullscreen-player .lyric-line:hover {
   filter: blur(0px) !important;
-  opacity: 0.75 !important;
+  opacity: 0.78 !important;
 }
 
 .fullscreen-player .lyric-line.current,
 .fullscreen-player .lyric-line.active {
   filter: blur(0px) !important;
   opacity: 1 !important;
-  transform: scale(1.04) !important;
+  transform: scale(1.03) !important;
+  transform-origin: left center !important;
   font-weight: 700 !important;
   color: #ffffff !important;
-  text-shadow: 0 0 16px rgba(255, 255, 255, 0.15) !important;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.16) !important;
 }
 
 /* ------------------------------------------------------------
-   5.12 MOBILE
+   13. MOBILE, TABLET & SMART TV CHROME
    ------------------------------------------------------------ */
 .bottom-nav {
-  background: var(--am-sidebar) !important;
+  background: color-mix(in srgb, var(--am-bg) 82%, transparent) !important;
   backdrop-filter: blur(30px) saturate(180%) !important;
   -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
-  border-top: 1px solid var(--am-separator) !important;
+  border-top: 0.5px solid var(--am-separator) !important;
   box-shadow: none !important;
 }
 
+/* Apple Music mobile tab bar highlights icon + label in red without a top bar */
+html.layout-mobile .bottom-nav .active-pill-slider {
+  display: none !important;
+}
+
 .bottom-nav .nav-item {
+  background: transparent !important;
   color: var(--am-text-2) !important;
   font-size: 10px !important;
+  font-weight: 500 !important;
 }
 
 .bottom-nav .nav-item.active {
+  background: transparent !important;
   color: var(--am-red) !important;
+  font-weight: 600 !important;
 }
 
 .bottom-nav .nav-item.active svg,
@@ -893,27 +1126,83 @@
   color: var(--am-red) !important;
 }
 
+/* Tablet / Landscape & Smart TV side rail */
+html.layout-wide-mobile .bottom-nav,
+html.layout-tv .bottom-nav {
+  background: var(--am-sidebar) !important;
+  border-top: none !important;
+  border-right: 1px solid var(--am-separator) !important;
+}
+
+html.layout-wide-mobile .bottom-nav .active-pill-slider::after,
+html.layout-tv .bottom-nav .active-pill-slider::after {
+  background: color-mix(in srgb, var(--am-red) 14%, transparent) !important;
+  border-radius: 10px !important;
+}
+
+/* Mobile Floating Mini Player */
 .mobile-mini-player {
-  background: var(--am-bg-elevated) !important;
-  backdrop-filter: blur(30px) !important;
-  border-radius: 12px !important;
-  border: none !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25) !important;
+  background: color-mix(in srgb, var(--am-bg-elevated) 86%, transparent) !important;
+  backdrop-filter: blur(30px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
+  border-radius: 14px !important;
+  border: 0.5px solid var(--am-separator) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28) !important;
+}
+
+.mobile-mini-player .mini-cover {
+  border-radius: 6px !important;
 }
 
 .mini-progress-fill {
-  background-color: rgba(255, 255, 255, 0.85) !important;
+  background-color: var(--am-progress-fill) !important;
 }
 
-:root[data-theme="light"] .mini-progress-fill {
-  background-color: rgba(0, 0, 0, 0.75) !important;
+.mobile-mini-player .control-btn.like-btn.active,
+.mobile-mini-player .control-btn.like-btn.liked {
+  color: var(--am-red) !important;
+}
+
+/* Tablet / Wide-Mobile / TV Full-width Bottom Player */
+html.layout-wide-mobile .mobile-mini-player,
+html.layout-tv .mobile-mini-player {
+  border-radius: 0 !important;
+  border: none !important;
+  border-top: 1px solid var(--am-separator) !important;
+  box-shadow: none !important;
+  background: color-mix(in srgb, var(--am-player) 86%, transparent) !important;
+}
+
+.wide-slider-track {
+  background: var(--am-fill) !important;
+  height: 3px !important;
+  border-radius: 2px !important;
+}
+
+.wide-slider-fill {
+  background: var(--am-progress-fill) !important;
+  border-radius: 2px !important;
+}
+
+.wide-slider-thumb {
+  background: var(--am-thumb-bg) !important;
+}
+
+html.layout-mobile .mobile-menu-sheet {
+  background: color-mix(in srgb, var(--am-bg-elevated) 92%, transparent) !important;
+  backdrop-filter: blur(30px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
+  border-radius: 20px 20px 0 0 !important;
+  border-top: 0.5px solid var(--am-separator) !important;
 }
 
 /* ------------------------------------------------------------
-   6. MOTION & 7. SHADOWS
+   14. MOTION & SCROLLBARS
    ------------------------------------------------------------ */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
