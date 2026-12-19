@@ -11,6 +11,7 @@
   import { exportLogFile } from "$lib/api/tauri";
   import { formatAppVersionLabel } from "$lib/version";
   import { openSubscribePortal } from "$lib/stores/sync";
+  import { resetAllHints } from "$lib/stores/onboarding";
   import { addToast } from "$lib/stores/toast";
 
   export let open: boolean = true;
@@ -310,6 +311,17 @@
             <Icon name="server" size={13} />
             <span>{$_('settings.dockerSetupGuide', { default: 'Docker Server' })}</span>
           </a>
+          <button
+            type="button"
+            class="btn-outline-compact"
+            on:click={() => {
+              resetAllHints();
+              addToast($_('onboarding.tipsReset', { default: 'Quick tips reset. They will appear as you explore.' }), 'info');
+            }}
+          >
+            <Icon name="refresh-cw" size={13} />
+            <span>{$_('onboarding.showTipsAgain', { default: 'Show Quick Tips Again' })}</span>
+          </button>
         </div>
       </div>
     </div>

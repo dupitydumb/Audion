@@ -46,6 +46,7 @@
     import { customArtworks } from "$lib/stores/customArtwork";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
+    import { seenHints, dismissHint } from "$lib/stores/onboarding";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import { isMobile } from "$lib/stores/mobile";
     import { albums } from "$lib/stores/library";
@@ -836,13 +837,16 @@
                     <Icon name="lyrics" size={18} />
                 </button>
                 <button
-                    class="icon-btn"
+                    class="icon-btn plugin-drawer-trigger"
                     class:active={$pluginDrawerOpen}
-                    on:click={() => pluginDrawerOpen.set(true)}
+                    on:click={() => { dismissHint("plugin-drawer"); pluginDrawerOpen.set(true); }}
                     title={$_('player.pluginActions')}
                     aria-label={$_('player.pluginActions')}
                 >
                     <Icon name="plugin" size={18} />
+                    {#if uiSlotManager.getSlotContent("playerbar:menu").length > 0 && !$seenHints.includes("plugin-drawer")}
+                        <span class="plugin-hint-dot" aria-hidden="true"></span>
+                    {/if}
                 </button>
             </div>
 
@@ -1041,10 +1045,13 @@
                         <button
                             class="overflow-menu-item"
                             class:active={$pluginDrawerOpen}
-                            on:click={() => { pluginDrawerOpen.set(true); showOverflowMenu = false; }}
+                            on:click={() => { dismissHint("plugin-drawer"); pluginDrawerOpen.set(true); showOverflowMenu = false; }}
                         >
                             <Icon name="plugin" size={16} />
                             <span>{$_('player.pluginActions')}</span>
+                            {#if uiSlotManager.getSlotContent("playerbar:menu").length > 0 && !$seenHints.includes("plugin-drawer")}
+                                <span class="overflow-hint-dot" aria-hidden="true"></span>
+                            {/if}
                         </button>
 
                         <button
@@ -2243,5 +2250,30 @@
             margin: 0 !important;
             padding: 0 !important;
         }
+    }
+
+    .plugin-drawer-trigger {
+        position: relative;
+    }
+
+    .plugin-hint-dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 7px;
+        height: 7px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--accent-primary);
+        box-shadow: 0 0 0 2px var(--bg-base);
+        pointer-events: none;
+    }
+
+    .overflow-hint-dot {
+        margin-left: auto;
+        width: 7px;
+        height: 7px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--accent-primary);
+        flex-shrink: 0;
     }
 </style>

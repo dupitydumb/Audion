@@ -44,6 +44,7 @@
     import { customArtworks } from "$lib/stores/customArtwork";
     import { appSettings } from "$lib/stores/settings";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
+    import { dismissHint } from "$lib/stores/onboarding";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
     import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
     import { likedTrackIds } from "$lib/stores/liked";
@@ -153,6 +154,7 @@
                 label: $_("nav.actions", { default: "Actions" }),
                 icon: "zap",
                 action: () => {
+                    dismissHint("plugin-drawer");
                     pluginDrawerOpen.set(true);
                 },
             });

@@ -27,6 +27,7 @@
             {actionLabel}
         </button>
     {/if}
+    <slot name="secondary" />
 </div>
 
 <style>

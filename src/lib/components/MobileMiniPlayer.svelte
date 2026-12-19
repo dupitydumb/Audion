@@ -40,6 +40,8 @@
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
   import Icon from "$lib/components/Icon.svelte";
+  import FeatureHint from "$lib/components/FeatureHint.svelte";
+  import { dismissHint } from "$lib/stores/onboarding";
   import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
   import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
@@ -545,6 +547,7 @@
     if (axis === "y") {
       const action = evaluateVerticalGesture(finalDy, vy, canDismissBySwipe);
       if (action === "expand") {
+        dismissHint("mobile-mini-gestures");
         dragX = 0;
         dragY = 0;
         swipeAxis = null;
@@ -552,6 +555,7 @@
         return;
       }
       if (action === "dismiss") {
+        dismissHint("mobile-mini-gestures");
         hapticImpact("light");
         animateDismissDown(curDragY, vy);
         return;
@@ -564,6 +568,7 @@
       const containerWidth = miniPlayerEl?.clientWidth || 320;
       const skip = evaluateHorizontalSwipe(finalDx, vx, containerWidth);
       if (skip === "next") {
+        dismissHint("mobile-mini-gestures");
         if (!swipeReadyHapticSent) hapticImpact("light");
         swipeReadyHapticSent = false;
         setPendingSlideDir(-1, curDragX);
@@ -574,6 +579,7 @@
         return;
       }
       if (skip === "prev") {
+        dismissHint("mobile-mini-gestures");
         if (!swipeReadyHapticSent) hapticImpact("light");
         swipeReadyHapticSent = false;
         setPendingSlideDir(1, curDragX);
@@ -678,6 +684,14 @@
     in:fly={{ y: 50, duration: isReducedMotion() ? 0 : 250 }}
     out:fly={{ y: dismissedByDrag ? 0 : 50, duration: (dismissedByDrag || isReducedMotion()) ? 0 : 200 }}
   >
+    <FeatureHint
+      id="mobile-mini-gestures"
+      icon="info"
+      text={$_("onboarding.miniPlayerGestures", {
+        default: "Swipe left/right to skip • Swipe up for fullscreen",
+      })}
+      show={Boolean($currentTrack) && !$isWideMobile}
+    />
     <!-- Display-only 2px hairline progress indicator at the top -->
     <div class="mini-progress-bar" class:loading={$isTrackLoading} aria-hidden="true">
       {#if isLive}
