@@ -480,6 +480,15 @@
             >
                 <Icon name="search" size={20} />
             </button>
+            <button
+                type="button"
+                class="header-icon-btn"
+                on:click={goToSettings}
+                title={$_("sidebar.settings")}
+                aria-label={$_("sidebar.settings")}
+            >
+                <Icon name="settings" size={20} />
+            </button>
             {#if !isLibraryEmpty || hasPluginActions}
                 <button
                     type="button"
@@ -491,15 +500,6 @@
                     <Icon name="more-vertical" size={20} />
                 </button>
             {/if}
-            <button
-                type="button"
-                class="header-icon-btn"
-                on:click={goToSettings}
-                title={$_("sidebar.settings")}
-                aria-label={$_("sidebar.settings")}
-            >
-                <Icon name="settings" size={20} />
-            </button>
         </div>
     </header>
 
