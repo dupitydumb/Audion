@@ -205,10 +205,12 @@
                         {/if}
                     </span>
                     <span class="menu-item-label">{item.label}</span>
-                    <Icon
-                        name={$isMobile && activeSubmenu === item.label ? "chevron-down" : "chevron-right"}
-                        size={$isMobile ? 18 : 14}
-                    />
+                    <span class="menu-chevron" aria-hidden="true">
+                        <Icon
+                            name={$isMobile && activeSubmenu === item.label ? "chevron-down" : "chevron-right"}
+                            size={$isMobile ? 18 : 14}
+                        />
+                    </span>
                     {#if activeSubmenu === item.label}
                         <div
                             class="submenu"
@@ -218,9 +220,12 @@
                             out:submenuOut
                         >
                             {#each item.submenu as subitem}
-                                {#if subitem.type !== 'separator'}
+                                {#if subitem.type === 'separator'}
+                                    <div class="menu-separator"></div>
+                                {:else}
                                     <button
                                         class="menu-item"
+                                        class:danger={subitem.danger}
                                         class:disabled={subitem.disabled}
                                         disabled={subitem.disabled}
                                         on:click|stopPropagation={() =>
@@ -267,12 +272,14 @@
 <style>
     .context-menu {
         position: fixed;
-        background-color: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        padding: var(--spacing-xs);
-        min-width: 160px;
-        box-shadow: var(--shadow-lg);
+        background-color: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+        border-radius: var(--radius-lg, 12px);
+        padding: 6px;
+        min-width: 196px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), 0 2px 8px rgba(0, 0, 0, 0.2);
         z-index: var(--z-sheet, 3000);
         display: flex;
         flex-direction: column;
@@ -349,35 +356,73 @@
         width: 100%;
     }
 
+    .menu-chevron {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--text-subdued);
+        transition: color var(--transition-fast), transform var(--transition-fast);
+    }
+
     .menu-item.has-submenu:hover,
     .menu-item.has-submenu.active {
         background-color: var(--bg-highlight);
     }
 
+    .menu-item.has-submenu.active .menu-chevron {
+        color: var(--accent-primary);
+        transform: translateX(1px);
+    }
+
     .submenu {
         position: absolute;
-        left: 100%;
-        top: 0;
-        min-width: 160px;
-        max-height: 300px;
+        left: calc(100% + 6px);
+        top: -6px;
+        min-width: 200px;
+        max-width: 300px;
+        max-height: 320px;
         overflow-y: auto;
-        background-color: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        padding: var(--spacing-xs);
-        box-shadow: var(--shadow-lg);
+        background-color: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border: 1px solid color-mix(in srgb, var(--border-color) 85%, transparent);
+        border-radius: var(--radius-lg, 12px);
+        padding: 6px;
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), 0 2px 8px rgba(0, 0, 0, 0.2);
         display: flex;
         flex-direction: column;
     }
 
+    /* Invisible hover bridge across the 6px gap so diagonal pointer travel stays open */
+    .submenu::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: -10px;
+        width: 10px;
+    }
+
     .submenu.flip-left {
         left: auto;
-        right: 100%;
+        right: calc(100% + 6px);
+    }
+
+    .submenu.flip-left::before {
+        left: auto;
+        right: -10px;
     }
 
     .submenu.flip-up {
         top: auto;
-        bottom: 0;
+        bottom: -6px;
+    }
+
+    .submenu .menu-item-label {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     /* ── Mobile (uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css) ── */
@@ -423,18 +468,42 @@
         width: 22px;
     }
 
+    :global(html.layout-mobile) .menu-item.has-submenu.active {
+        background-color: color-mix(in srgb, var(--surface-subtle, var(--bg-surface)) 72%, transparent);
+    }
+
+    :global(html.layout-mobile) .menu-item.has-submenu.active .menu-chevron {
+        color: var(--accent-primary);
+        transform: none;
+    }
+
     :global(html.layout-mobile) .submenu {
         position: static;
-        width: 100%;
-        flex-basis: 100%;
-        margin-top: var(--spacing-xs);
-        margin-left: 0;
-        padding: 0 0 0 var(--spacing-md);
+        width: auto;
+        min-width: 0;
+        max-width: none;
+        flex-basis: calc(100% - 14px);
+        margin: 6px 0 4px 14px;
+        padding: 4px 6px;
         border: none;
-        background-color: transparent;
+        border-left: 2px solid color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
+        border-radius: 0 var(--radius-md) var(--radius-md) 0;
+        background-color: color-mix(in srgb, var(--bg-surface) 72%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
         box-shadow: none;
         max-height: 260px;
         overflow-y: auto;
         overscroll-behavior: contain;
+    }
+
+    :global(html.layout-mobile) .submenu::before {
+        content: none;
+    }
+
+    :global(html.layout-mobile) .submenu .menu-item-label {
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
     }
 </style>

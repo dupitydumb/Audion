@@ -238,6 +238,7 @@
         isUnavailable: false,
         variant: onlyAddToPlaylist ? 'playlist-only' : 'player',
         onAfterDelete: toggleFullScreen,
+        onShareLyricCard: $lyricsData?.lines?.length ? () => (showLyricCardModal = true) : undefined,
         t: $_,
       }),
     });

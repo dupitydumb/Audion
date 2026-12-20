@@ -49,6 +49,17 @@ import {
     type PluginMenuSurface,
 } from '$lib/plugins/context-menu';
 import { appSettings } from '$lib/stores/settings';
+import {
+    sleepTimerActive,
+    sleepTimerMode,
+    sleepTimerLastDurationMinutes,
+    sleepTimerFadeEnabled,
+    SLEEP_TIMER_PRESETS,
+    startSleepTimer,
+    startSleepTimerEndOfTrack,
+    stopSleepTimer,
+    toggleSleepTimerFade,
+} from '$lib/stores/sleepTimer';
 
 async function prepareTracksForDeletion(trackIds: Set<number>): Promise<void> {
     const playing = get(currentTrack);
@@ -357,6 +368,96 @@ function buildMoveToPlaylistItem(
     };
 }
 
+/**
+ * Groups share / send actions into a single dropdown when there are 2+ actions,
+ * or returns a direct flat item when there is only 1 (avoiding 1-item submenus).
+ */
+function buildShareItem(
+    t: Tfn,
+    options: {
+        primaryLabel: string;
+        onPrimary: () => void;
+        onShareLyricCard?: () => void;
+        sendLabel?: string;
+        onSendToDevice?: () => void;
+    },
+): ContextMenuItem {
+    const subitems: ContextMenuItem[] = [
+        {
+            label: options.primaryLabel,
+            icon: 'share',
+            action: options.onPrimary,
+        },
+    ];
+
+    if (options.onShareLyricCard) {
+        subitems.push({
+            label: t('lyrics.shareCard', { default: 'Share Lyric Card' }),
+            icon: 'lyrics',
+            action: options.onShareLyricCard,
+        });
+    }
+
+    if (options.onSendToDevice && options.sendLabel) {
+        subitems.push({
+            label: options.sendLabel,
+            icon: 'wifi',
+            action: options.onSendToDevice,
+        });
+    }
+
+    if (subitems.length === 1) {
+        return subitems[0];
+    }
+
+    return {
+        label: t('common.share', { default: 'Share' }),
+        icon: 'share',
+        submenu: subitems,
+    };
+}
+
+function buildSleepTimerItem(t: Tfn): ContextMenuItem {
+    const active = get(sleepTimerActive);
+    const mode = get(sleepTimerMode);
+    const lastMinutes = get(sleepTimerLastDurationMinutes);
+    const fadeOn = get(sleepTimerFadeEnabled);
+
+    const submenu: ContextMenuItem[] = [
+        ...SLEEP_TIMER_PRESETS.map((minutes) => ({
+            label: `${minutes}m`,
+            icon: active && mode === 'duration' && lastMinutes === minutes ? ('check' as const) : undefined,
+            action: () => startSleepTimer(minutes),
+        })),
+        {
+            label: t('player.endOfTrack'),
+            icon: active && mode === 'end_of_track' ? ('check' as const) : undefined,
+            action: () => startSleepTimerEndOfTrack(),
+        },
+        SEP,
+        {
+            label: `${t('player.sleepTimerFade')}: ${fadeOn ? 'ON' : 'OFF'}`,
+            icon: 'volume-2',
+            action: () => toggleSleepTimerFade(),
+        },
+    ];
+
+    if (active) {
+        submenu.push(SEP, {
+            label: t('common.cancel'),
+            icon: 'x',
+            danger: true,
+            action: () => stopSleepTimer(),
+        });
+    }
+
+    return {
+        label: t('player.sleepTimer'),
+        icon: 'moon',
+        submenu,
+    };
+}
+
 // public option types==========================================================================
 
 export interface TrackMenuOptions {
@@ -412,6 +513,8 @@ export interface TrackMenuOptions {
     onMetadataOpen?: (track: Track) => void;
     /** called after successful delete (e.g. FullscreenPlayer passes toggleFullScreen) */
     onAfterDelete?: () => void;
+    /** optional callback to open the Share Lyric Card modal (player variant) */
+    onShareLyricCard?: () => void;
     /** optional override for Go to Album (e.g. in-Discover navigation) */
     onGoToAlbum?: (track: Track) => void;
     /** optional override for Go to Artist (e.g. in-Discover navigation) */
@@ -655,6 +758,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
 
     // home (DesktopHome cards)===========================================================
     if (variant === 'home') {
+        const canSendHome = get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local');
         return mergePluginContextMenuItems([
             { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
             {
@@ -667,16 +771,6 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 },
             },
             likeItem,
-            {
-                label: t('contextMenu.shareSong'),
-                icon: 'share',
-                action: () => openShareSongModal(track),
-            },
-            ...(get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local') ? [{
-                label: t('transfer.sendToDevice'),
-                icon: 'wifi',
-                action: () => openLanTransferModal('send', [track.id]),
-            }] : []),
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists),
             {
@@ -685,6 +779,12 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 action: () => { if (track.album_id) goToAlbumDetail(track.album_id); },
                 disabled: !track.album_id,
             },
+            buildShareItem(t, {
+                primaryLabel: t('contextMenu.shareSong'),
+                onPrimary: () => openShareSongModal(track),
+                sendLabel: t('transfer.sendToDevice'),
+                onSendToDevice: canSendHome ? () => openLanTransferModal('send', [track.id]) : undefined,
+            }),
         ], 'track', trackMenuCtx);
     }
 
@@ -693,6 +793,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
 
     // player (FullscreenPlayer full menu) ======================================================
     if (variant === 'player') {
+        const canSendPlayer = get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local');
         return mergePluginContextMenuItems([
             {
                 label: t('contextMenu.addToQueue'),
@@ -703,18 +804,16 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 },
             },
             likeItem,
-            SEP,
             addToPlaylistItem,
-            {
-                label: t('contextMenu.shareSong'),
-                icon: 'share',
-                action: () => openShareSongModal(track),
-            },
-            ...(get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local') ? [{
-                label: t('transfer.sendToDevice'),
-                icon: 'wifi',
-                action: () => openLanTransferModal('send', [track.id]),
-            }] : []),
+            SEP,
+            buildShareItem(t, {
+                primaryLabel: t('player.shareSongCard', { default: 'Share Song Card' }),
+                onPrimary: () => openShareSongModal(track),
+                onShareLyricCard: opts.onShareLyricCard,
+                sendLabel: t('transfer.sendToDevice'),
+                onSendToDevice: canSendPlayer ? () => openLanTransferModal('send', [track.id]) : undefined,
+            }),
+            buildSleepTimerItem(t),
             SEP,
             {
                 label: t('contextMenu.deleteFromLibrary'),
@@ -753,13 +852,15 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     }
 
     // full (TrackList, SearchResults)========================================================================
-    //
-
     const isCatalogTrack = track.id < 0;
+    const localSendIds = get(appSettings).remoteControlEnabled
+        ? targetTracks
+            .filter((tr) => !tr.source_type || tr.source_type === 'local')
+            .map((tr) => tr.id)
+        : [];
 
     const items: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
-        SEP,
         {
             label: withCount(t('contextMenu.addToQueue')),
             icon: 'queue',
@@ -775,73 +876,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         },
         likeItem,
         SEP,
-        {
-            label: t('contextMenu.download'),
-            icon: 'download',
-            disabled: !canDownload(track) || (isUnavailable && !isTidalAvailable && !track.local_src),
-            action: async () => {
-                if (needsDownloadLocation()) {
-                    addToast(t('contextMenu.configureDownloadLocation'), 'error');
-                    return;
-                }
-                addToast(`Downloading "${track.title}"...`, 'info');
-                try {
-                    await downloadTrack(track);
-                    addToast(`Downloaded "${track.title}"`, 'success');
-                } catch (err) {
-                    console.error('[contextMenus] downloadTrack failed:', err);
-                    addToast(`Failed to download "${track.title}"`, 'error');
-                }
-            },
-        },
-        SEP,
         addToPlaylistItem,
-        ...(!isCatalogTrack ? [
-            SEP,
-            buildChangeArtworkItem(t, 'track', track.id, () => {
-                opts.onArtworkCacheInvalidate?.(track.id);
-            }),
-        ] : []),
-        SEP,
-        buildGoToArtistItem(
-            t,
-            track.artist,
-            track.artists,
-            opts.onGoToArtist ? (name) => opts.onGoToArtist!(name, track) : undefined,
-        ),
-        {
-            label: t('contextMenu.goToAlbum'),
-            icon: 'disc',
-            action: () => {
-                if (opts.onGoToAlbum) opts.onGoToAlbum(track);
-                else if (track.album_id) goToAlbumDetail(track.album_id);
-            },
-            disabled: opts.onGoToAlbum ? (!track.album && !track.album_id) : !track.album_id,
-        },
-        SEP,
-        {
-            label: t('contextMenu.showMoreInfo'),
-            icon: 'info',
-            action: () => opts.onMetadataOpen?.(track),
-        },
-        {
-            label: t('contextMenu.shareSong'),
-            icon: 'share',
-            action: () => openShareSongModal(track),
-        },
-        ...(() => {
-            if (!get(appSettings).remoteControlEnabled) return [];
-            const localIds = targetTracks
-                .filter((tr) => !tr.source_type || tr.source_type === 'local')
-                .map((tr) => tr.id);
-            return localIds.length > 0 ? [{
-                label: localIds.length === 1
-                    ? t('transfer.sendToDevice')
-                    : t('transfer.sendTracksToDevice', { values: { count: localIds.length } }),
-                icon: 'wifi',
-                action: () => openLanTransferModal('send', localIds),
-            }] : [];
-        })(),
     ];
 
     if (playlistId) {
@@ -905,6 +940,64 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             },
         );
     }
+
+    items.push(
+        {
+            label: t('contextMenu.download'),
+            icon: 'download',
+            disabled: !canDownload(track) || (isUnavailable && !isTidalAvailable && !track.local_src),
+            action: async () => {
+                if (needsDownloadLocation()) {
+                    addToast(t('contextMenu.configureDownloadLocation'), 'error');
+                    return;
+                }
+                addToast(`Downloading "${track.title}"...`, 'info');
+                try {
+                    await downloadTrack(track);
+                    addToast(`Downloaded "${track.title}"`, 'success');
+                } catch (err) {
+                    console.error('[contextMenus] downloadTrack failed:', err);
+                    addToast(`Failed to download "${track.title}"`, 'error');
+                }
+            },
+        },
+        ...(!isCatalogTrack ? [
+            buildChangeArtworkItem(t, 'track', track.id, () => {
+                opts.onArtworkCacheInvalidate?.(track.id);
+            }),
+        ] : []),
+        SEP,
+        buildGoToArtistItem(
+            t,
+            track.artist,
+            track.artists,
+            opts.onGoToArtist ? (name) => opts.onGoToArtist!(name, track) : undefined,
+        ),
+        {
+            label: t('contextMenu.goToAlbum'),
+            icon: 'disc',
+            action: () => {
+                if (opts.onGoToAlbum) opts.onGoToAlbum(track);
+                else if (track.album_id) goToAlbumDetail(track.album_id);
+            },
+            disabled: opts.onGoToAlbum ? (!track.album && !track.album_id) : !track.album_id,
+        },
+        {
+            label: t('contextMenu.showMoreInfo'),
+            icon: 'info',
+            action: () => opts.onMetadataOpen?.(track),
+        },
+        buildShareItem(t, {
+            primaryLabel: t('contextMenu.shareSong'),
+            onPrimary: () => openShareSongModal(track),
+            sendLabel: localSendIds.length === 1
+                ? t('transfer.sendToDevice')
+                : t('transfer.sendTracksToDevice', { values: { count: localSendIds.length } }),
+            onSendToDevice: localSendIds.length > 0
+                ? () => openLanTransferModal('send', localSendIds)
+                : undefined,
+        }),
+    );
 
     // per-track deletable check
     // (matters for bulk: a mixed selection may have some local and some streaming-only tracks)
@@ -1018,33 +1111,28 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             },
         ] : []),
         ...(showPlay || showAddToQueue ? [SEP] : []),
-        ...(showPin ? [
-            buildPinItem(t, 'album', album.id),
-            SEP,
-        ] : []),
+        ...(showPin ? [buildPinItem(t, 'album', album.id)] : []),
         ...(showChangeArtwork ? [buildChangeArtworkItem(t, 'album', album.id)] : []),
-        {
-            label: t('contextMenu.shareAlbum'),
-            icon: 'share',
-            action: () => openShareAlbumModal(album),
-        },
-        ...(get(appSettings).remoteControlEnabled ? [{
-            label: t('transfer.sendAlbumToDevice'),
-            icon: 'wifi',
-            action: async () => {
-                const tracks = await getTracksByAlbum(album.id);
-                const localIds = tracks
-                    .filter((tr) => !tr.source_type || tr.source_type === 'local')
-                    .map((tr) => tr.id);
-                if (localIds.length === 0) {
-                    addToast(t('transfer.noLocalInAlbum'), 'warning');
-                    return;
+        buildShareItem(t, {
+            primaryLabel: t('contextMenu.shareAlbum'),
+            onPrimary: () => openShareAlbumModal(album),
+            sendLabel: t('transfer.sendAlbumToDevice'),
+            onSendToDevice: get(appSettings).remoteControlEnabled
+                ? async () => {
+                    const tracks = await getTracksByAlbum(album.id);
+                    const localIds = tracks
+                        .filter((tr) => !tr.source_type || tr.source_type === 'local')
+                        .map((tr) => tr.id);
+                    if (localIds.length === 0) {
+                        addToast(t('transfer.noLocalInAlbum'), 'warning');
+                        return;
+                    }
+                    openLanTransferModal('send', localIds);
                 }
-                openLanTransferModal('send', localIds);
-            },
-        }] : []),
+                : undefined,
+        }),
         ...(showGoToArtist ? [
-            ...(showChangeArtwork ? [SEP] : []),
+            SEP,
             {
                 label: t('contextMenu.goToArtist'),
                 icon: 'user',
@@ -1164,14 +1252,8 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
             },
         ] : []),
         ...(showPlay || showAddToQueue ? [SEP] : []),
-        ...(showPin ? [
-            buildPinItem(t, 'artist', artist.name),
-            SEP,
-        ] : []),
-        ...(showChangeArtwork ? [
-            buildChangeArtworkItem(t, 'artist', artist.name),
-            SEP,
-        ] : []),
+        ...(showPin ? [buildPinItem(t, 'artist', artist.name)] : []),
+        ...(showChangeArtwork ? [buildChangeArtworkItem(t, 'artist', artist.name)] : []),
         addToPlaylistItem,
     ];
 
@@ -1232,6 +1314,12 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             },
         };
 
+    const playlistLocalIds = get(appSettings).remoteControlEnabled
+        ? (tracks ?? [])
+            .filter((tr) => !tr.source_type || tr.source_type === 'local')
+            .map((tr) => tr.id)
+        : [];
+
     const playlistItems: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
         {
@@ -1240,34 +1328,16 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             action: onAddToQueue,
             disabled: queueAndExportDisabled,
         },
-        SEP,
         ...(onExportZip ? [
             {
                 label: queueAndExportLabel(t('contextMenu.exportToZip')),
-                icon: 'download',
+                icon: 'download' as const,
                 disabled: queueAndExportDisabled,
                 action: onExportZip,
             },
-            SEP,
         ] : []),
-        buildPinItem(t, 'playlist', playlist.id),
-        {
-            label: t('contextMenu.sharePlaylist'),
-            icon: 'share',
-            action: () => openSharePlaylistModal(playlist, tracks),
-        },
-        ...(() => {
-            if (!get(appSettings).remoteControlEnabled) return [];
-            const localIds = (tracks ?? [])
-                .filter((tr) => !tr.source_type || tr.source_type === 'local')
-                .map((tr) => tr.id);
-            return localIds.length > 0 ? [{
-                label: t('transfer.sendPlaylistToDevice'),
-                icon: 'wifi',
-                action: () => openLanTransferModal('send', localIds, playlist.name),
-            }] : [];
-        })(),
         SEP,
+        buildPinItem(t, 'playlist', playlist.id),
         { ...renameItem, icon: 'edit' },
         buildChangeCoverItem(t, playlist.id, coverInput),
         ...(onRemoveCover ? [{
@@ -1276,6 +1346,14 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             danger: true,
             action: onRemoveCover,
         }] : []),
+        buildShareItem(t, {
+            primaryLabel: t('contextMenu.sharePlaylist'),
+            onPrimary: () => openSharePlaylistModal(playlist, tracks),
+            sendLabel: t('transfer.sendPlaylistToDevice'),
+            onSendToDevice: playlistLocalIds.length > 0
+                ? () => openLanTransferModal('send', playlistLocalIds, playlist.name)
+                : undefined,
+        }),
         SEP,
         {
             label: t('contextMenu.deletePlaylist'),
