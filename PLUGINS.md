@@ -200,6 +200,9 @@ api.off('trackChange', onTrack);
 - `api.library.addTrackToPlaylist(playlistId, trackId)` — Add a track to a playlist.
 - `api.library.updatePlaylistCover(playlistId, coverUrl)` — Update playlist cover image (`string | null`).
 - `api.library.updateTrackCoverUrl(trackId, coverUrl)` — Update track cover image (`string | null`).
+- `api.library.updateTrackMetadata(trackId, metadata, options?)` — Update track metadata fields in SQLite (and optionally write tags back to the audio file).
+  - `metadata`: `{ title?, artist?, album?, track_number?, disc_number?, duration?, cover_url?, metadata_json? }` (`metadata_json` accepts an object or JSON string).
+  - `options`: `{ writeToFile?: boolean, mergeMetadataJson?: boolean }` (`mergeMetadataJson` defaults to `true`, merging object keys into existing `metadata_json`). Store extra fields like `genre` or `year` inside `metadata_json`.
 
 ```javascript
 await api.library.addExternalTrack({
@@ -209,16 +212,32 @@ await api.library.addExternalTrack({
     cover_url: 'https://example.com/cover.jpg',
     source_type: 'my-service',
     external_id: '12345',
-    duration: 180
+    duration: 180,
+    // Optional fields:
+    format: 'AAC',
+    bitrate: 256,
+    stream_url: 'https://cdn.example.com/stream.m4a',
+    track_number: 1,
+    disc_number: 1,
+    musicbrainz_recording_id: 'mbid-optional',
+    metadata_json: { genre: 'Pop', year: 2026 },
+    liked: false
 });
+
+await api.library.updateTrackMetadata(42, {
+    album: 'Updated Album',
+    track_number: 3,
+    metadata_json: { genre: 'Indie', year: 2025 }
+}, { writeToFile: true, mergeMetadataJson: true });
 ```
 
-#### Network API (`api.fetch`, `api.fetchBlob`)
+#### Network API (`api.fetch`, `api.fetchBlob`, `api.auth`)
 *Requires `network:fetch`.*
 
 Make CORS-free network requests routed through the Rust backend:
 - `api.fetch(url, options?)`: Supports `method`, `headers`, and `body` (`string` or `FormData`). Returns `{ ok, status, headers, text(), json() }`.
 - `api.fetchBlob(url, mimeType = 'audio/mp4')`: Fetches binary data via Rust and returns a same-origin `blob:` URL (useful when CDNs block cross-origin `<audio>` requests).
+- `api.auth.openYouTubeLogin()`: Opens the built-in YouTube login WebView and resolves with the captured session string or `null`.
 
 ```javascript
 const response = await api.fetch('https://api.example.com/data', {
@@ -253,15 +272,19 @@ api.stream.registerProvider({
     id: 'my-service',
     name: 'My Service',
     version: '1.0.0',
-    async getStream(songId, quality) {
-        const url = await fetchStreamUrl(songId, quality);
+    async getStream(songId, quality, options) {
+        // options?: { forceRefresh?, failedUrl?, excludeClient?, preferHttp? }
+        const url = await fetchStreamUrl(songId, quality, options);
         return { url, format: 'mp3', bitrate: 320 };
     },
-    async resolveByQuery(track, quality) {
+    async resolveByQuery(track, quality, options) {
         return null;
     }
 });
 ```
+
+##### Provider Cascade & Telemetry
+Audion tracks per-provider request count, success/error rates, latency, and health status (`healthy`, `degraded`, `offline`, `idle`). Users can configure automatic failover in **Settings → Providers / Extensions** (enable/disable cascade, max retries per provider, skip degraded/offline providers, error-rate threshold, and continue metadata cascade on success).
 
 ##### Metadata Providers (`api.metadata`)
 *Always available.*
@@ -272,6 +295,8 @@ api.stream.registerProvider({
 A `MetadataProvider` implements `id`, `name`, `search(query, type?, page?)`, and optional `getAlbum(id)`, `getArtist(id)`, `getTrack(id)`, and `getRelatedTracks(trackId, track?)`.
 
 When a user plays a single song from Discover search results, Audion calls `getRelatedTracks(trackId, track?)` (trying the track's own provider first, then falling back to other enabled metadata providers that implement it) to populate related/radio tracks after the current song instead of queuing the other search results. Return an array of `MetadataTrackItem` objects (Audion filters out the seed track and deduplicates automatically).
+
+When a provider's `'all'` search returns tracks where at least half are missing an album name (empty, `"Unknown"`, or `"Unknown Album"`), Audion automatically runs that provider's `'track'` search and upgrades the track list if it improves album coverage, while keeping the `'all'` search's albums and artists intact.
 
 ##### Lyrics API & Providers (`api.lyrics`)
 *Always available.*
@@ -294,6 +319,8 @@ Fan out queries across registered plugin sources in parallel:
 - `api.covers.registerSource(sourceId, handler)` / `api.covers.unregisterSource(sourceId)`
 - `api.covers.query(coverQuery, onResult, onAllDone)`
   - `handler(query, onResult)` must call `onResult({ sourceId, status: 'success' | 'not_found' | 'error', url?, priority?, error? })` once.
+
+**Automatic Cover Fallback Cascade**: When an external cover or artist image fails to load in the UI (for example, hitting HTTP 429 on a rate-limited CDN), Audion automatically records the failed host and queries registered `CoverSource` plugins first, then enabled `MetadataProvider`s in priority order, switching reactively to the first working URL on a different host. Respects **Offline Mode** and **Cover Auto-Fetch** settings.
 
 #### Theme, Discord RPC & Inter-Plugin Requests
 *Always available (`api.request` gated by `cross_plugin_access`).*
