@@ -1129,8 +1129,9 @@
         box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.25);
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.7fr) minmax(0, 1.15fr);
+        grid-template-rows: minmax(0, 1fr);
         align-items: center;
-        padding: 12px;
+        padding: 0 12px;
         gap: 16px;
         container-type: inline-size;
         color: var(--text-on-player, var(--text-primary));
