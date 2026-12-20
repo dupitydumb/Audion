@@ -358,10 +358,10 @@ Wherever it already lives. Audion indexes your folders in place and never moves 
 </details>
 
 <details>
-<summary><b>Does it phone home?</b></summary>
+<summary><b>Does it connect to the internet?</b></summary>
 <br>
 
-No telemetry or tracking. Cloud sync and scrobbling are opt-in.
+No telemetry or tracking. UI fonts are bundled locally, and optional network features—such as cloud sync, scrobbling, metadata/lyrics auto-fetch, and startup update checks—can be disabled individually or blocked completely with **Offline Mode** in **Settings → Privacy & Data**.
 
 </details>
 
