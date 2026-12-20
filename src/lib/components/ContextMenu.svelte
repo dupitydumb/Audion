@@ -143,30 +143,28 @@
 <svelte:window on:keydown={handleKeydown} />
 
 {#if $contextMenu.visible}
-    <!-- Backdrop for mobile -->
-    {#if $isMobile}
+    <!-- svelte-ignore a11y-click-events-have-key-events -->
+    <div
+        class="context-menu-backdrop"
+        class:mobile-menu-backdrop={$isMobile}
+        on:click={() => $isMobile && closeMenu()}
+        transition:modalBackdropTransition
+        role="presentation"
+    >
+        {#key $isMobile ? "mobile" : `${$contextMenu.x}-${$contextMenu.y}`}
         <!-- svelte-ignore a11y-click-events-have-key-events -->
         <div
-            class="context-menu-backdrop"
-            class:mobile-menu-backdrop={$isMobile}
-            on:click={closeMenu}
-            transition:modalBackdropTransition
-            role="presentation"
-        ></div>
-    {/if}
-
-    {#key $isMobile ? "mobile" : `${$contextMenu.x}-${$contextMenu.y}`}
-    <div
-        class="context-menu"
-        class:mobile-menu-sheet={$isMobile}
-        bind:this={menuElement}
-        use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeMenu }}
-        style={$isMobile
-            ? undefined
-            : `top: ${adjustedY}px; left: ${adjustedX}px;`}
-        in:sheetIn
-        out:sheetOut
-    >
+            class="context-menu"
+            class:mobile-menu-sheet={$isMobile}
+            bind:this={menuElement}
+            use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeMenu }}
+            on:click|stopPropagation
+            style={$isMobile
+                ? undefined
+                : `top: ${adjustedY}px; left: ${adjustedX}px;`}
+            in:sheetIn
+            out:sheetOut
+        >
         {#if $isMobile}
             <div class="sheet-handle-zone" aria-hidden="true">
                 <div class="sheet-handle"></div>
@@ -265,13 +263,22 @@
                 </button>
             {/if}
         {/each}
+        </div>
+        {/key}
     </div>
-    {/key}
 {/if}
 
 <style>
+    .context-menu-backdrop:not(.mobile-menu-backdrop) {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: var(--z-sheet, 3000);
+    }
+
     .context-menu {
         position: fixed;
+        pointer-events: auto;
         background-color: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
         backdrop-filter: blur(18px);
         -webkit-backdrop-filter: blur(18px);
