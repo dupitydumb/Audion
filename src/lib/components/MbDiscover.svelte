@@ -19,7 +19,8 @@
         type MetadataArtistItem,
         type CascadeOptions,
     } from "$lib/plugins/providers";
-    import { playTracks, currentTrack, isPlaying } from "$lib/stores/player";
+    import { get } from "svelte/store";
+    import { playTracks, appendToQueue, queue, currentTrack, isPlaying } from "$lib/stores/player";
     import { addToast } from "$lib/stores/toast";
     import { contextMenu } from "$lib/stores/ui";
     import { appSettings } from "$lib/stores/settings";
@@ -647,11 +648,103 @@
         toNativeAlbum(a, currentArtistDetail?.name),
     );
 
+    let relatedQueueSeq = 0;
+
+    function trackIdentityKey(track: { title?: string | null; artist?: string | null }): string {
+        return `${String(track.title || "").trim().toLowerCase()}|${String(track.artist || "").trim().toLowerCase()}`;
+    }
+
+    async function populateRelatedQueue(seedTrack: Track) {
+        const seq = ++relatedQueueSeq;
+        const seedExtId = seedTrack.external_id || "";
+        const seedSource = seedTrack.source_type || undefined;
+        try {
+            const related = await globalProviders.getRelatedTracks(
+                {
+                    id: seedExtId || String(seedTrack.id),
+                    external_id: seedExtId || undefined,
+                    title: seedTrack.title || undefined,
+                    artist: seedTrack.artist || undefined,
+                    album: seedTrack.album || undefined,
+                    duration: seedTrack.duration || undefined,
+                    source_type: seedSource,
+                    provider_id: seedSource,
+                },
+                seedSource,
+            );
+            if (seq !== relatedQueueSeq || !related.length) return;
+
+            const active = get(currentTrack);
+            if (
+                !active ||
+                (seedExtId && active.external_id && active.external_id !== seedExtId) ||
+                (!active.external_id && active.id !== seedTrack.id)
+            ) {
+                return;
+            }
+
+            const existing = get(queue);
+            const existingExtIds = new Set(
+                existing
+                    .map((t) => (t.external_id ? `${String(t.source_type || "").toLowerCase()}::${t.external_id}` : ""))
+                    .filter(Boolean),
+            );
+            const existingKeys = new Set(existing.map((t) => trackIdentityKey(t)));
+
+            const toAppend: Track[] = [];
+            for (const item of related) {
+                const audionTrack = toAudionTrack(item);
+                const scopedExtId = audionTrack.external_id
+                    ? `${String(audionTrack.source_type || "").toLowerCase()}::${audionTrack.external_id}`
+                    : "";
+                const key = trackIdentityKey(audionTrack);
+                if ((scopedExtId && existingExtIds.has(scopedExtId)) || existingKeys.has(key)) {
+                    continue;
+                }
+                if (scopedExtId) existingExtIds.add(scopedExtId);
+                existingKeys.add(key);
+                toAppend.push(audionTrack);
+            }
+
+            if (toAppend.length > 0 && seq === relatedQueueSeq) {
+                appendToQueue(toAppend);
+            }
+        } catch (e) {
+            console.warn("[Discover] Failed to populate related tracks:", e);
+        }
+    }
+
+    async function handleDiscoverSearchTrackPlay(
+        track: Track,
+        _index: number,
+        _sortedTracks: Track[],
+    ) {
+        if (
+            track.source_type === "musicbrainz" &&
+            activeStreamProviders.length === 0
+        ) {
+            await playViaListenBrainz({
+                id: track.external_id || String(track.id),
+                external_id: track.external_id || undefined,
+                title: track.title || "Unknown Title",
+                artist: track.artist || "Unknown Artist",
+                album: track.album || undefined,
+                duration: track.duration || undefined,
+                cover_url: track.cover_url || undefined,
+                source_type: track.source_type || undefined,
+            });
+            return;
+        }
+        playTracks([track], 0);
+        void populateRelatedQueue(track);
+    }
+
     async function handleDiscoverTrackPlay(
         track: Track,
         index: number,
         sortedTracks: Track[],
     ) {
+        relatedQueueSeq++;
         if (
             track.source_type === "musicbrainz" &&
             activeStreamProviders.length === 0
@@ -841,6 +934,7 @@
         fallbackCover?: string,
     ) {
         loadingStreamId = track.id || track.external_id || track.title;
+        relatedQueueSeq++;
         try {
             // Check if track is a MusicBrainz recording without external stream provider
             if (
@@ -1231,10 +1325,9 @@
                                 </div>
                                 <TrackList
                                     tracks={nativeSearchTopTracks}
-                                    queueTracks={nativeSearchTracks}
                                     externalScroll={true}
                                     showToolbar={false}
-                                    onPlayTrack={handleDiscoverTrackPlay}
+                                    onPlayTrack={handleDiscoverSearchTrackPlay}
                                     onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                     onGoToArtist={handleDiscoverTrackGoToArtist}
                                 />
@@ -1319,7 +1412,7 @@
                             <TrackList
                                 tracks={nativeSearchTracks}
                                 externalScroll={true}
-                                onPlayTrack={handleDiscoverTrackPlay}
+                                onPlayTrack={handleDiscoverSearchTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
                             />

@@ -104,6 +104,7 @@ export interface MetadataProvider {
     getAlbum?(id: string): Promise<any>;
     getArtist?(id: string): Promise<any>;
     getTrack?(id: string): Promise<MetadataTrackItem | null>;
+    getRelatedTracks?(trackId: string, track?: Partial<MetadataTrackItem>): Promise<MetadataTrackItem[]>;
 }
 
 export interface LyricsProviderResult {
@@ -1443,6 +1444,96 @@ export class ProviderRegistry {
             }
         }
         return null;
+    }
+
+    async getRelatedTracks(track: Partial<MetadataTrackItem>, providerId?: string): Promise<MetadataTrackItem[]> {
+        const seedId = String(track.external_id || track.id || '');
+        const seedSource = String(track.source_type || track.provider_id || '').trim().toLowerCase();
+        const seedTitle = String(track.title || '').trim().toLowerCase();
+        const seedArtist = String(track.artist || '').trim().toLowerCase();
+        const seedTextKey = seedTitle ? `${seedTitle}|${seedArtist}` : '';
+
+        const sanitize = (items: MetadataTrackItem[] | null | undefined, ownerProviderId: string): MetadataTrackItem[] => {
+            if (!Array.isArray(items) || items.length === 0) return [];
+            const seenIds = new Set<string>();
+            const seenKeys = new Set<string>();
+            const out: MetadataTrackItem[] = [];
+
+            for (const raw of items) {
+                if (!raw || !raw.title) continue;
+                const itemSource = String(raw.source_type || ownerProviderId).trim().toLowerCase();
+                const itemExtId = String(raw.external_id || raw.id || '');
+                const itemTitle = String(raw.title || '').trim().toLowerCase();
+                const itemArtist = String(raw.artist || '').trim().toLowerCase();
+                const textKey = `${itemTitle}|${itemArtist}`;
+
+                if (seedId && itemExtId && itemExtId === seedId && (!seedSource || itemSource === seedSource)) {
+                    continue;
+                }
+                if (seedTextKey && textKey === seedTextKey) {
+                    continue;
+                }
+
+                const scopedId = itemExtId ? `${itemSource}::${itemExtId}` : '';
+                if ((scopedId && seenIds.has(scopedId)) || seenKeys.has(textKey)) {
+                    continue;
+                }
+                if (scopedId) seenIds.add(scopedId);
+                seenKeys.add(textKey);
+
+                out.push({
+                    ...raw,
+                    id: itemExtId || raw.id,
+                    external_id: itemExtId || raw.external_id,
+                    source_type: raw.source_type || ownerProviderId,
+                    provider_id: raw.provider_id || ownerProviderId,
+                });
+            }
+            return out;
+        };
+
+        const preferredId = providerId || track.source_type || track.provider_id;
+        const triedOwners = new Set<string>();
+
+        const tryProvider = async (provider: MetadataProvider): Promise<MetadataTrackItem[]> => {
+            const t0 = performance.now();
+            try {
+                const raw = await withTimeout(
+                    Promise.resolve(provider.getRelatedTracks!(seedId, track)),
+                    7000,
+                    `MetadataProvider ${provider.id} getRelatedTracks`,
+                );
+                const cleaned = sanitize(raw, provider.id);
+                this.recordTelemetry(provider.id, Math.round(performance.now() - t0), true);
+                return cleaned;
+            } catch (e) {
+                this.recordTelemetry(provider.id, Math.round(performance.now() - t0), false);
+                console.warn(`[ProviderRegistry] Provider '${provider.id}' getRelatedTracks failed:`, e);
+                return [];
+            }
+        };
+
+        if (preferredId) {
+            const preferred = this.getEnabledMetadataProvider(preferredId);
+            if (preferred && typeof preferred.getRelatedTracks === 'function') {
+                const owner = this.metadataOwners.get(preferred.id) || 'system';
+                triedOwners.add(owner !== 'system' ? `${owner}::${preferred.name}` : preferred.id);
+                const res = await tryProvider(preferred);
+                if (res.length > 0) return res;
+            }
+        }
+
+        for (const provider of this.getAllMetadataProviders()) {
+            if (typeof provider.getRelatedTracks !== 'function') continue;
+            const owner = this.metadataOwners.get(provider.id) || 'system';
+            const dedupeKey = owner !== 'system' ? `${owner}::${provider.name}` : provider.id;
+            if (triedOwners.has(dedupeKey)) continue;
+            triedOwners.add(dedupeKey);
+            const res = await tryProvider(provider);
+            if (res.length > 0) return res;
+        }
+
+        return [];
     }
 
     // ── Lyrics Providers ──

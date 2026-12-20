@@ -24,7 +24,7 @@ export {
 
 // Queue management
 export {
-    addToQueue, removeFromQueue, reorderQueue, clearUpcoming,
+    addToQueue, appendToQueue, removeFromQueue, reorderQueue, clearUpcoming,
     isPlaylistPlaying, isAlbumPlaying, isArtistPlaying,
     progress,
 } from './queue';

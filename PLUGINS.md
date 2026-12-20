@@ -269,7 +269,9 @@ api.stream.registerProvider({
 - `api.metadata.registerProvider(provider)` / `api.metadata.unregisterProvider(id)`
 - `api.metadata.search(query, type = 'all', page = 1)` (`type`: `'all' | 'track' | 'album' | 'artist'`)
 
-A `MetadataProvider` implements `id`, `name`, `search(query, type?, page?)`, and optional `getAlbum(id)`, `getArtist(id)`, and `getTrack(id)`.
+A `MetadataProvider` implements `id`, `name`, `search(query, type?, page?)`, and optional `getAlbum(id)`, `getArtist(id)`, `getTrack(id)`, and `getRelatedTracks(trackId, track?)`.
+
+When a user plays a single song from Discover search results, Audion calls `getRelatedTracks(trackId, track?)` (trying the track's own provider first, then falling back to other enabled metadata providers that implement it) to populate related/radio tracks after the current song instead of queuing the other search results. Return an array of `MetadataTrackItem` objects (Audion filters out the seed track and deduplicates automatically).
 
 ##### Lyrics API & Providers (`api.lyrics`)
 *Always available.*

@@ -136,6 +136,49 @@ export function addToQueue(tracks: Track[]): void {
     _onReorderComplete?.();
 }
 
+/**
+ * Append tracks to the end of the queue without incrementing `userQueueCount`.
+ * Used for auto-populated recommendations/radio tracks so manually queued
+ * songs (`addToQueue`) still play ahead of them.
+ */
+export function appendToQueue(tracks: Track[]): void {
+    if (tracks.length === 0) return;
+
+    tracks.forEach(t => {
+        if (typeof t.id !== 'number' || isNaN(t.id)) {
+            const key = t.external_id || t.path || (t as any)?.stream_url || t.title || String(Date.now() + Math.random());
+            let hash = 0;
+            for (let i = 0; i < key.length; i++) {
+                hash = ((hash << 5) - hash) + key.charCodeAt(i);
+                hash |= 0;
+            }
+            t.id = Math.abs(hash) || Date.now();
+        }
+    });
+
+    const currentIdx = get(queueIndex);
+    const addedCount = tracks.length;
+    const preInsertLength = get(queue).length;
+
+    queue.update(q => {
+        const newQueue = [...q, ...tracks];
+        pluginEvents.emit('queueChange', { queue: newQueue, index: currentIdx });
+        return newQueue;
+    });
+
+    if (get(shuffle)) {
+        shuffledIndices.update(indices => {
+            const baseIndices = indices.length === preInsertLength
+                ? indices
+                : Array.from({ length: preInsertLength }, (_, i) => i);
+            const newIndices = Array.from({ length: addedCount }, (_, i) => preInsertLength + i);
+            return [...baseIndices, ...newIndices];
+        });
+    }
+
+    _onReorderComplete?.();
+}
+
 export function removeFromQueue(index: number): void {
     const currentIdx = get(queueIndex);
 

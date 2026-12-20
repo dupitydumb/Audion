@@ -1430,6 +1430,10 @@
             if ($currentTrack?.id === focusedTrack.id) {
               togglePlay();
             } else {
+              if (onPlayTrack) {
+                onPlayTrack(focusedTrack, currentFocused, sortedTracks);
+                return;
+              }
               if (queueTracks) {
                 const globalIndex = queueTracks.findIndex((t) => t.id === focusedTrack.id);
                 if (globalIndex !== -1) {
@@ -1453,6 +1457,10 @@
         const focusedTrack = sortedTracks[currentFocused];
         if (focusedTrack && !getCachedUnavailable(focusedTrack)) {
           e.preventDefault();
+          if (onPlayTrack) {
+            onPlayTrack(focusedTrack, currentFocused, sortedTracks);
+            return;
+          }
           if (queueTracks) {
             const globalIndex = queueTracks.findIndex((t) => t.id === focusedTrack.id);
             if (globalIndex !== -1) {
