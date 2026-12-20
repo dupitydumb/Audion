@@ -277,7 +277,7 @@
 
     $: albumCoverUrl = album
         ? getAlbumCoverFromTracks(album.id) ||
-          (album.cover_art_path ? convertFileSrc(album.cover_art_path) : null)
+          (album.art_path ? convertFileSrc(album.art_path) : null)
         : null;
 
     async function updateHeroPalette(coverUrl: string | null) {

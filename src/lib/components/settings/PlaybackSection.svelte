@@ -79,7 +79,7 @@
   $: dspBypassedByExclusive =
     isNativeSelected &&
     $appSettings.exclusiveMode &&
-    $audioChain?.verdict === "BitPerfect";
+    $audioChain?.verdict === "bit_perfect";
 </script>
 
 <section class="settings-section" aria-labelledby="playback-heading">
@@ -163,7 +163,7 @@
           class="setting-select"
           value={$appSettings.crossfadeCurve}
           on:change={(e) => {
-            appSettings.setCrossfadeCurve(e.currentTarget.value);
+            appSettings.setCrossfadeCurve(e.currentTarget.value as 'linear' | 'log' | 's-curve');
           }}
           disabled={dspBypassedByExclusive}
           aria-label={$_('settings.crossfadeCurve', { default: 'Crossfade Curve' })}

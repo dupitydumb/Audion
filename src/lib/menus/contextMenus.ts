@@ -190,7 +190,7 @@ async function ensureTrackPersisted(track: Track): Promise<number> {
     return dbId;
 }
 
-type Tfn = (key: string) => string;
+type Tfn = (key: string, options?: { values?: Record<string, string | number>; default?: string }) => string;
 
 // internal primitive builders ==============================================================================
 

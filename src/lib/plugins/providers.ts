@@ -110,6 +110,7 @@ export interface MetadataProvider {
 export interface LyricsProviderResult {
     lines: Array<{
         time: number;
+        endTime?: number;
         text: string;
         words?: any[];
         background_text?: string;

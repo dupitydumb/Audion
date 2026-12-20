@@ -116,9 +116,9 @@
     globalProviders.setCascadeConfig({
       enabled: cascadeEnabled,
       maxRetriesPerProvider: maxRetries,
-      skipDegradedProviders: skipDegraded,
-      skipOfflineProviders: skipOffline,
-      errorRateThreshold: errorRateThreshold,
+      skipDegraded,
+      skipOffline,
+      maxErrorRate: errorRateThreshold,
       continueMetadataCascadeOnSuccess: continueMetadataOnSuccess,
     });
   }

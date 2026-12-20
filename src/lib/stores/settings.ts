@@ -463,23 +463,27 @@ function createSettingsStore() {
         setCrossfadeSeconds(seconds: number) {
             // iOS: crossfade only works for local files via HTML5 backend
             // For streams, iOS uses AVQueuePlayer which doesn't support crossfade
-            import('$lib/api/tauri').then(({ detectIsIOS, isTauri }) => {
+            import('$lib/api/tauri').then(({ isTauri }) => {
                 if (isTauri()) {
-                    detectIsIOS().then(isIOS => {
-                        if (isIOS && seconds > 0) {
-                            // Check if we're currently playing a stream
-                            import('$lib/stores/player/stores').then(({ activeBackend, currentTrack }) => {
-                                const backend = activeBackend ? require('svelte/store').get(activeBackend) : 'none';
-                                const track = currentTrack ? require('svelte/store').get(currentTrack) : null;
-                                const isStream = track && (track.source_type === 'server' || track.source_type === 'radio' || track.path?.startsWith('http'));
-                                
-                                if (isStream) {
-                                    import('$lib/stores/toast').then(({ addToast }) => {
-                                        addToast('Crossfade not supported for streams on iOS (uses native AVPlayer)', 'warning');
-                                    });
-                                }
-                            });
-                        }
+                    import('$lib/services/ios-audio').then(({ detectIsIOS }) => {
+                        detectIsIOS().then(isIOS => {
+                            if (isIOS && seconds > 0) {
+                                // Check if we're currently playing a stream
+                                Promise.all([
+                                    import('$lib/stores/player/stores'),
+                                    import('svelte/store'),
+                                ]).then(([{ currentTrack }, { get }]) => {
+                                    const track = currentTrack ? get(currentTrack) : null;
+                                    const isStream = track && (track.source_type === 'server' || track.source_type === 'radio' || track.path?.startsWith('http'));
+
+                                    if (isStream) {
+                                        import('$lib/stores/toast').then(({ addToast }) => {
+                                            addToast('Crossfade not supported for streams on iOS (uses native AVPlayer)', 'warning');
+                                        });
+                                    }
+                                });
+                            }
+                        });
                     });
                 }
             });

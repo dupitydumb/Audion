@@ -1031,6 +1031,7 @@
       sectionId: "logs",
       targetElementId: "logs-heading",
       tab: "logs",
+      tabLabel: "Logs",
       title: "Developer Logs",
       subtitle: "Console output, errors & backend diagnostics",
       keywords: [
@@ -1494,8 +1495,6 @@
                 </div>
               {:else if activeTab === "extensions"}
                 <ProvidersSection />
-              {:else if activeTab === "cascade"}
-                <CascadeSettingsSection open={true} />
               {:else if activeTab === "library"}
                 <StorageSection open={true} />
                 <div style="margin-top: var(--spacing-lg);">
@@ -1733,8 +1732,6 @@
                 </div>
               {:else if mobileDetailTab === "extensions"}
                 <ProvidersSection />
-              {:else if mobileDetailTab === "cascade"}
-                <CascadeSettingsSection open={true} />
               {:else if mobileDetailTab === "library"}
                 <StorageSection open={true} />
                 <div style="margin-top: var(--spacing-md);">

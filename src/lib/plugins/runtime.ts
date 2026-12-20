@@ -686,6 +686,10 @@ export class PluginRuntime {
     return false;
   }
 
+  hasCoverSources(): boolean {
+    return this.coverSources.size > 0;
+  }
+
   // Host function call dispatcher - connects plugins to Audion APIs
   private callHost(pluginName: string, method: string, ...args: any[]): any {
     const plugin = this.plugins.get(pluginName);
