@@ -327,8 +327,10 @@ api.ui.registerSlot('playerbar:menu', btn, 10);
 - `mobile:home` — Mobile home plugin area (receives `playerbar:menu` mirrors automatically).
 - `mobile:bottomnav` — Mobile bottom navigation area.
 
-##### Forwarded CSS Variables in Slots
+##### Forwarded CSS Variables & Layout Classes in Slots
 `--text-primary`, `--text-secondary`, `--text-subdued`, `--bg-primary`, `--bg-surface`, `--bg-highlight`, `--accent-color`, `--border-color`, `--radius-sm`, `--radius-md`, `--spacing-sm`, `--spacing-xs`, `--transition-fast`.
+
+Shadow DOM slot hosts automatically receive `layout-mobile` or `layout-desktop` classes synced with the active layout, so you can target `:host(.layout-mobile)` and `:host(.layout-desktop)` inside slot styles.
 
 ##### Mobile Considerations
 - Plugin modals should use `max-width: 90vw` and `max-height: 85vh`.
@@ -365,6 +367,13 @@ Audion's community marketplace is indexed automatically into `dupitydumb/audion-
 3. **Root `plugin.json`**: Place a valid `plugin.json` at the root of your default branch with `name`, `version`, `author`, `type`, `entry`, and `permissions`.
 4. **Single-File Entry Bundle**: `install_plugin` fetches only `plugin.json`, `entry`, and relative `icon` from raw GitHub (it does not download zip archives or walk directories). Bundle multi-file JS plugins into your single `entry` file.
 5. **Integrity (Recommended)**: Include `sha256` or `integrity` in `plugin.json` so Audion verifies the downloaded entry bytes.
+
+#### Deep-Link Installation
+Users can install your plugin in one click via:
+
+```text
+audion://install-plugin?url=https://github.com/username/my-plugin
+```
 
 *Note: Skins are local-only and are not indexed by the plugin registry.*
 
@@ -444,7 +453,7 @@ If both a folder skin (e.g., `skins/winamp-classic/`) and a standalone file (`sk
 - `mode`: `"dark" | "light" | "system"`.
 - `customColors`: Supports the 10 keys `bgBase`, `bgElevated`, `bgSurface`, `bgHighlight`, `textPrimary`, `textSecondary`, `textSubdued`, `borderColor`, `sidebarBg`, `playerBg`. Note that `parseSkinPackage` only retains 6/8-digit hex values in `customColors` and falls back to mode defaults for `rgba()` values.
 - `background`: `type` is `"none" | "color" | "gradient" | "image" | "video"`, `opacity` is `0..1`, `blur` is `0..40`, `fixed` is `boolean`. Note that `image` and `video` backgrounds are blanked and downgraded to `"none"` on parse/export.
-- `animation`: `reducedMotion`, `pageTransition`, `playerVisualization`, `hoverScale`, `accentPulse`, `transitionSpeed`.
+- `animation`: `reducedMotion` (`boolean`), `pageTransition` (`"none" | "fade" | "slide" | "scale"`), `playerVisualization` (`"none" | "bars" | "wave" | "blur-pulse"`), `hoverScale` (`boolean`), `accentPulse` (`boolean`), `transitionSpeed` (`"slow" | "normal" | "fast"`).
 - `schemes` / `activeScheme`: Named color-scheme presets selectable in the theme UI.
 - `customCss`: Injected into `<style id="audion-skin-css">`.
 - `customJs`: Executed as `new Function('canvas', 'ctx', 'accent', js)` targeting `#audion-effect-layer`, and must return a cleanup function (e.g., to cancel `requestAnimationFrame`). Gated behind the user's `allowCustomJs` setting.
@@ -478,4 +487,4 @@ Audion forwards the active skin's resolved palette to `document.documentElement`
 - `--skin-sidebar-bg`
 - `--skin-player-bg`
 
-See `skins/winamp-classic/` and `skins/apple-music/` for complete reference implementations.
+See `skins/winamp-classic/`, `skins/apple-music/`, and `skins/braun-hifi/` for complete reference implementations.

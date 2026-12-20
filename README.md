@@ -122,17 +122,20 @@ Audion is a desktop, mobile, and TV player for the music you already own. Index 
     <td width="50%" valign="top">
       <p><b>Playback & Output</b></p>
       <p>
-        Rock-solid playback for FLAC, MP3, AAC, ALAC, Opus, and more. Includes
-        exclusive DAC output on Windows (WASAPI) and Linux (ALSA) for bit-perfect
-        audio, AutoMix crossfading, live codec/bit-depth/sample-rate telemetry in
-        Stats for Nerds, persistent queues, and Android Auto support.
+        Rock-solid playback for FLAC, MP3, AAC, ALAC, Opus, and more, with
+        instant progressive playback for plugin streams. Includes exclusive
+        bit-perfect DAC output on Windows (WASAPI), Linux (ALSA), and Android
+        14+ USB DACs, iOS USB DAC sample-rate matching, AutoMix crossfading,
+        live signal-path telemetry in Stats for Nerds, persistent queues, and
+        Android Auto support.
       </p>
     </td>
     <td width="50%" valign="top">
       <p><b>Library & Organization</b></p>
       <p>
-        Automatic library scanning with metadata extraction and incremental
-        rescans. Organize with smart playlists, duplicate detection and merging,
+        Automatic library scanning with metadata extraction, incremental
+        rescans, and optional <code>.nomedia</code> folder access on Android.
+        Organize with smart playlists, duplicate detection and merging,
         folder- and format-aware browsing, and virtualized tracklists built for
         large collections on desktop and mobile.
       </p>
@@ -140,21 +143,22 @@ Audion is a desktop, mobile, and TV player for the music you already own. Index 
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <p><b>Lyrics</b></p>
+      <p><b>Lyrics & Share Cards</b></p>
       <p>
         Synced lyrics from LRCLIB with karaoke-style word highlighting in
-        fullscreen mode and lyric cards. Loaded lyrics are cached offline
-        automatically, and you can export or share lyric cards from both desktop
-        and mobile.
+        fullscreen mode and the mini-player. Loaded lyrics are cached offline
+        automatically, and you can export or share stylized Lyric, Song, Album,
+        and Playlist cards (1:1 and 9:16) from both desktop and mobile.
       </p>
     </td>
     <td width="50%" valign="top">
       <p><b>Customization & Skins</b></p>
       <p>
-        Light, dark, or system-matched themes with custom accent colors and
-        artwork-driven theming. Includes Skin Studio for built-in and local
-        skins, an Island mini-player, keyboard shortcuts, and responsive layouts
-        for desktop, mobile, tablet, and TV.
+        Light, dark, or system-matched themes with custom accent and surface
+        colors plus artwork-driven theming. Includes Skin Studio for built-in
+        and local skins, a Dynamic Island mini-player with synced lyrics,
+        keyboard shortcuts, native mobile gestures and haptics, and responsive
+        layouts for desktop, mobile, tablet, and TV.
       </p>
     </td>
   </tr>
@@ -171,10 +175,11 @@ Audion is a desktop, mobile, and TV player for the music you already own. Index 
     <td width="50%" valign="top">
       <p><b>Everywhere & Private</b></p>
       <p>
-        Available on Windows, macOS, Linux (AppImage, Flatpak, AUR), and
-        Android (per-ABI and universal APKs). Supports self-hosted Docker
-        streaming, Last.fm and ListenBrainz scrobbling with an offline queue,
-        and localization in English, Russian, French, and Spanish.
+        Available on Windows, macOS, Linux (AppImage, Flatpak, AUR), Android,
+        and iOS. Transfer tracks and playlists over local Wi-Fi (with QR code
+        pairing), host your own Docker streaming server, enable <b>Offline
+        Mode</b> to block all background requests, scrobble to Last.fm and
+        ListenBrainz, and use Audion in English, Russian, French, or Spanish.
       </p>
     </td>
   </tr>
@@ -340,7 +345,7 @@ Yes — free and open source under GPLv3. Donations are voluntary.
 <summary><b>Does it need an internet connection?</b></summary>
 <br>
 
-No. Playback, lyrics caching, and library management work fully offline. Network access is only needed for optional features such as online lyric sources, scrobbling, provider streaming, and updates.
+No. Playback, lyrics caching, local Wi-Fi transfer, and library management work fully offline. You can also enable **Offline Mode** in **Settings → Privacy & Data** to prevent all background network requests. Network access is only needed for optional features such as online lyric sources, scrobbling, provider streaming, and updates.
 
 </details>
 
