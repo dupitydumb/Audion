@@ -1348,7 +1348,6 @@
         gap: var(--spacing-xs);
         min-width: 0;
         overflow: visible;
-        padding-top: 6px;
     }
 
     .visualizer-container {
@@ -1792,9 +1791,8 @@
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        gap: 10px;
+        gap: 6px;
         min-width: 0;
-        padding-left: var(--spacing-sm);
         /* overflow: hidden; - Removed to allow nested menus */
     }
 
@@ -1939,6 +1937,8 @@
         display: flex;
         align-items: center;
         gap: 4px;
+        min-width: 0;
+        flex-shrink: 1;
     }
 
     .view-controls {
@@ -2055,18 +2055,20 @@
         gap: var(--spacing-sm);
     }
 
+    .plugin-slot:empty {
+        display: none;
+    }
+
     /* Overflow "⋯" menu when compressed */
     .overflow-more-wrapper {
         position: relative;
-        display: flex;
+        display: none;
         align-items: center;
-        max-width: 0;
         opacity: 0;
         transform: scale(0.85);
         pointer-events: none;
         overflow: hidden;
         transition:
-            max-width 0.24s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)),
             opacity 0.18s ease,
             transform 0.22s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
     }
@@ -2178,18 +2180,12 @@
         max-width: 480px;
     }
 
-    @container (max-width: 1524px) {
+    @container (max-width: 1720px) {
         .desktop-view-controls {
-            max-width: 0 !important;
-            opacity: 0 !important;
-            transform: scale(0.85) !important;
-            pointer-events: none !important;
-            overflow: hidden !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            display: none !important;
         }
         .overflow-more-wrapper {
-            max-width: 48px !important;
+            display: flex !important;
             opacity: 1 !important;
             transform: scale(1) !important;
             pointer-events: auto !important;
@@ -2197,29 +2193,16 @@
         }
     }
 
-    @container (max-width: 1400px) {
+    @container (max-width: 1560px) {
         .utility-controls-desktop,
         .desktop-device-picker {
-            max-width: 0 !important;
-            opacity: 0 !important;
-            transform: scale(0.85) !important;
-            pointer-events: none !important;
-            overflow: hidden !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            display: none !important;
         }
     }
 
     @container (max-width: 860px) {
         .volume-bar {
-            max-width: 0 !important;
-            min-width: 0 !important;
-            opacity: 0 !important;
-            transform: scale(0.85) !important;
-            pointer-events: none !important;
-            overflow: hidden !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            display: none !important;
         }
     }
 
