@@ -45,11 +45,17 @@ pub async fn download_and_save_audio(
 ) -> Result<String, String> {
     let path = std::path::Path::new(&input.path);
 
-    // Security: Validate path to prevent directory traversal
-    // We expect the path to be absolute or at least not escaping its intended parent
+    // Security: Reject null bytes and any parent-dir traversal segments anywhere in the path
+    if input.path.contains('\0')
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Security Error: Invalid download path".to_string());
+    }
+
+    // Security: Validate final filename within parent directory
     if let Some(parent) = path.parent() {
-        // For simplicity, we'll ensure the path doesn't contain traversal components
-        // and that it's a subpath of its own parent (which should be the download dir)
         crate::utils::resolve_path(
             parent,
             path.file_name().unwrap_or_default().to_str().unwrap_or(""),
@@ -248,8 +254,16 @@ async fn download_file_with_progress(
     file_path: &str,
     headers: Option<&std::collections::HashMap<String, String>>,
 ) -> Result<(), String> {
+    // Security: Only allow HTTP(S) download URLs (allows LAN servers like Subsonic/Navidrome)
+    let parsed_url = reqwest::Url::parse(url)
+        .map_err(|e| format!("Invalid download URL: {}", e))?;
+    match parsed_url.scheme() {
+        "http" | "https" => {}
+        other => return Err(format!("Unsupported download URL scheme: {}", other)),
+    }
+
     let client = shared_download_client()?;
-    let mut req = client.get(url);
+    let mut req = client.get(parsed_url);
     if let Some(hdrs) = headers {
         let mut header_map = reqwest::header::HeaderMap::new();
         for (k, v) in hdrs {

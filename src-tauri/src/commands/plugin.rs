@@ -260,6 +260,8 @@ fn read_plugin_manifest(plugin_path: &PathBuf) -> Option<PluginManifest> {
     }
 }
 
+const MAX_PLUGIN_STORAGE_BYTES: u64 = 5 * 1024 * 1024; // 5 MB per plugin
+
 // Resolve the effective plugins root. On Linux we use XDG config dir (~/.config/<app>/plugins).
 fn get_plugins_root(plugin_dir: &str) -> PathBuf {
     #[cfg(target_os = "linux")]
@@ -271,6 +273,36 @@ fn get_plugins_root(plugin_dir: &str) -> PathBuf {
         }
     }
     PathBuf::from(plugin_dir)
+}
+
+// Prefer the app-managed plugins directory over caller-supplied plugin_dir on all platforms.
+fn get_plugins_root_for_app(app_handle: &tauri::AppHandle, plugin_dir: &str) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app_handle;
+        get_plugins_root(plugin_dir)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Ok(app_dir) = app_handle.path().app_data_dir() {
+            return app_dir.join("plugins");
+        }
+        PathBuf::from(plugin_dir)
+    }
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() {
+                    total = total.saturating_add(meta.len());
+                }
+            }
+        }
+    }
+    total
 }
 
 // Helper to find legacy plugin directory (com.audion.app)
@@ -1604,9 +1636,8 @@ pub fn save_notification_image(data_uri: String) -> Result<String, String> {
         .map(|s| s.to_string())
 }
 
-fn resolve_plugin_storage_dir(plugin_dir: &str, plugin_name: &str) -> Result<(PathBuf, PathBuf, String), String> {
+fn resolve_plugin_storage_dir_for_root(root: PathBuf, plugin_name: &str) -> Result<(PathBuf, PathBuf, String), String> {
     let safe_name = validate_single_segment(&to_safe_name(plugin_name), "plugin_name")?;
-    let root = get_plugins_root(plugin_dir);
     let plugin_path = root.join(&safe_name);
     ensure_within_base(&root, &plugin_path)?;
     let storage_dir = plugin_path.join("storage");
@@ -1623,26 +1654,43 @@ fn resolve_storage_file(storage_dir: &Path, key: &str) -> Result<PathBuf, String
 
 #[tauri::command]
 pub async fn plugin_save_data(
+    app_handle: tauri::AppHandle,
     plugin_name: String,
     key: String,
     value: String,
     plugin_dir: String,
 ) -> Result<(), String> {
-    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
+    let root = get_plugins_root_for_app(&app_handle, &plugin_dir);
+    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir_for_root(root, &plugin_name)?;
     let file_path = resolve_storage_file(&storage_dir, &key)?;
     fs::create_dir_all(&storage_dir).map_err(|e| e.to_string())?;
     ensure_within_base(&storage_dir, &file_path)?;
+
+    let existing_len = fs::metadata(&file_path).map(|m| m.len()).unwrap_or(0);
+    let current_total = dir_size_bytes(&storage_dir);
+    let projected_total = current_total
+        .saturating_sub(existing_len)
+        .saturating_add(value.len() as u64);
+    if projected_total > MAX_PLUGIN_STORAGE_BYTES {
+        return Err(format!(
+            "Plugin storage quota exceeded ({} bytes > {} bytes limit)",
+            projected_total, MAX_PLUGIN_STORAGE_BYTES
+        ));
+    }
+
     fs::write(file_path, value).map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn plugin_get_data(
+    app_handle: tauri::AppHandle,
     plugin_name: String,
     key: String,
     plugin_dir: String,
 ) -> Result<Option<String>, String> {
-    let (root, storage_dir, safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
+    let root = get_plugins_root_for_app(&app_handle, &plugin_dir);
+    let (root, storage_dir, safe_name) = resolve_plugin_storage_dir_for_root(root, &plugin_name)?;
     let file_path = resolve_storage_file(&storage_dir, &key)?;
 
     if file_path.exists() {
@@ -1665,10 +1713,12 @@ pub async fn plugin_get_data(
 
 #[tauri::command]
 pub async fn plugin_list_keys(
+    app_handle: tauri::AppHandle,
     plugin_name: String,
     plugin_dir: String,
 ) -> Result<Vec<String>, String> {
-    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
+    let root = get_plugins_root_for_app(&app_handle, &plugin_dir);
+    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir_for_root(root, &plugin_name)?;
 
     if !storage_dir.exists() {
         return Ok(Vec::new());
@@ -1686,8 +1736,13 @@ pub async fn plugin_list_keys(
 }
 
 #[tauri::command]
-pub async fn plugin_clear_data(plugin_name: String, plugin_dir: String) -> Result<usize, String> {
-    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir(&plugin_dir, &plugin_name)?;
+pub async fn plugin_clear_data(
+    app_handle: tauri::AppHandle,
+    plugin_name: String,
+    plugin_dir: String,
+) -> Result<usize, String> {
+    let root = get_plugins_root_for_app(&app_handle, &plugin_dir);
+    let (_root, storage_dir, _safe_name) = resolve_plugin_storage_dir_for_root(root, &plugin_name)?;
 
     if !storage_dir.exists() {
         return Ok(0);
