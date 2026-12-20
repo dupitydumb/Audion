@@ -33,6 +33,7 @@
         searchHistory,
     } from "$lib/stores/search";
     import SearchHistoryDropdown from "./SearchHistoryDropdown.svelte";
+    import ErrorBoundary from "./ErrorBoundary.svelte";
     import { isMobile, useDesktopTitleBar, mobileSearchOpen } from "$lib/stores/mobile";
     import { nativeTransitionActive } from "$lib/stores/ui";
     import MobileHome from "./MobileHome.svelte";
@@ -1146,6 +1147,7 @@
                 in:pageIn
                 out:pageOut
             >
+                <ErrorBoundary label={isSearching ? "search results" : $currentView.type}>
                 {#if isSearching}
                     <div class="view-container">
                         <header class="view-header search-view-header">
@@ -1366,6 +1368,7 @@
                         <EmptyState icon="music" title={$_("main.selectView")} />
                     </div>
                 {/if}
+                </ErrorBoundary>
             </div>
         {/key}
     </div>

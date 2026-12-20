@@ -306,7 +306,7 @@
 
       {#if openSection === 'artist'}
         <div class="sheet-accordion-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
-          {#each artistNames as artistName (artistName)}
+          {#each artistNames as artistName, i (`${artistName}-${i}`)}
             <button
               type="button"
               class="sheet-accordion-item"

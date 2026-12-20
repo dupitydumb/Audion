@@ -1126,7 +1126,7 @@
                         <section class="carousel-section charts-section">
                             <h2 class="section-title">{$_("home.musicCharts")}</h2>
                             <div class="carousel-container">
-                                {#each charts as chart (chart.type || chart.displayName)}
+                                {#each charts as chart, i (`${chart.type || chart.displayName}-${i}`)}
                                     {@const chartKey = chart.type || chart.displayName}
                                     {@const isExpanded = !!expandedCharts[chartKey]}
                                     <div class="chart-card">

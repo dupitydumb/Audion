@@ -1011,7 +1011,7 @@
                         </span>
                     </h2>
                     <div class="artists-grid">
-                        {#each $searchResults.artists.slice(0, visibleArtists) as artist (artist.name)}
+                        {#each $searchResults.artists.slice(0, visibleArtists) as artist, i (`${artist.name}-${i}`)}
                             {@const pic = getCachedArtistPicture(artist.name, $artistPictureCache)}
                             <div
                                 class="artist-card"

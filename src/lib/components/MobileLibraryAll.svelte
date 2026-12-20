@@ -225,7 +225,7 @@
                     </button>
                 {/each}
 
-                {#each pinnedArtists as artist (artist.name)}
+                {#each pinnedArtists as artist, i (`${artist.name}-${i}`)}
                     {@const artistPic = getCachedArtistPicture(artist.name, $artistPictureCache)}
                     <button
                         type="button"

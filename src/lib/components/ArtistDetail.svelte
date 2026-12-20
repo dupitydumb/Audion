@@ -842,7 +842,7 @@
                             </div>
                         {:else if filteredDisco.length > 0}
                             <div class="disco-grid">
-                                {#each filteredDisco as item (item.mbid)}
+                                {#each filteredDisco as item, i (`${item.mbid || item.title}-${i}`)}
                                     <MediaCard
                                         primaryText={item.title}
                                         secondaryText={item.year

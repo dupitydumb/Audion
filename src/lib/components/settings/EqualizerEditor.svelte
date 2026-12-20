@@ -349,7 +349,7 @@
         <button class="btn-text-small" on:click={openSavePreset}>{$_('settings.eqSavePreset')}</button>
       </div>
       <div class="eq-preset-pills">
-        {#each allPresets as preset (preset.name)}
+        {#each allPresets as preset (`${preset.builtIn ? 'b' : 'c'}:${preset.name}`)}
           <div class="preset-pill-wrap">
             <button
               class="preset-pill"

@@ -514,13 +514,18 @@ function createEqualizerStore() {
                 ...b,
             }));
 
+            let safeName = presetName.trim() || 'AutoEQ Import';
+            if (BUILTIN_PRESETS.some(p => p.name.toLowerCase() === safeName.toLowerCase())) {
+                safeName = `${safeName} (Custom)`;
+            }
+
             update(state => {
                 const newState: EqualizerState = {
                     ...state,
                     enabled: true,
                     preampDb,
                     bands: newBands,
-                    currentPreset: presetName,
+                    currentPreset: safeName,
                 };
                 saveState(newState);
                 enabledChangeCallbacks.forEach(cb => cb(true));
@@ -530,17 +535,17 @@ function createEqualizerStore() {
 
             // Save as custom preset so it persists in the preset list
             const preset: EqualizerPreset = {
-                name: presetName,
+                name: safeName,
                 builtIn: false,
                 bands: newBands.map(({ id, ...rest }) => rest),
             };
             customPresets.update(list => {
-                const next = [...list.filter(p => p.name !== presetName), preset];
+                const next = [...list.filter(p => p.name !== safeName), preset];
                 saveCustomPresets(next);
                 return next;
             });
 
-            return { appliedBands: newBands.length, preampDb, name: presetName };
+            return { appliedBands: newBands.length, preampDb, name: safeName };
         },
 
         exportAutoEqText(): string {

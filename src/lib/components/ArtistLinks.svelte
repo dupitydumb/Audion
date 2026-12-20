@@ -163,7 +163,7 @@
       style="left: {menuX}px; top: {menuY}px;"
       role="menu"
     >
-      {#each names as name (name)}
+      {#each names as name, i (`${name}-${i}`)}
         <button
           type="button"
           class="artist-tap-menu-item"
@@ -183,7 +183,7 @@
     containerClass={wrapClass}
   >
     <span class="artist-links-full">
-      {#each names as name, i (name)}
+      {#each names as name, i (`${name}-${i}`)}
         <button
           type="button"
           class="artist-chip {chipClass}"
@@ -197,7 +197,7 @@
   </MarqueeText>
 {:else}
   <span class="artist-links-full {wrapClass}">
-    {#each names as name, i (name)}
+    {#each names as name, i (`${name}-${i}`)}
       <button
         type="button"
         class="artist-chip {chipClass}"

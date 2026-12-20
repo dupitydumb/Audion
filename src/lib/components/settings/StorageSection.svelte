@@ -503,7 +503,7 @@
             <span class="setting-description" style="margin-top: 8px;">{$_('settings.noMusicFolders', { default: 'No folders added yet' })}</span>
           {:else}
             <ul class="folder-list">
-              {#each musicFolders as path (path)}
+              {#each musicFolders as path, i (`${path}-${i}`)}
                 <li class="folder-item">
                   <span class="folder-item-path" title={path}>{path}</span>
                   <div class="folder-item-actions">
