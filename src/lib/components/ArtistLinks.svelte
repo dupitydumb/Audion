@@ -217,6 +217,7 @@
     align-items: baseline;
     gap: 0.3em;
     min-width: 0;
+    max-width: 100%;
   }
 
   .artist-chip {
@@ -241,10 +242,9 @@
 
   :global(html.layout-mobile) .artist-chip {
     min-height: 28px;
-    padding: 5px 4px;
-    margin: -5px -4px;
-    display: inline-flex;
-    align-items: center;
+    padding: 5px 0;
+    margin: -5px 0;
+    display: inline-block;
   }
 
   :global(html.layout-mobile) .artist-links-ellipsis.tappable {

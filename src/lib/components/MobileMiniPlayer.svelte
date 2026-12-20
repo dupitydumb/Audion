@@ -1174,7 +1174,12 @@
   }
 
   :global(html.layout-wide-mobile .mobile-mini-player .artist-chip),
-  :global(html.layout-tv .mobile-mini-player .artist-chip),
+  :global(html.layout-tv .mobile-mini-player .artist-chip) {
+    min-height: 44px;
+    padding: 10px 0;
+    margin: -10px 0;
+  }
+
   :global(html.layout-wide-mobile .mobile-mini-player .artist-links-ellipsis.tappable),
   :global(html.layout-tv .mobile-mini-player .artist-links-ellipsis.tappable) {
     min-height: 44px;
