@@ -6,6 +6,7 @@
     export let subtitle: string = "";
     export let gap: string = "16px";
     export let showControls: boolean = true;
+    export let compact: boolean = false;
     export let sectionId: string = "";
 
     let trackEl: HTMLDivElement | null = null;
@@ -79,6 +80,7 @@
 
 <section
     class="home-shelf"
+    class:compact
     id={sectionId || undefined}
     aria-roledescription="carousel"
     aria-label={title}
@@ -159,6 +161,15 @@
         letter-spacing: -0.015em;
         color: var(--text-primary);
         text-wrap: balance;
+    }
+
+    .home-shelf.compact .shelf-title {
+        font-size: 1.25rem;
+        letter-spacing: -0.02em;
+    }
+
+    :global(html.layout-tv) .home-shelf.compact .shelf-title {
+        font-size: 1.4rem;
     }
 
     .shelf-subtitle {

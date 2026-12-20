@@ -141,10 +141,12 @@
     }
 
     .section-title {
-        font-size: 1.4rem;
+        font-size: clamp(1.15rem, 0.95rem + 0.5vw, 1.375rem);
         font-weight: var(--font-weight-bold);
+        letter-spacing: -0.015em;
         color: var(--text-primary);
-        margin: 0 0 16px 0;
+        margin: 0 0 14px 0;
+        text-wrap: balance;
     }
 
     .view-all-link {

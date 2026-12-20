@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
+    import { artistPictureCache, getCachedArtistPicture } from "$lib/plugins/artist-picture";
     import {
         tracks,
         albums,
@@ -77,7 +78,6 @@
     import { longpress } from "$lib/actions/longpress";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import HomeSpotlight from "$lib/components/desktophome/HomeSpotlight.svelte";
-    import TopArtistsStrip from "$lib/components/desktophome/TopArtistsStrip.svelte";
     import StatsPulseStrip from "$lib/components/desktophome/StatsPulseStrip.svelte";
     import StatsWidget from "$lib/components/desktophome/StatsWidget.svelte";
     import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
@@ -281,6 +281,16 @@
         void $customArtworks;
         return getTrackAlbumCover(track.id);
     };
+
+    $: getArtistPic = (name: string): string | null => {
+        void $artistPictureCache;
+        return getCachedArtistPicture(name) || null;
+    };
+
+    function getArtistInitial(name: string): string {
+        const trimmed = (name || "").trim();
+        return trimmed ? trimmed.charAt(0).toUpperCase() : "?";
+    }
 
     function initialsFromName(name: string): string {
         if (!name) return "PL";
@@ -946,9 +956,42 @@
                     {/if}
                 {:else if section.id === "topArtists"}
                     {#if $topArtists.length > 0}
-                        <div class="home-section-pad">
-                            <TopArtistsStrip artists={$topArtists} compact />
-                        </div>
+                        <section class="carousel-section">
+                            <h2 class="section-title">{$_("home.sections.topArtists", { default: "Top Artists" })}</h2>
+                            <div class="carousel-container">
+                                {#each $topArtists.slice(0, 12) as entry (String(entry.artist))}
+                                    {@const artistName = String(entry.artist)}
+                                    {@const pic = getArtistPic(artistName)}
+                                    <button
+                                        type="button"
+                                        class="mobile-artist-card"
+                                        on:click={() => goToArtistDetail(artistName)}
+                                        aria-label={`${artistName}, ${$_("home.playsCount", { values: { count: entry.play_count } })}`}
+                                    >
+                                        <span class="mobile-artist-avatar">
+                                            {#if pic && !$failedImageUrls.has(pic)}
+                                                <img
+                                                    src={pic}
+                                                    alt={artistName}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    on:load={() => clearImageFailed(pic)}
+                                                    on:error={() => markImageFailed(pic)}
+                                                />
+                                            {:else}
+                                                <span class="mobile-artist-initial" aria-hidden="true">
+                                                    {getArtistInitial(artistName)}
+                                                </span>
+                                            {/if}
+                                        </span>
+                                        <span class="mobile-artist-name truncate-text">{artistName}</span>
+                                        <span class="mobile-artist-plays">
+                                            {$_("home.playsCount", { values: { count: entry.play_count } })}
+                                        </span>
+                                    </button>
+                                {/each}
+                            </div>
+                        </section>
                     {/if}
                 {:else if section.id === "topTracks"}
                     {#if $topTracks.length > 0}
@@ -1447,6 +1490,80 @@
 
     .carousel-container::-webkit-scrollbar {
         display: none;
+    }
+
+    /* ===== Mobile Top Artists Strip ===== */
+    .mobile-artist-card {
+        flex: 0 0 92px;
+        width: 92px;
+        scroll-snap-align: start;
+        background: none;
+        border: none;
+        padding: 4px;
+        border-radius: var(--radius-lg);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        text-align: center;
+        gap: 6px;
+        cursor: pointer;
+        color: var(--text-primary);
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    .mobile-artist-card:active {
+        background: var(--surface-subtle);
+    }
+
+    .mobile-artist-card:focus-visible {
+        outline: 2px solid var(--accent-hover, var(--accent-primary));
+        outline-offset: 2px;
+    }
+
+    .mobile-artist-avatar {
+        width: 84px;
+        height: 84px;
+        flex-shrink: 0;
+        border-radius: var(--radius-full);
+        overflow: clip;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-subtle, var(--border-color));
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .mobile-artist-avatar img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .mobile-artist-initial {
+        font-size: 1.4rem;
+        font-weight: var(--font-weight-bold, 700);
+        color: var(--text-secondary);
+        line-height: 1;
+        user-select: none;
+    }
+
+    .mobile-artist-name {
+        width: 100%;
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold, 600);
+        line-height: 1.3;
+        color: var(--text-primary);
+    }
+
+    .mobile-artist-plays {
+        width: 100%;
+        font-size: var(--font-size-xs);
+        line-height: 1.25;
+        color: var(--text-subdued);
+        font-variant-numeric: tabular-nums;
+        margin-block-start: -3px;
     }
 
     /* ===== Album / Pinned Card ===== */

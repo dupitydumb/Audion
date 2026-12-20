@@ -26,6 +26,7 @@
         title={$_("home.sections.topArtists", { default: "Top Artists" })}
         gap={compact ? "14px" : "20px"}
         showControls={!compact}
+        {compact}
     >
         {#each artists.slice(0, 12) as entry (String(entry.artist))}
             {@const artistName = String(entry.artist)}
