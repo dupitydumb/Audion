@@ -53,7 +53,7 @@
         getCachedArtistPicture,
         resolveArtistPicture,
     } from "$lib/plugins/artist-picture";
-    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
 
     import EmptyState from "./EmptyState.svelte";
     import Icon from "$lib/components/Icon.svelte";
@@ -576,23 +576,46 @@
                                 </div>
                             {:else if tr.kind === "album"}
                                 {@const cover = getAlbumCover(tr.item)}
-                                {#if cover}
-                                    <img src={cover} alt={tr.item.name} decoding="async" />
+                                {#if cover && !$failedImageUrls.has(cover)}
+                                    <img
+                                        src={cover}
+                                        alt={tr.item.name}
+                                        decoding="async"
+                                        on:load={() => clearImageFailed(cover)}
+                                        on:error={() => markImageFailed(cover)}
+                                    />
                                 {:else}
                                     <div class="art-placeholder">
                                         <Icon name="disc" size={32} />
                                     </div>
                                 {/if}
                             {:else if tr.kind === "playlist"}
-                                <img
-                                    src={getPlaylistCover(tr.item)}
-                                    alt={tr.item.name}
-                                    decoding="async"
-                                />
+                                {@const plCover = getPlaylistCover(tr.item)}
+                                {#if plCover && !$failedImageUrls.has(plCover)}
+                                    <img
+                                        src={plCover}
+                                        alt={tr.item.name}
+                                        decoding="async"
+                                        on:load={() => clearImageFailed(plCover)}
+                                        on:error={() => markImageFailed(plCover)}
+                                    />
+                                {:else}
+                                    <img
+                                        src={generateSvgCover(tr.item.name || "Playlist", 512)}
+                                        alt={tr.item.name}
+                                        decoding="async"
+                                    />
+                                {/if}
                             {:else}
                                 {@const cover = getTrackArt(tr.item)}
-                                {#if cover}
-                                    <img src={cover} alt="" decoding="async" />
+                                {#if cover && !$failedImageUrls.has(cover)}
+                                    <img
+                                        src={cover}
+                                        alt=""
+                                        decoding="async"
+                                        on:load={() => clearImageFailed(cover)}
+                                        on:error={() => markImageFailed(cover)}
+                                    />
                                 {:else}
                                     <div class="art-placeholder">
                                         <Icon name="music" size={32} />
@@ -685,12 +708,14 @@
                                 }}
                             >
                                 <div class="track-art">
-                                    {#if albumArt}
+                                    {#if albumArt && !$failedImageUrls.has(albumArt)}
                                         <img
                                             src={albumArt}
                                             alt=""
                                             loading="lazy"
                                             decoding="async"
+                                            on:load={() => clearImageFailed(albumArt)}
+                                            on:error={() => markImageFailed(albumArt)}
                                         />
                                     {:else}
                                         <div class="art-placeholder">
@@ -797,12 +822,14 @@
                                 }}
                             >
                                 <div class="track-art">
-                                    {#if albumArt}
+                                    {#if albumArt && !$failedImageUrls.has(albumArt)}
                                         <img
                                             src={albumArt}
                                             alt=""
                                             loading="lazy"
                                             decoding="async"
+                                            on:load={() => clearImageFailed(albumArt)}
+                                            on:error={() => markImageFailed(albumArt)}
                                         />
                                     {:else}
                                         <div class="art-placeholder">
@@ -908,12 +935,14 @@
                                     class="album-art"
                                     style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
                                 >
-                                    {#if coverSrc}
+                                    {#if coverSrc && !$failedImageUrls.has(coverSrc)}
                                         <img
                                             src={coverSrc}
                                             alt={album.name}
                                             loading="lazy"
                                             decoding="async"
+                                            on:load={() => clearImageFailed(coverSrc)}
+                                            on:error={() => markImageFailed(coverSrc)}
                                         />
                                     {:else}
                                         <div class="art-placeholder">
@@ -1122,12 +1151,23 @@
                                     class="playlist-cover"
                                     style:view-transition-name={$activeHeroKey === `playlist:${playlist.id}` ? "active-hero-art" : "none"}
                                 >
-                                    <img
-                                        src={coverSrc}
-                                        alt={playlist.name}
-                                        loading="lazy"
-                                        decoding="async"
-                                    />
+                                    {#if coverSrc && !$failedImageUrls.has(coverSrc)}
+                                        <img
+                                            src={coverSrc}
+                                            alt={playlist.name}
+                                            loading="lazy"
+                                            decoding="async"
+                                            on:load={() => clearImageFailed(coverSrc)}
+                                            on:error={() => markImageFailed(coverSrc)}
+                                        />
+                                    {:else}
+                                        <img
+                                            src={generateSvgCover(playlist.name || "Playlist", 512)}
+                                            alt={playlist.name}
+                                            loading="lazy"
+                                            decoding="async"
+                                        />
+                                    {/if}
                                     {#if !$isMobile}
                                         <button
                                             type="button"

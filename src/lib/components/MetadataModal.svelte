@@ -10,6 +10,7 @@
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { portal } from "$lib/actions/portal";
     import { getTrackCoverSrc, type Track } from "$lib/api/tauri";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
 
@@ -124,8 +125,13 @@
         {/if}
         <header class="modal-header">
             <div class="cover-thumb">
-                {#if coverSrc}
-                    <img src={coverSrc} alt={track.album ?? track.title ?? ''} />
+                {#if coverSrc && !$failedImageUrls.has(coverSrc)}
+                    <img
+                        src={coverSrc}
+                        alt={track.album ?? track.title ?? ''}
+                        on:load={() => clearImageFailed(coverSrc)}
+                        on:error={() => markImageFailed(coverSrc)}
+                    />
                 {:else}
                     <Icon name="music" size={22} />
                 {/if}

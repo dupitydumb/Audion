@@ -22,6 +22,7 @@
     import { get } from "svelte/store";
     import { playTracks, appendToQueue, queue, currentTrack, isPlaying } from "$lib/stores/player";
     import { addToast } from "$lib/stores/toast";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { contextMenu } from "$lib/stores/ui";
     import { appSettings } from "$lib/stores/settings";
     import {
@@ -1487,10 +1488,12 @@
                     <!-- Album Header Banner -->
                     <div class="hero-header album-hero">
                         <div class="hero-cover album-cover-lg">
-                            {#if currentAlbumDetail.cover_url}
+                            {#if currentAlbumDetail.cover_url && !$failedImageUrls.has(currentAlbumDetail.cover_url)}
                                 <img
                                     src={currentAlbumDetail.cover_url}
                                     alt={currentAlbumDetail.title}
+                                    on:load={() => clearImageFailed(currentAlbumDetail?.cover_url)}
+                                    on:error={() => markImageFailed(currentAlbumDetail?.cover_url)}
                                 />
                             {:else}
                                 <div class="cover-fallback">
@@ -1629,10 +1632,12 @@
                     <!-- Artist Header Banner -->
                     <div class="hero-header artist-hero">
                         <div class="hero-avatar">
-                            {#if currentArtistDetail.avatar_url}
+                            {#if currentArtistDetail.avatar_url && !$failedImageUrls.has(currentArtistDetail.avatar_url)}
                                 <img
                                     src={currentArtistDetail.avatar_url}
                                     alt={currentArtistDetail.name}
+                                    on:load={() => clearImageFailed(currentArtistDetail?.avatar_url)}
+                                    on:error={() => markImageFailed(currentArtistDetail?.avatar_url)}
                                 />
                             {:else}
                                 <div class="avatar-fallback">

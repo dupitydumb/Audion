@@ -19,6 +19,7 @@
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
     import { loadPlaylists, playlists, playlistPendingTracks, drainPendingTracks } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { multiSelect } from "$lib/stores/multiselect";
     import TrackList from "./track-list/TrackList.svelte";
     import {
@@ -570,11 +571,21 @@
                 aria-label={hasCustomCover ? $_("playlist.changeCoverTooltip") : $_("playlist.addCoverTooltip")}
                 on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); coverInput?.click(); } }}
             >
-                <img
-                    src={coverSrc}
-                    alt={$_("playlist.coverAlt")}
-                    class="cover-image"
-                />
+                {#if coverSrc && !$failedImageUrls.has(coverSrc)}
+                    <img
+                        src={coverSrc}
+                        alt={$_("playlist.coverAlt")}
+                        class="cover-image"
+                        on:load={() => clearImageFailed(coverSrc)}
+                        on:error={() => markImageFailed(coverSrc)}
+                    />
+                {:else}
+                    <img
+                        src={generateSvgCover(playlist?.name || "Playlist")}
+                        alt={$_("playlist.coverAlt")}
+                        class="cover-image"
+                    />
+                {/if}
                 <input
                     type="file"
                     accept="image/*"

@@ -45,6 +45,7 @@
     import { goToArtistDetail } from "$lib/stores/view";
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     
     export let hideheader: boolean = false;
     export let forceVisible: boolean = false;
@@ -341,7 +342,7 @@
 
     function createGhost(sourceRow: HTMLElement, clientY: number): HTMLElement {
         const rect = sourceRow.getBoundingClientRect();
-        dragRowHeight = rect.height + 4; // include --spacing-xs gap
+        dragRowHeight = TRACK_ROW_HEIGHT;
         dragGrabOffsetY = clientY - rect.top;
 
         const ghost = sourceRow.cloneNode(true) as HTMLElement;
@@ -531,6 +532,7 @@
             use:observeHeight={(h) => (mobileContentHeight = h)}
         >
             {#if $currentTrack}
+                {@const currentArt = getTrackArt($currentTrack)}
                 <section class="queue-section now-playing-section">
                     <h4 class="section-title">{$_('player.nowPlaying')}</h4>
                     <div class="now-playing">
@@ -545,12 +547,14 @@
                             }}
                         >
                             <div class="track-art">
-                                {#if getTrackArt($currentTrack)}
+                                {#if currentArt && !$failedImageUrls.has(currentArt)}
                                     <img
-                                        src={getTrackArt($currentTrack)}
+                                        src={currentArt}
                                         alt=""
                                         loading="lazy"
                                         decoding="async"
+                                        on:load={() => clearImageFailed(currentArt)}
+                                        on:error={() => markImageFailed(currentArt)}
                                     />
                                 {:else}
                                     <div class="art-placeholder">
@@ -607,6 +611,7 @@
                                 style="transform: translateY({upcomingVirtualState.offsetY}px);"
                             >
                                 {#each upcomingVirtualState.visibleTracks as item, i (item.track.id + "-next-" + item.index)}
+                                    {@const rowArt = getTrackArt(item.track)}
                                     <div
                                         class="queue-track"
                                         class:dragging={draggedIndex === item.index}
@@ -652,12 +657,14 @@
                                             on:click={() => handlePlayTrack(item.index)}
                                         >
                                             <div class="track-art">
-                                                {#if getTrackArt(item.track)}
+                                                {#if rowArt && !$failedImageUrls.has(rowArt)}
                                                     <img
-                                                        src={getTrackArt(item.track)}
+                                                        src={rowArt}
                                                         alt=""
                                                         loading="lazy"
                                                         decoding="async"
+                                                        on:load={() => clearImageFailed(rowArt)}
+                                                        on:error={() => markImageFailed(rowArt)}
                                                     />
                                                 {:else}
                                                     <div class="art-placeholder">
@@ -718,6 +725,7 @@
                                 style="transform: translateY({historyVirtualState.offsetY}px);"
                             >
                                 {#each historyVirtualState.visibleTracks as item, i (item.track.id + "-history-" + item.index)}
+                                    {@const rowArt = getTrackArt(item.track)}
                                     <div 
                                         class="queue-track past"
                                         style="height: {TRACK_ROW_HEIGHT}px;"
@@ -746,12 +754,14 @@
                                             on:click={() => handlePlayTrack(item.index)}
                                         >
                                             <div class="track-art">
-                                                {#if getTrackArt(item.track)}
+                                                {#if rowArt && !$failedImageUrls.has(rowArt)}
                                                     <img
-                                                        src={getTrackArt(item.track)}
+                                                        src={rowArt}
                                                         alt=""
                                                         loading="lazy"
                                                         decoding="async"
+                                                        on:load={() => clearImageFailed(rowArt)}
+                                                        on:error={() => markImageFailed(rowArt)}
                                                     />
                                                 {:else}
                                                     <div class="art-placeholder">
@@ -974,7 +984,7 @@
         will-change: transform;
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-xs);
+        gap: 0;
     }
 
     .queue-track {
@@ -1232,6 +1242,7 @@
     }
 
     .queue-panel.mobile .queue-content.unified-mobile {
+        position: relative;
         overflow-y: auto;
         overflow-x: hidden;
         padding-bottom: calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
@@ -1247,7 +1258,7 @@
     }
 
     .queue-panel.mobile .queue-content.unified-mobile .queue-list.virtualized {
-        overflow: visible;
+        overflow: hidden;
         flex: none;
         height: auto;
         max-height: none;

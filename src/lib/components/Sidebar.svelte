@@ -48,6 +48,7 @@
     } from "$lib/api/tauri";
     import { playlistCovers } from "$lib/stores/playlistCovers";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { progressiveScan } from "$lib/stores/progressiveScan";
     import { confirm } from "$lib/stores/dialogs";
     import {
@@ -928,21 +929,39 @@
                             {:else}
                                 <div class="playlist-icon-container">
                                     {#if $playlistCovers && $playlistCovers[playlist.id]}
-                                        <img
-                                            src={$playlistCovers[playlist.id]}
-                                            alt=""
-                                            class="sidebar-playlist-art"
-                                            on:error={(e) =>
-                                                handleImageError(e, playlist)}
-                                        />
+                                        {@const plCover = $playlistCovers[playlist.id]}
+                                        {#if !$failedImageUrls.has(plCover)}
+                                            <img
+                                                src={plCover}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                                on:load={() => clearImageFailed(plCover)}
+                                                on:error={() => markImageFailed(plCover)}
+                                            />
+                                        {:else}
+                                            <img
+                                                src={generateSvgCover(playlist.name || "Playlist", 512)}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                            />
+                                        {/if}
                                     {:else if playlist.cover_url}
-                                        <img
-                                            src={playlist.cover_url}
-                                            alt=""
-                                            class="sidebar-playlist-art"
-                                            on:error={(e) =>
-                                                handleImageError(e, playlist)}
-                                        />
+                                        {@const plCover = playlist.cover_url}
+                                        {#if !$failedImageUrls.has(plCover)}
+                                            <img
+                                                src={plCover}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                                on:load={() => clearImageFailed(plCover)}
+                                                on:error={() => markImageFailed(plCover)}
+                                            />
+                                        {:else}
+                                            <img
+                                                src={generateSvgCover(playlist.name || "Playlist", 512)}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                            />
+                                        {/if}
                                     {:else}
                                         <Icon name="list-music" size={24} />
                                     {/if}

@@ -59,6 +59,7 @@
     import TopAlbums from "./desktophome/TopAlbums.svelte";
     import ChartsSection from "./desktophome/ChartsSection.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
 
     let homeEl: HTMLDivElement;
     let scrollRestored = false;
@@ -436,12 +437,15 @@
                                         </svelte:fragment>
                                         <svelte:fragment slot="cover">
                                             {#if isAlbum}
-                                                {#if getAlbumCoverFromTracks(item.id)}
+                                                {@const albumCover = getAlbumCoverFromTracks(item.id)}
+                                                {#if albumCover && !$failedImageUrls.has(albumCover)}
                                                     <img
-                                                        src={getAlbumCoverFromTracks(item.id)}
+                                                        src={albumCover}
                                                         alt={item.data.name}
                                                         loading="lazy"
                                                         decoding="async"
+                                                        on:load={() => clearImageFailed(albumCover)}
+                                                        on:error={() => markImageFailed(albumCover)}
                                                     />
                                                 {:else}
                                                     <div class="cover-placeholder">
@@ -449,12 +453,24 @@
                                                     </div>
                                                 {/if}
                                             {:else}
-                                                <img
-                                                    src={getPlaylistCover(item.data)}
-                                                    alt={item.data.name}
-                                                    loading="lazy"
-                                                    decoding="async"
-                                                />
+                                                {@const plCover = getPlaylistCover(item.data)}
+                                                {#if plCover && !$failedImageUrls.has(plCover)}
+                                                    <img
+                                                        src={plCover}
+                                                        alt={item.data.name}
+                                                        loading="lazy"
+                                                        decoding="async"
+                                                        on:load={() => clearImageFailed(plCover)}
+                                                        on:error={() => markImageFailed(plCover)}
+                                                    />
+                                                {:else}
+                                                    <img
+                                                        src={generateSvgCover(item.data.name || "Playlist", 512)}
+                                                        alt={item.data.name}
+                                                        loading="lazy"
+                                                        decoding="async"
+                                                    />
+                                                {/if}
                                             {/if}
                                         </svelte:fragment>
                                     </MediaCard>
@@ -519,12 +535,15 @@
                                             />
                                         </svelte:fragment>
                                         <svelte:fragment slot="cover">
-                                            {#if getTrackAlbumCover(track.id)}
+                                            {@const trackCover = getTrackAlbumCover(track.id)}
+                                            {#if trackCover && !$failedImageUrls.has(trackCover)}
                                                 <img
-                                                    src={getTrackAlbumCover(track.id)}
+                                                    src={trackCover}
                                                     alt={track.title}
                                                     loading="lazy"
                                                     decoding="async"
+                                                    on:load={() => clearImageFailed(trackCover)}
+                                                    on:error={() => markImageFailed(trackCover)}
                                                 />
                                             {:else}
                                                 <div class="cover-placeholder">
@@ -572,12 +591,15 @@
                                         on:click={() => track.album_id && goToAlbumDetail(track.album_id)}
                                     >
                                         <svelte:fragment slot="cover">
-                                            {#if getTrackAlbumCover(track.id)}
+                                            {@const trackCover = getTrackAlbumCover(track.id)}
+                                            {#if trackCover && !$failedImageUrls.has(trackCover)}
                                                 <img
-                                                    src={getTrackAlbumCover(track.id)}
+                                                    src={trackCover}
                                                     alt={track.album}
                                                     loading="lazy"
                                                     decoding="async"
+                                                    on:load={() => clearImageFailed(trackCover)}
+                                                    on:error={() => markImageFailed(trackCover)}
                                                 />
                                             {:else}
                                                 <div class="cover-placeholder">
@@ -626,12 +648,15 @@
                                             />
                                         </svelte:fragment>
                                         <svelte:fragment slot="cover">
-                                            {#if getAlbumCoverFromTracks(album.id)}
+                                            {@const albumCover = getAlbumCoverFromTracks(album.id)}
+                                            {#if albumCover && !$failedImageUrls.has(albumCover)}
                                                 <img
-                                                    src={getAlbumCoverFromTracks(album.id)}
+                                                    src={albumCover}
                                                     alt={album.name}
                                                     loading="lazy"
                                                     decoding="async"
+                                                    on:load={() => clearImageFailed(albumCover)}
+                                                    on:error={() => markImageFailed(albumCover)}
                                                 />
                                             {:else}
                                                 <div class="cover-placeholder">

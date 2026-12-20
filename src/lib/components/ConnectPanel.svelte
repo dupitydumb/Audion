@@ -8,6 +8,7 @@
     isReducedMotion,
   } from "$lib/motion";
   import { isMobile } from "$lib/stores/mobile";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import {
     wsStore,
@@ -264,9 +265,14 @@
               in:fly={{ y: 12, duration: isReducedMotion() ? 0 : 220 }}
             >
               <div class="card-main">
-                <div class="device-thumb" class:has-cover={Boolean(coverSrc)}>
-                  {#if coverSrc}
-                    <img src={coverSrc} alt={state?.track?.title ?? device.deviceName} />
+                <div class="device-thumb" class:has-cover={Boolean(coverSrc && !$failedImageUrls.has(coverSrc))}>
+                  {#if coverSrc && !$failedImageUrls.has(coverSrc)}
+                    <img
+                      src={coverSrc}
+                      alt={state?.track?.title ?? device.deviceName}
+                      on:load={() => clearImageFailed(coverSrc)}
+                      on:error={() => markImageFailed(coverSrc)}
+                    />
                   {:else}
                     <Icon name="disc" size={20} />
                   {/if}

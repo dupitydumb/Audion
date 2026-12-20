@@ -19,6 +19,7 @@
     import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { extractPalette } from "$lib/stores/palette";
     import { likedTrackIds, toggleLikeTrack } from "$lib/stores/liked";
     import TrackList from "./track-list/TrackList.svelte";
@@ -377,6 +378,7 @@
             </div>
         </div>
     {:else if album && shouldShowAlbum}
+        {@const albumCover = getAlbumCoverFromTracks(album.id)}
         <!-- Sticky 56px Top Bar -->
         <div
             class="sticky-action-bar"
@@ -452,11 +454,13 @@
                 class="album-cover"
                 style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
             >
-                {#if getAlbumCoverFromTracks(album.id)}
+                {#if albumCover && !$failedImageUrls.has(albumCover)}
                     <img
-                        src={getAlbumCoverFromTracks(album.id)}
+                        src={albumCover}
                         alt={album.name}
                         decoding="async"
+                        on:load={() => clearImageFailed(albumCover)}
+                        on:error={() => markImageFailed(albumCover)}
                     />
                 {:else}
                     <div class="album-cover-placeholder">

@@ -10,6 +10,7 @@
     type ResolvedHistoryEntry,
   } from '$lib/stores/search';
   import { goToAlbumDetail, goToArtistDetail, goToPlaylistDetail } from '$lib/stores/view';
+  import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
   import Icon from '$lib/components/Icon.svelte';
   import ArtistLinks from '$lib/components/ArtistLinks.svelte';
 
@@ -120,12 +121,15 @@
             }}
           >
             <div class="item-art">
-              {#if entry.type !== 'query' && entry.art}
+              {#if entry.type !== 'query' && entry.art && !$failedImageUrls.has(entry.art)}
+                {@const artUrl = entry.art}
                 <img
-                  src={entry.art}
+                  src={artUrl}
                   alt=""
                   class="art-img"
                   class:round={entry.type === 'playlist'}
+                  on:load={() => clearImageFailed(artUrl)}
+                  on:error={() => markImageFailed(artUrl)}
                 />
               {:else}
                 <div class="art-icon" class:query-icon={entry.type === 'query'}>

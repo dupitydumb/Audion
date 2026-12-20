@@ -36,6 +36,7 @@
     toggleSleepTimerFade,
   } from "$lib/stores/sleepTimer";
   import { addTrackToPlaylist } from "$lib/api/tauri";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
 
   export let showMobileMenu = false;
   export let showConnectPanel = false;
@@ -130,8 +131,15 @@
     {#if $currentTrack}
       <div class="sheet-track-info">
         {#key $currentTrack.id}
-          {#if albumArt}
-            <img class="sheet-art" in:fly={{ x: 20, duration: 250 }} src={albumArt} alt="Cover" />
+          {#if albumArt && !$failedImageUrls.has(albumArt)}
+            <img
+              class="sheet-art"
+              in:fly={{ x: 20, duration: 250 }}
+              src={albumArt}
+              alt="Cover"
+              on:load={() => clearImageFailed(albumArt)}
+              on:error={() => markImageFailed(albumArt)}
+            />
           {:else}
             <div class="sheet-art sheet-art-placeholder" in:fly={{ x: 20, duration: 250 }}>
               <Icon name="music" size={20} />

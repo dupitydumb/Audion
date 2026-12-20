@@ -19,7 +19,7 @@
         getCachedArtistPicture,
         resolveArtistPicture,
     } from "$lib/plugins/artist-picture";
-    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { playTracks, currentTrack } from "$lib/stores/player";
     import {
         goToTracks,
@@ -173,8 +173,14 @@
                         on:click={() => goToPlaylistDetail(playlist.id, playlist.name)}
                     >
                         <span class="row-thumb">
-                            {#if cover}
-                                <img src={cover} alt={playlist.name} loading="lazy" />
+                            {#if cover && !$failedImageUrls.has(cover)}
+                                <img
+                                    src={cover}
+                                    alt={playlist.name}
+                                    loading="lazy"
+                                    on:load={() => clearImageFailed(cover)}
+                                    on:error={() => markImageFailed(cover)}
+                                />
                             {:else}
                                 <Icon name="list-music" size={20} />
                             {/if}
@@ -197,8 +203,14 @@
                         on:click={() => goToAlbumDetail(album.id)}
                     >
                         <span class="row-thumb">
-                            {#if cover}
-                                <img src={cover} alt={album.name} loading="lazy" />
+                            {#if cover && !$failedImageUrls.has(cover)}
+                                <img
+                                    src={cover}
+                                    alt={album.name}
+                                    loading="lazy"
+                                    on:load={() => clearImageFailed(cover)}
+                                    on:error={() => markImageFailed(cover)}
+                                />
                             {:else}
                                 <Icon name="disc" size={20} />
                             {/if}
@@ -291,8 +303,14 @@
                             on:click={() => playRecentAt(i)}
                         >
                             <span class="row-thumb">
-                                {#if cover}
-                                    <img src={cover} alt={track.title} loading="lazy" />
+                                {#if cover && !$failedImageUrls.has(cover)}
+                                    <img
+                                        src={cover}
+                                        alt={track.title}
+                                        loading="lazy"
+                                        on:load={() => clearImageFailed(cover)}
+                                        on:error={() => markImageFailed(cover)}
+                                    />
                                 {:else}
                                     <Icon name="music" size={20} />
                                 {/if}

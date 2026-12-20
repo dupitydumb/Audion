@@ -59,6 +59,7 @@
   import { gestureGuard, isGestureGuarded } from "$lib/utils/gestureGuard";
   import { isBackgroundFrozen } from "$lib/stores/offstage";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
   import { buildTrackContextMenu } from "$lib/menus/contextMenus";
   import { addToast } from "$lib/stores/toast";
   import QueuePanel from "../QueuePanel.svelte";
@@ -752,8 +753,14 @@
             }}
           >
             <div class="mini-header-art">
-              {#if albumArt}
-                <img src={albumArt} alt="" decoding="async" />
+              {#if albumArt && !$failedImageUrls.has(albumArt)}
+                <img
+                  src={albumArt}
+                  alt=""
+                  decoding="async"
+                  on:load={() => clearImageFailed(albumArt)}
+                  on:error={() => markImageFailed(albumArt)}
+                />
               {:else}
                 <div class="mini-header-art-placeholder">
                   <Icon name="music" size={18} />
@@ -814,7 +821,7 @@
                 <Icon name="skip-back" size={22} />
               </div>
             {/if}
-            {#if albumArt}
+            {#if albumArt && !$failedImageUrls.has(albumArt)}
               {#key albumArt}
                 <img
                   src={albumArt}
@@ -823,6 +830,8 @@
                   class="art-flip"
                   in:artCrossfadeIn
                   out:artCrossfadeOut
+                  on:load={() => clearImageFailed(albumArt)}
+                  on:error={() => markImageFailed(albumArt)}
                 />
               {/key}
             {:else}
@@ -1388,11 +1397,13 @@
           <div class="desktop-left">
             <div class="desktop-art-section">
               <div class="desktop-art-wrapper shadow-lg" bind:this={desktopArtWrapperEl}>
-                {#if albumArt}
+                {#if albumArt && !$failedImageUrls.has(albumArt)}
                   <img
                     src={albumArt}
                     alt="Album Art"
                     decoding="async"
+                    on:load={() => clearImageFailed(albumArt)}
+                    on:error={() => markImageFailed(albumArt)}
                   />
                 {:else}
                   <div class="art-placeholder large">

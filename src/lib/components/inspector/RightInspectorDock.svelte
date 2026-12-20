@@ -24,6 +24,7 @@
     albums,
     resolveTrackCover,
   } from "$lib/stores/library";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
   import { customArtworks } from "$lib/stores/customArtwork";
   import {
     lyricsData,
@@ -489,7 +490,7 @@
           <!-- Album Cover Art -->
           <div class="dock-cover-wrapper">
             {#key coverAnimKey}
-              {#if albumArt}
+              {#if albumArt && !$failedImageUrls.has(albumArt)}
                 <img
                   src={albumArt}
                   alt={$currentTrack.album || "Album artwork"}
@@ -497,7 +498,8 @@
                   loading="eager"
                   in:scale={{ duration: 380, start: 0.92, opacity: 0, easing: cubicOut }}
                   out:scale={{ duration: 260, start: 1.04, opacity: 0, easing: cubicOut }}
-                  on:error={() => (albumArt = null)}
+                  on:load={() => clearImageFailed(albumArt)}
+                  on:error={() => markImageFailed(albumArt)}
                 />
               {:else}
                 <div

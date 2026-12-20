@@ -4,6 +4,7 @@
     import Icon from "$lib/components/Icon.svelte";
     import MediaCard from "$lib/components/MediaCard.svelte";
     import TrackList from "$lib/components/track-list/TrackList.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import {
         subsonicConfig,
         subsonicConnected,
@@ -378,8 +379,15 @@
                                     on:play={() => goToPlaylistDetail(pl.id, pl.name)}
                                 >
                                     <svelte:fragment slot="cover">
-                                        {#if thumb}
-                                            <img src={thumb} alt={pl.name} loading="lazy" decoding="async" />
+                                        {#if thumb && !$failedImageUrls.has(thumb)}
+                                            <img
+                                                src={thumb}
+                                                alt={pl.name}
+                                                loading="lazy"
+                                                decoding="async"
+                                                on:load={() => clearImageFailed(thumb)}
+                                                on:error={() => markImageFailed(thumb)}
+                                            />
                                         {:else}
                                             <div class="card-placeholder">
                                                 <Icon name="list-music" size={38} />
@@ -425,8 +433,15 @@
                                         on:pause={togglePlay}
                                     >
                                         <svelte:fragment slot="cover">
-                                            {#if cover}
-                                                <img src={cover} alt={alb.name} loading="lazy" decoding="async" />
+                                            {#if cover && !$failedImageUrls.has(cover)}
+                                                <img
+                                                    src={cover}
+                                                    alt={alb.name}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    on:load={() => clearImageFailed(cover)}
+                                                    on:error={() => markImageFailed(cover)}
+                                                />
                                             {:else}
                                                 <div class="card-placeholder">
                                                     <Icon name="disc" size={38} />
