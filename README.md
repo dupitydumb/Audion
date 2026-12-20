@@ -1,6 +1,6 @@
 <div align="center">
 
-<img alt="Audion" src="promotional/audion-banner@2x.png" width="520" height="auto" />
+<img width="1500" height="500" alt="Wide banner 1500x500 (X _ GitHub _ LinkedIn)" src="https://github.com/user-attachments/assets/ac39e0e1-ff61-4451-9e5c-9531abf2a78f" />
 
 <p>
   <strong>A local-first music player for your own library</strong>
