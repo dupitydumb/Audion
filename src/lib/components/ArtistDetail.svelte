@@ -42,7 +42,11 @@
     import { addToast } from "$lib/stores/toast";
     import { contextMenu } from "$lib/stores/ui";
     import { buildArtistContextMenu } from "$lib/menus/contextMenus";
-    import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+    import {
+        artistPictureCache,
+        getCachedArtistPicture,
+        resolveArtistPicture,
+    } from "$lib/plugins/artist-picture";
     import { _, locale } from "svelte-i18n";
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
@@ -214,30 +218,30 @@
     let isDownloading = false;
     let downloadProgress = "";
 
-    // Artist picture handling
-    let artistPictureUrl: string | null = null;
+    // Artist picture handling (reads shared reactive cache synchronously)
     let failedImage = false;
+    let requestedSimilarPics = new Set<string>();
+    $: artistPictureUrl = getCachedArtistPicture(artistName, $artistPictureCache);
 
-    // Get artist picture URL from Tidal search
     async function getArtistPicture(name: string) {
-        console.log("[ArtistDetail] getArtistPicture called for:", name);
-
-        if (!name) {
-            console.log("[ArtistDetail] No artist name provided");
-            return;
-        }
-
+        if (!name) return;
+        if (getCachedArtistPicture(name)) return;
         try {
-            const result = await resolveArtistPicture(name);
-            if (result) {
-                artistPictureUrl = result;
-                failedImage = false;
-            }
+            await resolveArtistPicture(name);
         } catch (error) {
             console.log(
                 "[ArtistDetail] Failed to fetch artist picture:",
                 error,
             );
+        }
+    }
+
+    $: if (similarArtists.length > 0) {
+        for (const a of similarArtists) {
+            if (!requestedSimilarPics.has(a.name) && !getCachedArtistPicture(a.name)) {
+                requestedSimilarPics.add(a.name);
+                void resolveArtistPicture(a.name);
+            }
         }
     }
 
@@ -247,13 +251,14 @@
 
     onMount(() => {
         loadArtistData();
-        getArtistPicture(artistName);
+        void getArtistPicture(artistName);
     });
 
     // Reload when artistName changes
     $: if (artistName) {
+        failedImage = false;
         loadArtistData();
-        getArtistPicture(artistName);
+        void getArtistPicture(artistName);
         // Reset MB info so it gets re-fetched for the new artist
         mbInfo = null;
         mbFetched = false;
@@ -355,14 +360,20 @@
 
     async function updateHeroPalette(coverUrl: string | null) {
         const thisRequestId = ++heroPaletteRequestId;
-        if (!coverUrl) {
+        const fallbackAlbumCover =
+            albums.length > 0 ? getAlbumCoverFromTracks(albums[0].id) : null;
+        if (!coverUrl && !fallbackAlbumCover) {
             heroAccentColor = null;
             heroIsLight = false;
             return;
         }
         try {
-            const palette = await extractPalette(coverUrl);
+            let palette = coverUrl ? await extractPalette(coverUrl) : null;
             if (thisRequestId !== heroPaletteRequestId) return;
+            if ((!palette || palette.length === 0) && fallbackAlbumCover && fallbackAlbumCover !== coverUrl) {
+                palette = await extractPalette(fallbackAlbumCover);
+                if (thisRequestId !== heroPaletteRequestId) return;
+            }
             if (palette && palette.length > 0) {
                 heroAccentColor = palette[0].hex;
                 heroIsLight = checkIsLight(palette[0].hex, palette[0].luminance) || !palette[0].isDark;
@@ -761,6 +772,7 @@
                         {:else if similarArtists.length > 0}
                             <div class="similar-list">
                                 {#each similarArtists as a}
+                                    {@const simPic = getCachedArtistPicture(a.name, $artistPictureCache)}
                                     <MediaCard
                                         variant="round"
                                         primaryText={a.name}
@@ -770,9 +782,19 @@
                                             goToArtistDetail(a.name)}
                                     >
                                         <svelte:fragment slot="cover">
-                                            <div class="artist-initial-sm">
-                                                {a.name.charAt(0).toUpperCase()}
-                                            </div>
+                                            {#if simPic && !$failedImageUrls.has(simPic)}
+                                                <img
+                                                    src={simPic}
+                                                    alt={a.name}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    on:error={() => markImageFailed(simPic)}
+                                                />
+                                            {:else}
+                                                <div class="artist-initial-sm">
+                                                    {a.name.charAt(0).toUpperCase()}
+                                                </div>
+                                            {/if}
                                         </svelte:fragment>
                                         <svelte:fragment slot="extra-info">
                                             {#if a.in_library}

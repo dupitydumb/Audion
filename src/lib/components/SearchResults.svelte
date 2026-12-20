@@ -48,7 +48,11 @@
     import { longpress } from "$lib/actions/longpress";
     import { playlistCovers } from "$lib/stores/playlistCovers";
     import { buildTrackContextMenu, buildAlbumContextMenu, buildArtistContextMenu, buildPlaylistContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
-    import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+    import {
+        artistPictureCache,
+        getCachedArtistPicture,
+        resolveArtistPicture,
+    } from "$lib/plugins/artist-picture";
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
     import EmptyState from "./EmptyState.svelte";
@@ -295,31 +299,22 @@
         items[nextIndex]?.focus();
     }
 
-    let artistPictures = new Map<string, string | null>();
-    let artistPicRunId = 0;
+    let requestedArtistPics = new Set<string>();
 
-    async function loadArtistPictures(artistList: Artist[]) {
-        const runId = ++artistPicRunId;
-        const missing = artistList.filter((a) => !artistPictures.has(a.name));
-        if (missing.length === 0) return;
-
-        await Promise.all(
-            missing.map(async (artist) => {
-                try {
-                    const url = await resolveArtistPicture(artist.name);
-                    if (runId !== artistPicRunId) return;
-                    artistPictures.set(artist.name, url);
-                } catch {
-                    if (runId !== artistPicRunId) return;
-                    artistPictures.set(artist.name, null);
-                }
-            }),
-        );
-        if (runId === artistPicRunId) artistPictures = artistPictures;
+    function ensureArtistPictures(artistList: Artist[]) {
+        for (const artist of artistList) {
+            if (
+                !requestedArtistPics.has(artist.name) &&
+                !getCachedArtistPicture(artist.name)
+            ) {
+                requestedArtistPics.add(artist.name);
+                void resolveArtistPicture(artist.name);
+            }
+        }
     }
 
     $: if ($searchResults.artists.length > 0) {
-        void loadArtistPictures($searchResults.artists.slice(0, visibleArtists));
+        ensureArtistPictures($searchResults.artists.slice(0, visibleArtists));
     }
 
     function handleArtistImageError(e: Event) {
@@ -564,7 +559,7 @@
                     >
                         <div class="top-result-art" class:round={tr.kind === "artist"}>
                             {#if tr.kind === "artist"}
-                                {@const pic = artistPictures.get(tr.item.name) ?? null}
+                                {@const pic = getCachedArtistPicture(tr.item.name, $artistPictureCache)}
                                 <div class="artist-avatar lg">
                                     {#if pic && !$failedImageUrls.has(pic)}
                                         <img
@@ -988,7 +983,7 @@
                     </h2>
                     <div class="artists-grid">
                         {#each $searchResults.artists.slice(0, visibleArtists) as artist (artist.name)}
-                            {@const pic = artistPictures.get(artist.name) ?? null}
+                            {@const pic = getCachedArtistPicture(artist.name, $artistPictureCache)}
                             <div
                                 class="artist-card"
                                 role="button"

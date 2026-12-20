@@ -14,6 +14,12 @@
     import { pinnedItems } from "$lib/stores/pinned";
     import { recentlyPlayed, recentPlayContexts } from "$lib/stores/activity";
     import { playlistCovers } from "$lib/stores/playlistCovers";
+    import {
+        artistPictureCache,
+        getCachedArtistPicture,
+        resolveArtistPicture,
+    } from "$lib/plugins/artist-picture";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { playTracks, currentTrack } from "$lib/stores/player";
     import {
         goToTracks,
@@ -41,6 +47,19 @@
         .map((name) => $artists.find((a) => a.name === name))
         .filter((a): a is NonNullable<typeof a> => !!a);
 
+    let requestedArtistPics = new Set<string>();
+
+    function ensureArtistPic(name: string) {
+        if (!requestedArtistPics.has(name) && !getCachedArtistPicture(name)) {
+            requestedArtistPics.add(name);
+            void resolveArtistPicture(name);
+        }
+    }
+
+    $: pinnedArtists.forEach((a) => ensureArtistPic(a.name));
+    $: recentCollections.forEach((item) => {
+        if (item.type === "artist") ensureArtistPic(item.title);
+    });
     $: hasPinned =
         pinnedPlaylists.length > 0 ||
         pinnedAlbums.length > 0 ||
@@ -83,7 +102,7 @@
                     type: "artist" as const,
                     title: art.name,
                     subtitle: $_("artist.type"),
-                    cover: null,
+                    cover: getCachedArtistPicture(art.name, $artistPictureCache),
                     round: true,
                     onClick: () => goToArtistDetail(art.name),
                 };
@@ -195,13 +214,23 @@
                 {/each}
 
                 {#each pinnedArtists as artist (artist.name)}
+                    {@const artistPic = getCachedArtistPicture(artist.name, $artistPictureCache)}
                     <button
                         type="button"
                         class="collection-row"
                         on:click={() => goToArtistDetail(artist.name)}
                     >
                         <span class="row-thumb round">
-                            <span class="artist-initial">{artist.name.charAt(0).toUpperCase()}</span>
+                            {#if artistPic && !$failedImageUrls.has(artistPic)}
+                                <img
+                                    src={artistPic}
+                                    alt={artist.name}
+                                    loading="lazy"
+                                    on:error={() => markImageFailed(artistPic)}
+                                />
+                            {:else}
+                                <span class="artist-initial">{artist.name.charAt(0).toUpperCase()}</span>
+                            {/if}
                         </span>
                         <span class="row-meta">
                             <span class="row-title">{artist.name}</span>
@@ -231,8 +260,13 @@
                             on:click={item.onClick}
                         >
                             <span class="row-thumb" class:round={item.round}>
-                                {#if item.cover}
-                                    <img src={item.cover} alt={item.title} loading="lazy" />
+                                {#if item.cover && !$failedImageUrls.has(item.cover)}
+                                    <img
+                                        src={item.cover}
+                                        alt={item.title}
+                                        loading="lazy"
+                                        on:error={() => markImageFailed(item.cover)}
+                                    />
                                 {:else if item.type === "artist"}
                                     <span class="artist-initial">{item.title.charAt(0).toUpperCase()}</span>
                                 {:else if item.type === "playlist"}

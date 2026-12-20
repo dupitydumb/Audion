@@ -17,6 +17,30 @@ export interface PaletteColor {
 export const albumPalette = writable<PaletteColor[]>([]);
 const cache = new Map<string, PaletteColor[]>();
 const inFlightPrewarms = new Map<string, Promise<PaletteColor[] | null>>();
+const failedCooldowns = new Map<string, number>();
+
+const COOLDOWN_429_MS = 10 * 60 * 1000;
+const COOLDOWN_ERR_MS = 2 * 60 * 1000;
+const GOOGLE_IMAGE_CDN_RE = /^https?:\/\/(?:lh\d+|yt\d+)\.googleusercontent\.com\//i;
+
+function isGoogleImageCdn(url: string): boolean {
+  return GOOGLE_IMAGE_CDN_RE.test(url);
+}
+
+function isOnCooldown(url: string): boolean {
+  const until = failedCooldowns.get(url);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    failedCooldowns.delete(url);
+    return false;
+  }
+  return true;
+}
+
+function recordFetchFailure(url: string, status?: number): void {
+  const ttl = status === 429 ? COOLDOWN_429_MS : COOLDOWN_ERR_MS;
+  failedCooldowns.set(url, Date.now() + ttl);
+}
 
 /**
  * Clean neutral slate/monochrome palette for grayscale or near-grayscale covers.
@@ -132,12 +156,19 @@ export async function prewarmPalette(coverUrl: string): Promise<PaletteColor[] |
       }
 
       if (!raw) {
-        const res = await fetch(coverUrl).catch(() => null);
+        // Google image CDNs frequently 429 duplicate CORS fetch() requests,
+        // which also breaks the visible <img> sharing the same URL.
+        if (isGoogleImageCdn(coverUrl) || isOnCooldown(coverUrl)) {
+          return null;
+        }
+        const res = await fetch(coverUrl, { cache: "force-cache" }).catch(() => null);
         if (res && res.ok) {
           const bytes = await res.arrayBuffer();
           raw = await invoke("extract_palette", {
             imageBytes: Array.from(new Uint8Array(bytes)),
           });
+        } else {
+          recordFetchFailure(coverUrl, res?.status);
         }
       }
 
@@ -239,12 +270,23 @@ paletteSource.subscribe(async (track) => {
     } else {
       // fallback for covers with no local file:
       // legacy base64 storage or a remote cover_url
-      let res = await fetch(coverSrc).catch(() => null);
+      let res: Response | null = null;
+      if (!isGoogleImageCdn(coverSrc) && !isOnCooldown(coverSrc)) {
+        res = await fetch(coverSrc, { cache: "force-cache" }).catch(() => null);
+        if (!res || !res.ok) {
+          recordFetchFailure(coverSrc, res?.status);
+        }
+      }
       if (!res || !res.ok) {
-        // If Google CDN failed with 429 or network error and track has external_id, try YouTube fallback thumbnail
+        // If Google CDN was skipped/rate-limited and track has external_id, try YouTube fallback thumbnail
         if (track.source_type === 'youtube' && track.external_id && !coverSrc.includes('i.ytimg.com')) {
           const ytFallback = `https://i.ytimg.com/vi/${track.external_id}/hqdefault.jpg`;
-          res = await fetch(ytFallback).catch(() => null);
+          if (!isOnCooldown(ytFallback)) {
+            res = await fetch(ytFallback, { cache: "force-cache" }).catch(() => null);
+            if (!res || !res.ok) {
+              recordFetchFailure(ytFallback, res?.status);
+            }
+          }
         }
       }
       if (!res || !res.ok) {

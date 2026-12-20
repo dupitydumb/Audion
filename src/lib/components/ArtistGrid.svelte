@@ -23,7 +23,11 @@
     type ArtistSortMode,
   } from "$lib/stores/gridSort";
   import { buildArtistContextMenu } from "$lib/menus/contextMenus";
-  import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+  import {
+    artistPictureCache,
+    getCachedArtistPicture,
+    resolveArtistPicture,
+  } from "$lib/plugins/artist-picture";
   import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
   let currentScrollTop = getScroll("artists");
@@ -98,41 +102,30 @@
     });
   })();
 
-  // Picture
-  let resolvedPictures = new Map<string, string | null>();
-  let failedImages = new Set<string>();
-  const MAX_FAILED_IMAGES = 200;
+  // Picture resolution backed by the shared reactive cache
+  let requestedArtists = new Set<string>();
   const CONCURRENCY = 5;
 
   let currentRunId = 0;
 
   async function resolveArtistPictures(artistList: Artist[]) {
     const runId = ++currentRunId;
-    const unresolved = artistList.filter((a) => !resolvedPictures.has(a.name));
+    const unresolved = artistList.filter(
+      (a) => !requestedArtists.has(a.name) && !getCachedArtistPicture(a.name),
+    );
     if (unresolved.length === 0) return;
+
+    for (const a of unresolved) requestedArtists.add(a.name);
 
     try {
       for (let i = 0; i < unresolved.length; i += CONCURRENCY) {
         if (runId !== currentRunId) return;
         const chunk = unresolved.slice(i, i + CONCURRENCY);
-        await Promise.all(
-          chunk.map(async (artist) => {
-            const url = await fetchArtistPicture(artist.name);
-            if (runId !== currentRunId) return;
-            resolvedPictures.set(artist.name, url);
-          }),
-        );
-        resolvedPictures = resolvedPictures;
+        await Promise.all(chunk.map((artist) => resolveArtistPicture(artist.name)));
       }
     } catch (err) {
       console.error("Failed to resolve artist pictures:", err);
     }
-  }
-
-  async function fetchArtistPicture(
-    artistName: string,
-  ): Promise<string | null> {
-    return resolveArtistPicture(artistName);
   }
 
   $: if (!getPictureUrl) resolveArtistPictures(artists);
@@ -211,8 +204,7 @@
   onDestroy(() => {
     saveScroll("artists", currentScrollTop);
     currentRunId++;
-    resolvedPictures.clear();
-    failedImages.clear();
+    requestedArtists.clear();
   });
 </script>
 
@@ -244,7 +236,7 @@
   cardHeightDesktop={240}
   let:item={artist}
 >
-  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : (resolvedPictures.get(artist.name) ?? null)}
+  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : getCachedArtistPicture(artist.name, $artistPictureCache)}
   {@const isNowPlaying = playingArtistName === artist.name && playing}
   {@const isPaused = pausedArtistName === artist.name}
 
