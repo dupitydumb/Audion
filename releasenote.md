@@ -1,36 +1,15 @@
-## Audion v1.6.4-8
+## Audion v1.6.4
 
-**Highlights:** Redesigned Homepage and Share Cards studio, added an on-demand audio spectrogram in Stats for Nerds, added one-click **Save to Library** on Discover, and improved reliability with automatic cover fallback on rate limits and view error boundaries.
-
-### New Features
-
-- **Homepage Redesign**: Added an Editorial Spotlight hero card, varied content shelves, and a dedicated **Top Artists** shelf with consistent heading hierarchy across desktop and mobile.
-- **Share Cards Studio Redesign**: Redesigned the share composer for songs, albums, playlists, and lyrics with a cleaner studio layout, new *Vivid* and *Paper* presets, popular font choices, and customizable text color (including custom color picker).
-- **Discover — Save to Library**: Added an inline row Save button (`+` / spinner / `✓`) on desktop and mobile plus a **Save to Library** / **In Library** context menu action across Discover Overview, Songs, Album, and Artist views (with reactive sync against already-saved catalog tracks and a non-sortable **Save** header on desktop).
-- **On-Demand Audio Spectrogram**: Added a Spek-style audio spectrogram inside Stats for Nerds to visually inspect frequency content and verify lossless vs. lossy tracks.
-- **Cover Fallback Cascade**: Added reactive metadata-provider and cover-source fallback (`cover-fallback.ts`) when external artwork or artist pictures fail (such as YouTube/Google CDN HTTP 429), automatically skipping rate-limited hosts and fetching alternate covers across `ArtistGrid`, `ArtistDetail`, `AlbumGrid`, `AlbumDetail`, `QueuePanel`, and `TrackList`.
-- **Local Source Filter**: Added an option to filter/sort local tracks separately from plugin/streaming tracks.
-- **Organized Context Menu Dropdowns**: Consolidated duplicate actions (such as Share Song, Share Lyrics, and Sleep Timer) into cleaner grouped dropdown submenus on both desktop and mobile.
-- **Metadata Fixer Plugin (`v0.4.0`)**: Added **Fix Metadata** (track/album/artist) and **Edit Metadata** (single track) context menu actions, wired `writeToFile` and `metadata_json` (`genre`/`year`) support to `api.library.updateTrackMetadata`, aligned modal theming with Audion tokens, replaced plain glyphs with SVG icons and cover placeholders, moved the **Apply** action to a fixed bottom footer, eliminated checkbox flicker, and expanded History entries to show changed tracks and fields.
+**Highlights:** Send and download local music & playlists over Wi-Fi, enjoy instant streaming playback, explore a redesigned Homepage and Share Cards studio, inspect tracks with an on-demand audio spectrogram in Stats for Nerds, and save Discover songs to your library in one click.
 
 ### Bug Fixes
 
 - **Discover Album Enrichment**: Automatically enriches tracks from a provider's `'track'` search when its `'all'` search omits album names (fixing YouTube Music showing **Unknown Album** on the Discover **All** tab while showing the real album on the **Songs** tab).
 - **Stability & Error Boundaries**: Prevented `each_key_duplicate` crashes across views (including `EqualizerEditor` and Discover) and added view-level `ErrorBoundary` fallbacks so rendering errors no longer crash playback or navigation.
-- **Rate-Limited Artwork Recovery**: Added shared reactive artist picture caching, host cooldowns, and paced recovery for Google/YouTube CDN 429 errors without spamming duplicate requests.
+- **Rate-Limited Artwork Recovery**: Added shared reactive artist picture caching, host cooldowns, paced recovery, and automatic metadata-provider/cover-source fallback (`cover-fallback.ts`) when external artwork hits HTTP 429 across `ArtistGrid`, `ArtistDetail`, `AlbumGrid`, `AlbumDetail`, `QueuePanel`, and `TrackList`.
 - **Queue & Player Bar Layout**: Fixed Recently Played overlapping the Queue list, fixed player bar right controls overlapping duration, vertically centered track info in the player bar, and prevented artist-chip horizontal clipping from negative margins.
 - **Mobile, Tablet & Landscape Polish**: Prevented lyrics scrolling from dismissing the fullscreen player on mobile, nested the mobile context menu cleanly inside its backdrop sheet container (fixing floating menus on small phones), and polished tablet/landscape bottom sheets, Stats for Nerds modal, and fullscreen player layout.
-- **Signal Chain & Stats for Nerds**: Restyled Stats for Nerds to match Audion's theme and redesigned the Signal Chain panel with a continuous vertical rail that stays connected when expanded.
-- **Search Results Polish**: Refined mobile and desktop search result layouts and artist cards.
 - **Home Heading Alignment**: Aligned Top Artists and shelf section headings consistently on desktop and mobile.
-
----
-
-## Audion v1.6.4
-
-**Highlights:** Send and download local music & playlists directly between Audion devices over Wi-Fi (with QR code scanning on Android, iOS, and Desktop), and streaming tracks from YouTube and other plugins now start playing right away instead of waiting for the full song to finish downloading.
-
-### Bug Fixes
 
 - Fixed streaming tracks (such as YouTube and plugin streams) staying stuck on loading until the entire song finished downloading before playback began.
 - Fixed the player bar's download progress indicator resetting to zero and restarting as soon as playback started because the next track's preload was sharing the same progress bar.
@@ -60,6 +39,13 @@
 
 ### Mobile & UI Improvements
 
+- **Homepage Redesign**: Added an Editorial Spotlight hero card, varied content shelves, and a dedicated **Top Artists** shelf with consistent heading hierarchy across desktop and mobile.
+- **Share Cards Studio Redesign**: Redesigned the share composer for songs, albums, playlists, and lyrics with a cleaner studio layout, new *Vivid* and *Paper* presets, popular font choices, and customizable text color (including custom color picker).
+- **Discover — Save to Library**: Added an inline row Save button (`+` / spinner / `✓`) on desktop and mobile plus a **Save to Library** / **In Library** context menu action across Discover Overview, Songs, Album, and Artist views (with reactive sync against already-saved catalog tracks and a non-sortable **Save** header on desktop).
+- **Local Source Filter**: Added an option to filter/sort local tracks separately from plugin/streaming tracks.
+- **Organized Context Menu Dropdowns**: Consolidated duplicate actions (such as Share Song, Share Lyrics, and Sleep Timer) into cleaner grouped dropdown submenus on both desktop and mobile.
+- **Search Results Polish**: Refined mobile and desktop search result layouts and artist cards.
+
 - **Apple Music Skin Refinement**: Updated the built-in Apple Music skin (`Dark`, `Light`, `OLED Noir`, `Classical`, and `Apple Music Sing`) to inherit active scheme tokens across all views, added responsive fullscreen player, lyrics, home, mini-player, and navigation styling for Desktop, Tablet, Smart TV, and Mobile screens, and made the fluid mesh effect light-mode and reduced-motion aware.
 - **Fullscreen Mobile Player Overhaul**: Redesigned the mobile fullscreen player with a symmetric 3-column top bar (`Close`, centered source title, `More`), a thumb-zone bottom action bar (`Lyrics`, `Queue`, with `Connect` in the `⋮` menu), a full-width scrubber with buffered progress track and floating seek-time tooltip, a translucent frosted-glass audio quality / Stats for Nerds badge (on both desktop and mobile fullscreen), a framed lyrics preview card, and a sticky mini track header with compact playback controls in portrait full-lyrics mode.
 - **Share Song, Album & Playlist Cards**: Added shareable card composers for songs, albums, and playlists across both desktop and mobile (matching the Lyric Card's *Poster*, *Vinyl*, *Print*, and *Swiss* themes in `1:1` Square and `9:16` Story formats), complete with 2×2 playlist cover collages, customizable detail toggles (album/duration/audio format/track count/tracklist preview), and one-click Save, Copy, and Share actions.
@@ -80,6 +66,9 @@
 
 ### Stats for Nerds & Audio Telemetry
 
+- **On-Demand Audio Spectrogram**: Added a Spek-style audio spectrogram inside Stats for Nerds to visually inspect frequency content and verify lossless vs. lossy tracks.
+- **Theme-Matched Stats & Signal Chain Rail**: Restyled Stats for Nerds to match Audion's overall theme and redesigned the Signal Chain panel with a continuous vertical rail that stays connected when expanded.
+
 - **Plain-English Quality Verdict & Tips**: Redesigned the Stats for Nerds HUD with a clear quality verdict (*Bit-Perfect*, *Lossless*, *Processed*, or fallback warning), plain-English explanations for active DSP/resampling/output modes, and one-click Copy Diagnostics export.
 - **Audio Settings Deep-Links**: Added quick-action links on signal notes to jump directly to the relevant Audio or Playback setting (Exclusive Mode, Output Device, Equalizer, ReplayGain, Limiter, Crossfade, Skip Silence, Automix) with automatic scroll and highlight feedback.
 - **Richer Engine & Stream Telemetry**: Extended the native Rust audio engine and signal chain with structured reason codes, container format, derived bitrate, file/stream byte size, sanitized stream host, live stream buffer percentage, channel layout, EQ band/preamp telemetry, and external DAC/transport badges, paired with a collapsible technical signal-path accordion and tabular-numeral specification grid.
@@ -92,6 +81,8 @@
 - **Automatic Route-Change Suspension & Recovery**: Added native USB DAC attach/detach and route-change observers on Android and iOS that automatically suspend exclusive/rate-matched mode when switching to speakers or Bluetooth and reacquire it when a USB DAC reconnects.
 
 ### Plugins & Context Menus
+
+- **Metadata Fixer Plugin (`v0.4.0`)**: Added **Fix Metadata** (track/album/artist) and **Edit Metadata** (single track) context menu actions, wired `writeToFile` and `metadata_json` (`genre`/`year`) support to `api.library.updateTrackMetadata`, aligned modal theming with Audion tokens, replaced plain glyphs with SVG icons and cover placeholders, moved the **Apply** action to a fixed bottom footer, eliminated checkbox flicker, and expanded History entries to show changed tracks and fields.
 
 - **Plugin Context Menu Slots (`ui:contextmenu`)**: Plugins can now register data-driven actions (`api.ui.registerContextMenuItem`) on right-click (desktop) and long-press (mobile) menus for tracks, albums, artists, playlists, and liked songs across Library, Search, Discover, Queue, Home, Sidebar, and the fullscreen player. Items receive a read-only entity snapshot with lazy `getTracks()`, use deterministic ordering with inline/submenu grouping caps (up to 3 inline, grouped per plugin beyond 3, overflow into **More plugins** above 5 rows), isolate errors cleanly, and hide/clean up automatically on disable or unload.
 - **Shared Home Menus**: Updated Desktop Home's Top Songs and Top Albums menus to use the shared context menu builders so plugin actions appear consistently everywhere.
