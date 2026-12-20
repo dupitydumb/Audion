@@ -32,6 +32,7 @@
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { portal } from "$lib/actions/portal";
   import AudionChain from "$lib/components/AudionChain.svelte";
+  import SpectrogramPanel from "$lib/components/SpectrogramPanel.svelte";
   import { providerTelemetryStore, globalProviders, type ProviderTelemetryEntry } from "$lib/plugins/providers";
 
   export let open: boolean = false;
@@ -501,6 +502,13 @@
               </div>
               <AudionChain compact={true} expandAll={expandAllStages} />
             </section>
+
+            <!-- 4. On-Demand Spectrogram (Spek-style lossless check) -->
+            <SpectrogramPanel
+              trackPath={track?.path ?? null}
+              isStream={isStreamSource}
+              available={isTauri()}
+            />
 
             {#if !isNative}
               <div class="parity-note">
