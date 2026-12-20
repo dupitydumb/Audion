@@ -750,4 +750,37 @@
     background: var(--accent-primary);
     color: var(--text-on-accent, #ffffff);
   }
+
+  @media (orientation: landscape) and (max-height: 540px) {
+    .sheet-track-info {
+      padding: 2px 16px 8px;
+    }
+
+    .sheet-art,
+    .sheet-art-placeholder {
+      width: 38px;
+      height: 38px;
+    }
+
+    .sheet-item {
+      min-height: 42px;
+      padding: 8px 16px;
+      font-size: 0.9rem;
+    }
+
+    .sheet-accordion-list {
+      margin: 2px 16px 6px 28px;
+      max-height: 160px;
+    }
+
+    .sheet-accordion-panel {
+      margin: 2px 16px 6px 28px;
+      padding: 8px 10px;
+    }
+
+    .sheet-timer-btn,
+    .sheet-timer-fade-toggle {
+      min-height: 40px;
+    }
+  }
 </style>

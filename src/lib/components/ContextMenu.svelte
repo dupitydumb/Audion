@@ -83,7 +83,7 @@
   
       adjustedX = Math.max(8, newX);
       adjustedY = Math.max(8, newY);
-      flipSubmenuLeft = adjustedX + rect.width + 180 > innerWidth;
+      flipSubmenuLeft = adjustedX + rect.width + 210 > innerWidth;
     }
 
     // Close on click outside
@@ -109,7 +109,7 @@
         activeSubmenu = label;
         if (label && itemEl && !$isMobile) {
             const rect = itemEl.getBoundingClientRect();
-            flipSubmenuLeft = rect.right + 180 > window.innerWidth;
+            flipSubmenuLeft = rect.right + 210 > window.innerWidth;
             flipSubmenuUp = rect.top + 220 > window.innerHeight && rect.bottom > 220;
         } else if (!label) {
             flipSubmenuUp = false;
@@ -381,7 +381,7 @@
         top: -6px;
         min-width: 200px;
         max-width: 300px;
-        max-height: 320px;
+        max-height: min(320px, calc(100dvh - 24px));
         overflow-y: auto;
         background-color: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
         backdrop-filter: blur(18px);
@@ -427,15 +427,33 @@
 
     /* ── Mobile (uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css) ── */
     :global(html.layout-mobile) .context-menu.mobile-menu-sheet {
-        position: fixed;
-        bottom: 0;
-        left: 0;
-        right: 0;
-        top: auto;
-        margin: 0 auto;
         min-width: 0;
-        max-width: min(560px, 100vw);
+        max-width: min(560px, 100%);
         padding: 0 max(var(--spacing-sm), var(--safe-area-right, 0px)) calc(16px + var(--safe-area-bottom, 0px)) max(var(--spacing-sm), var(--safe-area-left, 0px));
+    }
+
+    @media (min-width: 768px) and (min-height: 541px) {
+        :global(html.layout-mobile) .context-menu.mobile-menu-sheet {
+            max-width: min(460px, 100%);
+            padding: 0 var(--spacing-sm) 12px;
+        }
+    }
+
+    @media (orientation: landscape) and (max-height: 540px) {
+        :global(html.layout-mobile) .context-menu.mobile-menu-sheet {
+            padding: 0 var(--spacing-sm) calc(10px + var(--safe-area-bottom, 0px));
+        }
+
+        :global(html.layout-mobile) .menu-item,
+        :global(html.layout-mobile) .menu-item.has-submenu {
+            min-height: 42px;
+            padding: 8px 12px;
+            font-size: var(--font-size-base);
+        }
+
+        :global(html.layout-mobile) .submenu {
+            max-height: 180px;
+        }
     }
 
     :global(html.layout-mobile) .menu-item,

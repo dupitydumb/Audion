@@ -678,6 +678,12 @@
      * (MeshGradientBg etc.) */
     .lyrics-content.transparent {
         padding: var(--lyrics-content-padding, 0);
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+    }
+
+    .lyrics-content.transparent::-webkit-scrollbar {
+        display: none;
     }
 
     /* unsynced embedded lyrics => no mask fade, starts at top */

@@ -453,4 +453,16 @@
     min-height: 36px;
     padding: 6px 12px;
   }
+
+  @media (min-width: 768px) and (min-height: 541px) {
+    .spec-chart {
+      grid-template-rows: 156px auto;
+    }
+  }
+
+  @media (orientation: landscape) and (max-height: 540px) {
+    .spec-chart {
+      grid-template-rows: 112px auto;
+    }
+  }
 </style>

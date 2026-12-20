@@ -122,13 +122,13 @@
     "--lyrics-active-future: rgba(255, 255, 255, 0.48); " +
     "--text-secondary: rgba(255, 255, 255, 0.7); " +
     "--text-subdued: rgba(255, 255, 255, 0.4); " +
-    "--lyrics-inactive: rgba(255, 255, 255, 0.22); " +
-    "--lyrics-near: rgba(255, 255, 255, 0.55); " +
-    "--lyrics-mid: rgba(255, 255, 255, 0.35); " +
-    "--lyrics-far: rgba(255, 255, 255, 0.15); " +
-    "--lyrics-past-near: rgba(255, 255, 255, 0.45); " +
-    "--lyrics-past-mid: rgba(255, 255, 255, 0.3); " +
-    "--lyrics-past-far: rgba(255, 255, 255, 0.15);";
+    "--lyrics-inactive: rgba(255, 255, 255, 0.28); " +
+    "--lyrics-near: rgba(255, 255, 255, 0.62); " +
+    "--lyrics-mid: rgba(255, 255, 255, 0.44); " +
+    "--lyrics-far: rgba(255, 255, 255, 0.26); " +
+    "--lyrics-past-near: rgba(255, 255, 255, 0.5); " +
+    "--lyrics-past-mid: rgba(255, 255, 255, 0.36); " +
+    "--lyrics-past-far: rgba(255, 255, 255, 0.24);";
   function getWordPercentage(
     lineIdx: number,
     wordIdx: number,
@@ -707,17 +707,34 @@
             <Icon name="chevron-down" size={26} />
           </button>
           <span class="now-playing-label" title={sourceTitle}>{sourceTitle}</span>
-          <button
-            type="button"
-            class="chevron-btn more-btn header-more-btn"
-            on:click={() => (showMobileMenu = !showMobileMenu)}
-            aria-label="More options"
-          >
-            <Icon name="more-vertical" size={20} />
-            {#if connectedDevices > 0}
-              <span class="device-dot" aria-hidden="true"></span>
+          <div class="mobile-header-actions">
+            {#if $isWideMobile}
+              <button
+                type="button"
+                class="chevron-btn header-queue-btn"
+                class:active={$isQueueVisible}
+                aria-pressed={$isQueueVisible}
+                on:click={() => {
+                  hapticSelection();
+                  handleMobileQueueToggle();
+                }}
+                aria-label={$_('player.queue')}
+              >
+                <Icon name="queue" size={20} />
+              </button>
             {/if}
-          </button>
+            <button
+              type="button"
+              class="chevron-btn more-btn header-more-btn"
+              on:click={() => (showMobileMenu = !showMobileMenu)}
+              aria-label="More options"
+            >
+              <Icon name="more-vertical" size={20} />
+              {#if connectedDevices > 0}
+                <span class="device-dot" aria-hidden="true"></span>
+              {/if}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1323,50 +1340,52 @@
         {/if}
       </div>
 
-      <!-- Thumb-Zone Bottom Action Bar -->
-      <div class="mobile-bottom-dock" class:compact-dock={$isCompactLandscape}>
-        <div class="mobile-bottom-dock-inner">
-          <button
-            type="button"
-            class="dock-action-btn"
-            class:active={$lyricsVisible}
-            aria-pressed={$lyricsVisible}
-            on:click={() => {
-              hapticSelection();
-              handleMobileLyricsToggle();
-            }}
-            aria-label={$_('player.lyrics')}
-          >
-            <span class="dock-icon-wrap">
-              <Icon name="lyrics" size={20} />
-            </span>
-            <span class="dock-label">{$_('player.lyrics')}</span>
-            {#if $lyricsVisible}
-              <span class="dock-active-indicator" aria-hidden="true"></span>
-            {/if}
-          </button>
+      {#if !$isWideMobile}
+        <!-- Thumb-Zone Bottom Action Bar -->
+        <div class="mobile-bottom-dock" class:compact-dock={$isCompactLandscape}>
+          <div class="mobile-bottom-dock-inner">
+            <button
+              type="button"
+              class="dock-action-btn"
+              class:active={$lyricsVisible}
+              aria-pressed={$lyricsVisible}
+              on:click={() => {
+                hapticSelection();
+                handleMobileLyricsToggle();
+              }}
+              aria-label={$_('player.lyrics')}
+            >
+              <span class="dock-icon-wrap">
+                <Icon name="lyrics" size={20} />
+              </span>
+              <span class="dock-label">{$_('player.lyrics')}</span>
+              {#if $lyricsVisible}
+                <span class="dock-active-indicator" aria-hidden="true"></span>
+              {/if}
+            </button>
 
-          <button
-            type="button"
-            class="dock-action-btn"
-            class:active={$isQueueVisible}
-            aria-pressed={$isQueueVisible}
-            on:click={() => {
-              hapticSelection();
-              handleMobileQueueToggle();
-            }}
-            aria-label={$_('player.queue')}
-          >
-            <span class="dock-icon-wrap">
-              <Icon name="queue" size={20} />
-            </span>
-            <span class="dock-label">{$_('player.queue')}</span>
-            {#if $isQueueVisible}
-              <span class="dock-active-indicator" aria-hidden="true"></span>
-            {/if}
-          </button>
+            <button
+              type="button"
+              class="dock-action-btn"
+              class:active={$isQueueVisible}
+              aria-pressed={$isQueueVisible}
+              on:click={() => {
+                hapticSelection();
+                handleMobileQueueToggle();
+              }}
+              aria-label={$_('player.queue')}
+            >
+              <span class="dock-icon-wrap">
+                <Icon name="queue" size={20} />
+              </span>
+              <span class="dock-label">{$_('player.queue')}</span>
+              {#if $isQueueVisible}
+                <span class="dock-active-indicator" aria-hidden="true"></span>
+              {/if}
+            </button>
+          </div>
         </div>
-      </div>
+      {/if}
     </div>
     {:else}
       <!-- Desktop layout (enhanced 2-column) -->
@@ -2089,11 +2108,26 @@
 
   .mobile-header {
     display: grid;
-    grid-template-columns: 48px 1fr 48px;
+    grid-template-columns: minmax(48px, 1fr) minmax(0, auto) minmax(48px, 1fr);
     align-items: center;
     gap: 8px;
     padding: 0.25rem calc(8px + var(--safe-area-right, 0px)) 0.25rem calc(8px + var(--safe-area-left, 0px));
     z-index: 100;
+  }
+
+  .header-back-btn {
+    justify-self: start;
+  }
+
+  .mobile-header-actions {
+    justify-self: end;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .chevron-btn.header-queue-btn.active {
+    color: var(--accent-primary);
   }
 
   .chevron-btn {
@@ -2114,6 +2148,7 @@
   }
 
   .chevron-btn.header-back-btn,
+  .chevron-btn.header-queue-btn,
   .chevron-btn.header-more-btn {
     width: 48px;
     height: 48px;
@@ -2244,12 +2279,13 @@
     column-gap: 1.5rem;
     row-gap: 0.5rem;
     max-width: 860px;
+    overflow-y: hidden;
   }
 
   .player-content.mobile-view.compact-landscape .art-container {
     grid-column: 1;
     grid-row: 1 / 3;
-    width: min(100%, 58vh);
+    width: min(100%, 52dvh, 240px);
     margin: 0 auto;
   }
 
@@ -2269,46 +2305,77 @@
     grid-column: 2;
     grid-row: 1 / 3;
     height: 100%;
-    max-height: calc(100dvh - 88px);
+    min-height: 0;
+    max-height: 100%;
   }
 
   .player-content.mobile-view.wide-mobile {
     display: grid;
-    grid-template-columns: minmax(280px, 44%) 1fr;
-    grid-template-rows: auto auto auto;
-    align-content: center;
+    grid-template-columns: minmax(260px, 42%) 1fr;
+    grid-template-rows: minmax(0, 1fr) auto auto auto minmax(0, 1fr);
     align-items: center;
-    column-gap: clamp(1.5rem, 3vw, 3rem);
-    row-gap: 1rem;
+    column-gap: clamp(1.75rem, 3.5vw, 3.5rem);
+    row-gap: 0.85rem;
     max-width: 1120px;
-    padding: 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-right, 0px)) calc(24px + var(--safe-area-bottom, 0px)) calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-left, 0px));
+    overflow: hidden;
+    padding: 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-right, 0px)) calc(12px + var(--safe-area-bottom, 0px)) calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-left, 0px));
   }
 
   .player-content.mobile-view.wide-mobile .art-container {
     grid-column: 1;
-    grid-row: 1;
-    width: min(100%, 46vh);
+    grid-row: 2;
+    width: min(100%, 40dvh, 360px);
+    height: auto;
+    margin: 0 auto;
   }
 
   .player-content.mobile-view.wide-mobile .track-info {
     grid-column: 1;
-    grid-row: 2;
+    grid-row: 3;
   }
 
   .player-content.mobile-view.wide-mobile .player-controls {
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 4;
   }
 
   .player-content.mobile-view.wide-mobile .mobile-lyrics-wrapper {
     grid-column: 2;
-    grid-row: 1 / 4;
+    grid-row: 1 / 6;
     height: 100%;
-    max-height: calc(100dvh - 110px);
+    min-height: 0;
+    max-height: 100%;
   }
 
   :global(html.layout-wide-mobile) .mobile-header {
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
     padding: 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-right, 0px)) 0.5rem calc(clamp(1.25rem, 3vw, 3rem) + var(--safe-area-left, 0px));
+  }
+
+  :global(html.layout-compact-landscape) .mobile-drag-pill {
+    margin-top: calc(var(--safe-area-top, 0px) + 4px);
+  }
+
+  :global(html.layout-compact-landscape) .mobile-header {
+    width: 100%;
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 0 calc(12px + var(--safe-area-right, 0px)) 0 calc(12px + var(--safe-area-left, 0px));
+  }
+
+  @media (min-width: 768px) {
+    .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile) {
+      max-width: 580px;
+      gap: clamp(0.85rem, 2dvh, 1.5rem);
+    }
+
+    :global(html.layout-mobile:not(.layout-compact-landscape):not(.layout-wide-mobile)) .mobile-header {
+      width: 100%;
+      max-width: 620px;
+      margin: 0 auto;
+    }
   }
 
   .chevron-btn:focus-visible,

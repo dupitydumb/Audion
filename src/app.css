@@ -897,6 +897,44 @@ html.layout-mobile .mobile-menu-sheet::-webkit-scrollbar {
   display: none;
 }
 
+@media (min-width: 768px) and (min-height: 541px) {
+  html.layout-mobile .mobile-menu-backdrop {
+    align-items: center;
+    padding: max(20px, var(--safe-area-top, 0px)) max(24px, var(--safe-area-right, 0px)) max(20px, var(--safe-area-bottom, 0px)) max(24px, var(--safe-area-left, 0px));
+  }
+
+  html.layout-mobile .mobile-menu-sheet {
+    max-width: min(560px, 100%);
+    max-height: min(84dvh, 720px);
+    border-radius: 20px;
+    border: 1px solid var(--border-subtle, var(--border-color));
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    padding-bottom: 16px;
+  }
+
+  html.platform-android .mobile-menu-sheet {
+    border: 1px solid var(--chrome-border-top);
+    box-shadow: 0 20px 56px rgba(0, 0, 0, 0.55);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  html.layout-mobile .mobile-menu-backdrop {
+    padding: max(8px, var(--safe-area-top, 0px)) max(12px, var(--safe-area-right, 0px)) 0 max(12px, var(--safe-area-left, 0px));
+  }
+
+  html.layout-mobile .mobile-menu-sheet {
+    max-width: min(560px, 100%);
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: calc(10px + var(--safe-area-bottom, 0px));
+  }
+
+  html.layout-mobile .sheet-handle-zone {
+    padding: 8px 0 4px;
+  }
+}
+
 html.layout-mobile .sheet-handle-zone {
   padding: 12px 0 8px;
   display: flex;

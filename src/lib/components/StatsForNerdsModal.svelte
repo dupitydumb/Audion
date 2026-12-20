@@ -1464,7 +1464,7 @@
 
   /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
   :global(html.layout-mobile) .stats-hud-card.mobile-menu-sheet {
-    max-width: none;
+    max-width: min(560px, 100%);
     width: 100%;
     padding-bottom: 0;
   }
@@ -1517,5 +1517,69 @@
 
   :global(html.layout-mobile) .hud-footer {
     display: none;
+  }
+
+  @media (min-width: 768px) and (min-height: 541px) {
+    .stats-hud-card {
+      max-width: 560px;
+      width: min(560px, 100%);
+    }
+
+    :global(html.layout-mobile) .stats-hud-card.mobile-menu-sheet {
+      max-width: min(600px, 100%);
+      max-height: min(84dvh, 720px);
+    }
+
+    :global(html.layout-mobile) .hud-header {
+      padding: 6px 20px 12px;
+    }
+
+    :global(html.layout-mobile) .hud-tabs-wrap {
+      padding: 0 20px 12px;
+    }
+
+    :global(html.layout-mobile) .hud-body {
+      padding: 2px 20px 18px;
+    }
+  }
+
+  @media (orientation: landscape) and (max-height: 540px) {
+    .stats-hud-backdrop {
+      padding: max(8px, var(--safe-area-top, 0px)) max(16px, var(--safe-area-right, 0px)) max(8px, var(--safe-area-bottom, 0px)) max(16px, var(--safe-area-left, 0px));
+    }
+
+    .stats-hud-card {
+      max-height: 92dvh;
+    }
+
+    .hud-header {
+      padding: 10px 16px 8px;
+    }
+
+    .hud-tabs-wrap {
+      padding: 0 16px 8px;
+    }
+
+    .hud-body {
+      padding: 2px 16px 12px;
+      gap: 10px;
+    }
+
+    :global(html.layout-mobile) .hud-header {
+      padding: 4px 16px 8px;
+    }
+
+    :global(html.layout-mobile) .hud-tabs-wrap {
+      padding: 0 16px 8px;
+    }
+
+    :global(html.layout-mobile) .hud-tab {
+      min-height: 40px;
+    }
+
+    :global(html.layout-mobile) .hud-body {
+      padding: 2px 16px calc(12px + var(--safe-area-bottom, 0px));
+      gap: 10px;
+    }
   }
 </style>

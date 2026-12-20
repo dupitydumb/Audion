@@ -1223,6 +1223,20 @@
         border-left: none;
     }
 
+    @media (min-width: 768px) and (min-height: 541px) {
+        .queue-panel.mobile.mobile-menu-sheet {
+            height: min(82dvh, 720px);
+            max-height: min(84dvh, 720px);
+        }
+    }
+
+    @media (orientation: landscape) and (max-height: 540px) {
+        .queue-panel.mobile.mobile-menu-sheet {
+            height: 90dvh;
+            max-height: 92dvh;
+        }
+    }
+
     .queue-panel.mobile:not(.mobile-menu-sheet) {
         width: 100%;
         max-width: 100%;
