@@ -4,7 +4,6 @@
     getAlbumArtSrc,
     getPlaylistTracks,
     getTracksByAlbum,
-    proxyFetchBytes,
     saveImageToGallery,
     type Track,
   } from "$lib/api/tauri";
@@ -12,31 +11,41 @@
   import { customArtworks } from "$lib/stores/customArtwork";
   import { playlistCovers, getPlaylistCoverSync } from "$lib/stores/playlistCovers";
   import { addToast } from "$lib/stores/toast";
-  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
+  import { registerBackHandler } from "$lib/stores/mobile";
   import type { ShareCollectionTarget } from "$lib/stores/ui";
   import {
-    modalBackdropTransition,
-    responsiveModalInTransition,
-    responsiveModalOutTransition,
-  } from "$lib/motion";
-  import Icon from "$lib/components/Icon.svelte";
-  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+    AUDION_ACCENT,
+    CARD_FONT,
+    drawAudionWatermark,
+    drawBlurredCover,
+    drawVividBackground,
+    extractColorsFromCover,
+    fitTitleLines,
+    formatTotalDuration,
+    formatTrackDuration,
+    hexToRgba,
+    loadCardImage,
+    loadCardPreferences,
+    roundRect,
+    saveCardPreferences,
+    truncateText,
+    withCardTypography,
+    type AspectRatio,
+    type CardFontId,
+    type CardTheme,
+  } from "$lib/shareCard/helpers";
+  import ShareCardShell from "$lib/shareCard/ShareCardShell.svelte";
 
   export let target: ShareCollectionTarget | null = null;
   export let onClose: () => void = () => {};
 
-  type AspectRatio = "1:1" | "9:16";
-  type CardTheme = "poster" | "vinyl" | "polaroid" | "swiss";
+  const initialPrefs = loadCardPreferences();
 
-  const themes: { id: CardTheme; label: string; long: string }[] = [
-    { id: "poster", label: "Poster", long: "Editorial Poster" },
-    { id: "vinyl", label: "Vinyl", long: "Vinyl Sleeve" },
-    { id: "polaroid", label: "Print", long: "Instant Print" },
-    { id: "swiss", label: "Swiss", long: "Swiss Grid" },
-  ];
-
-  let aspectRatio: AspectRatio = "1:1";
-  let theme: CardTheme = "poster";
+  let aspectRatio: AspectRatio = initialPrefs.aspectRatio;
+  let theme: CardTheme = initialPrefs.theme;
+  let fontId: CardFontId = initialPrefs.fontId;
+  let textColor: string = initialPrefs.textColor;
+  let activeTab: string = "theme";
   let showTrackCount = true;
   let showDuration = true;
   let showTracklist = true;
@@ -59,6 +68,9 @@
       ? target.album.artist || "Unknown Artist"
       : "Playlist"
     : "";
+  $: headerSubtitle = collectionTitle
+    ? `${collectionTitle}${collectionSubtitle ? ` · ${collectionSubtitle}` : ""}`
+    : "";
   $: totalDurationSec = loadedTracks.reduce((sum, tr) => sum + (tr.duration || 0), 0);
   $: durationTag = formatTotalDuration(totalDurationSec);
   $: countTag = loadedTracks.length > 0
@@ -71,6 +83,11 @@
       : "";
     if (key && key !== lastTargetKey) {
       lastTargetKey = key;
+      const latest = loadCardPreferences();
+      aspectRatio = latest.aspectRatio;
+      theme = latest.theme;
+      fontId = latest.fontId;
+      textColor = latest.textColor;
       void hydrateAndRender(target!);
     } else if (!key) {
       lastTargetKey = "";
@@ -95,15 +112,35 @@
     await renderCard();
   }
 
+  function persistPrefs() {
+    saveCardPreferences({ aspectRatio, theme, fontId, textColor });
+  }
+
   function setAspectRatio(ratio: AspectRatio) {
     if (aspectRatio === ratio) return;
     aspectRatio = ratio;
+    persistPrefs();
     renderCard();
   }
 
   function setTheme(t: CardTheme) {
     if (theme === t) return;
     theme = t;
+    persistPrefs();
+    renderCard();
+  }
+
+  function setFontId(id: CardFontId) {
+    if (fontId === id) return;
+    fontId = id;
+    persistPrefs();
+    renderCard();
+  }
+
+  function setTextColor(color: string) {
+    if (textColor === color) return;
+    textColor = color;
+    persistPrefs();
     renderCard();
   }
 
@@ -112,47 +149,6 @@
     else if (option === "duration") showDuration = !showDuration;
     else showTracklist = !showTracklist;
     renderCard();
-  }
-
-  function isTauriAssetUrl(src: string): boolean {
-    return src.startsWith("asset:") || /\/\/(asset|tauri)\.localhost(?::\d+)?\//i.test(src);
-  }
-
-  function blobToDataUrl(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  async function loadImage(src: string): Promise<HTMLImageElement> {
-    let finalSrc = src;
-    if (src.startsWith("http") && !isTauriAssetUrl(src)) {
-      try {
-        const base64 = await proxyFetchBytes(src);
-        const ext = src.split("?")[0].split(".").pop()?.toLowerCase();
-        const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-        finalSrc = `data:${mime};base64,${base64}`;
-      } catch (e) {
-        console.warn("[CollectionCard] Failed to proxy fetch cover:", e);
-      }
-    } else if (isTauriAssetUrl(src)) {
-      try {
-        const res = await fetch(src);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        finalSrc = await blobToDataUrl(await res.blob());
-      } catch (e) {
-        console.warn("[CollectionCard] Failed to inline asset cover:", e);
-      }
-    }
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = finalSrc;
-    });
   }
 
   function resolvePrimaryCoverSrc(currentTarget: ShareCollectionTarget, tracks: Track[]): string | null {
@@ -182,7 +178,7 @@
     const primarySrc = resolvePrimaryCoverSrc(currentTarget, tracks);
     if (primarySrc) {
       try {
-        return [await loadImage(primarySrc)];
+        return [await loadCardImage(primarySrc, "CollectionCard")];
       } catch {
         // fall through to collage
       }
@@ -198,7 +194,7 @@
       }
     }
     const imgs = await Promise.all(
-      uniqueUrls.map((u) => loadImage(u).catch(() => null))
+      uniqueUrls.map((u) => loadCardImage(u, "CollectionCard").catch(() => null))
     );
     return imgs.filter((img): img is HTMLImageElement => img !== null);
   }
@@ -229,143 +225,6 @@
       ctx.drawImage(images[3], x + half, y + half, half, half);
     }
     ctx.restore();
-  }
-
-  function roundRect(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number
-  ) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  }
-
-  const CARD_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-
-  function getWrappedLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-    const words = text.split(/\s+/).filter(Boolean);
-    if (words.length === 0) return [""];
-    const result: string[] = [];
-    let current = "";
-    for (let n = 0; n < words.length; n++) {
-      const testLine = current ? `${current} ${words[n]}` : words[n];
-      if (ctx.measureText(testLine).width > maxWidth && current) {
-        result.push(current);
-        current = words[n];
-      } else {
-        current = testLine;
-      }
-    }
-    if (current) result.push(current);
-    return result;
-  }
-
-  function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-    if (!text) return "";
-    if (ctx.measureText(text).width <= maxWidth) return text;
-    const ellipsis = "…";
-    let low = 0;
-    let high = text.length;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      const candidate = text.slice(0, mid).trimEnd() + ellipsis;
-      if (ctx.measureText(candidate).width <= maxWidth) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-    return low > 0 ? text.slice(0, low).trimEnd() + ellipsis : ellipsis;
-  }
-
-  function fitTitleLines(
-    ctx: CanvasRenderingContext2D,
-    text: string,
-    maxWidth: number,
-    initialFontSize: number,
-    minFontSize: number,
-    fontWeight = 800,
-    maxLines = 2
-  ) {
-    let fontSize = initialFontSize;
-    while (fontSize >= minFontSize) {
-      ctx.font = `${fontWeight} ${fontSize}px ${CARD_FONT}`;
-      const lines = getWrappedLines(ctx, text, maxWidth);
-      if (lines.length <= maxLines) {
-        return { fontSize, lines };
-      }
-      fontSize -= 2;
-    }
-    ctx.font = `${fontWeight} ${minFontSize}px ${CARD_FONT}`;
-    const wrapped = getWrappedLines(ctx, text, maxWidth);
-    const clamped = wrapped.slice(0, maxLines);
-    if (wrapped.length > maxLines) {
-      clamped[maxLines - 1] = truncateText(ctx, clamped[maxLines - 1] + " " + wrapped.slice(maxLines).join(" "), maxWidth);
-    }
-    return { fontSize: minFontSize, lines: clamped };
-  }
-
-  function formatTotalDuration(sec: number): string {
-    if (!sec || !Number.isFinite(sec) || sec <= 0) return "";
-    const totalMins = Math.round(sec / 60);
-    if (totalMins < 60) return `${Math.max(1, totalMins)} min`;
-    const hrs = Math.floor(totalMins / 60);
-    const mins = totalMins % 60;
-    return mins > 0 ? `${hrs} hr ${mins} min` : `${hrs} hr`;
-  }
-
-  function formatTrackDuration(sec: number | null | undefined): string {
-    if (!sec || !Number.isFinite(sec) || sec <= 0) return "";
-    const mins = Math.floor(sec / 60);
-    const secs = Math.floor(sec % 60);
-    return `${mins}:${String(secs).padStart(2, "0")}`;
-  }
-
-  function hexToRgba(hex: string, alpha: number): string {
-    if (!hex) return `rgba(63, 63, 70, ${alpha})`;
-    if (hex.startsWith("rgb")) {
-      return hex.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
-    }
-    const clean = hex.replace("#", "");
-    if (clean.length === 6) {
-      const r = parseInt(clean.substring(0, 2), 16);
-      const g = parseInt(clean.substring(2, 4), 16);
-      const b = parseInt(clean.substring(4, 6), 16);
-      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-    }
-    return `rgba(63, 63, 70, ${alpha})`;
-  }
-
-  function extractColorsFromCover(img: HTMLImageElement): string[] {
-    try {
-      const off = document.createElement("canvas");
-      off.width = 4;
-      off.height = 4;
-      const octx = off.getContext("2d");
-      if (!octx) return [];
-      octx.drawImage(img, 0, 0, 4, 4);
-      const data = octx.getImageData(0, 0, 4, 4).data;
-      const hexes: string[] = [];
-      for (let i = 0; i < data.length; i += 16) {
-        const r = data[i], g = data[i + 1], b = data[i + 2];
-        hexes.push(`#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`);
-      }
-      return hexes;
-    } catch {
-      return [];
-    }
   }
 
   function getDynamicPalette(images: HTMLImageElement[]): string[] {
@@ -405,15 +264,21 @@
     ].filter(Boolean);
     const previewTracks = showTracklist ? loadedTracks.slice(0, aspectRatio === "9:16" ? 5 : 4) : [];
 
-    if (theme === "vinyl") {
-      drawVinylCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
-    } else if (theme === "polaroid") {
-      drawPolaroidCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
-    } else if (theme === "swiss") {
-      drawSwissCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
-    } else {
-      drawPosterCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
-    }
+    withCardTypography(ctx, fontId, textColor, () => {
+      if (theme === "vivid") {
+        drawVividCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
+      } else if (theme === "vinyl") {
+        drawVinylCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
+      } else if (theme === "paper") {
+        drawPaperCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
+      } else if (theme === "polaroid") {
+        drawPolaroidCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
+      } else if (theme === "swiss") {
+        drawSwissCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
+      } else {
+        drawPosterCollectionCard(ctx, width, height, kindLabel, collectionTitle, collectionSubtitle, metaParts, previewTracks, images);
+      }
+    });
   }
 
   function drawTracklistRows(
@@ -469,19 +334,13 @@
   ) {
     const isStory = height > width;
     const palette = getDynamicPalette(images);
-    const accent = palette[0] || "#1db954";
+    const accent = palette[0] || AUDION_ACCENT;
 
     ctx.fillStyle = "#090a0e";
     ctx.fillRect(0, 0, width, height);
 
     if (images.length > 0) {
-      ctx.save();
-      const bgScale = Math.max(width / images[0].width, height / images[0].height) * 1.1;
-      const bsw = images[0].width * bgScale;
-      const bsh = images[0].height * bgScale;
-      ctx.filter = "blur(68px) brightness(0.42) saturate(1.45)";
-      ctx.drawImage(images[0], (width - bsw) / 2, (height - bsh) / 2, bsw, bsh);
-      ctx.restore();
+      drawBlurredCover(ctx, images[0], width, height, { dimAlpha: 0.44, scale: 1.1 });
     } else {
       const grad = ctx.createLinearGradient(0, 0, width, height);
       grad.addColorStop(0, hexToRgba(accent, 0.35));
@@ -764,10 +623,261 @@
     }
 
     const watermarkY = height - (isSquare ? 48 : 88);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.56)";
-    ctx.font = `700 22px ${CARD_FONT}`;
-    ctx.textAlign = "center";
-    ctx.fillText(`AUDION · ${kindLabel}`, width / 2, watermarkY);
+    drawAudionWatermark(ctx, width / 2, watermarkY, {
+      color: "rgba(255, 255, 255, 0.56)",
+      accent: "rgba(255, 255, 255, 0.72)",
+      fontSize: 22,
+      align: "center",
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // THEME: VIVID GRADIENT
+  // ─────────────────────────────────────────────────────────────────────────
+  function drawVividCollectionCard(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    kindLabel: string,
+    title: string,
+    subtitle: string,
+    metaParts: string[],
+    previewTracks: Track[],
+    images: HTMLImageElement[]
+  ) {
+    const isStory = height > width;
+    const palette = getDynamicPalette(images);
+    drawVividBackground(ctx, width, height, palette, images[0] || null);
+
+    const padX = 88;
+    const contentW = width - padX * 2;
+    const hasList = previewTracks.length > 0;
+    const artSize = isStory ? (hasList ? 540 : 720) : (hasList ? 320 : 500);
+    const artX = isStory ? (width - artSize) / 2 : padX;
+    const artY = isStory ? (hasList ? 140 : 220) : (hasList ? 110 : 96);
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.36)";
+    ctx.shadowBlur = 52;
+    ctx.shadowOffsetY = 22;
+    drawCoverArt(ctx, images, artX, artY, artSize, 24, "rgba(255, 255, 255, 0.14)");
+    ctx.restore();
+
+    let nextY = 0;
+    if (isStory) {
+      const metaY = artY + artSize + 78;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+      ctx.font = `700 21px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText([kindLabel, ...metaParts].filter(Boolean).join(" · ").toUpperCase(), padX, metaY);
+
+      const titleFit = fitTitleLines(ctx, title, contentW, 62, 40, 800, 2);
+      const titleLH = titleFit.fontSize * 1.14;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${titleFit.fontSize}px ${CARD_FONT}`;
+      titleFit.lines.forEach((line, idx) => {
+        ctx.fillText(line, padX, metaY + 56 + idx * titleLH);
+      });
+
+      const subY = metaY + 56 + titleFit.lines.length * titleLH + 10;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.font = `600 32px ${CARD_FONT}`;
+      ctx.fillText(truncateText(ctx, subtitle, contentW), padX, subY);
+      nextY = subY + 72;
+    } else if (hasList) {
+      const tx = artX + artSize + 44;
+      const tw = width - padX - tx;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+      ctx.font = `700 20px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText([kindLabel, ...metaParts].filter(Boolean).join(" · ").toUpperCase(), tx, artY + 42);
+
+      const titleFit = fitTitleLines(ctx, title, tw, 46, 32, 800, 3);
+      const titleLH = titleFit.fontSize * 1.14;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${titleFit.fontSize}px ${CARD_FONT}`;
+      titleFit.lines.forEach((line, idx) => {
+        ctx.fillText(line, tx, artY + 96 + idx * titleLH);
+      });
+
+      const subY = artY + 96 + titleFit.lines.length * titleLH + 10;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+      ctx.font = `600 26px ${CARD_FONT}`;
+      ctx.fillText(truncateText(ctx, subtitle, tw), tx, subY);
+      nextY = artY + artSize + 72;
+    } else {
+      const metaY = artY + artSize + 72;
+      const titleFit = fitTitleLines(ctx, title, contentW, 54, 36, 800, 2);
+      const titleLH = titleFit.fontSize * 1.14;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `800 ${titleFit.fontSize}px ${CARD_FONT}`;
+      titleFit.lines.forEach((line, idx) => {
+        ctx.fillText(line, padX, metaY + idx * titleLH);
+      });
+      ctx.fillStyle = "rgba(255, 255, 255, 0.84)";
+      ctx.font = `600 28px ${CARD_FONT}`;
+      ctx.fillText(truncateText(ctx, subtitle, contentW), padX, metaY + titleFit.lines.length * titleLH + 10);
+    }
+
+    if (hasList) {
+      drawTracklistRows(
+        ctx,
+        previewTracks,
+        padX,
+        nextY,
+        contentW,
+        isStory ? 74 : 62,
+        "#ffffff",
+        "rgba(255, 255, 255, 0.68)",
+        isStory ? 29 : 25
+      );
+    }
+
+    const footerY = height - (isStory ? 88 : 54);
+    drawAudionWatermark(ctx, padX, footerY, {
+      color: "rgba(255, 255, 255, 0.86)",
+      accent: "#ffffff",
+      fontSize: 22,
+      align: "left",
+    });
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.font = `600 20px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(kindLabel, width - padX, footerY);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // THEME: PAPER EDITORIAL
+  // ─────────────────────────────────────────────────────────────────────────
+  function drawPaperCollectionCard(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    kindLabel: string,
+    title: string,
+    subtitle: string,
+    metaParts: string[],
+    previewTracks: Track[],
+    images: HTMLImageElement[]
+  ) {
+    const isStory = height > width;
+    const palette = getDynamicPalette(images);
+    const accent = palette[0] || AUDION_ACCENT;
+    const hasList = previewTracks.length > 0;
+
+    ctx.fillStyle = "#f7f5f0";
+    ctx.fillRect(0, 0, width, height);
+
+    const padX = 88;
+    const contentW = width - padX * 2;
+    const topY = isStory ? 112 : 74;
+
+    ctx.fillStyle = accent;
+    ctx.fillRect(padX, topY, 64, 6);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(24, 24, 27, 0.5)";
+    ctx.font = `600 20px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(truncateText(ctx, [kindLabel, ...metaParts].filter(Boolean).join(" · ").toUpperCase(), contentW - 120), width - padX, topY + 10);
+
+    const artSize = isStory ? (hasList ? 520 : 720) : (hasList ? 300 : 500);
+    const artX = isStory ? (width - artSize) / 2 : padX;
+    const artY = topY + (isStory ? 76 : 52);
+
+    ctx.save();
+    ctx.shadowColor = "rgba(24, 24, 27, 0.14)";
+    ctx.shadowBlur = 38;
+    ctx.shadowOffsetY = 16;
+    drawCoverArt(ctx, images, artX, artY, artSize, 14, "#e6e2d8");
+    ctx.restore();
+
+    let nextY = 0;
+    if (isStory) {
+      const metaY = artY + artSize + 72;
+      const titleFit = fitTitleLines(ctx, title, contentW, 60, 40, 800, 2);
+      const titleLH = titleFit.fontSize * 1.14;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#18181b";
+      ctx.font = `800 ${titleFit.fontSize}px ${CARD_FONT}`;
+      titleFit.lines.forEach((line, idx) => {
+        ctx.fillText(line, padX, metaY + idx * titleLH);
+      });
+      const subY = metaY + titleFit.lines.length * titleLH + 10;
+      ctx.fillStyle = "#52525b";
+      ctx.font = `600 30px ${CARD_FONT}`;
+      ctx.fillText(truncateText(ctx, subtitle, contentW), padX, subY);
+      nextY = subY + 68;
+    } else if (hasList) {
+      const tx = artX + artSize + 44;
+      const tw = width - padX - tx;
+      const titleFit = fitTitleLines(ctx, title, tw, 46, 32, 800, 3);
+      const titleLH = titleFit.fontSize * 1.14;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#18181b";
+      ctx.font = `800 ${titleFit.fontSize}px ${CARD_FONT}`;
+      titleFit.lines.forEach((line, idx) => {
+        ctx.fillText(line, tx, artY + 68 + idx * titleLH);
+      });
+      ctx.fillStyle = "#52525b";
+      ctx.font = `600 26px ${CARD_FONT}`;
+      ctx.fillText(truncateText(ctx, subtitle, tw), tx, artY + 68 + titleFit.lines.length * titleLH + 10);
+      nextY = artY + artSize + 72;
+    } else {
+      const metaY = artY + artSize + 68;
+      const titleFit = fitTitleLines(ctx, title, contentW, 52, 34, 800, 2);
+      const titleLH = titleFit.fontSize * 1.14;
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#18181b";
+      ctx.font = `800 ${titleFit.fontSize}px ${CARD_FONT}`;
+      titleFit.lines.forEach((line, idx) => {
+        ctx.fillText(line, padX, metaY + idx * titleLH);
+      });
+      ctx.fillStyle = "#52525b";
+      ctx.font = `600 28px ${CARD_FONT}`;
+      ctx.fillText(truncateText(ctx, subtitle, contentW), padX, metaY + titleFit.lines.length * titleLH + 10);
+    }
+
+    if (hasList) {
+      ctx.strokeStyle = "rgba(24, 24, 27, 0.12)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(padX, nextY - 32);
+      ctx.lineTo(width - padX, nextY - 32);
+      ctx.stroke();
+
+      drawTracklistRows(
+        ctx,
+        previewTracks,
+        padX,
+        nextY,
+        contentW,
+        isStory ? 72 : 60,
+        "#18181b",
+        "#71717a",
+        isStory ? 28 : 24
+      );
+    }
+
+    const footerY = height - (isStory ? 88 : 54);
+    ctx.strokeStyle = "rgba(24, 24, 27, 0.12)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(padX, footerY - 38);
+    ctx.lineTo(width - padX, footerY - 38);
+    ctx.stroke();
+
+    drawAudionWatermark(ctx, padX, footerY, {
+      color: "rgba(24, 24, 27, 0.62)",
+      accent,
+      fontSize: 22,
+      align: "left",
+    });
+
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(24, 24, 27, 0.45)";
+    ctx.font = `600 19px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText("EDITION", width - padX, footerY);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -791,11 +901,7 @@
     ctx.fillStyle = "#111114";
     ctx.fillRect(0, 0, width, height);
     if (images.length > 0) {
-      ctx.save();
-      const s = Math.max(width / images[0].width, height / images[0].height) * 1.15;
-      ctx.filter = "blur(90px) brightness(0.22) saturate(1.1)";
-      ctx.drawImage(images[0], (width - images[0].width * s) / 2, (height - images[0].height * s) / 2, images[0].width * s, images[0].height * s);
-      ctx.restore();
+      drawBlurredCover(ctx, images[0], width, height, { dimAlpha: 0.72, scale: 1.15 });
     }
 
     if (isStory) {
@@ -945,7 +1051,7 @@
   ) {
     const isStory = height > width;
     const palette = getDynamicPalette(images);
-    const accent = palette[0] || "#1db954";
+    const accent = palette[0] || AUDION_ACCENT;
     const hasList = previewTracks.length > 0;
 
     ctx.fillStyle = "#0b0c10";
@@ -965,9 +1071,12 @@
     const headerTag = [kindLabel, ...metaParts].filter(Boolean).join(" · ").toUpperCase();
     ctx.fillText(truncateText(ctx, headerTag, innerW - 220), padX + 116, topY + 12);
 
-    ctx.textAlign = "right";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.56)";
-    ctx.fillText("AUDION", width - padX, topY + 12);
+    drawAudionWatermark(ctx, width - padX, topY + 12, {
+      color: "rgba(255, 255, 255, 0.62)",
+      accent,
+      fontSize: 21,
+      align: "right",
+    });
 
     const topRuleY = topY + 42;
     ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
@@ -1152,693 +1261,166 @@
     }
   });
 
-  function handleWindowKeydown(e: KeyboardEvent) {
-    if (open && e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  }
 </script>
 
-<svelte:window on:keydown={handleWindowKeydown} />
+<ShareCardShell
+  {open}
+  ariaLabel={isAlbum ? "Shareable Album Card" : "Shareable Playlist Card"}
+  title={isAlbum ? "Share Album" : "Share Playlist"}
+  subtitle={headerSubtitle}
+  {aspectRatio}
+  {theme}
+  {fontId}
+  {textColor}
+  caption={countTag}
+  tabs={[
+    { id: "theme", label: "Theme" },
+    { id: "text", label: "Text" },
+    { id: "details", label: "Details" },
+  ]}
+  {activeTab}
+  {isSaving}
+  {isCopying}
+  {onClose}
+  onAspectRatioChange={setAspectRatio}
+  onThemeChange={setTheme}
+  onFontChange={setFontId}
+  onTextColorChange={setTextColor}
+  onTabChange={(id) => (activeTab = id)}
+  onSave={saveImage}
+  onCopy={copyToClipboard}
+  onShare={nativeShare}
+>
+  <canvas bind:this={canvas} slot="canvas"></canvas>
 
-{#if open}
-  <div
-    class="collection-card-overlay"
-    class:mobile-menu-backdrop={$isMobile}
-    transition:modalBackdropTransition
-    role="presentation"
-    on:click|self={onClose}
-  >
-    <div
-      class="collection-card-modal"
-      class:mobile-menu-sheet={$isMobile}
-      use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
-      in:responsiveModalInTransition
-      out:responsiveModalOutTransition
-      role="dialog"
-      aria-modal="true"
-      aria-label={isAlbum ? "Shareable Album Card" : "Shareable Playlist Card"}
+  <div slot="extra-tab" class="detail-list">
+    <button
+      type="button"
+      class="detail-row"
+      class:on={showTrackCount && Boolean(countTag)}
+      disabled={!countTag}
+      on:click={() => toggleOption("count")}
     >
-      {#if $isMobile}
-        <div class="sheet-handle-zone" aria-hidden="true">
-          <div class="sheet-handle"></div>
-        </div>
-      {/if}
-      <header class="modal-header">
-        <div class="header-left">
-          <Icon name="share" size={18} />
-          <div class="header-text">
-            <span class="modal-title">{isAlbum ? "Share Album" : "Share Playlist"}</span>
-            {#if collectionTitle}
-              <span class="modal-subtitle">{collectionTitle}{collectionSubtitle ? ` · ${collectionSubtitle}` : ""}</span>
-            {/if}
-          </div>
-        </div>
-        <button class="btn-close" on:click={onClose} aria-label="Close">
-          <Icon name="x" size={18} />
-        </button>
-      </header>
+      <span class="detail-meta">
+        <span class="detail-name">Track count</span>
+        <span class="detail-value">{countTag || "Unavailable"}</span>
+      </span>
+      <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+    </button>
 
-      <div class="modal-body">
-        <section class="preview-panel">
-          <div class="canvas-frame" class:story={aspectRatio === "9:16"}>
-            <canvas bind:this={canvas}></canvas>
-          </div>
+    <button
+      type="button"
+      class="detail-row"
+      class:on={showDuration && Boolean(durationTag)}
+      disabled={!durationTag}
+      on:click={() => toggleOption("duration")}
+    >
+      <span class="detail-meta">
+        <span class="detail-name">Total runtime</span>
+        <span class="detail-value">{durationTag || "Unavailable"}</span>
+      </span>
+      <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+    </button>
 
-          {#if $isMobile}
-            <div class="mobile-style-bar">
-              <div class="mobile-style-top">
-                <span class="preview-caption">
-                  {aspectRatio === "1:1" ? "Square" : "Story"}{countTag ? ` · ${countTag}` : ""}
-                </span>
-                <div class="segmented mobile-ratio-toggle">
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "1:1"}
-                    on:click={() => setAspectRatio("1:1")}
-                  >
-                    <span>1:1</span>
-                  </button>
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "9:16"}
-                    on:click={() => setAspectRatio("9:16")}
-                  >
-                    <span>9:16</span>
-                  </button>
-                </div>
-              </div>
-              <div class="theme-chips">
-                {#each themes as t (t.id)}
-                  <button
-                    class="theme-chip"
-                    class:active={theme === t.id}
-                    on:click={() => setTheme(t.id)}
-                    title={t.long}
-                  >
-                    {t.label}
-                  </button>
-                {/each}
-              </div>
-            </div>
-          {:else}
-            <span class="preview-caption">
-              {aspectRatio === "1:1" ? "Square (1:1)" : "Story (9:16)"}{countTag ? ` · ${countTag}` : ""}
-            </span>
-          {/if}
-        </section>
-
-        <section class="controls-panel">
-          {#if !$isMobile}
-            <div class="options-row">
-              <div class="control-section">
-                <span class="control-label">Format</span>
-                <div class="segmented">
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "1:1"}
-                    on:click={() => setAspectRatio("1:1")}
-                  >
-                    <span>Square</span><small>1:1</small>
-                  </button>
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "9:16"}
-                    on:click={() => setAspectRatio("9:16")}
-                  >
-                    <span>Story</span><small>9:16</small>
-                  </button>
-                </div>
-              </div>
-
-              <div class="control-section">
-                <span class="control-label">Theme</span>
-                <div class="theme-chips">
-                  {#each themes as t (t.id)}
-                    <button
-                      class="theme-chip"
-                      class:active={theme === t.id}
-                      on:click={() => setTheme(t.id)}
-                      title={t.long}
-                    >
-                      {t.label}
-                    </button>
-                  {/each}
-                </div>
-              </div>
-            </div>
-          {/if}
-
-          <div class="control-section details-section">
-            <span class="control-label">Card details</span>
-            <div class="detail-toggles">
-              <button
-                type="button"
-                class="detail-toggle"
-                class:selected={showTrackCount}
-                disabled={!countTag}
-                on:click={() => toggleOption("count")}
-              >
-                <span class="detail-check">
-                  {#if showTrackCount && countTag}
-                    <Icon name="check" size={12} />
-                  {/if}
-                </span>
-                <span class="detail-text">
-                  <span class="detail-name">Track count</span>
-                  <span class="detail-value">{countTag || "Unavailable"}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                class="detail-toggle"
-                class:selected={showDuration}
-                disabled={!durationTag}
-                on:click={() => toggleOption("duration")}
-              >
-                <span class="detail-check">
-                  {#if showDuration && durationTag}
-                    <Icon name="check" size={12} />
-                  {/if}
-                </span>
-                <span class="detail-text">
-                  <span class="detail-name">Total runtime</span>
-                  <span class="detail-value">{durationTag || "Unavailable"}</span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                class="detail-toggle"
-                class:selected={showTracklist}
-                disabled={loadedTracks.length === 0}
-                on:click={() => toggleOption("tracklist")}
-              >
-                <span class="detail-check">
-                  {#if showTracklist && loadedTracks.length > 0}
-                    <Icon name="check" size={12} />
-                  {/if}
-                </span>
-                <span class="detail-text">
-                  <span class="detail-name">Tracklist preview</span>
-                  <span class="detail-value">{loadedTracks.length > 0 ? `Top ${Math.min(loadedTracks.length, aspectRatio === "9:16" ? 5 : 4)}` : "Empty"}</span>
-                </span>
-              </button>
-            </div>
-          </div>
-        </section>
-      </div>
-
-      <footer class="action-bar">
-        <button class="btn-action secondary" on:click={saveImage} disabled={isSaving}>
-          <Icon name="download" size={16} />
-          <span>{isSaving ? "Saving…" : "Save"}</span>
-        </button>
-        {#if $isMobile}
-          <button class="btn-action icon-only" on:click={copyToClipboard} disabled={isCopying} title="Copy image" aria-label="Copy image">
-            <Icon name="copy" size={16} />
-          </button>
-          <button class="btn-action primary" on:click={nativeShare}>
-            <Icon name="share" size={16} />
-            <span>Share</span>
-          </button>
-        {:else}
-          <button class="btn-action icon-only" on:click={nativeShare} title="Share" aria-label="Share">
-            <Icon name="share" size={16} />
-          </button>
-          <button class="btn-action primary" on:click={copyToClipboard} disabled={isCopying}>
-            <Icon name="copy" size={16} />
-            <span>{isCopying ? "Copying…" : "Copy image"}</span>
-          </button>
-        {/if}
-      </footer>
-    </div>
+    <button
+      type="button"
+      class="detail-row"
+      class:on={showTracklist && loadedTracks.length > 0}
+      disabled={loadedTracks.length === 0}
+      on:click={() => toggleOption("tracklist")}
+    >
+      <span class="detail-meta">
+        <span class="detail-name">Tracklist preview</span>
+        <span class="detail-value">
+          {loadedTracks.length > 0 ? `Top ${Math.min(loadedTracks.length, aspectRatio === "9:16" ? 5 : 4)}` : "Empty"}
+        </span>
+      </span>
+      <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+    </button>
   </div>
-{/if}
+</ShareCardShell>
 
 <style>
-  .collection-card-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-modal, 4000);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-    background: rgba(6, 7, 10, 0.78);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    overscroll-behavior: contain;
-  }
-
-  .collection-card-modal {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    max-width: 820px;
-    max-height: min(90dvh, 720px);
-    background: rgba(22, 23, 30, 0.97);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 20px;
-    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
-    overflow: hidden;
-  }
-
-  .modal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 15px 18px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    flex: 0 0 auto;
-  }
-
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-    color: var(--accent-primary, #1db954);
-  }
-
-  .header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-  }
-
-  .modal-title {
-    font-size: 0.95rem;
-    font-weight: 650;
-    color: #fff;
-    line-height: 1.2;
-  }
-
-  .modal-subtitle {
-    font-size: 0.75rem;
-    color: rgba(255, 255, 255, 0.68);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .btn-close {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    border: none;
-    background: rgba(255, 255, 255, 0.06);
-    color: rgba(255, 255, 255, 0.65);
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-
-  .btn-close:hover {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
-  }
-
-  .modal-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 20px;
-    padding: 20px;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-  }
-
-  .preview-panel {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    padding: 16px;
-    background: rgba(0, 0, 0, 0.34);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 14px;
-    min-height: 0;
-  }
-
-  .canvas-frame {
-    position: relative;
-    width: 100%;
-    max-width: 340px;
-    aspect-ratio: 1 / 1;
-    border-radius: 12px;
-    overflow: hidden;
-    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
-    background: #0d0e13;
-  }
-
-  .canvas-frame.story {
-    max-width: 225px;
-    aspect-ratio: 9 / 16;
-  }
-
-  .canvas-frame canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
-  .preview-caption {
-    font-size: 0.72rem;
-    color: rgba(255, 255, 255, 0.55);
-    letter-spacing: 0.02em;
-  }
-
-  .controls-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    min-width: 0;
-    min-height: 0;
-    justify-content: center;
-  }
-
-  .options-row {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .control-section {
+  .detail-list {
     display: flex;
     flex-direction: column;
     gap: 8px;
   }
 
-  .control-label {
-    font-size: 0.74rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: rgba(255, 255, 255, 0.55);
-  }
-
-  .segmented {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.07);
-  }
-
-  .segment {
+  .detail-row {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 7px 10px;
-    border-radius: 7px;
-    border: none;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.68);
-    font-size: 0.8rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-
-  .segment small {
-    font-size: 0.7rem;
-    opacity: 0.65;
-    font-weight: 500;
-  }
-
-  .segment.active {
-    background: rgba(255, 255, 255, 0.12);
-    color: #fff;
-  }
-
-  .theme-chips {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .theme-chip {
-    padding: 8px 6px;
-    border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    background: rgba(255, 255, 255, 0.04);
-    color: rgba(255, 255, 255, 0.72);
-    font-size: 0.78rem;
-    font-weight: 600;
-    cursor: pointer;
-    text-align: center;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-  }
-
-  .theme-chip:hover {
-    background: rgba(255, 255, 255, 0.09);
-    color: #fff;
-  }
-
-  .theme-chip.active {
-    background: var(--accent-primary, #1db954);
-    border-color: var(--accent-primary, #1db954);
-    color: var(--text-on-accent, #000);
-  }
-
-  .detail-toggles {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .detail-toggle {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+    justify-content: space-between;
+    gap: 12px;
     width: 100%;
-    padding: 9px 11px;
-    border-radius: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    min-height: 48px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     background: rgba(255, 255, 255, 0.035);
-    color: rgba(255, 255, 255, 0.85);
+    color: #fff;
     cursor: pointer;
     text-align: left;
     transition: background 0.14s ease, border-color 0.14s ease;
   }
 
-  .detail-toggle:hover:not(:disabled) {
+  .detail-row:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.075);
   }
 
-  .detail-toggle.selected:not(:disabled) {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.18);
-  }
-
-  .detail-toggle:disabled {
+  .detail-row:disabled {
     opacity: 0.42;
     cursor: not-allowed;
   }
 
-  .detail-check {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    border-radius: 5px;
-    border: 1px solid rgba(255, 255, 255, 0.25);
-    background: rgba(255, 255, 255, 0.04);
-    color: var(--text-on-accent, #000);
-    flex-shrink: 0;
-  }
-
-  .detail-toggle.selected:not(:disabled) .detail-check {
-    background: var(--accent-primary, #1db954);
-    border-color: var(--accent-primary, #1db954);
-  }
-
-  .detail-text {
+  .detail-meta {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    flex: 1;
+    flex-direction: column;
+    gap: 2px;
     min-width: 0;
   }
 
   .detail-name {
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     font-weight: 600;
     color: #fff;
-    flex-shrink: 0;
   }
 
   .detail-value {
     font-size: 0.74rem;
-    color: rgba(255, 255, 255, 0.55);
+    color: rgba(255, 255, 255, 0.52);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .action-bar {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 10px;
-    padding: 14px 18px;
-    border-top: 1px solid rgba(255, 255, 255, 0.07);
-    background: rgba(0, 0, 0, 0.2);
-    flex: 0 0 auto;
-  }
-
-  .btn-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    height: 40px;
-    padding: 0 16px;
-    border-radius: 10px;
-    border: 1px solid transparent;
-    font-size: 0.84rem;
-    font-weight: 650;
-    cursor: pointer;
-    transition: transform 0.12s ease, background 0.15s ease, opacity 0.15s ease;
-  }
-
-  .btn-action:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-
-  .btn-action:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-
-  .btn-action.secondary {
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.1);
-    color: #fff;
-  }
-
-  .btn-action.secondary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.13);
-  }
-
-  .btn-action.icon-only {
-    width: 40px;
-    padding: 0;
-    background: rgba(255, 255, 255, 0.07);
-    border-color: rgba(255, 255, 255, 0.1);
-    color: #fff;
-  }
-
-  .btn-action.icon-only:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.13);
-  }
-
-  .btn-action.primary {
-    background: var(--accent-primary, #1db954);
-    color: var(--text-on-accent, #000);
-  }
-
-  .btn-action.primary:hover:not(:disabled) {
-    filter: brightness(1.06);
-  }
-
-  .collection-card-overlay.mobile-menu-backdrop {
-    align-items: flex-end;
-    padding: 0;
-    background: rgba(0, 0, 0, 0.65);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-
-  .collection-card-modal.mobile-menu-sheet {
-    max-width: 100%;
-    max-height: 92dvh;
-    border-radius: 22px 22px 0 0;
-    border-bottom: none;
-  }
-
-  .sheet-handle-zone {
-    display: flex;
-    justify-content: center;
-    padding: 10px 0 4px;
+  .toggle-track {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
     flex-shrink: 0;
+    transition: background 0.16s ease;
   }
 
-  .sheet-handle {
-    width: 36px;
-    height: 4px;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.25);
+  .toggle-knob {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.72);
+    transition: transform 0.16s ease, background 0.16s ease;
   }
 
-  .collection-card-modal.mobile-menu-sheet .modal-body {
-    grid-template-columns: 1fr;
-    gap: 14px;
-    padding: 14px 16px;
+  .detail-row.on .toggle-track {
+    background: rgba(255, 255, 255, 0.92);
   }
 
-  .collection-card-modal.mobile-menu-sheet .preview-panel {
-    padding: 12px;
-  }
-
-  .collection-card-modal.mobile-menu-sheet .canvas-frame {
-    max-width: 240px;
-  }
-
-  .collection-card-modal.mobile-menu-sheet .canvas-frame.story {
-    max-width: 165px;
-  }
-
-  .mobile-style-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: 100%;
-  }
-
-  .mobile-style-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .mobile-ratio-toggle {
-    width: auto;
-    min-width: 112px;
-  }
-
-  .mobile-ratio-toggle .segment {
-    padding: 5px 10px;
-    font-size: 0.74rem;
-  }
-
-  .collection-card-modal.mobile-menu-sheet .action-bar {
-    padding: 12px 16px calc(12px + var(--safe-area-bottom, 0px));
-  }
-
-  .collection-card-modal.mobile-menu-sheet .action-bar .btn-action.primary,
-  .collection-card-modal.mobile-menu-sheet .action-bar .btn-action.secondary {
-    flex: 1;
-    min-height: 44px;
-  }
-
-  .collection-card-modal.mobile-menu-sheet .action-bar .btn-action.icon-only {
-    width: 44px;
-    height: 44px;
+  .detail-row.on .toggle-knob {
+    transform: translateX(16px);
+    background: #14151b;
   }
 </style>

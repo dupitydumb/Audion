@@ -1,37 +1,46 @@
 <script lang="ts">
   import { tick, onDestroy } from "svelte";
-  import { fade } from "svelte/transition";
   import { currentTrack, currentTime } from "$lib/stores/player";
   import { lyricsData, activeLine } from "$lib/stores/lyrics";
   import { albumPalette, meshColors } from "$lib/stores/palette";
   import { resolveTrackCover } from "$lib/stores/library";
-  import { proxyFetchBytes, saveImageToGallery } from "$lib/api/tauri";
+  import { saveImageToGallery } from "$lib/api/tauri";
   import { addToast } from "$lib/stores/toast";
-  import { isMobile, registerBackHandler } from "$lib/stores/mobile";
-  import {
-    modalBackdropTransition,
-    responsiveModalInTransition,
-    responsiveModalOutTransition,
-  } from "$lib/motion";
+  import { registerBackHandler } from "$lib/stores/mobile";
   import Icon from "$lib/components/Icon.svelte";
-  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
+  import {
+    AUDION_ACCENT,
+    CARD_FONT,
+    drawAudionWatermark,
+    drawBlurredCover,
+    drawVividBackground,
+    extractColorsFromCover,
+    fitLyricsLayout,
+    formatDurationTag,
+    hexToRgba,
+    loadCardImage,
+    loadCardPreferences,
+    roundRect,
+    saveCardPreferences,
+    truncateText,
+    withCardTypography,
+    type AspectRatio,
+    type CardFontId,
+    type CardTheme,
+  } from "$lib/shareCard/helpers";
+  import ShareCardShell from "$lib/shareCard/ShareCardShell.svelte";
 
   export let open: boolean = false;
   export let onClose: () => void = () => { open = false; };
   export let initialLineIndex: number = -1;
 
-  type AspectRatio = "1:1" | "9:16";
-  type CardTheme = "poster" | "vinyl" | "polaroid" | "swiss";
+  const initialPrefs = loadCardPreferences();
 
-  const themes: { id: CardTheme; label: string; long: string }[] = [
-    { id: "poster", label: "Poster", long: "Editorial Poster" },
-    { id: "vinyl", label: "Vinyl", long: "Vinyl Sleeve" },
-    { id: "polaroid", label: "Print", long: "Instant Print" },
-    { id: "swiss", label: "Swiss", long: "Swiss Grid" },
-  ];
-
-  let aspectRatio: AspectRatio = "1:1";
-  let theme: CardTheme = "poster";
+  let aspectRatio: AspectRatio = initialPrefs.aspectRatio;
+  let theme: CardTheme = initialPrefs.theme;
+  let fontId: CardFontId = initialPrefs.fontId;
+  let textColor: string = initialPrefs.textColor;
+  let activeTab: string = "lines";
   let selectedIndices: number[] = [];
   let canvas: HTMLCanvasElement;
   let linesListEl: HTMLDivElement | null = null;
@@ -40,9 +49,17 @@
   let wasOpen = false;
 
   $: lines = $lyricsData?.lines?.filter(l => l.text && l.text.trim().length > 0) || [];
+  $: headerSubtitle = $currentTrack?.title
+    ? `${$currentTrack.title}${$currentTrack.artist ? ` · ${$currentTrack.artist}` : ""}`
+    : "";
 
   $: if (open && !wasOpen) {
     wasOpen = true;
+    const latest = loadCardPreferences();
+    aspectRatio = latest.aspectRatio;
+    theme = latest.theme;
+    fontId = latest.fontId;
+    textColor = latest.textColor;
     initSelection();
   } else if (!open && wasOpen) {
     wasOpen = false;
@@ -120,200 +137,36 @@
     renderCard();
   }
 
+  function persistPrefs() {
+    saveCardPreferences({ aspectRatio, theme, fontId, textColor });
+  }
+
   function setAspectRatio(ratio: AspectRatio) {
     if (aspectRatio === ratio) return;
     aspectRatio = ratio;
+    persistPrefs();
     renderCard();
   }
 
   function setTheme(t: CardTheme) {
     if (theme === t) return;
     theme = t;
+    persistPrefs();
     renderCard();
   }
 
-  // Tauri serves local files from http(s)://asset.localhost/... (v2) or
-  // asset://localhost/... — not tauri.localhost (that is the webview origin).
-  function isTauriAssetUrl(src: string): boolean {
-    return src.startsWith("asset:") || /\/\/(asset|tauri)\.localhost(?::\d+)?\//i.test(src);
+  function setFontId(id: CardFontId) {
+    if (fontId === id) return;
+    fontId = id;
+    persistPrefs();
+    renderCard();
   }
 
-  function blobToDataUrl(blob: Blob): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as string);
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  async function loadImage(src: string): Promise<HTMLImageElement> {
-    // Normalize covers to data: URLs where possible. Remote hosts go through
-    // Rust (no CORS); asset-protocol files are fetched by the webview. A data:
-    // URL never taints the canvas, so toBlob/toDataURL keep working when the
-    // card is exported on Windows and on mobile.
-    let finalSrc = src;
-    if (src.startsWith("http") && !isTauriAssetUrl(src)) {
-      try {
-        const base64 = await proxyFetchBytes(src);
-        const ext = src.split("?")[0].split(".").pop()?.toLowerCase();
-        const mime = ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : "image/jpeg";
-        finalSrc = `data:${mime};base64,${base64}`;
-      } catch (e) {
-        console.warn("[LyricCard] Failed to proxy fetch cover:", e);
-      }
-    } else if (isTauriAssetUrl(src)) {
-      try {
-        const res = await fetch(src);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        finalSrc = await blobToDataUrl(await res.blob());
-      } catch (e) {
-        // Fall back to the raw asset URL: preview still renders (raw asset
-        // images load without CORS), only export would be blocked if tainted.
-        console.warn("[LyricCard] Failed to inline asset cover:", e);
-      }
-    }
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => resolve(img);
-      img.onerror = reject;
-      img.src = finalSrc;
-    });
-  }
-
-  function roundRect(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number
-  ) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-  }
-
-  const CARD_FONT = '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-
-  function getWrappedLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-    const words = text.split(/\s+/).filter(Boolean);
-    if (words.length === 0) return [""];
-    const result: string[] = [];
-    let current = "";
-    for (let n = 0; n < words.length; n++) {
-      const testLine = current ? `${current} ${words[n]}` : words[n];
-      if (ctx.measureText(testLine).width > maxWidth && current) {
-        result.push(current);
-        current = words[n];
-      } else {
-        current = testLine;
-      }
-    }
-    if (current) result.push(current);
-    return result;
-  }
-
-  function truncateText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-    if (!text) return "";
-    if (ctx.measureText(text).width <= maxWidth) return text;
-    const ellipsis = "…";
-    let low = 0;
-    let high = text.length;
-    while (low < high) {
-      const mid = Math.ceil((low + high) / 2);
-      const candidate = text.slice(0, mid).trimEnd() + ellipsis;
-      if (ctx.measureText(candidate).width <= maxWidth) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-    return low > 0 ? text.slice(0, low).trimEnd() + ellipsis : ellipsis;
-  }
-
-  function formatDurationTag(sec: number | null | undefined): string {
-    if (!sec || !Number.isFinite(sec) || sec <= 0) return "";
-    const mins = Math.floor(sec / 60);
-    const secs = Math.floor(sec % 60);
-    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-  }
-
-  function fitLyricsLayout(
-    ctx: CanvasRenderingContext2D,
-    lyrics: string[],
-    maxWidth: number,
-    initialFontSize: number,
-    maxHeight: number,
-    minFontSize = 24,
-    lineHeightRatio = 1.28,
-    paragraphGapRatio = 0.28,
-    fontWeight = 700
-  ) {
-    let fontSize = initialFontSize;
-    while (fontSize >= minFontSize) {
-      ctx.font = `${fontWeight} ${fontSize}px ${CARD_FONT}`;
-      const lineHeight = fontSize * lineHeightRatio;
-      const paragraphGap = fontSize * paragraphGapRatio;
-      const blocks = lyrics.map((line) => getWrappedLines(ctx, line, maxWidth));
-      const totalVisualLines = blocks.reduce((sum, b) => sum + b.length, 0);
-      const totalHeight =
-        totalVisualLines * lineHeight + Math.max(0, blocks.length - 1) * paragraphGap;
-      if (totalHeight <= maxHeight || fontSize === minFontSize) {
-        return { fontSize, lineHeight, paragraphGap, blocks, totalHeight };
-      }
-      fontSize -= 2;
-    }
-    return {
-      fontSize: minFontSize,
-      lineHeight: minFontSize * lineHeightRatio,
-      paragraphGap: minFontSize * paragraphGapRatio,
-      blocks: [lyrics],
-      totalHeight: maxHeight,
-    };
-  }
-
-  function hexToRgba(hex: string, alpha: number): string {
-    if (!hex) return `rgba(63, 63, 70, ${alpha})`;
-    if (hex.startsWith("rgb")) {
-      return hex.replace("rgb(", "rgba(").replace(")", `, ${alpha})`);
-    }
-    const clean = hex.replace("#", "");
-    if (clean.length === 6) {
-      const r = parseInt(clean.substring(0, 2), 16);
-      const g = parseInt(clean.substring(2, 4), 16);
-      const b = parseInt(clean.substring(4, 6), 16);
-      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-    }
-    return `rgba(63, 63, 70, ${alpha})`;
-  }
-
-  function extractColorsFromCover(img: HTMLImageElement): string[] {
-    try {
-      const off = document.createElement("canvas");
-      off.width = 4;
-      off.height = 4;
-      const octx = off.getContext("2d");
-      if (!octx) return [];
-      octx.drawImage(img, 0, 0, 4, 4);
-      const data = octx.getImageData(0, 0, 4, 4).data;
-      const hexes: string[] = [];
-      for (let i = 0; i < data.length; i += 16) {
-        const r = data[i], g = data[i + 1], b = data[i + 2];
-        hexes.push(`rgb(${r}, ${g}, ${b})`);
-      }
-      return hexes;
-    } catch {
-      return [];
-    }
+  function setTextColor(color: string) {
+    if (textColor === color) return;
+    textColor = color;
+    persistPrefs();
+    renderCard();
   }
 
   function getDynamicPalette(coverImg: HTMLImageElement | null): string[] {
@@ -365,7 +218,7 @@
     let coverImg: HTMLImageElement | null = null;
     if (coverSrc) {
       try {
-        coverImg = await loadImage(coverSrc);
+        coverImg = await loadCardImage(coverSrc, "LyricCard");
       } catch (e) {
         coverImg = null;
       }
@@ -382,15 +235,21 @@
       selectedIndices.length > 0 ? lines[selectedIndices[0]]?.time : $currentTime
     );
 
-    if (theme === "vinyl") {
-      drawVinylCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics);
-    } else if (theme === "polaroid") {
-      drawPolaroidCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics);
-    } else if (theme === "swiss") {
-      drawSwissCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics, activeTimeTag);
-    } else {
-      drawPosterCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics);
-    }
+    withCardTypography(ctx, fontId, textColor, () => {
+      if (theme === "vivid") {
+        drawVividLyricCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics, activeTimeTag);
+      } else if (theme === "vinyl") {
+        drawVinylCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics);
+      } else if (theme === "paper") {
+        drawPaperLyricCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics, activeTimeTag);
+      } else if (theme === "polaroid") {
+        drawPolaroidCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics);
+      } else if (theme === "swiss") {
+        drawSwissCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics, activeTimeTag);
+      } else {
+        drawPosterCard(ctx, width, height, title, artist, album, coverImg, selectedLyrics);
+      }
+    });
   }
 
   function drawLyricsBlocks(
@@ -428,20 +287,13 @@
   ) {
     const isStory = height > width;
     const palette = getDynamicPalette(coverImg);
-    const accent = palette[0] || "#1db954";
+    const accent = palette[0] || AUDION_ACCENT;
 
     ctx.fillStyle = "#090a0e";
     ctx.fillRect(0, 0, width, height);
 
     if (coverImg) {
-      // Soft atmospheric artwork bleed across the full frame
-      ctx.save();
-      const bgScale = Math.max(width / coverImg.width, height / coverImg.height) * 1.1;
-      const bsw = coverImg.width * bgScale;
-      const bsh = coverImg.height * bgScale;
-      ctx.filter = "blur(68px) brightness(0.42) saturate(1.45)";
-      ctx.drawImage(coverImg, (width - bsw) / 2, (height - bsh) / 2, bsw, bsh);
-      ctx.restore();
+      drawBlurredCover(ctx, coverImg, width, height, { dimAlpha: 0.44, scale: 1.1 });
     } else {
       const grad = ctx.createLinearGradient(0, 0, width, height);
       grad.addColorStop(0, hexToRgba(accent, 0.35));
@@ -732,10 +584,190 @@
     ctx.font = `700 ${layout.fontSize}px ${CARD_FONT}`;
     drawLyricsBlocks(ctx, layout.blocks, width / 2, cursorY, layout.lineHeight, layout.paragraphGap);
 
-    ctx.fillStyle = "rgba(255, 255, 255, 0.56)";
-    ctx.font = `700 22px ${CARD_FONT}`;
-    ctx.textAlign = "center";
-    ctx.fillText("AUDION", width / 2, watermarkY);
+    drawAudionWatermark(ctx, width / 2, watermarkY, {
+      color: "rgba(255, 255, 255, 0.56)",
+      accent: "rgba(255, 255, 255, 0.72)",
+      fontSize: 22,
+      align: "center",
+    });
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // THEME: VIVID GRADIENT (Bold color-wash quote card)
+  // ─────────────────────────────────────────────────────────────────────────
+  function drawVividLyricCard(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    title: string,
+    artist: string,
+    album: string,
+    coverImg: HTMLImageElement | null,
+    selectedLyrics: string[],
+    timeTag: string
+  ) {
+    const isStory = height > width;
+    const palette = getDynamicPalette(coverImg);
+    drawVividBackground(ctx, width, height, palette, coverImg);
+
+    const padX = 88;
+    const contentW = width - padX * 2;
+    const topY = isStory ? 120 : 84;
+
+    // Header: compact cover + track info
+    const thumbSize = isStory ? 96 : 80;
+    ctx.save();
+    roundRect(ctx, padX, topY, thumbSize, thumbSize, 14);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+    ctx.fill();
+    if (coverImg) {
+      roundRect(ctx, padX, topY, thumbSize, thumbSize, 14);
+      ctx.clip();
+      ctx.drawImage(coverImg, padX, topY, thumbSize, thumbSize);
+    }
+    ctx.restore();
+
+    const metaX = padX + thumbSize + 24;
+    const metaW = contentW - thumbSize - 24;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `800 ${isStory ? 34 : 28}px ${CARD_FONT}`;
+    ctx.fillText(truncateText(ctx, title, metaW), metaX, topY + (isStory ? 44 : 36));
+    ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
+    ctx.font = `500 ${isStory ? 26 : 22}px ${CARD_FONT}`;
+    ctx.fillText(truncateText(ctx, album ? `${artist} · ${album}` : artist, metaW), metaX, topY + (isStory ? 80 : 66));
+
+    // Dominant lyric quote
+    const lyricsTop = topY + thumbSize + (isStory ? 110 : 64);
+    const footerY = height - (isStory ? 96 : 62);
+    const maxLyricsH = footerY - 84 - lyricsTop;
+    const targetFont = isStory ? 68 : 56;
+    const layout = fitLyricsLayout(
+      ctx,
+      selectedLyrics,
+      contentW,
+      targetFont,
+      maxLyricsH,
+      28,
+      1.26,
+      0.34,
+      800
+    );
+    const cursorY =
+      lyricsTop + Math.max(0, (maxLyricsH - layout.totalHeight) / 2) + layout.fontSize * 0.84;
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#ffffff";
+    ctx.font = `800 ${layout.fontSize}px ${CARD_FONT}`;
+    drawLyricsBlocks(ctx, layout.blocks, padX, cursorY, layout.lineHeight, layout.paragraphGap);
+
+    drawAudionWatermark(ctx, padX, footerY, {
+      color: "rgba(255, 255, 255, 0.86)",
+      accent: "#ffffff",
+      fontSize: 22,
+      align: "left",
+    });
+
+    if (timeTag) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+      ctx.font = `600 20px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillText(timeTag, width - padX, footerY);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // THEME: PAPER EDITORIAL (Clean light archival quote layout)
+  // ─────────────────────────────────────────────────────────────────────────
+  function drawPaperLyricCard(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    title: string,
+    artist: string,
+    album: string,
+    coverImg: HTMLImageElement | null,
+    selectedLyrics: string[],
+    timeTag: string
+  ) {
+    const isStory = height > width;
+    const palette = getDynamicPalette(coverImg);
+    const accent = palette[0] || AUDION_ACCENT;
+
+    ctx.fillStyle = "#f7f5f0";
+    ctx.fillRect(0, 0, width, height);
+
+    const padX = 88;
+    const contentW = width - padX * 2;
+    const topY = isStory ? 116 : 78;
+
+    ctx.fillStyle = accent;
+    ctx.fillRect(padX, topY, 64, 6);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "rgba(24, 24, 27, 0.48)";
+    ctx.font = `600 20px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.fillText(timeTag ? `NO. ${timeTag}` : "LYRIC EXCERPT", width - padX, topY + 10);
+
+    // Lyric quote centered in generous paper whitespace
+    const quoteTop = topY + (isStory ? 120 : 72);
+    const footerDockH = isStory ? 220 : 176;
+    const maxLyricsH = height - footerDockH - quoteTop;
+    const layout = fitLyricsLayout(
+      ctx,
+      selectedLyrics,
+      contentW,
+      isStory ? 66 : 52,
+      maxLyricsH,
+      26,
+      1.3,
+      0.34,
+      800
+    );
+    const cursorY =
+      quoteTop + Math.max(0, (maxLyricsH - layout.totalHeight) / 2) + layout.fontSize * 0.84;
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#18181b";
+    ctx.font = `800 ${layout.fontSize}px ${CARD_FONT}`;
+    drawLyricsBlocks(ctx, layout.blocks, padX, cursorY, layout.lineHeight, layout.paragraphGap);
+
+    // Bottom editorial rule + cover/meta + brand
+    const ruleY = height - (isStory ? 196 : 156);
+    ctx.strokeStyle = "rgba(24, 24, 27, 0.12)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(padX, ruleY);
+    ctx.lineTo(width - padX, ruleY);
+    ctx.stroke();
+
+    const thumbSize = isStory ? 90 : 74;
+    const thumbY = ruleY + 26;
+    ctx.save();
+    roundRect(ctx, padX, thumbY, thumbSize, thumbSize, 10);
+    ctx.fillStyle = "#e6e2d8";
+    ctx.fill();
+    if (coverImg) {
+      roundRect(ctx, padX, thumbY, thumbSize, thumbSize, 10);
+      ctx.clip();
+      ctx.drawImage(coverImg, padX, thumbY, thumbSize, thumbSize);
+    }
+    ctx.restore();
+
+    const tx = padX + thumbSize + 22;
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#18181b";
+    ctx.font = `700 ${isStory ? 30 : 26}px ${CARD_FONT}`;
+    ctx.fillText(truncateText(ctx, title, contentW - thumbSize - 220), tx, thumbY + (isStory ? 38 : 32));
+    ctx.fillStyle = "#52525b";
+    ctx.font = `500 ${isStory ? 24 : 21}px ${CARD_FONT}`;
+    ctx.fillText(truncateText(ctx, album ? `${artist} · ${album}` : artist, contentW - thumbSize - 220), tx, thumbY + (isStory ? 72 : 60));
+
+    drawAudionWatermark(ctx, width - padX, thumbY + Math.round(thumbSize / 2) + 8, {
+      color: "rgba(24, 24, 27, 0.62)",
+      accent,
+      fontSize: 20,
+      align: "right",
+    });
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -758,11 +790,7 @@
     ctx.fillStyle = "#111114";
     ctx.fillRect(0, 0, width, height);
     if (coverImg) {
-      ctx.save();
-      const s = Math.max(width / coverImg.width, height / coverImg.height) * 1.15;
-      ctx.filter = "blur(90px) brightness(0.22) saturate(1.1)";
-      ctx.drawImage(coverImg, (width - coverImg.width * s) / 2, (height - coverImg.height * s) / 2, coverImg.width * s, coverImg.height * s);
-      ctx.restore();
+      drawBlurredCover(ctx, coverImg, width, height, { dimAlpha: 0.72, scale: 1.15 });
     }
 
     if (isStory) {
@@ -911,7 +939,7 @@
   ) {
     const isStory = height > width;
     const palette = getDynamicPalette(coverImg);
-    const accent = palette[0] || "#1db954";
+    const accent = palette[0] || AUDION_ACCENT;
 
     ctx.fillStyle = "#0b0c10";
     ctx.fillRect(0, 0, width, height);
@@ -930,9 +958,12 @@
     ctx.font = `600 21px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.fillText(timeTag ? `NO. ${timeTag}` : "LYRIC EXCERPT", padX + 116, topY + 12);
 
-    ctx.textAlign = "right";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.56)";
-    ctx.fillText("AUDION", width - padX, topY + 12);
+    drawAudionWatermark(ctx, width - padX, topY + 12, {
+      color: "rgba(255, 255, 255, 0.62)",
+      accent,
+      fontSize: 21,
+      align: "right",
+    });
 
     const topRuleY = topY + 42;
     ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
@@ -1106,487 +1137,75 @@
     }
   });
 
-  function handleWindowKeydown(e: KeyboardEvent) {
-    if (open && e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  }
 </script>
 
-<svelte:window on:keydown={handleWindowKeydown} />
+<ShareCardShell
+  {open}
+  ariaLabel="Shareable Lyric Card"
+  title="Share Lyrics"
+  subtitle={headerSubtitle}
+  {aspectRatio}
+  {theme}
+  {fontId}
+  {textColor}
+  caption={`${selectedIndices.length} ${selectedIndices.length === 1 ? "line" : "lines"}`}
+  tabs={[
+    { id: "lines", label: "Lines", badge: `${selectedIndices.length}/5` },
+    { id: "theme", label: "Theme" },
+    { id: "text", label: "Text" },
+  ]}
+  {activeTab}
+  {isSaving}
+  {isCopying}
+  {onClose}
+  onAspectRatioChange={setAspectRatio}
+  onThemeChange={setTheme}
+  onFontChange={setFontId}
+  onTextColorChange={setTextColor}
+  onTabChange={(id) => (activeTab = id)}
+  onSave={saveImage}
+  onCopy={copyToClipboard}
+  onShare={nativeShare}
+>
+  <canvas bind:this={canvas} slot="canvas"></canvas>
 
-{#if open}
-  <div
-    class="lyric-card-overlay"
-    class:mobile-menu-backdrop={$isMobile}
-    transition:modalBackdropTransition
-    role="presentation"
-    on:click|self={onClose}
-  >
-    <div
-      class="lyric-card-modal"
-      class:mobile-menu-sheet={$isMobile}
-      use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
-      in:responsiveModalInTransition
-      out:responsiveModalOutTransition
-      role="dialog"
-      aria-modal="true"
-      aria-label="Shareable Lyric Card"
-    >
-      {#if $isMobile}
-        <div class="sheet-handle-zone" aria-hidden="true">
-          <div class="sheet-handle"></div>
-        </div>
-      {/if}
-      <header class="modal-header">
-        <div class="header-left">
-          <Icon name="image" size={18} />
-          <div class="header-text">
-            <span class="modal-title">Lyric Card</span>
-            {#if $currentTrack?.title}
-              <span class="modal-subtitle">{$currentTrack.title}{$currentTrack.artist ? ` · ${$currentTrack.artist}` : ""}</span>
+  <div slot="extra-tab" class="lines-list" bind:this={linesListEl}>
+    {#if lines.length === 0}
+      <div class="lines-empty">No synced or plain lyric lines available for this track.</div>
+    {:else}
+      {#each lines as line, idx}
+        <button
+          type="button"
+          class="line-item"
+          class:selected={selectedIndices.includes(idx)}
+          on:click={() => toggleLine(idx)}
+        >
+          <span class="line-check" aria-hidden="true">
+            {#if selectedIndices.includes(idx)}
+              <Icon name="check" size={12} />
             {/if}
-          </div>
-        </div>
-        <button class="btn-close" on:click={onClose} aria-label="Close">
-          <Icon name="x" size={18} />
+          </span>
+          <span class="line-text">{line.text}</span>
         </button>
-      </header>
-
-      <div class="modal-body">
-        <section class="preview-panel">
-          <div class="canvas-frame" class:story={aspectRatio === "9:16"}>
-            <canvas bind:this={canvas}></canvas>
-          </div>
-
-          {#if $isMobile}
-            <!-- Keep theme & format controls pinned right beneath the live preview on mobile -->
-            <div class="mobile-style-bar">
-              <div class="mobile-style-top">
-                <span class="preview-caption">
-                  {selectedIndices.length} line{selectedIndices.length === 1 ? "" : "s"} · {aspectRatio === "1:1" ? "Square" : "Story"}
-                </span>
-                <div class="segmented mobile-ratio-toggle">
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "1:1"}
-                    on:click={() => setAspectRatio("1:1")}
-                  >
-                    <span>1:1</span>
-                  </button>
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "9:16"}
-                    on:click={() => setAspectRatio("9:16")}
-                  >
-                    <span>9:16</span>
-                  </button>
-                </div>
-              </div>
-              <div class="theme-chips">
-                {#each themes as t (t.id)}
-                  <button
-                    class="theme-chip"
-                    class:active={theme === t.id}
-                    on:click={() => setTheme(t.id)}
-                    title={t.long}
-                  >
-                    {t.label}
-                  </button>
-                {/each}
-              </div>
-            </div>
-          {:else}
-            <span class="preview-caption">
-              {selectedIndices.length} line{selectedIndices.length === 1 ? "" : "s"} · {aspectRatio === "1:1" ? "square" : "story"}
-            </span>
-          {/if}
-        </section>
-
-        <section class="controls-panel">
-          <div class="control-section lines-section">
-            <div class="lines-header">
-              <span class="control-label">Choose lines</span>
-              <span class="lines-count">{selectedIndices.length}/5</span>
-            </div>
-            <div class="lines-list" bind:this={linesListEl}>
-              {#if lines.length === 0}
-                <div class="lines-empty">No synced or plain lyric lines available for this track.</div>
-              {:else}
-                {#each lines as line, idx}
-                  <button
-                    type="button"
-                    class="line-item"
-                    class:selected={selectedIndices.includes(idx)}
-                    on:click={() => toggleLine(idx)}
-                  >
-                    <span class="line-check">
-                      {#if selectedIndices.includes(idx)}
-                        <Icon name="check" size={12} />
-                      {/if}
-                    </span>
-                    <span class="line-text">{line.text}</span>
-                  </button>
-                {/each}
-              {/if}
-            </div>
-          </div>
-
-          {#if !$isMobile}
-            <div class="options-row">
-              <div class="control-section">
-                <span class="control-label">Format</span>
-                <div class="segmented">
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "1:1"}
-                    on:click={() => setAspectRatio("1:1")}
-                  >
-                    <span>Square</span><small>1:1</small>
-                  </button>
-                  <button
-                    class="segment"
-                    class:active={aspectRatio === "9:16"}
-                    on:click={() => setAspectRatio("9:16")}
-                  >
-                    <span>Story</span><small>9:16</small>
-                  </button>
-                </div>
-              </div>
-
-              <div class="control-section">
-                <span class="control-label">Theme</span>
-                <div class="theme-chips">
-                  {#each themes as t (t.id)}
-                    <button
-                      class="theme-chip"
-                      class:active={theme === t.id}
-                      on:click={() => setTheme(t.id)}
-                      title={t.long}
-                    >
-                      {t.label}
-                    </button>
-                  {/each}
-                </div>
-              </div>
-            </div>
-          {/if}
-        </section>
-      </div>
-
-      <footer class="action-bar">
-        <button class="btn-action secondary" on:click={saveImage} disabled={isSaving}>
-          <Icon name="download" size={16} />
-          <span>{isSaving ? "Saving…" : "Save"}</span>
-        </button>
-        {#if $isMobile}
-          <button class="btn-action icon-only" on:click={copyToClipboard} disabled={isCopying} title="Copy image" aria-label="Copy image">
-            <Icon name="copy" size={16} />
-          </button>
-          <button class="btn-action primary" on:click={nativeShare}>
-            <Icon name="share" size={16} />
-            <span>Share</span>
-          </button>
-        {:else}
-          <button class="btn-action icon-only" on:click={nativeShare} title="Share" aria-label="Share">
-            <Icon name="share" size={16} />
-          </button>
-          <button class="btn-action primary" on:click={copyToClipboard} disabled={isCopying}>
-            <Icon name="copy" size={16} />
-            <span>{isCopying ? "Copying…" : "Copy image"}</span>
-          </button>
-        {/if}
-      </footer>
-    </div>
+      {/each}
+    {/if}
   </div>
-{/if}
+</ShareCardShell>
 
 <style>
-  .lyric-card-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-modal, 4000);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-    background: rgba(6, 7, 10, 0.78);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    overscroll-behavior: contain;
-  }
-
-  .lyric-card-modal {
-    display: flex;
-    flex-direction: column;
-    width: 100%;
-    max-width: 860px;
-    max-height: min(90dvh, 760px);
-    /* the composer is a fixed dark surface in both app themes so the preview
-       stays the visual anchor; do not follow --bg-elevated here */
-    background: rgba(22, 23, 30, 0.97);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 20px;
-    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
-    overflow: hidden;
-  }
-
-  /* ── Header ─────────────────────────────────────────────── */
-  .modal-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 15px 18px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    flex: 0 0 auto;
-  }
-
-  .header-left {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-width: 0;
-    color: var(--accent-primary, #1db954);
-  }
-
-  .header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    min-width: 0;
-  }
-
-  .modal-title {
-    font-size: 0.95rem;
-    font-weight: 650;
-    color: #fff;
-    line-height: 1.2;
-  }
-
-  .modal-subtitle {
-    font-size: 0.75rem;
-    color: rgba(255, 255, 255, 0.68);
-    line-height: 1.2;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .btn-close {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin-right: -6px;
-    border: none;
-    border-radius: 10px;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.6);
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-
-  .btn-close:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-  }
-
-  /* ── Body ───────────────────────────────────────────────── */
-  .modal-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-    gap: 24px;
-    padding: 20px;
-    overflow-y: auto;
-    min-height: 0;
-    overscroll-behavior: contain;
-  }
-
-  .preview-panel {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .canvas-frame {
-    display: flex;
-    width: 100%;
-    max-width: 340px;
-    aspect-ratio: 1 / 1;
-    border-radius: 14px;
-    overflow: hidden;
-    background: #0b0c10;
-    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
-  }
-
-  .canvas-frame.story {
-    aspect-ratio: 9 / 16;
-    max-width: 230px;
-  }
-
-  .canvas-frame canvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-
-  .preview-caption {
-    font-size: 0.72rem;
-    color: rgba(255, 255, 255, 0.68);
-    letter-spacing: 0.02em;
-  }
-
-  .controls-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-    min-width: 0;
-  }
-
-  .control-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 0;
-  }
-
-  .control-label {
-    font-size: 0.7rem;
-    font-weight: 650;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: rgba(255, 255, 255, 0.68);
-  }
-
-  /* ── Format segmented control ───────────────────────────── */
-  .segmented {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-  }
-
-  .segment {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    min-height: 38px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: 9px;
-    background: transparent;
-    color: rgba(255, 255, 255, 0.6);
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-
-  .segment small {
-    font-size: 0.65rem;
-    font-weight: 500;
-    line-height: 1;
-    opacity: 0.6;
-  }
-
-  .segment.active {
-    background: #0d0e13;
-    color: #fff;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
-  }
-
-  /* ── Format + theme rows ────────────────────────────────── */
-  .options-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-  }
-
-  .theme-chips {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .theme-chip {
-    min-width: 0;
-    min-height: 38px;
-    padding: 0 6px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    border-radius: 9px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.04);
-    color: rgba(255, 255, 255, 0.72);
-    font: inherit;
-    font-size: 0.75rem;
-    font-weight: 600;
-    line-height: 1;
-    cursor: pointer;
-    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
-  }
-
-  .theme-chip:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
-  }
-
-  .theme-chip.active {
-    border-color: var(--accent-primary, #1db954);
-    background: color-mix(in srgb, var(--accent-primary, #1db954) 14%, transparent);
-    color: var(--accent-primary, #1db954);
-  }
-
-  /* ── Line selector: the primary control ─────────────────── */
-  .lines-section {
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
-  .lines-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-  }
-
-  .lines-count {
-    font-size: 0.72rem;
-    font-weight: 600;
-    color: rgba(255, 255, 255, 0.68);
-  }
-
   .lines-empty {
     padding: 20px 12px;
     text-align: center;
     font-size: 0.82rem;
-    color: rgba(255, 255, 255, 0.68);
+    color: rgba(255, 255, 255, 0.58);
     background: rgba(255, 255, 255, 0.03);
-    border-radius: 9px;
+    border-radius: 10px;
   }
 
   .lines-list {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-height: min(42dvh, 340px);
-    overflow-y: auto;
-    padding-right: 2px;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
+    gap: 5px;
   }
 
   .line-item {
@@ -1594,45 +1213,46 @@
     align-items: flex-start;
     gap: 10px;
     width: 100%;
-    min-height: 40px;
+    min-height: 42px;
     padding: 9px 12px;
-    border-radius: 9px;
-    border: 1px solid transparent;
-    background: rgba(255, 255, 255, 0.02);
-    color: rgba(255, 255, 255, 0.8);
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.025);
+    color: rgba(255, 255, 255, 0.78);
     font: inherit;
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     text-align: left;
     cursor: pointer;
-    transition: background 0.12s ease, border-color 0.12s ease;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
   }
 
   .line-item:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: rgba(255, 255, 255, 0.06);
+    color: #fff;
   }
 
   .line-item.selected {
-    background: color-mix(in srgb, var(--accent-primary, #1db954) 14%, transparent);
-    border-color: color-mix(in srgb, var(--accent-primary, #1db954) 40%, transparent);
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.28);
     color: #fff;
   }
 
   .line-check {
     flex: 0 0 auto;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 18px;
     height: 18px;
-    margin-top: 1px;
+    margin-top: 2px;
     border-radius: 5px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    color: #000;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #14151b;
   }
 
   .line-item.selected .line-check {
-    background: var(--accent-primary, #1db954);
-    border-color: var(--accent-primary, #1db954);
+    background: #fff;
+    border-color: #fff;
   }
 
   .line-text {
@@ -1640,199 +1260,5 @@
     min-width: 0;
     line-height: 1.38;
     word-break: break-word;
-  }
-
-  /* ── Actions ────────────────────────────────────────────── */
-  .action-bar {
-    display: flex;
-    gap: 8px;
-    padding: 14px 18px calc(14px + var(--safe-area-bottom, 0px));
-    border-top: 1px solid rgba(255, 255, 255, 0.07);
-    flex: 0 0 auto;
-  }
-
-  .btn-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    min-height: 40px;
-    padding: 0 16px;
-    border: none;
-    border-radius: 10px;
-    font: inherit;
-    font-size: 0.8rem;
-    font-weight: 650;
-    cursor: pointer;
-    transition: filter 0.15s ease, background 0.15s ease;
-  }
-
-  .btn-action.primary {
-    flex: 1;
-    background: var(--accent-primary, #1db954);
-    color: var(--text-on-accent, #000000);
-  }
-
-  .btn-action.primary:hover:not(:disabled) {
-    filter: brightness(1.08);
-  }
-
-  .btn-action.secondary {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
-  }
-
-  .btn-action.secondary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.13);
-  }
-
-  .btn-action.icon-only {
-    padding: 0 12px;
-    background: rgba(255, 255, 255, 0.06);
-    color: #fff;
-  }
-
-  .btn-action.icon-only:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.12);
-  }
-
-  .btn-action:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .lyric-card-modal button:focus-visible {
-    outline: 2px solid var(--accent-primary, #1db954);
-    outline-offset: 2px;
-  }
-
-  /* ── Phone: single scroll list below a pinned preview + style bar ── */
-  :global(html.layout-mobile) .lyric-card-modal.mobile-menu-sheet {
-    max-height: 92dvh;
-    height: 92dvh;
-    padding-bottom: 0;
-  }
-
-  :global(html.layout-mobile) .modal-header {
-    position: relative;
-    padding: 4px 16px 10px;
-  }
-
-  :global(html.layout-mobile) .btn-close {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  :global(html.layout-mobile) .modal-body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 12px 16px 8px;
-    overflow: hidden;
-    flex: 1 1 auto;
-    min-height: 0;
-  }
-
-  :global(html.layout-mobile) .preview-panel {
-    flex: 0 0 auto;
-    gap: 10px;
-  }
-
-  :global(html.layout-mobile) .canvas-frame {
-    width: auto;
-    height: clamp(148px, 24dvh, 210px);
-    max-width: 100%;
-    aspect-ratio: 1 / 1;
-  }
-
-  :global(html.layout-mobile) .canvas-frame.story {
-    width: auto;
-    height: clamp(160px, 26dvh, 224px);
-    max-width: 100%;
-    aspect-ratio: 9 / 16;
-  }
-
-  .mobile-style-bar {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    width: 100%;
-  }
-
-  .mobile-style-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .mobile-style-bar .theme-chips {
-    width: 100%;
-    gap: 6px;
-  }
-
-  .mobile-ratio-toggle {
-    display: grid;
-    grid-template-columns: auto auto;
-    padding: 3px;
-    border-radius: 10px;
-  }
-
-  .mobile-ratio-toggle .segment {
-    min-height: 36px;
-    padding: 0 12px;
-    font-size: 0.75rem;
-  }
-
-  :global(html.layout-mobile) .controls-panel {
-    flex: 1 1 auto;
-    min-height: 0;
-    gap: 0;
-  }
-
-  :global(html.layout-mobile) .lines-section {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-  }
-
-  :global(html.layout-mobile) .lines-list {
-    flex: 1 1 auto;
-    max-height: none;
-    min-height: 0;
-    overflow-y: auto;
-    scrollbar-width: none;
-    padding-bottom: 6px;
-  }
-
-  :global(html.layout-mobile) .lines-list::-webkit-scrollbar {
-    display: none;
-  }
-
-  :global(html.layout-mobile) .theme-chip,
-  :global(html.layout-mobile) .line-item {
-    min-height: 44px;
-  }
-
-  :global(html.layout-mobile) .btn-action.icon-only {
-    min-width: 46px;
-    padding: 0 14px;
-  }
-
-  :global(html.layout-mobile) .action-bar {
-    padding: 12px 16px calc(12px + var(--safe-area-bottom, 0px));
-  }
-
-  :global(html.layout-mobile) .btn-action {
-    min-height: 46px;
-    font-size: 0.85rem;
-  }
-
-  :global(html.layout-mobile) .btn-action.secondary {
-    flex: 0 0 auto;
   }
 </style>
