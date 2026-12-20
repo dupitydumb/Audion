@@ -1118,6 +1118,55 @@ export class ProviderRegistry {
         return deduped;
     }
 
+    private static isMissingAlbumName(album?: string | null): boolean {
+        if (!album) return true;
+        const normalized = album.trim().toLowerCase();
+        return !normalized || normalized === 'unknown' || normalized === 'unknown album';
+    }
+
+    private async enrichAllSearchTracks(
+        provider: MetadataProvider,
+        query: string,
+        page: number,
+        tracks: MetadataTrackItem[]
+    ): Promise<MetadataTrackItem[]> {
+        if (tracks.length === 0) return tracks;
+
+        const missingCount = tracks.filter(t => ProviderRegistry.isMissingAlbumName(t.album)).length;
+        if (missingCount === 0 || missingCount < Math.ceil(tracks.length * 0.5)) {
+            return tracks;
+        }
+
+        try {
+            const trackRes = await withTimeout(
+                Promise.resolve(provider.search(query, 'track', page)),
+                7000,
+                `MetadataProvider ${provider.id} track enrichment`
+            );
+            const enrichedTracks = (trackRes.tracks || []).map(t => ({
+                ...t,
+                provider_id: t.provider_id || provider.id,
+                source_type: t.source_type || provider.id
+            }));
+            if (enrichedTracks.length === 0) return tracks;
+
+            const origWithAlbum = tracks.length - missingCount;
+            const enrichedWithAlbum = enrichedTracks.filter(
+                t => !ProviderRegistry.isMissingAlbumName(t.album)
+            ).length;
+            if (
+                enrichedWithAlbum > origWithAlbum ||
+                (enrichedWithAlbum > 0 && enrichedWithAlbum / enrichedTracks.length > origWithAlbum / tracks.length)
+            ) {
+                return enrichedTracks;
+            }
+        } catch (err) {
+            console.warn(`[ProviderRegistry] MetadataProvider '${provider.id}' track album enrichment failed:`, err);
+        }
+
+        return tracks;
+    }
+
     async searchAllMetadata(query: string, type: 'all' | 'track' | 'album' | 'artist' = 'all', page: number = 1): Promise<MetadataSearchResult> {
         const combined: MetadataSearchResult = { tracks: [], albums: [], artists: [] };
         const providers = this.getAllMetadataProviders();
@@ -1126,14 +1175,17 @@ export class ProviderRegistry {
             const t0 = performance.now();
             try {
                 const res = await withTimeout(Promise.resolve(p.search(query, type, page)), 7000, `MetadataProvider ${p.id} search`);
-                const hasResults = !!((res.tracks && res.tracks.length > 0) || (res.albums && res.albums.length > 0) || (res.artists && res.artists.length > 0));
                 this.recordTelemetry(p.id, Math.round(performance.now() - t0), true);
-                if (res.tracks) {
-                    for (const t of res.tracks) {
-                        if (!t.provider_id) t.provider_id = p.id;
-                        if (!t.source_type) t.source_type = p.id;
-                        combined.tracks!.push(t);
-                    }
+                let tracks: MetadataTrackItem[] = (res.tracks || []).map(t => ({
+                    ...t,
+                    provider_id: t.provider_id || p.id,
+                    source_type: t.source_type || p.id
+                }));
+                if (type === 'all') {
+                    tracks = await this.enrichAllSearchTracks(p, query, page, tracks);
+                }
+                if (tracks.length > 0) {
+                    combined.tracks!.push(...tracks);
                 }
                 if (res.albums) {
                     for (const a of res.albums) {
@@ -1177,11 +1229,14 @@ export class ProviderRegistry {
         try {
             const res = await withTimeout(Promise.resolve(provider.search(query, type, page)), 7000, `MetadataProvider ${providerId} search`);
             this.recordTelemetry(provider.id, Math.round(performance.now() - t0), true);
-            const tracks = (res.tracks || []).map(t => ({
+            let tracks: MetadataTrackItem[] = (res.tracks || []).map(t => ({
                 ...t,
                 provider_id: t.provider_id || provider.id,
                 source_type: t.source_type || provider.id
             }));
+            if (type === 'all') {
+                tracks = await this.enrichAllSearchTracks(provider, query, page, tracks);
+            }
             const albums = (res.albums || []).map(a => ({
                 ...a,
                 provider_id: a.provider_id || provider.id,
@@ -1245,11 +1300,14 @@ export class ProviderRegistry {
                         `MetadataProvider ${providerId} search (cascade attempt ${attempt + 1})`
                     );
                     this.recordTelemetry(providerId, Math.round(performance.now() - t0), true);
-                    const tracks = (res.tracks || []).map(t => ({
+                    let tracks: MetadataTrackItem[] = (res.tracks || []).map(t => ({
                         ...t,
                         provider_id: t.provider_id || providerId,
                         source_type: t.source_type || providerId
                     }));
+                    if (type === 'all') {
+                        tracks = await this.enrichAllSearchTracks(provider, query, page, tracks);
+                    }
                     const albums = (res.albums || []).map(a => ({
                         ...a,
                         provider_id: a.provider_id || providerId,
