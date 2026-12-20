@@ -53,6 +53,7 @@
   import Icon from "$lib/components/Icon.svelte";
   import { _, locale } from "svelte-i18n";
   import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
+  import type { PluginMenuSurface } from "$lib/plugins/context-menu";
   import { providersStore } from "$lib/plugins/providers";
   import TrackListHeader from "./TrackListHeader.svelte";
   import TrackListRow from "./TrackListRow.svelte";
@@ -82,6 +83,7 @@
   export let onPlayTrack: ((track: Track, index: number, sortedTracks: Track[]) => void) | undefined = undefined;
   export let onGoToAlbum: ((track: Track) => void) | undefined = undefined;
   export let onGoToArtist: ((artistName: string, track: Track) => void) | undefined = undefined;
+  export let menuSurface: PluginMenuSurface = 'library';
 
   let localSelectMode = false;
   $: effectiveMultiSelectMode = multiSelectMode || localSelectMode;
@@ -594,6 +596,7 @@
         sortedTracks,
         isUnavailable: getCachedUnavailable(track),
         variant: 'full',
+        surface: menuSurface,
         playlistId,
         queueTracks,
         playbackContext,

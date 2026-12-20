@@ -26,6 +26,7 @@ import {
     renamePlaylist,
     getTracksByAlbum,
     getTracksByArtist,
+    getPlaylistTracks,
     addExternalTrack,
     getTrackById,
 } from '$lib/api/tauri';
@@ -43,6 +44,10 @@ import { pluginStore } from '$lib/stores/plugin-store';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
 import { globalProviders } from '$lib/plugins/providers';
+import {
+    mergePluginContextMenuItems,
+    type PluginMenuSurface,
+} from '$lib/plugins/context-menu';
 import { appSettings } from '$lib/stores/settings';
 
 async function prepareTracksForDeletion(trackIds: Set<number>): Promise<void> {
@@ -411,6 +416,8 @@ export interface TrackMenuOptions {
     onGoToAlbum?: (track: Track) => void;
     /** optional override for Go to Artist (e.g. in-Discover navigation) */
     onGoToArtist?: (artistName: string, track: Track) => void;
+    /** UI surface hint passed to plugin context menu items */
+    surface?: PluginMenuSurface;
     t: Tfn;
 }
 
@@ -443,6 +450,8 @@ export interface AlbumMenuOptions {
     onPlay?: (album: Album) => void;
     /** called after successful delete (e.g. navigate back to album grid) */
     onAfterDelete?: () => void;
+    /** UI surface hint passed to plugin context menu items */
+    surface?: PluginMenuSurface;
     t: Tfn;
 }
 
@@ -464,6 +473,8 @@ export interface ArtistMenuOptions<A extends Artist | { name: string } = Artist>
      * derived state that we don't want to pull into this module.
      */
     onPlay?: (artist: A) => void;
+    /** UI surface hint passed to plugin context menu items */
+    surface?: PluginMenuSurface;
     t: Tfn;
 }
 
@@ -479,6 +490,8 @@ export interface LikedSongsMenuOptions {
     onAfterUnlikeAll?: () => void;
     /** called to export all liked songs as a ZIP archive */
     onExportZip?: () => void;
+    /** UI surface hint passed to plugin context menu items */
+    surface?: PluginMenuSurface;
     t: Tfn;
 }
 export interface PlaylistMenuOptions {
@@ -522,6 +535,8 @@ export interface PlaylistMenuOptions {
     onRemoveCover?: () => void;
     /** pass a bound <input> element from the template (PlaylistDetail only) */
     coverInput?: HTMLInputElement | null;
+    /** UI surface hint passed to plugin context menu items */
+    surface?: PluginMenuSurface;
     t: Tfn;
 }
 
@@ -628,9 +643,19 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         return [likeItem, addToPlaylistItem];
     }
 
+    const defaultTrackSurface: PluginMenuSurface =
+        opts.surface ?? (variant === 'home' ? 'home' : variant === 'player' ? 'player' : 'library');
+
+    const trackMenuCtx = {
+        track,
+        selectedTracks: bulkTracks ?? undefined,
+        getTracks: async () => targetTracks,
+        surface: defaultTrackSurface,
+    };
+
     // home (DesktopHome cards)===========================================================
     if (variant === 'home') {
-        return [
+        return mergePluginContextMenuItems([
             { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
             {
                 label: t('contextMenu.addToQueue'),
@@ -660,7 +685,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 action: () => { if (track.album_id) goToAlbumDetail(track.album_id); },
                 disabled: !track.album_id,
             },
-        ];
+        ], 'track', trackMenuCtx);
     }
 
     // delete is only enabled for local tracks (used by both player and full variants below)
@@ -668,7 +693,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
 
     // player (FullscreenPlayer full menu) ======================================================
     if (variant === 'player') {
-        return [
+        return mergePluginContextMenuItems([
             {
                 label: t('contextMenu.addToQueue'),
                 icon: 'queue',
@@ -724,7 +749,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     }
                 },
             },
-        ];
+        ], 'track', trackMenuCtx);
     }
 
     // full (TrackList, SearchResults)========================================================================
@@ -952,7 +977,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         );
     }
 
-    return items;
+    return mergePluginContextMenuItems(items, 'track', trackMenuCtx);
 }
 
 export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[] {
@@ -967,7 +992,10 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
         t,
     } = opts;
 
-    return [
+    const loadAlbumTracks = async () =>
+        opts.getTracks ? await opts.getTracks(album) : await getTracksByAlbum(album.id);
+
+    const albumItems: ContextMenuItem[] = [
         ...(showPlay ? [
             { label: t('contextMenu.play'), icon: 'play', action: () => opts.onPlay?.(album) },
         ] : []),
@@ -1065,6 +1093,12 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
             },
         ] : []),
     ];
+
+    return mergePluginContextMenuItems(albumItems, 'album', {
+        album,
+        getTracks: loadAlbumTracks,
+        surface: opts.surface ?? 'library',
+    });
 }
 
 export function buildArtistContextMenu<A extends Artist | { name: string } = Artist>(opts: ArtistMenuOptions<A>): ContextMenuItem[] {
@@ -1109,7 +1143,7 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
         }
     });
 
-    return [
+    const artistItems: ContextMenuItem[] = [
         ...(showPlay ? [
             { label: t('contextMenu.play'), icon: 'play', action: () => opts.onPlay?.(artist) },
         ] : []),
@@ -1140,6 +1174,12 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
         ] : []),
         addToPlaylistItem,
     ];
+
+    return mergePluginContextMenuItems(artistItems, 'artist', {
+        artist: { name: artist.name },
+        getTracks: loadArtistTracks,
+        surface: opts.surface ?? 'library',
+    });
 }
 
 export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenuItem[] {
@@ -1192,7 +1232,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             },
         };
 
-    return [
+    const playlistItems: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
         {
             label: queueAndExportLabel(t('contextMenu.addToQueue')),
@@ -1244,6 +1284,18 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
             action: onDelete,
         },
     ];
+
+    const playlistSurface: PluginMenuSurface =
+        opts.surface ?? (opts.variant === 'sidebar' ? 'sidebar' : 'library');
+
+    return mergePluginContextMenuItems(playlistItems, 'playlist', {
+        playlist: { id: playlist.id, name: playlist.name },
+        selectedTracks,
+        getTracks: async () => (selectedTracks && selectedTracks.length > 0)
+            ? selectedTracks
+            : (tracks ?? await getPlaylistTracks(playlist.id)),
+        surface: playlistSurface,
+    });
 }
 
 // liked songs
@@ -1251,7 +1303,7 @@ export function buildLikedSongsContextMenu(opts: LikedSongsMenuOptions): Context
     const { tracks, onPlay, onAddToQueue, t } = opts;
     const isEmpty = tracks.length === 0;
 
-    return [
+    const likedItems: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
         { label: t('contextMenu.addToQueue'), icon: 'queue', action: onAddToQueue, disabled: isEmpty },
         SEP,
@@ -1284,4 +1336,9 @@ export function buildLikedSongsContextMenu(opts: LikedSongsMenuOptions): Context
             },
         },
     ];
+
+    return mergePluginContextMenuItems(likedItems, 'liked', {
+        getTracks: async () => tracks,
+        surface: opts.surface ?? 'library',
+    });
 }

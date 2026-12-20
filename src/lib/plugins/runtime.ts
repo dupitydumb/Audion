@@ -30,6 +30,7 @@ import { PluginStorage } from './plugin-storage';
 import { RateLimiter, RATE_LIMITS } from './rate-limiter';
 import type { EventListener } from './event-emitter';
 import { uiSlotManager, type UISlotName } from './ui-slots';
+import { pluginContextMenuManager, type PluginContextMenuItemOptions } from './context-menu';
 import { appSettings } from '$lib/stores/settings';
 import { theme } from '$lib/stores/theme';
 import { invoke } from '@tauri-apps/api/core';
@@ -1150,17 +1151,26 @@ export class PluginRuntime {
     }
 
     if (this.hasPermission(pluginName, 'ui:inject')) {
-      api.ui = {
-        registerSlot: (slotName: UISlotName, element: HTMLElement, priority: number = 50) => {
-          uiSlotManager.addContent(slotName, {
-            pluginName,
-            element,
-            priority
-          });
-        },
-        unregisterSlot: (slotName: UISlotName) => {
-          uiSlotManager.removeContent(slotName, pluginName);
-        }
+      if (!api.ui) api.ui = {};
+      api.ui.registerSlot = (slotName: UISlotName, element: HTMLElement, priority: number = 50) => {
+        uiSlotManager.addContent(slotName, {
+          pluginName,
+          element,
+          priority
+        });
+      };
+      api.ui.unregisterSlot = (slotName: UISlotName) => {
+        uiSlotManager.removeContent(slotName, pluginName);
+      };
+    }
+
+    if (this.hasPermission(pluginName, 'ui:contextmenu')) {
+      if (!api.ui) api.ui = {};
+      api.ui.registerContextMenuItem = (options: PluginContextMenuItemOptions) => {
+        return pluginContextMenuManager.registerItem(pluginName, options);
+      };
+      api.ui.unregisterContextMenuItem = (id: string) => {
+        pluginContextMenuManager.unregisterItem(pluginName, id);
       };
     }
 
@@ -1696,11 +1706,16 @@ export class PluginRuntime {
       // 2b. Remove request handlers
       pluginEvents.removePluginRequestHandlers(name);
 
-      // 3. Remove all UI slot content
+      // 3. Remove all UI slot content and context menu items
       try {
         uiSlotManager.removePluginContent(name);
       } catch (err) {
         console.error(`[PluginRuntime] Error removing UI content:`, err);
+      }
+      try {
+        pluginContextMenuManager.removePluginItems(name);
+      } catch (err) {
+        console.error(`[PluginRuntime] Error removing context menu items:`, err);
       }
 
       // 4. Clear all storage for this plugin (ASYNC)
@@ -1801,6 +1816,7 @@ export class PluginRuntime {
     if (!plugin) return false;
 
     plugin.enabled = true;
+    pluginContextMenuManager.setPluginEnabled(name, true);
 
     if (plugin.instance?.start) {
       plugin.instance.start();
@@ -1815,6 +1831,7 @@ export class PluginRuntime {
     if (!plugin) return false;
 
     plugin.enabled = false;
+    pluginContextMenuManager.setPluginEnabled(name, false);
 
     if (plugin.instance?.stop) {
       plugin.instance.stop();
@@ -1852,6 +1869,14 @@ export class PluginRuntime {
           cleaned++;
         }
       });
+    });
+
+    // Clean up orphaned context menu items
+    pluginContextMenuManager.getRegisteredPlugins().forEach(pluginName => {
+      if (!loadedPluginNames.has(pluginName)) {
+        pluginContextMenuManager.removePluginItems(pluginName);
+        cleaned++;
+      }
     });
 
     if (cleaned > 0) {

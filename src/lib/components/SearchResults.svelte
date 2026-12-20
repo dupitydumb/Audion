@@ -202,6 +202,7 @@
                 sortedTracks: $searchResults.tracks,
                 isUnavailable: isTrackUnavailable(track),
                 variant: 'full',
+                surface: 'search',
                 t: $_,
             }),
         });
@@ -270,6 +271,7 @@
             items: buildPlaylistContextMenu({
                 playlist,
                 variant: 'grid',
+                surface: 'search',
                 onPlay: () => handlePlayPlaylist(playlist),
                 onAddToQueue: () => handleAddPlaylistToQueue(playlist),
                 onDelete: () => handleDeletePlaylist(playlist),
@@ -295,6 +297,7 @@
                 showPin: true,
                 showGoToArtist: true,
                 showDelete: true,
+                surface: 'search',
                 t: $_,
             }),
         });
@@ -309,6 +312,7 @@
             items: buildArtistContextMenu({
                 artist,
                 showPlay: false,
+                surface: 'search',
                 t: $_,
             }),
         });

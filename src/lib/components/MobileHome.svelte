@@ -367,6 +367,7 @@
                 showPlay: true,
                 showGoToArtist: true,
                 showPin: true,
+                surface: "home",
                 onPlay: playAlbum,
                 t: $_,
             }),

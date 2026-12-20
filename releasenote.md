@@ -62,3 +62,9 @@
 - **Android 14+ Bit-Perfect USB DAC Output**: Added native `MIXER_BEHAVIOR_BIT_PERFECT` USB DAC support using a dedicated USB-bound `AudioTrack` sink over JNI, bypassing Android's system mixer, resampler, DSP, and system volume scaling (Android 13 and older gracefully report the OS requirement).
 - **iOS USB DAC Sample-Rate Matching**: Added best-effort CoreAudio / `AVAudioSession` sample-rate matching for connected USB DACs, explicitly labeled **Non-exclusive** (`Lossless (Rate-Matched)`) in Audio Settings and Stats for Nerds so users see truthful signal-chain telemetry.
 - **Automatic Route-Change Suspension & Recovery**: Added native USB DAC attach/detach and route-change observers on Android and iOS that automatically suspend exclusive/rate-matched mode when switching to speakers or Bluetooth and reacquire it when a USB DAC reconnects.
+
+### Plugins & Context Menus
+
+- **Plugin Context Menu Slots (`ui:contextmenu`)**: Plugins can now register data-driven actions (`api.ui.registerContextMenuItem`) on right-click (desktop) and long-press (mobile) menus for tracks, albums, artists, playlists, and liked songs across Library, Search, Discover, Queue, Home, Sidebar, and the fullscreen player. Items receive a read-only entity snapshot with lazy `getTracks()`, use deterministic ordering with inline/submenu grouping caps (up to 3 inline, grouped per plugin beyond 3, overflow into **More plugins** above 5 rows), isolate errors cleanly, and hide/clean up automatically on disable or unload.
+- **Shared Home Menus**: Updated Desktop Home's Top Songs and Top Albums menus to use the shared context menu builders so plugin actions appear consistently everywhere.
+- **YouTube Music — Play Song Radio (`v2.0.7`)**: Added a **Play Song Radio** context menu action to the YouTube Music plugin that immediately plays the selected song (local or streaming) and fills the queue with similar YouTube Music recommendations.

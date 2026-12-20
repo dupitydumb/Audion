@@ -1,8 +1,9 @@
 <script lang="ts">
     import { formatDuration, type Track } from "$lib/api/tauri";
     import type { TrackWithCount } from "$lib/api/tauri";
-    import { playTracks, togglePlay, addToQueue } from "$lib/stores/player";
+    import { playTracks, togglePlay } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
+    import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
     import { getTrackAlbumCover } from "$lib/stores/library";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import { _ } from "svelte-i18n";
@@ -42,17 +43,15 @@
             visible: true,
             x: e.clientX,
             y: e.clientY,
-            items: [
-                { label: $_('contextMenu.play'), action: () => playTracks(trackList, index) },
-                { label: $_('contextMenu.addToQueue'), action: () => addToQueue([track]) },
-                { type: "separator" },
-                { label: $_('contextMenu.goToArtist'), action: () => goToArtistDetail(track.artist || "") },
-                {
-                    label: $_('contextMenu.goToAlbum'),
-                    action: () => { if (track.album_id) goToAlbumDetail(track.album_id); },
-                    disabled: !track.album_id,
-                },
-            ],
+            items: buildTrackContextMenu({
+                track,
+                trackIndex: index,
+                sortedTracks: trackList,
+                isUnavailable: isTrackUnavailable(track),
+                variant: "home",
+                surface: "home",
+                t: $_,
+            }),
         });
     }
 </script>

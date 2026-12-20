@@ -868,6 +868,7 @@
                 showPin: false,
                 showChangeArtwork: false,
                 showDelete: false,
+                surface: "discover",
                 getTracks: fetchDiscoverAlbumTracks,
                 onPlay: handleDiscoverAlbumPlay,
                 onGoToArtist: (artistName) => {
@@ -920,6 +921,7 @@
                 showAddToQueue: true,
                 showPin: false,
                 showChangeArtwork: false,
+                surface: "discover",
                 getTracks: fetchDiscoverArtistTracks,
                 onPlay: handleDiscoverArtistPlay,
                 t: $_,
@@ -1327,6 +1329,7 @@
                                     tracks={nativeSearchTopTracks}
                                     externalScroll={true}
                                     showToolbar={false}
+                                    menuSurface="discover"
                                     onPlayTrack={handleDiscoverSearchTrackPlay}
                                     onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                     onGoToArtist={handleDiscoverTrackGoToArtist}
@@ -1412,6 +1415,7 @@
                             <TrackList
                                 tracks={nativeSearchTracks}
                                 externalScroll={true}
+                                menuSurface="discover"
                                 onPlayTrack={handleDiscoverSearchTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
@@ -1598,6 +1602,7 @@
                                 tracks={nativeAlbumTracks}
                                 externalScroll={true}
                                 showAlbum={false}
+                                menuSurface="discover"
                                 playbackContext={{ type: "album", displayName: currentAlbumDetail.title }}
                                 onPlayTrack={handleDiscoverTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
@@ -1759,6 +1764,7 @@
                                 tracks={nativeArtistTopTracks}
                                 externalScroll={true}
                                 showToolbar={false}
+                                menuSurface="discover"
                                 playbackContext={{ type: "artist", artistName: currentArtistDetail.name, displayName: currentArtistDetail.name }}
                                 onPlayTrack={handleDiscoverTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}

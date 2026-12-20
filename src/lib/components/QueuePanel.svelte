@@ -283,6 +283,7 @@
                 sortedTracks: list,
                 isUnavailable: isTrackUnavailable(track),
                 variant: "full",
+                surface: "queue",
                 t: $_,
             }),
         });

@@ -4,6 +4,7 @@
     import { playTracks, togglePlay } from "$lib/stores/player";
     import { getTracksByAlbum } from "$lib/api/tauri";
     import { contextMenu } from "$lib/stores/ui";
+    import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
@@ -44,11 +45,15 @@
             visible: true,
             x: e.clientX,
             y: e.clientY,
-            items: [
-                { label: $_('contextMenu.play'), action: () => playAlbum(album) },
-                { label: $_('contextMenu.goToAlbum'), action: () => goToAlbumDetail(album.id) },
-                { label: $_('contextMenu.goToArtist'), action: () => goToArtistDetail((album.artists && album.artists[0]) || album.artist || "") },
-            ],
+            items: buildAlbumContextMenu({
+                album,
+                showGoToArtist: true,
+                showPin: false,
+                showChangeArtwork: false,
+                surface: "home",
+                onPlay: playAlbum,
+                t: $_,
+            }),
         });
     }
 

@@ -50,6 +50,7 @@ export const PLUGIN_PERMISSIONS: Record<string, string> = {
   'library:read': 'Read library tracks, albums, and playlists',
   'library:write': 'Modify library and playlists',
   'ui:inject': 'Inject custom UI elements into the app',
+  'ui:contextmenu': 'Add actions to right-click and long-press context menus',
   'network:fetch': 'Make network requests to external services',
   'storage:local': 'Store and read local plugin data',
   'lyrics:read': 'Read lyrics data',

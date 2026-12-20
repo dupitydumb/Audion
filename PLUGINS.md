@@ -339,6 +339,39 @@ Shadow DOM slot hosts automatically receive `layout-mobile` or `layout-desktop` 
 - Touch targets should be at least `44×44px`.
 - Prefer `:active` feedback over `:hover` for primary touch interactions.
 
+#### Context Menu Actions (`api.ui.registerContextMenuItem`)
+*Requires `ui:contextmenu`.*
+
+Add data-driven actions to right-click (desktop) and long-press (mobile) menus for tracks, albums, artists, playlists, and liked songs.
+
+- `api.ui.registerContextMenuItem(options)` — Returns the registered item `id` (or `null` if invalid).
+- `api.ui.unregisterContextMenuItem(id)`
+
+```javascript
+api.ui.registerContextMenuItem({
+  target: 'track', // or 'album' | 'artist' | 'playlist' | 'liked' (or an array)
+  id: 'play-song-radio',
+  label: 'Play Song Radio',
+  icon: 'radio', // Lucide icon name from Audion's Icon component
+  priority: 20, // Lower renders first (default 50)
+  multi: false, // Set true to show when multiple tracks are selected
+  surfaces: ['library', 'search', 'discover', 'queue', 'player', 'home', 'sidebar'], // optional filter
+  when: (ctx) => Boolean(ctx.track), // synchronous filter
+  action: async (ctx) => {
+    // ctx: { target, track?, selectedTracks?, album?, artist?, playlist?, getTracks(), surface, isMobile }
+    const tracks = await ctx.getTracks();
+    console.log(ctx.target, ctx.surface, tracks.length);
+  },
+  // Or provide a synchronous 1-level submenu:
+  // submenu: (ctx) => [{ label: 'Option A', action: (c) => {} }]
+});
+```
+
+- Context objects are shallow-frozen read-only snapshots. `ctx.getTracks()` lazily loads tracks for albums, artists, and playlists.
+- Up to **3** matching plugin items render inline under one separator. When more than **3** items match, plugins with 2+ items are grouped into a per-plugin submenu (`<Plugin Name> ▸`); single-item plugins stay inline up to 5 top-level rows before overflowing into `More plugins ▸`.
+- Errors thrown in `when()`, `submenu()`, or `action()` are isolated and logged (`action()` errors also display a toast).
+- Items are automatically hidden when a plugin is disabled and removed when unloaded.
+
 ---
 
 ### Permissions
@@ -350,6 +383,7 @@ Shadow DOM slot hosts automatically receive `layout-mobile` or `layout-desktop` 
 | `library:read` | Enforced | Read library tracks and playlists. |
 | `library:write` | Enforced | Modify library, playlists, downloads, likes, and covers. |
 | `ui:inject` | Enforced | Register and remove elements in UI slots. |
+| `ui:contextmenu` | Enforced | Register and remove items in track, album, artist, playlist, and liked-songs context menus. |
 | `network:fetch` | Enforced | Use `api.fetch()` and `api.fetchBlob()`. |
 | `storage:local` | Enforced | Use `api.storage` (and `api.settings`). |
 | `settings:write` | Runtime-accepted | Accepted alongside `storage:local` for `api.settings.setDownloadLocation()`. |
