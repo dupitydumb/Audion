@@ -166,7 +166,31 @@
     }
   }
 
-  $: filteredTracks = tracks;
+  function isLocalTrack(track: Track): boolean {
+    return !track.source_type || track.source_type === "local";
+  }
+
+  let localOnly = false;
+  let hasLocalTracks = false;
+  let hasRemoteTracks = false;
+  $: {
+    hasLocalTracks = false;
+    hasRemoteTracks = false;
+    for (const t of tracks) {
+      if (isLocalTrack(t)) hasLocalTracks = true;
+      else hasRemoteTracks = true;
+      if (hasLocalTracks && hasRemoteTracks) break;
+    }
+  }
+  $: hasMixedSources = hasLocalTracks && hasRemoteTracks;
+  $: localOnlyActive = hasMixedSources && localOnly;
+  $: filteredTracks = localOnlyActive ? tracks.filter(isLocalTrack) : tracks;
+
+  function setLocalOnly(value: boolean) {
+    if (localOnly === value) return;
+    localOnly = value;
+    trackSelectionStore.resetAnchor();
+  }
 
   // When tracks prop changes, evict cache entries whose cover_url changed
   // (Subsonic loads covers async — track objects are replaced with updated cover_url)
@@ -625,7 +649,10 @@
   }
 
   function handleMobilePlayAll() {
-    const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
+    const list =
+      !localOnlyActive && queueTracks && queueTracks.length > 0
+        ? queueTracks
+        : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
     const startIdx = list.findIndex((t) => t.id === playable[0].id);
@@ -633,7 +660,10 @@
   }
 
   function handleMobileShuffleAll() {
-    const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
+    const list =
+      !localOnlyActive && queueTracks && queueTracks.length > 0
+        ? queueTracks
+        : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
     const randomTrack = playable[Math.floor(Math.random() * playable.length)];
@@ -696,6 +726,16 @@
               : undefined,
           action: () => toggleSort(field),
         })),
+        ...(hasMixedSources
+          ? [
+              { type: "separator" as const },
+              {
+                label: $_("trackList.localOnly", { default: "Local only" }),
+                icon: localOnlyActive ? "check" : "folder",
+                action: () => setLocalOnly(!localOnlyActive),
+              },
+            ]
+          : []),
       ],
     });
   }
@@ -1547,22 +1587,53 @@
 {/if}
 
 <div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
-  {#if !$isMobile && showToolbar}
-    <div class="list-toolbar">
-      <span class="toolbar-hint"
-        >{showAdvancedMetadata
-          ? $_('trackList.detailsShown')
-          : $_('trackList.minimalView')}</span
-      >
-      <button
-        class="advanced-toggle"
-        title={$_('trackList.toggleMetadataTitle')}
-        on:click={() => {
-          showAdvancedMetadata = !showAdvancedMetadata;
-        }}
-      >
-        {showAdvancedMetadata ? $_('trackList.hideDetails') : $_('trackList.showDetails')}
-      </button>
+  {#if !$isMobile && (showToolbar || hasMixedSources)}
+    <div class="list-toolbar" class:has-source-filter={hasMixedSources}>
+      {#if hasMixedSources}
+        <div
+          class="source-filter"
+          role="group"
+          aria-label={$_('trackList.sourceFilter', { default: 'Track source filter' })}
+        >
+          <button
+            type="button"
+            class="source-filter-btn"
+            class:active={!localOnlyActive}
+            aria-pressed={!localOnlyActive}
+            on:click={() => setLocalOnly(false)}
+          >
+            {$_('common.all', { default: 'All' })}
+          </button>
+          <button
+            type="button"
+            class="source-filter-btn"
+            class:active={localOnlyActive}
+            aria-pressed={localOnlyActive}
+            on:click={() => setLocalOnly(true)}
+          >
+            <Icon name="folder" size={12} />
+            <span>{$_('trackList.localOnly', { default: 'Local' })}</span>
+          </button>
+        </div>
+      {/if}
+      {#if showToolbar}
+        <div class="toolbar-right">
+          <span class="toolbar-hint"
+            >{showAdvancedMetadata
+              ? $_('trackList.detailsShown')
+              : $_('trackList.minimalView')}</span
+          >
+          <button
+            class="advanced-toggle"
+            title={$_('trackList.toggleMetadataTitle')}
+            on:click={() => {
+              showAdvancedMetadata = !showAdvancedMetadata;
+            }}
+          >
+            {showAdvancedMetadata ? $_('trackList.hideDetails') : $_('trackList.showDetails')}
+          </button>
+        </div>
+      {/if}
     </div>
   {:else if showMobileActionBar && sortedTracks.length > 0}
     <div class="mobile-track-bar">
@@ -1624,11 +1695,21 @@
           <button
             type="button"
             class="mobile-bar-btn"
-            class:active={sortField !== null}
+            class:active={sortField !== null || localOnlyActive}
             on:click|stopPropagation={openMobileSortMenu}
           >
             <Icon name="arrow-up-down" size={16} />
-            <span>{sortField ? sortFieldLabel(sortField) : $_("trackList.sort", { default: "Sort" })}</span>
+            <span>
+              {#if localOnlyActive && sortField}
+                {sortFieldLabel(sortField)} · {$_("trackList.localOnlyShort", { default: "Local" })}
+              {:else if localOnlyActive}
+                {$_("trackList.localOnlyShort", { default: "Local" })}
+              {:else if sortField}
+                {sortFieldLabel(sortField)}
+              {:else}
+                {$_("trackList.sort", { default: "Sort" })}
+              {/if}
+            </span>
           </button>
           <button
             type="button"
@@ -1688,7 +1769,7 @@
           class="virtual-content"
           style="top: {Math.round(virtualScrollState.offsetY)}px;"
         >
-          {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (track.id)}
+          {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (`${track.id}-${virtualScrollState.startIndex + index}`)}
             {@const actualIndex = virtualScrollState.startIndex + index}
             {@const isSelected = effectiveMultiSelectMode ? $multiSelect.selectedTrackIds.has(track.id) : $trackSelectionStore.selectedTrackIds.has(track.id)}
             {@const isFocused = $trackSelectionStore.focusedIndex === actualIndex}
@@ -1947,6 +2028,52 @@
     align-items: center;
     gap: 10px;
     padding: 6px var(--spacing-md) 0;
+  }
+
+  .list-toolbar.has-source-filter {
+    justify-content: space-between;
+  }
+
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  .source-filter {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--bg-highlight, rgba(255, 255, 255, 0.06));
+    border: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .source-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: var(--radius-full, 9999px);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+  }
+
+  .source-filter-btn:hover:not(.active) {
+    color: var(--text-primary);
+  }
+
+  .source-filter-btn.active {
+    background: var(--bg-elevated, var(--bg-base));
+    color: var(--text-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   }
 
   .toolbar-hint {

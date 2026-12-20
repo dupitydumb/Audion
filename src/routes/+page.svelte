@@ -11,12 +11,13 @@
   import FullScreenPlayer from "$lib/components/fullscreen/FullScreenPlayer.svelte";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
   import LanTransferModal from "$lib/components/LanTransferModal.svelte";
-  import { initLanTransferListeners } from "$lib/stores/transfer";
+  import { initLanTransferListeners, closeLanTransferModal } from "$lib/stores/transfer";
   import QueuePanel from "$lib/components/QueuePanel.svelte";
   import MiniPlayer from "$lib/components/MiniPlayer.svelte";
   import KeyboardShortcuts from "$lib/components/KeyboardShortcuts.svelte";
   import KeyboardShortcutsHelp from "$lib/components/KeyboardShortcutsHelp.svelte";
   import StatsWrapped from "$lib/components/StatsWrapped.svelte";
+  import ErrorBoundary from "$lib/components/ErrorBoundary.svelte";
 
   import { loadLibrary, loadPlaylists, getTrackByIdSync } from "$lib/stores/library";
   import { startLibraryWatcherSync } from "$lib/stores/libraryWatcher";
@@ -29,7 +30,17 @@
   } from "$lib/stores/persist";
   import { playTrack, playFromQueue, queue, openAssociatedFile, dispatchSmtcEvent } from "$lib/stores/player";
   import { theme } from "$lib/stores/theme";
-  import { isMiniPlayer, withViewTransition, isStatsWrappedOpen, appBootTransitionActive } from "$lib/stores/ui";
+  import {
+    isMiniPlayer,
+    withViewTransition,
+    isStatsWrappedOpen,
+    appBootTransitionActive,
+    closeFullScreen,
+    isQueueVisible,
+    contextMenu,
+  } from "$lib/stores/ui";
+  import { lyricsVisible } from "$lib/stores/lyrics";
+  import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
   import { pluginStore } from "$lib/stores/plugin-store";
   import { appSettings } from "$lib/stores/settings";
   import { isMobile } from "$lib/stores/mobile";
@@ -219,7 +230,9 @@
     </div>
   {:else}
     {#if $isMiniPlayer}
-      <MiniPlayer />
+      <ErrorBoundary label="mini player">
+        <MiniPlayer />
+      </ErrorBoundary>
     {:else if $isMobile}
       <!-- ========= MOBILE LAYOUT (Spotify-like) ========= -->
       <div class="mobile-layout">
@@ -230,38 +243,72 @@
 
       <MobileBottomNav />
 
-      <FullScreenPlayer />
-      <ContextMenu />
-      <QueuePanel />
-      <LyricsPanel />
+      <ErrorBoundary modal label="full screen player" onClose={closeFullScreen}>
+        <FullScreenPlayer />
+      </ErrorBoundary>
+      <ErrorBoundary
+        modal
+        label="menu"
+        onClose={() => contextMenu.set({ visible: false, x: 0, y: 0, items: [] })}
+      >
+        <ContextMenu />
+      </ErrorBoundary>
+      <ErrorBoundary modal label="queue" onClose={() => isQueueVisible.set(false)}>
+        <QueuePanel />
+      </ErrorBoundary>
+      <ErrorBoundary modal label="lyrics" onClose={() => lyricsVisible.set(false)}>
+        <LyricsPanel />
+      </ErrorBoundary>
     {:else}
       <!-- ========= DESKTOP LAYOUT ========= -->
       <div class="app-layout">
-        <Sidebar />
+        <ErrorBoundary compact label="sidebar">
+          <Sidebar />
+        </ErrorBoundary>
         <MainView />
-        <RightInspectorDock />
-        <FullScreenPlayer />
-        <ContextMenu />
+        <ErrorBoundary compact label="inspector panel">
+          <RightInspectorDock />
+        </ErrorBoundary>
+        <ErrorBoundary modal label="full screen player" onClose={closeFullScreen}>
+          <FullScreenPlayer />
+        </ErrorBoundary>
+        <ErrorBoundary
+          modal
+          label="menu"
+          onClose={() => contextMenu.set({ visible: false, x: 0, y: 0, items: [] })}
+        >
+          <ContextMenu />
+        </ErrorBoundary>
       </div>
-      <PlayerBar />
+      <ErrorBoundary compact label="player bar">
+        <PlayerBar />
+      </ErrorBoundary>
     {/if}
 
     {#if !$isMiniPlayer}
       <KeyboardShortcuts />
       <KeyboardShortcutsHelp />
-      <PluginDrawer />
+      <ErrorBoundary modal label="plugin drawer" onClose={() => pluginDrawerOpen.set(false)}>
+        <PluginDrawer />
+      </ErrorBoundary>
       <ToastContainer />
-      <LanTransferModal />
+      <ErrorBoundary modal label="LAN transfer" onClose={closeLanTransferModal}>
+        <LanTransferModal />
+      </ErrorBoundary>
       {#if $pluginStore.pendingUpdates.length > 0}
-        <PluginUpdateDialog
-          on:close={() => pluginStore.clearPendingUpdates()}
-        />
+        <ErrorBoundary modal label="plugin updates" onClose={() => pluginStore.clearPendingUpdates()}>
+          <PluginUpdateDialog
+            on:close={() => pluginStore.clearPendingUpdates()}
+          />
+        </ErrorBoundary>
       {/if}
 
-      <StatsWrapped
-        show={$isStatsWrappedOpen}
-        onClose={() => isStatsWrappedOpen.set(false)}
-      />
+      <ErrorBoundary modal label="recap" onClose={() => isStatsWrappedOpen.set(false)}>
+        <StatsWrapped
+          show={$isStatsWrappedOpen}
+          onClose={() => isStatsWrappedOpen.set(false)}
+        />
+      </ErrorBoundary>
     {/if}
   {/if}
 </div>

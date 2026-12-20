@@ -147,7 +147,7 @@
             </div>
         {:else if state === "done"}
             <div class="rec-grid">
-                {#each recs as rec, i (rec.recording_mbid ?? `${rec.artist_name}-${rec.track_name}-${i}`)}
+                {#each recs as rec, i (`${rec.recording_mbid || `${rec.artist_name}-${rec.track_name}`}-${i}`)}
                     <div
                         class="rec-card"
                         class:matched={rec.local_track_id !== null}

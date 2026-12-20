@@ -616,16 +616,18 @@
 </div>
 
 {#if $isMobile && $currentTrack && !$isFullScreen}
-  <MobileMiniPlayer />
+  <ErrorBoundary compact label="mini player">
+    <MobileMiniPlayer />
+  </ErrorBoundary>
 {/if}
 
-<ErrorBoundary compact label="stats modal">
+<ErrorBoundary modal label="stats modal" onClose={() => isStatsForNerdsOpen.set(false)}>
   <StatsForNerdsModal open={$isStatsForNerdsOpen} onClose={() => isStatsForNerdsOpen.set(false)} />
 </ErrorBoundary>
-<ErrorBoundary compact label="share song modal">
+<ErrorBoundary modal label="share song modal" onClose={closeShareSongModal}>
   <SongCardModal open={$shareSongTrack !== null} track={$shareSongTrack} onClose={closeShareSongModal} />
 </ErrorBoundary>
-<ErrorBoundary compact label="share collection modal">
+<ErrorBoundary modal label="share collection modal" onClose={closeShareCollectionModal}>
   <CollectionCardModal target={$shareCollectionTarget} onClose={closeShareCollectionModal} />
 </ErrorBoundary>
 {/if}

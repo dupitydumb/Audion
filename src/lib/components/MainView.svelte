@@ -2,6 +2,7 @@
     import { _ } from "svelte-i18n";
     import {
         currentView,
+        goToHome,
         goToLibraryAll,
         goToTracks,
         goToAlbums,
@@ -1147,7 +1148,13 @@
                 in:pageIn
                 out:pageOut
             >
-                <ErrorBoundary label={isSearching ? "search results" : $currentView.type}>
+                <ErrorBoundary
+                    label={isSearching ? "search results" : $currentView.type}
+                    onHome={() => {
+                        if (isSearching) clearSearch();
+                        goToHome();
+                    }}
+                >
                 {#if isSearching}
                     <div class="view-container">
                         <header class="view-header search-view-header">

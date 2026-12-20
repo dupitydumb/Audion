@@ -1358,7 +1358,7 @@
                                 </div>
                             {:else}
                                 <div class="track-stack">
-                                    {#each $topTracks.slice(0, 5) as item, i (item.track.id)}
+                                    {#each $topTracks.slice(0, 5) as item, i (`${item.track.id}-${i}`)}
                                         {@const trackCover = resolveTrackCover(item.track)}
                                         <div
                                             class="premium-track-item"

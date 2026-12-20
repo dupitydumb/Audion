@@ -278,7 +278,7 @@
                 <Icon name="speaker" size="xs" />
                 <span class="device-item-name">{$_('settings.systemDefault', { default: 'System default' })}</span>
               </div>
-              {#each deviceList.devices as device (device.id)}
+              {#each deviceList.devices as device, i (`${device.id}-${i}`)}
                 <div
                   class="device-dropdown-item"
                   class:selected={$appSettings.outputDevice === device.id}

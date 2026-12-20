@@ -155,7 +155,7 @@
         <div class="tb-empty">{$_('settings.noThemesFound', { default: 'No themes found.' })}</div>
       {:else}
         <div class="tb-list">
-          {#each themes as card (card.id)}
+          {#each themes as card, i (`${card.id}-${i}`)}
             {@const status = installing[card.id] ?? 'idle'}
             {@const isCurrent = $theme.skinName === card.name}
             {@const colors = card.previewColors ?? [card.accentColor, '#181818', card.accentColor, '#f0f0f0']}
@@ -269,7 +269,7 @@
             <div class="tb-empty">{$_('settings.noThemesFound', { default: 'No themes found.' })}</div>
           {:else}
             <div class="tb-list standalone">
-              {#each themes as card (card.id)}
+              {#each themes as card, i (`${card.id}-${i}`)}
                 {@const status = installing[card.id] ?? 'idle'}
                 {@const isCurrent = $theme.skinName === card.name}
                 {@const colors = card.previewColors ?? [card.accentColor, '#181818', card.accentColor, '#f0f0f0']}

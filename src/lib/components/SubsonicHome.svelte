@@ -368,7 +368,7 @@
                         </button>
                     </div>
                     <div class="shelf-row">
-                        {#each serverPlaylists as pl (pl.id)}
+                        {#each serverPlaylists as pl, i (`${pl.id}-${i}`)}
                             {@const thumb = getPlaylistThumb(pl.cover_url, $subsonicCoverCache)}
                             {@const count = $playlistTrackCounts[pl.id] ?? 0}
                             <div class="shelf-card">
@@ -419,7 +419,7 @@
                             <h2>{shelf.title}</h2>
                         </div>
                         <div class="shelf-row">
-                            {#each shelf.items as alb (alb.id)}
+                            {#each shelf.items as alb, i (`${alb.id}-${i}`)}
                                 {@const cover = getSummaryCover(alb, $subsonicCoverCache)}
                                 {@const matchesCurrent = !!$currentTrack?.album && $currentTrack.album.trim().toLowerCase() === alb.name.trim().toLowerCase()}
                                 <div class="shelf-card">
@@ -510,7 +510,7 @@
                             <h2>Artists</h2>
                         </div>
                         <div class="artist-chip-row">
-                            {#each searchArtists as art (art.id)}
+                            {#each searchArtists as art, i (`${art.id}-${i}`)}
                                 <button
                                     type="button"
                                     class="artist-chip"

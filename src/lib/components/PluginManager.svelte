@@ -894,7 +894,7 @@
         </div>
 
         <div class="registries-list">
-          {#each ($pluginStore.registries || []) as reg (reg.id)}
+          {#each ($pluginStore.registries || []) as reg, i (`${reg.id}-${i}`)}
             <div class="registry-card">
               <div class="registry-header">
                 <div class="registry-title-row">

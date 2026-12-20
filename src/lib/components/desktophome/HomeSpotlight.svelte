@@ -190,7 +190,7 @@
                     {$_("home.spotlight.upNext", { default: "Pick up where you left off" })}
                 </h3>
                 <div class="spotlight-queue-list">
-                    {#each pickUpNext as track, i (track.id)}
+                    {#each pickUpNext as track, i (`${track.id}-${i}`)}
                         {@const trackCover = getPickCover(track.id)}
                         {@const isNowPlaying = playingTrackId === track.id && playing}
                         {@const isPaused = pausedTrackId === track.id}

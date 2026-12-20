@@ -5,13 +5,36 @@
   interface Props {
     label?: string;
     compact?: boolean;
+    modal?: boolean;
+    onClose?: () => void;
+    onHome?: () => void;
     children?: Snippet;
   }
 
-  let { label = "this view", compact = false, children }: Props = $props();
+  let {
+    label = "this view",
+    compact = false,
+    modal = false,
+    onClose,
+    onHome,
+    children,
+  }: Props = $props();
 
   function formatError(err: unknown): string {
-    if (err instanceof Error) return err.message || err.name;
+    if (err instanceof Error) {
+      const head = err.message || err.name;
+      if (err.stack) {
+        const frames = err.stack
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line && !line.includes(head))
+          .slice(0, 5);
+        if (frames.length > 0) {
+          return `${head}\n\n${frames.join("\n")}`;
+        }
+      }
+      return head;
+    }
     return String(err ?? "Unknown error");
   }
 
@@ -24,7 +47,27 @@
   {@render children?.()}
 
   {#snippet failed(error, reset)}
-    <div class="error-boundary" class:compact role="alert" aria-live="assertive">
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="error-boundary"
+      class:compact
+      class:modal
+      role={modal ? "dialog" : "alert"}
+      aria-modal={modal ? "true" : undefined}
+      aria-live="assertive"
+      onclick={(e) => {
+        if (modal && onClose && e.target === e.currentTarget) {
+          onClose();
+          reset();
+        }
+      }}
+      onkeydown={(e) => {
+        if (modal && onClose && e.key === "Escape") {
+          onClose();
+          reset();
+        }
+      }}
+    >
       <div class="error-card">
         <h2 class="error-title">Something went wrong</h2>
         <p class="error-message">
@@ -35,12 +78,24 @@
           <button type="button" class="btn-primary" onclick={reset}>
             Try again
           </button>
-          {#if !compact}
+          {#if onClose}
             <button
               type="button"
               class="btn-secondary"
               onclick={() => {
-                goToHome();
+                onClose();
+                reset();
+              }}
+            >
+              Close
+            </button>
+          {:else if !compact && !modal}
+            <button
+              type="button"
+              class="btn-secondary"
+              onclick={() => {
+                if (onHome) onHome();
+                else goToHome();
                 reset();
               }}
             >
@@ -72,7 +127,18 @@
 
   .error-boundary.compact {
     min-height: 0;
+    height: auto;
     padding: 12px;
+  }
+
+  .error-boundary.modal {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal, 5000);
+    min-height: 100dvh;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
 
   .error-card {
@@ -83,6 +149,11 @@
     background: var(--bg-elevated, #1a1b22);
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
     color: var(--text-primary, #ffffff);
+  }
+
+  .error-boundary.compact .error-card {
+    padding: 14px 16px;
+    max-width: 360px;
   }
 
   .error-title {

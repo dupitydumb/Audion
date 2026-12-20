@@ -679,7 +679,7 @@
                         </span>
                     </h2>
                     <div class="tracks-list">
-                        {#each $searchResults.tracks.slice(0, visibleTracks) as track, index (track.id)}
+                        {#each $searchResults.tracks.slice(0, visibleTracks) as track, index (`${track.id}-${index}`)}
                             {@const albumArt = getTrackArt(track)}
                             <div
                                 class="track-item"
@@ -793,7 +793,7 @@
                         </span>
                     </h2>
                     <div class="tracks-list">
-                        {#each $searchResults.tracks.slice(0, visibleTracks) as track, index (track.id)}
+                        {#each $searchResults.tracks.slice(0, visibleTracks) as track, index (`${track.id}-${index}`)}
                             {@const albumArt = getTrackArt(track)}
                             <div
                                 class="track-item"
@@ -904,7 +904,7 @@
                         </span>
                     </h2>
                     <div class="albums-grid">
-                        {#each $searchResults.albums.slice(0, visibleAlbums) as album (album.id)}
+                        {#each $searchResults.albums.slice(0, visibleAlbums) as album, i (`${album.id}-${i}`)}
                             {@const coverSrc = getAlbumCover(album)}
                             <div
                                 class="album-card"
@@ -1119,7 +1119,7 @@
                         </span>
                     </h2>
                     <div class="playlists-grid">
-                        {#each $searchResults.playlists.slice(0, visiblePlaylists) as playlist (playlist.id)}
+                        {#each $searchResults.playlists.slice(0, visiblePlaylists) as playlist, i (`${playlist.id}-${i}`)}
                             {@const coverSrc = getPlaylistCover(playlist)}
                             <div
                                 class="playlist-card"

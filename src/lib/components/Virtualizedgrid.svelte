@@ -152,6 +152,13 @@
     function resolveItem(e: MouseEvent): Item | null {
         let el = e.target as HTMLElement | null;
         while (el && el !== containerElement) {
+            const idxAttr = el.getAttribute('data-item-index');
+            if (idxAttr !== null) {
+                const idx = Number(idxAttr);
+                if (Number.isInteger(idx) && idx >= 0 && idx < items.length) {
+                    return items[idx] ?? null;
+                }
+            }
             const key = el.getAttribute('data-item-key');
             if (key !== null) {
                 const idx = itemIndexMap.get(key);
@@ -367,7 +374,7 @@
             style="height: {virtualScrollState.totalHeight}px;"
         >
             <div class="virtual-content">
-                {#each visibleItems as {item, index, key} (key)}
+                {#each visibleItems as {item, index, key} (`${key}-${index}`)}
                     {@const row = Math.floor(index / columns)}
                     {@const col = index % columns}
                     {@const top = Math.round(row * ROW_HEIGHT)}
@@ -375,6 +382,7 @@
                     <div
                         class="grid-card"
                         data-item-key={key}
+                        data-item-index={index}
                         style="
                             position: absolute;
                             top: 0;

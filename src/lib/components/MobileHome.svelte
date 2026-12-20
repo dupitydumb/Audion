@@ -998,7 +998,7 @@
                         <section class="list-section">
                             <h2 class="section-title">{$_("home.yourTopSongs")}</h2>
                             <div class="top-songs-list">
-                                {#each $topTracks.slice(0, 5) as { track, play_count }, i (track.id)}
+                                {#each $topTracks.slice(0, 5) as { track, play_count }, i (`${track.id}-${i}`)}
                                     {@const isNowPlaying = playingTrackId === track.id && playing}
                                     {@const isPaused = pausedTrackId === track.id}
                                     <div
@@ -1049,7 +1049,7 @@
                         <section class="list-section">
                             <h2 class="section-title">{$_("home.mostPlayedAlbums")}</h2>
                             <div class="top-songs-list">
-                                {#each $topAlbums.slice(0, 5) as { album, play_count }, i (album.id)}
+                                {#each $topAlbums.slice(0, 5) as { album, play_count }, i (`${album.id}-${i}`)}
                                     {@const isNowPlaying = playingAlbumId === album.id && playing}
                                     {@const isPaused = pausedAlbumId === album.id}
                                     <div
@@ -1144,7 +1144,7 @@
                                         </div>
                                         <div class="chart-card-items">
                                             {#if chart.items}
-                                                {#each isExpanded ? chart.items.slice(0, 10) : chart.items.slice(0, 3) as item (item.id)}
+                                                {#each isExpanded ? chart.items.slice(0, 10) : chart.items.slice(0, 3) as item, itemIdx (`${item.id}-${itemIdx}`)}
                                                     {@const isNowPlaying = String(playingTrackId) === String(item.id) && playing}
                                                     <div
                                                         class="chart-mini-row"

@@ -80,7 +80,7 @@
     {:else}
       <h2 class="section-heading">{$_('subsonic.albums', { default: 'Albums' })}</h2>
       <div class="album-grid">
-        {#each albums as album (album.id)}
+        {#each albums as album, i (`${album.id}-${i}`)}
           {@const albumCover = albumCovers.get(album.id)}
           <button
             class="album-card"

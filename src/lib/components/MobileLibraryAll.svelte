@@ -294,7 +294,7 @@
                             <Icon name="chevron-right" size={18} className="row-chevron" />
                         </button>
                     {/each}
-                    {#each recentTracks as track, i (track.id)}
+                    {#each recentTracks as track, i (`${track.id}-${i}`)}
                         {@const cover = resolveTrackCover(track)}
                         <button
                             type="button"

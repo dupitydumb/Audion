@@ -745,7 +745,7 @@
               </div>
 
               <div class="remote-list">
-                {#each filteredAlbums.slice(0, 200) as alb (alb.key)}
+                {#each filteredAlbums.slice(0, 200) as alb, i (`${alb.key}-${i}`)}
                   <div class="peer-row album-row">
                     <div class="track-meta">
                       <span class="truncate"><strong>{alb.album}</strong></span>
@@ -795,7 +795,7 @@
               </div>
 
               <div class="remote-list">
-                {#each filteredTracks.slice(0, 300) as track (track.id)}
+                {#each filteredTracks.slice(0, 300) as track, i (`${track.id}-${i}`)}
                   {@const badge = formatTrackBadge(track.format, track.bitrate)}
                   {@const dur = formatDuration(track.duration)}
                   <label
@@ -835,7 +835,7 @@
               </div>
             {:else}
               <div class="remote-list">
-                {#each manifest.playlists as pl (pl.id)}
+                {#each manifest.playlists as pl, i (`${pl.id}-${i}`)}
                   <div class="peer-row">
                     <div>
                       <strong>{pl.name}</strong>
