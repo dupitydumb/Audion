@@ -1,5 +1,6 @@
 import { get, writable } from 'svelte/store';
 import { globalProviders } from './providers';
+import { requestCoverFallback } from './cover-fallback';
 import { pluginStore } from '$lib/stores/plugin-store';
 import { appSettings } from '$lib/stores/settings';
 
@@ -202,6 +203,23 @@ export async function resolveArtistPicture(artistName: string): Promise<string |
 
   inFlight.set(key, task);
   return task;
+}
+
+export async function resolveArtistPictureFallback(
+  artistName: string,
+  failedUrl: string,
+): Promise<string | null> {
+  const trimmed = artistName?.trim();
+  if (!trimmed || !failedUrl) return null;
+
+  const alternate = await requestCoverFallback(failedUrl, {
+    type: 'artist',
+    artist: trimmed,
+  });
+  if (alternate) {
+    setCachedUrl(normalizeKey(trimmed), alternate);
+  }
+  return alternate;
 }
 
 export function clearArtistPictureMemoryCache(): void {

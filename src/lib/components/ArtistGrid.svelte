@@ -27,7 +27,9 @@
     artistPictureCache,
     getCachedArtistPicture,
     resolveArtistPicture,
+    resolveArtistPictureFallback,
   } from "$lib/plugins/artist-picture";
+  import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
   import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
   let currentScrollTop = getScroll("artists");
@@ -130,9 +132,13 @@
 
   $: if (!getPictureUrl) resolveArtistPictures(artists);
 
-  function handleImageError(e: Event) {
-    const img = e.target as HTMLImageElement;
-    markImageFailed(img.currentSrc || img.src);
+  function handleImageError(artistName: string, failedUrl: string) {
+    markImageFailed(failedUrl);
+    if (getPictureUrl) {
+      void requestCoverFallback(failedUrl, { type: "artist", artist: artistName });
+    } else {
+      void resolveArtistPictureFallback(artistName, failedUrl);
+    }
   }
 
   // Playback
@@ -236,7 +242,8 @@
   cardHeightDesktop={240}
   let:item={artist}
 >
-  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : getCachedArtistPicture(artist.name, $artistPictureCache)}
+  {@const rawPictureUrl = getPictureUrl ? getPictureUrl(artist) : getCachedArtistPicture(artist.name, $artistPictureCache)}
+  {@const pictureUrl = rawPictureUrl ? ($coverFallbackUrls[rawPictureUrl] || rawPictureUrl) : null}
   {@const isNowPlaying = playingArtistName === artist.name && playing}
   {@const isPaused = pausedArtistName === artist.name}
 
@@ -263,7 +270,7 @@
           alt={artist.name}
           loading="lazy"
           decoding="async"
-          on:error={handleImageError}
+          on:error={() => handleImageError(artist.name, pictureUrl)}
         />
       {:else}
         <span class="artist-initial" aria-hidden="true">

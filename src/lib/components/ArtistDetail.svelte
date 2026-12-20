@@ -46,6 +46,7 @@
         artistPictureCache,
         getCachedArtistPicture,
         resolveArtistPicture,
+        resolveArtistPictureFallback,
     } from "$lib/plugins/artist-picture";
     import { _, locale } from "svelte-i18n";
     import { isMobile } from "$lib/stores/mobile";
@@ -542,7 +543,10 @@
                         src={artistPictureUrl}
                         alt={artistName}
                         class="artist-picture"
-                        on:error={() => markImageFailed(artistPictureUrl)}
+                        on:error={() => {
+                            markImageFailed(artistPictureUrl);
+                            void resolveArtistPictureFallback(artistName, artistPictureUrl);
+                        }}
                     />
                 {:else}
                     <span class="artist-initial"
@@ -788,7 +792,10 @@
                                                     alt={a.name}
                                                     loading="lazy"
                                                     decoding="async"
-                                                    on:error={() => markImageFailed(simPic)}
+                                                    on:error={() => {
+                                                        markImageFailed(simPic);
+                                                        void resolveArtistPictureFallback(a.name, simPic);
+                                                    }}
                                                 />
                                             {:else}
                                                 <div class="artist-initial-sm">

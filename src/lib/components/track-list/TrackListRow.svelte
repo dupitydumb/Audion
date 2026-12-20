@@ -30,7 +30,7 @@
   export let dragShift = 0;
 
   export let onPointerDown: (e: PointerEvent, index: number) => void;
-  export let onImageError: (art: string) => void;
+  export let onImageError: (art: string, track: Track) => void;
   export let onMoreClick: ((e: MouseEvent, track: Track, index: number) => void) | undefined = undefined;
   export let onSaveTrack: ((track: Track) => void) | undefined = undefined;
   export let isSaved = false;
@@ -166,7 +166,7 @@
             class="cover-image"
             loading="lazy"
             decoding="async"
-            on:error={() => onImageError(albumArt)}
+            on:error={() => onImageError(albumArt, track)}
           />
         {:else}
           <div class="cover-placeholder">
@@ -238,7 +238,7 @@
             class="cover-image-small"
             loading="lazy"
             decoding="async"
-            on:error={() => onImageError(albumArt)}
+            on:error={() => onImageError(albumArt, track)}
           />
         {:else}
           <span class="cover-placeholder-small">

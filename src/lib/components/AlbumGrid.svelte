@@ -29,6 +29,7 @@
     import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import Icon from "$lib/components/Icon.svelte";
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+    import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
 
     let currentScrollTop = getScroll("albums");
 
@@ -107,9 +108,13 @@
         });
     })();
 
-    function handleImageError(e: Event) {
-        const img = e.target as HTMLImageElement;
-        markImageFailed(img.currentSrc || img.src);
+    function handleImageError(album: Album, failedUrl: string) {
+        markImageFailed(failedUrl);
+        void requestCoverFallback(failedUrl, {
+            type: "album",
+            album: album.name,
+            artist: album.artist,
+        });
     }
 
     // Playback
@@ -206,7 +211,8 @@
     emptyStateConfig={emptyState}
     let:item={album}
 >
-    {@const cover = getCoverUrl ? getCoverUrl(album) : getAlbumCoverFromTracks(album.id)}
+    {@const rawCover = getCoverUrl ? getCoverUrl(album) : getAlbumCoverFromTracks(album.id)}
+    {@const cover = rawCover ? ($coverFallbackUrls[rawCover] || rawCover) : null}
     {@const isNowPlaying = playingAlbumId === album.id && playing}
     {@const isPaused = pausedAlbumId === album.id}
 
@@ -249,7 +255,7 @@
                     alt={album.name}
                     loading="lazy"
                     decoding="async"
-                    on:error={handleImageError}
+                    on:error={() => handleImageError(album, cover)}
                 />
             {:else}
                 <div class="placeholder">

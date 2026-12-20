@@ -46,6 +46,7 @@
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
+    import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
     
     export let hideheader: boolean = false;
     export let forceVisible: boolean = false;
@@ -532,7 +533,8 @@
             use:observeHeight={(h) => (mobileContentHeight = h)}
         >
             {#if $currentTrack}
-                {@const currentArt = getTrackArt($currentTrack)}
+                {@const rawCurrentArt = getTrackArt($currentTrack)}
+                {@const currentArt = rawCurrentArt ? ($coverFallbackUrls[rawCurrentArt] || rawCurrentArt) : null}
                 <section class="queue-section now-playing-section">
                     <h4 class="section-title">{$_('player.nowPlaying')}</h4>
                     <div class="now-playing">
@@ -554,7 +556,17 @@
                                         loading="lazy"
                                         decoding="async"
                                         on:load={() => clearImageFailed(currentArt)}
-                                        on:error={() => markImageFailed(currentArt)}
+                                        on:error={() => {
+                                            markImageFailed(currentArt);
+                                            if ($currentTrack) {
+                                                void requestCoverFallback(currentArt, {
+                                                    type: "track",
+                                                    title: $currentTrack.title,
+                                                    artist: $currentTrack.artist,
+                                                    album: $currentTrack.album,
+                                                });
+                                            }
+                                        }}
                                     />
                                 {:else}
                                     <div class="art-placeholder">
@@ -611,7 +623,8 @@
                                 style="transform: translateY({upcomingVirtualState.offsetY}px);"
                             >
                                 {#each upcomingVirtualState.visibleTracks as item, i (item.track.id + "-next-" + item.index)}
-                                    {@const rowArt = getTrackArt(item.track)}
+                                    {@const rawRowArt = getTrackArt(item.track)}
+                                    {@const rowArt = rawRowArt ? ($coverFallbackUrls[rawRowArt] || rawRowArt) : null}
                                     <div
                                         class="queue-track"
                                         class:dragging={draggedIndex === item.index}
@@ -664,7 +677,15 @@
                                                         loading="lazy"
                                                         decoding="async"
                                                         on:load={() => clearImageFailed(rowArt)}
-                                                        on:error={() => markImageFailed(rowArt)}
+                                                        on:error={() => {
+                                                            markImageFailed(rowArt);
+                                                            void requestCoverFallback(rowArt, {
+                                                                type: "track",
+                                                                title: item.track.title,
+                                                                artist: item.track.artist,
+                                                                album: item.track.album,
+                                                            });
+                                                        }}
                                                     />
                                                 {:else}
                                                     <div class="art-placeholder">
@@ -725,7 +746,8 @@
                                 style="transform: translateY({historyVirtualState.offsetY}px);"
                             >
                                 {#each historyVirtualState.visibleTracks as item, i (item.track.id + "-history-" + item.index)}
-                                    {@const rowArt = getTrackArt(item.track)}
+                                    {@const rawRowArt = getTrackArt(item.track)}
+                                    {@const rowArt = rawRowArt ? ($coverFallbackUrls[rawRowArt] || rawRowArt) : null}
                                     <div 
                                         class="queue-track past"
                                         style="height: {TRACK_ROW_HEIGHT}px;"
@@ -761,7 +783,15 @@
                                                         loading="lazy"
                                                         decoding="async"
                                                         on:load={() => clearImageFailed(rowArt)}
-                                                        on:error={() => markImageFailed(rowArt)}
+                                                        on:error={() => {
+                                                            markImageFailed(rowArt);
+                                                            void requestCoverFallback(rowArt, {
+                                                                type: "track",
+                                                                title: item.track.title,
+                                                                artist: item.track.artist,
+                                                                album: item.track.album,
+                                                            });
+                                                        }}
                                                     />
                                                 {:else}
                                                     <div class="art-placeholder">

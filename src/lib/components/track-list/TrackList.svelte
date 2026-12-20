@@ -5,6 +5,7 @@
 <script lang="ts">
   import type { Track } from "$lib/api/tauri";
   import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+  import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
   import { longpress } from "$lib/actions/longpress";
   import {
     formatDuration,
@@ -889,8 +890,14 @@
     openTrackContextMenu(clientX, clientY, track, trackIndex);
   }
 
-  function handleImageError(albumArt: string) {
+  function handleImageError(albumArt: string, track: Track) {
     markImageFailed(albumArt);
+    void requestCoverFallback(albumArt, {
+      type: "track",
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+    });
   }
 
   // ── Drag and drop for playlist reordering ──
@@ -1797,11 +1804,12 @@
         >
           {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (`${track.id}-${virtualScrollState.startIndex + index}`)}
             {@const actualIndex = virtualScrollState.startIndex + index}
+            {@const effectiveAlbumArt = albumArt ? ($coverFallbackUrls[albumArt] || albumArt) : null}
             {@const isSelected = effectiveMultiSelectMode ? $multiSelect.selectedTrackIds.has(track.id) : $trackSelectionStore.selectedTrackIds.has(track.id)}
             {@const isFocused = $trackSelectionStore.focusedIndex === actualIndex}
             <TrackListRow
               {track}
-              {albumArt}
+              albumArt={effectiveAlbumArt}
               {unavailable}
               {formattedDate}
               {actualIndex}
