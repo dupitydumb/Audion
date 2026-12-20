@@ -443,7 +443,7 @@
   function handleMobileTouchStart(e: TouchEvent) {
     if (e.touches.length !== 1 || isDismissAnimating) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('[role="slider"], .progress-bar, .volume-bar, input, textarea, select')) {
+    if (target?.closest('[role="slider"], .progress-bar, .volume-bar, .mobile-lyrics-wrapper, .lyrics-content, input, textarea, select')) {
       return;
     }
     cancelSpringAnimation();
@@ -910,7 +910,7 @@
           <!-- In-place Lyrics for Mobile with nested gesture guard -->
           <div
             class="mobile-lyrics-wrapper"
-            use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: true, scrollSelector: '.lyrics-content' }}
+            use:gestureGuard={{ direction: 'vertical', bubbleAtEdges: false, scrollSelector: '.lyrics-content' }}
             in:fly={{
               y: $lowPowerVisuals ? 10 : 28,
               duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 300),
@@ -2164,6 +2164,7 @@
     justify-content: flex-start;
     gap: 0.5rem;
     padding-bottom: 0;
+    overflow-y: hidden;
   }
 
   /* Keep outgoing elements out of flex flow during portrait player <-> lyrics transitions */
