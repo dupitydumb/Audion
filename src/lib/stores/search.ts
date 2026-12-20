@@ -5,11 +5,15 @@ import type { Track, Album, Artist, Playlist, ScanBatchEvent } from '$lib/api/ta
 import {
     tracks as libraryTracks,
     albums as libraryAlbums,
+    artists as libraryArtists,
     playlists as libraryPlaylists,
     getTrackAlbumCover,
     getAlbumCoverFromTracks,
 } from './library';
 import { playlistCovers, getPlaylistCoverSync } from './playlistCovers';
+import type { ViewState } from './view';
+
+export const SEARCH_LIMIT = 100;
 
 export interface SearchResults {
     tracks: Track[];
@@ -37,6 +41,48 @@ export const searchQuery = writable('');
 // search results store
 export const searchResults = writable<SearchResults>(emptyResults());
 
+// loading state while query debounce or IPC request is in flight
+export const searchLoading = writable(false);
+
+// suspended search state so pressing Back from a result detail view restores results
+interface SuspendedSearch {
+    query: string;
+    origin: ViewState;
+}
+let suspendedSearch: SuspendedSearch | null = null;
+
+export function suspendSearchForDetail(origin: ViewState): void {
+    const q = get(searchQuery).trim();
+    if (q) {
+        suspendedSearch = { query: q, origin: { ...origin } };
+    }
+    searchQuery.set('');
+}
+
+function isSameView(a: ViewState, b: ViewState): boolean {
+    return (
+        a.type === b.type &&
+        a.id === b.id &&
+        a.name === b.name &&
+        a.subsonicId === b.subsonicId
+    );
+}
+
+export function restoreSuspendedSearch(current: ViewState): string | null {
+    if (!suspendedSearch) return null;
+    if (!isSameView(suspendedSearch.origin, current)) return null;
+    const q = suspendedSearch.query;
+    suspendedSearch = null;
+    searchQuery.set(q);
+    clearTimeout(debounceTimer);
+    void runSearch(q);
+    return q;
+}
+
+export function clearSuspendedSearch(): void {
+    suspendedSearch = null;
+}
+
 // shared by both the query-typed debounce and the watcher-triggered re-run below
 // only one search should ever be in flight/pending at a time
 let debounceTimer: ReturnType<typeof setTimeout>;
@@ -44,8 +90,9 @@ let currentQueryId = 0;
 
 async function runSearch(q: string): Promise<void> {
     const queryId = ++currentQueryId;
+    searchLoading.set(true);
     try {
-        const results = await searchLibrary(q, 100, 0).catch(err => {
+        const results = await searchLibrary(q, SEARCH_LIMIT, 0).catch(err => {
             console.error("[Search] searchLibrary failed:", err);
             return { tracks: [], albums: [], artists: [], playlists: [] };
         });
@@ -74,6 +121,10 @@ async function runSearch(q: string): Promise<void> {
         console.error("[Search] runSearch failed:", err);
         // Show error state so user knows it's broken, not empty
         searchResults.set(emptyResults());
+    } finally {
+        if (queryId === currentQueryId) {
+            searchLoading.set(false);
+        }
     }
 }
 
@@ -82,10 +133,13 @@ searchQuery.subscribe(query => {
     const q = query.trim();
 
     if (!q) {
+        currentQueryId++;
+        searchLoading.set(false);
         searchResults.set(emptyResults());
         return;
     }
 
+    searchLoading.set(true);
     debounceTimer = setTimeout(() => void runSearch(q), 150);
 });
 
@@ -185,6 +239,7 @@ export type HistoryEntry =
   | { type: 'query'; query: string; timestamp: number }
   | { type: 'track'; id: number; timestamp: number }
   | { type: 'album'; id: number; timestamp: number }
+  | { type: 'artist'; name: string; timestamp: number }
   | { type: 'playlist'; id: number; timestamp: number };
 
 function loadHistory(): HistoryEntry[] {
@@ -250,18 +305,27 @@ function generatePlaylistCover(name: string, size = 512): string {
 
 // re-derives display data (title/artist/cover) from library.ts's own stores
 export const resolvedSearchHistory = derived(
-    [searchHistory, libraryTracks, libraryAlbums, libraryPlaylists, playlistCovers],
-    ([$history, $tracks, $albums, $playlists, $playlistCovers]): ResolvedHistoryEntry[] => {
+    [searchHistory, libraryTracks, libraryAlbums, libraryArtists, libraryPlaylists, playlistCovers],
+    ([$history, $tracks, $albums, $artists, $playlists, $playlistCovers]): ResolvedHistoryEntry[] => {
         if ($history.length === 0) return [];
 
         // O(1) lookup per entry
         const trackMap = new Map($tracks.map(t => [t.id, t]));
         const albumMap = new Map($albums.map(a => [a.id, a]));
+        const artistMap = new Map($artists.map(a => [a.name, a]));
         const playlistMap = new Map($playlists.map(p => [p.id, p]));
 
         return $history.map((entry, index): ResolvedHistoryEntry => {
             if (entry.type === 'query') {
                 return { index, type: 'query', timestamp: entry.timestamp, query: entry.query, label: entry.query };
+            }
+
+            if (entry.type === 'artist') {
+                const artist = artistMap.get(entry.name);
+                return {
+                    index, type: 'artist', timestamp: entry.timestamp,
+                    label: artist?.name || entry.name,
+                };
             }
 
             if (entry.type === 'track') {
@@ -303,11 +367,13 @@ export type HistoryEntryInput =
   | { type: 'query'; query: string }
   | { type: 'track'; id: number }
   | { type: 'album'; id: number }
+  | { type: 'artist'; name: string }
   | { type: 'playlist'; id: number };
 
 function isSameEntry(a: HistoryEntry, b: HistoryEntryInput): boolean {
     if (a.type !== b.type) return false;
     if (a.type === 'query' && b.type === 'query') return a.query === b.query;
+    if (a.type === 'artist' && b.type === 'artist') return a.name === b.name;
     if ((a.type === 'track' || a.type === 'album' || a.type === 'playlist') &&
         (b.type === 'track' || b.type === 'album' || b.type === 'playlist')) return a.id === b.id;
     return false;

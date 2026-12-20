@@ -7,7 +7,9 @@
     import {
         searchQuery,
         clearSearch,
+        clearSuspendedSearch,
         searchResults,
+        SEARCH_LIMIT,
         addQueryToHistory,
         searchHistory,
     } from "$lib/stores/search";
@@ -45,10 +47,10 @@
     }
 
     let searchInput = "";
-    let searchDebounceTimer: ReturnType<typeof setTimeout>;
     let searchInputEl: HTMLInputElement;
+    let searchHistoryRef: SearchHistoryDropdown | null = null;
     let searchFocused = false;
-    $: showHistory = searchFocused && $searchQuery === "" && $searchHistory.length > 0;
+    $: showHistory = searchFocused && $searchQuery.trim() === "" && $searchHistory.length > 0;
 
     let canGoBack = false;
     let canGoForward = false;
@@ -57,15 +59,12 @@
     function handleSearchInput(e: Event) {
         const target = e.target as HTMLInputElement;
         searchInput = target.value;
-
-        clearTimeout(searchDebounceTimer);
-        searchDebounceTimer = setTimeout(() => {
-            searchQuery.set(searchInput);
-        }, 200);
+        searchQuery.set(searchInput);
     }
 
     function handleClearSearch() {
         searchInput = "";
+        clearSuspendedSearch();
         clearSearch();
         searchInputEl?.focus();
     }
@@ -76,6 +75,9 @@
     }
 
     function handleKeydown(e: KeyboardEvent) {
+        if (showHistory && searchHistoryRef?.handleInputKeydown(e)) {
+            return;
+        }
         if (e.key === "Escape") {
             handleClearSearch();
             searchInputEl?.blur();
@@ -131,6 +133,8 @@
         const unsubscribeSearch = searchQuery.subscribe((value) => {
             if (value === "" && searchInput !== "") {
                 searchInput = "";
+            } else if (value !== "" && value !== searchInput && !searchFocused) {
+                searchInput = value;
             }
         });
 
@@ -220,6 +224,8 @@
                     <Icon name="search" size={18} className="search-icon" />
                     <input
                         type="text"
+                        inputmode="search"
+                        enterkeyhint="search"
                         class="search-input"
                         placeholder={$_('common.searchMusic', { default: 'Search tracks, artists, albums...' })}
                         bind:value={searchInput}
@@ -266,6 +272,8 @@
                 <Icon name="search" size={18} className="search-icon" />
                 <input
                     type="text"
+                    inputmode="search"
+                    enterkeyhint="search"
                     class="search-input"
                     placeholder={$_('common.searchMusic', { default: 'Search tracks, artists, albums...' })}
                     bind:value={searchInput}
@@ -277,11 +285,18 @@
                 />
                 {#if searchInput}
                     {#if $searchResults.hasResults}
+                        {@const totalResults =
+                            $searchResults.tracks.length +
+                            $searchResults.albums.length +
+                            $searchResults.artists.length +
+                            $searchResults.playlists.length}
+                        {@const isCapped =
+                            $searchResults.tracks.length >= SEARCH_LIMIT ||
+                            $searchResults.albums.length >= SEARCH_LIMIT ||
+                            $searchResults.artists.length >= SEARCH_LIMIT ||
+                            $searchResults.playlists.length >= SEARCH_LIMIT}
                         <span class="search-count" transition:iconPopTransition>
-                            {$_('nav.resultsCount', { values: { count: $searchResults.tracks.length +
-                                $searchResults.albums.length +
-                                $searchResults.artists.length +
-                                $searchResults.playlists.length } })}
+                            {$_('nav.resultsCount', { values: { count: isCapped ? `${totalResults}+` : totalResults } })}
                         </span>
                     {/if}
                     <button
@@ -296,6 +311,7 @@
             </div>
             {#if showHistory}
                 <SearchHistoryDropdown
+                    bind:this={searchHistoryRef}
                     onSelectQuery={(q) => {
                         searchInput = q;
                         searchQuery.set(q);

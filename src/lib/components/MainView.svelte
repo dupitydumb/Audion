@@ -25,7 +25,10 @@
     import {
         searchQuery,
         searchResults,
+        SEARCH_LIMIT,
         clearSearch,
+        restoreSuspendedSearch,
+        clearSuspendedSearch,
         addQueryToHistory,
         searchHistory,
     } from "$lib/stores/search";
@@ -204,22 +207,38 @@
 
     import type { SectionKey } from "./SearchResults.svelte";
 
-    $: isSearching = $searchQuery.length > 0;
+    $: isSearching = $searchQuery.trim().length > 0;
     $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists"].includes(
         $currentView.type,
     );
 
-    // clear search on navigation (only when the view actually changes)
+    // clear or restore search on navigation (only when the view actually changes)
     let _prevView = $currentView;
     let mobileTopBarHidden = false;
     let lastObservedScrollTop = 0;
 
     $: if ($currentView !== _prevView) {
-        _prevView = $currentView;
+        const nextView = $currentView;
+        _prevView = nextView;
         mobileTopBarHidden = false;
         lastObservedScrollTop = 0;
-        if (isSearching) clearSearch();
-        if ($mobileSearchOpen) mobileSearchOpen.set(false);
+        if ($navDirection === "back") {
+            const restored = restoreSuspendedSearch(nextView);
+            if (restored !== null) {
+                mobileSearchInput = restored;
+                if ($isMobile) mobileSearchOpen.set(true);
+            } else {
+                if (isSearching) clearSearch();
+                if ($mobileSearchOpen) mobileSearchOpen.set(false);
+            }
+        } else {
+            const isDetail = ["album-detail", "artist-detail", "playlist-detail"].includes(nextView.type);
+            if (!isDetail) {
+                clearSuspendedSearch();
+            }
+            if (isSearching) clearSearch();
+            if ($mobileSearchOpen) mobileSearchOpen.set(false);
+        }
     }
 
     $: if ($mobileSearchOpen || isSearching) {
@@ -363,26 +382,30 @@
         "artists",
         "playlists",
     ];
-    let hiddenSections = new Set<SectionKey>();
+    let activeSearchFilter: "all" | SectionKey = "all";
+    let lastSearchQueryForFilter = "";
 
-    function toggleSection(key: SectionKey) {
-        const next = new Set(hiddenSections);
-        next.has(key) ? next.delete(key) : next.add(key);
-        hiddenSections = next;
+    $: {
+        const trimmed = $searchQuery.trim();
+        if (trimmed !== lastSearchQueryForFilter) {
+            lastSearchQueryForFilter = trimmed;
+            if (activeSearchFilter !== "all") activeSearchFilter = "all";
+        }
+    }
+
+    function selectSearchFilter(filter: "all" | SectionKey) {
+        activeSearchFilter = activeSearchFilter === filter && filter !== "all" ? "all" : filter;
     }
 
     // Mobile search bar state
     let mobileSearchInput = "";
     let mobileSearchInputEl: HTMLInputElement;
-    let mobileSearchTimer: ReturnType<typeof setTimeout>;
+    let mobileHistoryRef: SearchHistoryDropdown | null = null;
     let mobileSearchFocused = false;
-    $: showMobileHistory = mobileSearchFocused && mobileSearchInput === "" && $searchHistory.length > 0;
+    $: showMobileHistory = mobileSearchFocused && mobileSearchInput.trim() === "" && $searchHistory.length > 0;
 
     function handleMobileSearchInput() {
-        clearTimeout(mobileSearchTimer);
-        mobileSearchTimer = setTimeout(() => {
-            searchQuery.set(mobileSearchInput);
-        }, 200);
+        searchQuery.set(mobileSearchInput);
     }
 
     function openMobileSearch() {
@@ -392,6 +415,7 @@
 
     function clearMobileSearchInput() {
         mobileSearchInput = "";
+        clearSuspendedSearch();
         clearSearch();
         tick().then(() => mobileSearchInputEl?.focus());
     }
@@ -399,6 +423,7 @@
     function closeMobileSearch() {
         mobileSearchOpen.set(false);
         mobileSearchInput = "";
+        clearSuspendedSearch();
         clearSearch();
     }
 
@@ -958,7 +983,11 @@
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
     {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "liked-songs", "playlist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
-        <header class="mobile-top-bar" class:collapsed={mobileTopBarHidden && isLibraryView && !$mobileSearchOpen && !isSearching}>
+        <header
+            class="mobile-top-bar"
+            class:collapsed={mobileTopBarHidden && isLibraryView && !$mobileSearchOpen && !isSearching}
+            class:search-active={$mobileSearchOpen || isSearching}
+        >
             {#if $mobileSearchOpen || isSearching}
                 <div
                     class="mobile-search-wrapper"
@@ -982,12 +1011,15 @@
                             <Icon name="search" size={18} className="search-icon" />
                             <input
                                 type="text"
+                                inputmode="search"
+                                enterkeyhint="search"
                                 class="search-input"
                                 placeholder={$_("main.searchPlaceholder")}
                                 bind:value={mobileSearchInput}
                                 bind:this={mobileSearchInputEl}
                                 on:input={handleMobileSearchInput}
                                 on:keydown={(e) => {
+                                    if (showMobileHistory && mobileHistoryRef?.handleInputKeydown(e)) return;
                                     if (e.key === "Escape") closeMobileSearch();
                                     if (e.key === "Enter" && mobileSearchInput.trim()) addQueryToHistory(mobileSearchInput.trim());
                                 }}
@@ -1006,6 +1038,7 @@
                     </div>
                     {#if showMobileHistory}
                         <SearchHistoryDropdown
+                            bind:this={mobileHistoryRef}
                             onSelectQuery={(q) => {
                                 mobileSearchInput = q;
                                 searchQuery.set(q);
@@ -1120,55 +1153,53 @@
                                 {$_("main.searchResults")}
                             </h1>
                             {#if $searchResults.hasResults}
-                                <div class="results-pills">
+                                {@const totalCount =
+                                    $searchResults.tracks.length +
+                                    $searchResults.albums.length +
+                                    $searchResults.artists.length +
+                                    ($searchResults.playlists?.length ?? 0)}
+                                {@const totalCapped =
+                                    $searchResults.tracks.length >= SEARCH_LIMIT ||
+                                    $searchResults.albums.length >= SEARCH_LIMIT ||
+                                    $searchResults.artists.length >= SEARCH_LIMIT ||
+                                    ($searchResults.playlists?.length ?? 0) >= SEARCH_LIMIT}
+                                <div class="results-pills" role="tablist" aria-label={$_("main.searchResults")}>
+                                    <div class="pill-wrapper">
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={activeSearchFilter === "all"}
+                                            class="section-pill"
+                                            class:pill-active={activeSearchFilter === "all"}
+                                            class:pill-inactive={activeSearchFilter !== "all"}
+                                            on:click={() => selectSearchFilter("all")}
+                                        >
+                                            <span class="pill-label">{$_("common.all", { default: "All" })}</span>
+                                            <span class="pill-count">{totalCapped ? `${totalCount}+` : totalCount}</span>
+                                        </button>
+                                    </div>
                                     {#each sectionOrder as key (key)}
-                                        {@const hasResults =
-                                            (key === "tracks" &&
-                                                $searchResults.tracks.length >
-                                                    0) ||
-                                            (key === "albums" &&
-                                                $searchResults.albums.length >
-                                                    0) ||
-                                            (key === "artists" &&
-                                                $searchResults.artists.length >
-                                                    0) ||
-                                            (key === "playlists" &&
-                                                ($searchResults.playlists
-                                                    ?.length ?? 0) > 0)}
-                                        {#if hasResults}
-                                            {@const count =
-                                                key === "tracks"
-                                                    ? $searchResults.tracks
-                                                          .length
-                                                    : key === "albums"
-                                                      ? $searchResults.albums
-                                                            .length
-                                                      : key === "artists"
-                                                        ? $searchResults.artists
-                                                              .length
-                                                        : ($searchResults
-                                                              .playlists
-                                                              ?.length ?? 0)}
+                                        {@const count =
+                                            key === "tracks"
+                                                ? $searchResults.tracks.length
+                                                : key === "albums"
+                                                  ? $searchResults.albums.length
+                                                  : key === "artists"
+                                                    ? $searchResults.artists.length
+                                                    : ($searchResults.playlists?.length ?? 0)}
+                                        {#if count > 0}
                                             <div class="pill-wrapper">
                                                 <button
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={activeSearchFilter === key}
                                                     class="section-pill"
-                                                    class:pill-active={!hiddenSections.has(
-                                                        key,
-                                                    )}
-                                                    class:pill-inactive={hiddenSections.has(
-                                                        key,
-                                                    )}
-                                                    on:click={() =>
-                                                        toggleSection(key)}
+                                                    class:pill-active={activeSearchFilter === key}
+                                                    class:pill-inactive={activeSearchFilter !== key}
+                                                    on:click={() => selectSearchFilter(key)}
                                                 >
-                                                    <span class="pill-label"
-                                                        >{sectionLabels[
-                                                            key
-                                                        ]}</span
-                                                    >
-                                                    <span class="pill-count"
-                                                        >{count}</span
-                                                    >
+                                                    <span class="pill-label">{sectionLabels[key]}</span>
+                                                    <span class="pill-count">{count >= SEARCH_LIMIT ? `${count}+` : count}</span>
                                                 </button>
                                             </div>
                                         {/if}
@@ -1177,7 +1208,7 @@
                             {/if}
                         </header>
                         <div class="view-content">
-                            <SearchResults {sectionOrder} {hiddenSections} />
+                            <SearchResults {sectionOrder} activeFilter={activeSearchFilter} />
                         </div>
                     </div>
                 {:else if $currentView.type === "library-all"}
@@ -1898,7 +1929,32 @@
         padding: var(--spacing-sm) var(--spacing-md) 0;
     }
 
+    .mobile-top-bar.search-active {
+        height: 56px;
+        min-height: 56px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+    }
+
+    :global(html.layout-mobile) .results-pills {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+    }
+
+    :global(html.layout-mobile) .results-pills::-webkit-scrollbar {
+        display: none;
+    }
+
+    :global(html.layout-mobile) .pill-wrapper {
+        flex-shrink: 0;
+    }
+
     :global(html.layout-mobile) .section-pill {
         min-height: 44px;
+        white-space: nowrap;
     }
 </style>
