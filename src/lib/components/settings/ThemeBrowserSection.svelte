@@ -2,6 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { theme, parseSkinPackage } from "$lib/stores/theme";
+  import { appSettings } from "$lib/stores/settings";
   import { browser } from "$app/environment";
   import { isTauri, saveLocalSkin } from "$lib/api/tauri";
   import { refreshLocalSkins } from "$lib/stores/skins";
@@ -47,6 +48,11 @@
   }
 
   async function loadThemes() {
+    if ($appSettings.offlineMode) {
+      error = 'Offline Mode is enabled. Disable Offline Mode in Privacy & Data to browse community themes.';
+      state = 'error';
+      return;
+    }
     state = 'loading';
     error = '';
     try {

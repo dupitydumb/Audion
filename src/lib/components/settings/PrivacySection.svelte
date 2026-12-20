@@ -87,6 +87,18 @@
   <div class="section-body">
     <div class="settings-card settings-list-card">
         <SettingRow
+          id="setting-offline-mode"
+          label={$_('settings.offlineMode', { default: 'Offline Mode' })}
+          description={$_('settings.offlineModeDesc', { default: 'Disable all automatic internet requests (update checks, charts, MusicBrainz metadata, online covers, lyrics, marketplace, scrobbling, and sync)' })}
+        >
+          <SettingToggle
+            checked={$appSettings.offlineMode}
+            label={$_('settings.toggleOfflineMode', { default: 'Toggle Offline Mode' })}
+            on:change={(e) => appSettings.setOfflineMode(e.detail)}
+          />
+        </SettingRow>
+
+        <SettingRow
           id="setting-remote-control"
           label={$_('settings.remoteControl', { default: 'Remote Control API' })}
           description={$_('settings.remoteControlDesc', { default: 'Allow other devices on your local network to discover and control this player' })}

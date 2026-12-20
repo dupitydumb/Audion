@@ -75,7 +75,29 @@
     let showCustomizeMenu = false;
 
     let charts: ChartData[] = [];
-    let loadingCharts = true;
+    let loadingCharts = false;
+    let chartsLoaded = false;
+
+    $: chartsSectionVisible = $homeLayout.some((s) => s.id === "charts" && s.visible);
+
+    async function loadChartsIfEnabled() {
+        if ($appSettings.offlineMode || !chartsSectionVisible) {
+            loadingCharts = false;
+            return;
+        }
+        if (chartsLoaded || loadingCharts) return;
+        loadingCharts = true;
+        try {
+            charts = await getCachedCharts();
+            chartsLoaded = true;
+        } finally {
+            loadingCharts = false;
+        }
+    }
+
+    $: if (chartsSectionVisible && !$appSettings.offlineMode && !chartsLoaded) {
+        void loadChartsIfEnabled();
+    }
 
     onMount(async () => {
         loadActivityData();
@@ -84,11 +106,7 @@
             homeEl.scrollTop = saved;
         }
         scrollRestored = true;
-        try {
-            charts = await getCachedCharts();
-        } finally {
-            loadingCharts = false;
-        }
+        await loadChartsIfEnabled();
     });
 
     // Playback state

@@ -51,7 +51,7 @@ function createWebsocketStore() {
     let hasConnectedOnce = false;
 
     async function connect() {
-        if (socket || !get(isLoggedIn) || get(customServerStatus).connected) return;
+        if (socket || !get(isLoggedIn) || get(customServerStatus).connected || get(appSettings).offlineMode) return;
 
         try {
             update(s => ({ ...s, statusText: 'Authenticating...' }));

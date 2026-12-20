@@ -1257,6 +1257,7 @@ pub struct PluginUpdateInfo {
 pub async fn check_plugin_updates(plugin_dir: String) -> Result<Vec<PluginUpdateInfo>, String> {
     let mut updates = Vec::new();
     let dir = get_plugins_root(&plugin_dir);
+    let states = load_plugin_states(dir.to_string_lossy().as_ref());
     let client = plugin_http_client()?;
 
     if let Ok(entries) = fs::read_dir(&dir) {
@@ -1264,6 +1265,16 @@ pub async fn check_plugin_updates(plugin_dir: String) -> Result<Vec<PluginUpdate
             let path = entry.path();
             if path.is_dir() {
                 if let Some(manifest) = read_plugin_manifest(&path) {
+                    // Only check updates for plugins that are currently enabled
+                    let is_enabled = states
+                        .plugins
+                        .get(&manifest.name)
+                        .map(|s| s.enabled)
+                        .unwrap_or(false);
+                    if !is_enabled {
+                        continue;
+                    }
+
                     // Need repo URL to check for updates
                     if let Some(repo_url) = &manifest.repo {
                         // Parse GitHub URL

@@ -1,5 +1,8 @@
 <script lang="ts">
     import { _, locale } from "svelte-i18n";
+    import { get } from "svelte/store";
+    import { appSettings } from "$lib/stores/settings";
+    import { globalProviders } from "$lib/plugins/providers";
     import { tweened } from "svelte/motion";
     import { fade, scale, fly } from "svelte/transition";
     import { cubicOut, backOut } from "svelte/easing";
@@ -138,6 +141,9 @@
 
     async function fetchGenres() {
         if (genresFetched || genresLoading) return;
+        if (get(appSettings).offlineMode || !globalProviders.isProviderEnabled("metadata", "musicbrainz")) {
+            return;
+        }
         genresLoading = true;
         try {
             topGenres = await getTopGenresFromMb(5);

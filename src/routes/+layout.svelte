@@ -84,6 +84,7 @@
   import { onNavigate } from "$app/navigation";
   import { setupI18n } from "$lib/i18n";
   import { _, isLoading, locale } from "svelte-i18n";
+  import "@fontsource-variable/inter";
   import "../app.css";
   import MobileMiniPlayer from "$lib/components/MobileMiniPlayer.svelte";
 

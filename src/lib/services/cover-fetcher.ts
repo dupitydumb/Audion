@@ -12,8 +12,9 @@ interface ProxyFetchResponse {
 }
 
 export async function fetchTrackCover(track: Track): Promise<string | null> {
-    // respect the user's "auto-fetch covers" setting for every caller
-    if (!get(appSettings).coverAutoFetch) {
+    // respect the user's "offline mode" and "auto-fetch covers" settings for every caller
+    const settings = get(appSettings);
+    if (settings.offlineMode || !settings.coverAutoFetch) {
         return null;
     }
 

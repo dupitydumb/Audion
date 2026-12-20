@@ -1,5 +1,6 @@
-import { writable } from 'svelte/store';
+import { writable, get } from 'svelte/store';
 import { proxyFetch } from '../network';
+import { appSettings } from './settings';
 
 interface UpdateState {
     hasUpdate: boolean;
@@ -68,6 +69,7 @@ function createUpdateStore() {
     return {
         subscribe,
         checkUpdate: async () => {
+            if (get(appSettings).offlineMode) return;
             update(s => ({ ...s, checking: true, error: null }));
             try {
                 const data = await proxyFetch<any>("https://api.github.com/repos/dupitydumb/Audion/releases/latest");

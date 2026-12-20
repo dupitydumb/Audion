@@ -27,6 +27,7 @@
 - Added a **Save All** button to Discover Artist pages to save all top songs to the library at once (matching **Save Album** on Discover Album pages), and silenced per-track toast spam during batch saves.
 - Fixed Settings rows with wide inline controls (such as USB DAC Sample-Rate Matching / Exclusive DAC Mode on mobile) squishing title and description text into a narrow column, and ensured all setting titles and sub-texts wrap cleanly across screen sizes and platforms.
 - Disabled accidental pinch-to-zoom on mobile WebViews (Android and iOS).
+- Added an **Offline Mode** toggle in **Settings → Privacy & Data** and a **Check for updates on startup** toggle in **Settings → About**, bundled the `Inter` UI font locally (removing Google Fonts network requests), skipped update checks for disabled plugins, prevented Home charts from fetching when hidden, and respected the MusicBrainz provider, cover auto-fetch, and lyrics auto-fetch toggles across album, artist, inspector, and recap views so Audion makes no unintended background internet connections.
 
 ### Mobile & UI Improvements
 

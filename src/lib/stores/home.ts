@@ -1,4 +1,6 @@
+import { get } from 'svelte/store';
 import { fetchAllLatestCharts, type ChartData } from '$lib/api/audion-api';
+import { appSettings } from '$lib/stores/settings';
 import type { Album, AlbumWithCount } from '$lib/api/tauri';
 
 const CHART_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -12,6 +14,9 @@ let inFlightCharts: Promise<ChartData[]> | null = null;
  * deduplication so switching tabs back to Home avoids redundant requests.
  */
 export async function getCachedCharts(force = false): Promise<ChartData[]> {
+    if (get(appSettings).offlineMode) {
+        return [];
+    }
     const now = Date.now();
     if (!force && cachedCharts !== null && now - cachedAt < CHART_CACHE_TTL_MS) {
         return cachedCharts;

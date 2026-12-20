@@ -79,6 +79,10 @@ export interface AppSettings {
     lyricsAutoFetch: boolean;
     /** when false, never look up cover art online for tracks without one */
     coverAutoFetch: boolean;
+    /** when false, skip checking for app & plugin updates on startup */
+    checkUpdatesOnStartup: boolean;
+    /** when true, block all background internet requests (updates, charts, metadata, covers, lyrics, sync, scrobbling) */
+    offlineMode: boolean;
 
     /** Cascade configuration for provider failover and retries */
     cascadeEnabled: boolean;
@@ -140,6 +144,8 @@ const defaultSettings: AppSettings = {
     startupPage: 'home',
     lyricsAutoFetch: true,
     coverAutoFetch: true,
+    checkUpdatesOnStartup: true,
+    offlineMode: false,
 
     // Cascade settings
     cascadeEnabled: true,
@@ -521,6 +527,27 @@ function createSettingsStore() {
                 saveSettings(newState);
                 return newState;
             });
+        },
+
+        setCheckUpdatesOnStartup(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, checkUpdatesOnStartup: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setOfflineMode(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, offlineMode: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+            if (enabled) {
+                import('$lib/stores/websocket').then(({ wsStore }) => {
+                    wsStore.disconnect();
+                }).catch(() => {});
+            }
         },
 
         setCascadeEnabled(enabled: boolean) {

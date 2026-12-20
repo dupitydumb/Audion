@@ -1,5 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
+    import { appSettings } from "$lib/stores/settings";
+    import { globalProviders } from "$lib/plugins/providers";
     import type { Album, Track } from "$lib/api/tauri";
     import {
         getAlbum,
@@ -102,6 +105,9 @@
 
     async function fetchMbRelease(name: string, artist: string) {
         if (!name) return;
+        if (get(appSettings).offlineMode || !globalProviders.isProviderEnabled("metadata", "musicbrainz")) {
+            return;
+        }
         mbReleaseLoading = true;
         try {
             mbRelease = await getReleaseMbInfo(name, artist);

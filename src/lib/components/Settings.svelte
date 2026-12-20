@@ -878,6 +878,26 @@
     // Privacy & Data Tab
     {
       sectionId: "privacy",
+      targetElementId: "setting-offline-mode",
+      tab: "privacy",
+      tabLabel: "Privacy & Data",
+      title: "Offline Mode",
+      subtitle:
+        "Disable all automatic outbound internet connections across the app",
+      keywords: [
+        "offline",
+        "offline mode",
+        "internet",
+        "network",
+        "privacy",
+        "no internet",
+        "airplane",
+        "telemetry",
+        "connections",
+      ],
+    },
+    {
+      sectionId: "privacy",
       targetElementId: "setting-remote-control",
       tab: "privacy",
       tabLabel: "Privacy & Data",
@@ -948,6 +968,24 @@
     },
 
     // About Tab
+    {
+      sectionId: "about",
+      targetElementId: "setting-check-updates",
+      tab: "about",
+      tabLabel: "About",
+      title: "Check for Updates on Startup",
+      subtitle: "Enable or disable checking for app and plugin updates at launch",
+      keywords: [
+        "updates",
+        "check updates",
+        "startup updates",
+        "github",
+        "plugin updates",
+        "auto update",
+        "ota",
+        "offline",
+      ],
+    },
     {
       sectionId: "about",
       targetElementId: "setting-about-app",

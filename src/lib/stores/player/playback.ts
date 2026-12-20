@@ -762,7 +762,8 @@ export async function playTrack(
         if (durationPlayed > 5) {
             recordTrackPlay(previousTrackObj.id, previousTrackObj.album_id ?? null, durationPlayed);
             const trackDuration = previousTrackObj.duration ?? 0;
-            if (get(appSettings).listenBrainzEnabled && trackDuration > 0) {
+            const offline = get(appSettings).offlineMode;
+            if (!offline && get(appSettings).listenBrainzEnabled && trackDuration > 0) {
                 const threshold = Math.min(Math.floor(trackDuration / 2), 240);
                 if (durationPlayed >= threshold) {
                     submitListenbrainzListen(
@@ -774,7 +775,7 @@ export async function playTrack(
                     ).catch(e => console.warn('[ListenBrainz] Scrobble failed:', e));
                 }
             }
-            if (get(appSettings).lastFmEnabled && trackDuration > 0) {
+            if (!offline && get(appSettings).lastFmEnabled && trackDuration > 0) {
                 const threshold = Math.min(Math.floor(trackDuration / 2), 240);
                 if (durationPlayed >= threshold) {
                     submitLastfmScrobble(
@@ -789,37 +790,31 @@ export async function playTrack(
     }
     _playStartTime = Date.now();
 
-    if (get(appSettings).listenBrainzEnabled) {
-        submitListenbrainzListen(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-            true,
-        ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
-    }
-    if (get(appSettings).lastFmEnabled) {
-        submitLastfmNowPlaying(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-        ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
-    }
-    if (get(appSettings).lastFmEnabled) {
-        submitLastfmNowPlaying(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-        ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
-    }
+    if (!get(appSettings).offlineMode) {
+        if (get(appSettings).listenBrainzEnabled) {
+            submitListenbrainzListen(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+                true,
+            ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
+        }
+        if (get(appSettings).lastFmEnabled) {
+            submitLastfmNowPlaying(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+            ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
+        }
 
-    // Scrobble to Subsonic on play start
-    if (track.source_type === 'subsonic' && track.external_id) {
-        import('$lib/stores/subsonic').then(({ subsonicScrobble }) => {
-            subsonicScrobble(track.external_id!, false).catch(() => { });
-        });
+        // Scrobble to Subsonic on play start
+        if (track.source_type === 'subsonic' && track.external_id) {
+            import('$lib/stores/subsonic').then(({ subsonicScrobble }) => {
+                subsonicScrobble(track.external_id!, false).catch(() => { });
+            });
+        }
     }
 
     const fullTrack = await getFullTrack(track.id, true);
@@ -837,6 +832,7 @@ export async function playTrack(
     updateSmtcPlaybackState('paused');
 
     if (
+        !get(appSettings).offlineMode &&
         get(appSettings).coverAutoFetch &&
         !track.track_cover_path &&
         !track.cover_url &&
@@ -844,7 +840,7 @@ export async function playTrack(
     ) {
         fetchTrackCover(track).then(async (newCoverUrl) => {
             // artwork may have been set (or fetching turned off) while the lookup was in flight
-            if (newCoverUrl && !hasCustomArtworkForTrack(track) && get(appSettings).coverAutoFetch) {
+            if (newCoverUrl && !hasCustomArtworkForTrack(track) && !get(appSettings).offlineMode && get(appSettings).coverAutoFetch) {
                 console.log(`[Player] Auto-fetched cover for "${track.title}": ${newCoverUrl}`);
 
                 try {
@@ -1946,6 +1942,7 @@ export function playFromQueue(index: number): void {
 // ─── Track-end handlers ───────────────────────────────────────────────────────
 
 function _scrobblePrev(track: Track, durationPlayed: number): void {
+    if (get(appSettings).offlineMode) return;
     const trackDuration = track.duration ?? 0;
     if (get(appSettings).listenBrainzEnabled && trackDuration > 0) {
         const threshold = Math.min(Math.floor(trackDuration / 2), 240);
@@ -2059,22 +2056,24 @@ async function _advanceUiToTrack(track: Track): Promise<void> {
     _schedulePreload();
     _scheduleHtml5Preload();
 
-    if (get(appSettings).listenBrainzEnabled) {
-        submitListenbrainzListen(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-            true,
-        ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
-    }
-    if (get(appSettings).lastFmEnabled) {
-        submitLastfmNowPlaying(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-        ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
+    if (!get(appSettings).offlineMode) {
+        if (get(appSettings).listenBrainzEnabled) {
+            submitListenbrainzListen(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+                true,
+            ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
+        }
+        if (get(appSettings).lastFmEnabled) {
+            submitLastfmNowPlaying(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+            ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
+        }
     }
 }
 

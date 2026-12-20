@@ -1,5 +1,7 @@
+import { get } from 'svelte/store';
 import { globalProviders } from './providers';
 import { pluginStore } from '$lib/stores/plugin-store';
+import { appSettings } from '$lib/stores/settings';
 
 const inFlight = new Map<string, Promise<string | null>>();
 const memoryCache = new Map<string, string | null>();
@@ -95,11 +97,16 @@ export async function resolveArtistPicture(artistName: string): Promise<string |
   const trimmed = artistName?.trim();
   if (!trimmed) return null;
 
+  const { offlineMode, coverAutoFetch } = get(appSettings);
+  if (offlineMode) return null;
+
   const key = normalizeKey(trimmed);
   const cached = getCachedUrl(key);
   if (cached.hit) {
     return cached.url;
   }
+
+  if (!coverAutoFetch) return null;
 
   const existing = inFlight.get(key);
   if (existing) return existing;

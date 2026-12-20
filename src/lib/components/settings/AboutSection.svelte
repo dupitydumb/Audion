@@ -117,6 +117,20 @@
           </div>
         </div>
 
+        <div class="divider"></div>
+        <div class="toggle-container" id="setting-check-updates">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.checkUpdatesOnStartup', { default: 'Check for updates on startup' })}</span>
+            <span class="setting-description">{$_('settings.checkUpdatesOnStartupDesc', { default: 'Check for new Audion releases and enabled plugin updates when the app launches' })}</span>
+          </div>
+          <SettingToggle
+            checked={$appSettings.checkUpdatesOnStartup}
+            disabled={$appSettings.offlineMode}
+            label={$_('settings.checkUpdatesOnStartup', { default: 'Check for updates on startup' })}
+            on:change={(e) => appSettings.setCheckUpdatesOnStartup(e.detail)}
+          />
+        </div>
+
         {#if supportsOta()}
           <div class="divider"></div>
           <div class="toggle-container">
@@ -126,6 +140,7 @@
             </div>
             <SettingToggle
               checked={$otaEnabled}
+              disabled={!$appSettings.checkUpdatesOnStartup || $appSettings.offlineMode}
               label={$_('settings.otaEnabled', { default: 'Automatic updates' })}
               on:change={(e) => setOtaEnabled(e.detail)}
             />

@@ -15,6 +15,7 @@ import { loadLikedTracks, likedTrackIds } from '$lib/stores/liked';
 import { isOnline } from '$lib/stores/network';
 import { loadActivityData, clearActivityData } from '$lib/stores/activity';
 import { pluginStore } from '$lib/stores/plugin-store';
+import { appSettings } from '$lib/stores/settings';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -610,7 +611,7 @@ let resolvingSyncedCovers = false;
  * using registered cover-source plugins, then persist via `update_track_cover_url`.
  */
 async function resolveMissingSyncedCovers(): Promise<void> {
-    if (!isTauri() || resolvingSyncedCovers || !get(isOnline)) return;
+    if (!isTauri() || resolvingSyncedCovers || !get(isOnline) || get(appSettings).offlineMode || !get(appSettings).coverAutoFetch) return;
 
     const runtime = pluginStore.getRuntime();
     if (!runtime) return;
@@ -878,6 +879,7 @@ let pendingFollowUpSync = false;
  */
 export async function triggerRealtimeSync(): Promise<void> {
     if (!isTauri()) return;
+    if (get(appSettings).offlineMode) return;
     if (!get(authState).is_logged_in) return;
 
     if (get(syncStatus).is_syncing) {
@@ -894,6 +896,7 @@ export async function triggerRealtimeSync(): Promise<void> {
  */
 export async function triggerSync(forced = true): Promise<void> {
     if (!isTauri()) return;
+    if (get(appSettings).offlineMode) return;
 
     const auth = get(authState);
     if (!auth.is_logged_in) return;

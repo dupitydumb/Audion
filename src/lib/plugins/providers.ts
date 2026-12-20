@@ -577,6 +577,10 @@ export class ProviderRegistry {
         return [...streamList, ...metadataList, ...lyricsList];
     }
 
+    isProviderEnabled(type: 'stream' | 'metadata' | 'lyrics', id: string): boolean {
+        return this.config[type][id]?.enabled ?? true;
+    }
+
     setProviderEnabled(type: 'stream' | 'metadata' | 'lyrics', id: string, enabled: boolean): void {
         if (!this.config[type][id]) {
             const existingPriorities = Object.values(this.config[type]).map(c => c.priority);

@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount, createEventDispatcher } from "svelte";
+    import { get } from "svelte/store";
     import {
         playlists,
         loadPlaylists,
@@ -608,18 +609,21 @@
 
     onMount(() => {
         const pending = consumePendingUpdateNotes();
+        const { checkUpdatesOnStartup, offlineMode } = get(appSettings);
         if (pending) {
             // just relaunched after an OTA update => show what changed
             // plain notes only, no ota action buttons
             popupMode = "github";
             popupRelease = otaNotesToRelease(pending);
             showUpdatePopup = true;
-        } else if (isOtaEnabled() && supportsOta()) {
-            checkForOtaUpdate();
-        } else {
-            // OTA disabled or unsupported platform => fall back to the
-            // normal gitHub release
-            updates.checkUpdate();
+        } else if (checkUpdatesOnStartup && !offlineMode) {
+            if (isOtaEnabled() && supportsOta()) {
+                checkForOtaUpdate();
+            } else {
+                // OTA disabled or unsupported platform => fall back to the
+                // normal gitHub release
+                updates.checkUpdate();
+            }
         }
         loadPlaylists();
 

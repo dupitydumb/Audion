@@ -1,5 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
+    import { appSettings } from "$lib/stores/settings";
+    import { globalProviders } from "$lib/plugins/providers";
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import type { Album, Track } from "$lib/api/tauri";
     import {
@@ -98,8 +101,12 @@
         failedCovers = failedCovers; // trigger reactivity
     }
 
+    function canUseMusicBrainz(): boolean {
+        return !get(appSettings).offlineMode && globalProviders.isProviderEnabled("metadata", "musicbrainz");
+    }
+
     async function loadMbInfo() {
-        if (mbFetched || mbLoading) return;
+        if (mbFetched || mbLoading || !canUseMusicBrainz()) return;
         mbLoading = true;
         mbError = null;
         try {
@@ -113,7 +120,7 @@
     }
 
     async function loadSimilarArtists() {
-        if (similarFetched || similarLoading) return;
+        if (similarFetched || similarLoading || !canUseMusicBrainz()) return;
         similarLoading = true;
         try {
             similarArtists = await getSimilarArtistsMb(artistName);
@@ -126,7 +133,7 @@
     }
 
     async function loadDiscography() {
-        if (discoFetched || discoLoading) return;
+        if (discoFetched || discoLoading || !canUseMusicBrainz()) return;
         discoLoading = true;
         try {
             discography = await getArtistDiscographyMb(artistName);

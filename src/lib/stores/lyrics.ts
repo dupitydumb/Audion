@@ -761,6 +761,7 @@ async function tryLoadOrFetchSource(
     }
 
     if (fetchId !== currentFetchId) return null;
+    if (get(appSettings).offlineMode) return null;
     try {
         const source = override ? LYRICS_SOURCES.find((s: LyricsSource) => s.id === sourceId) : null;
         const result = override && source
@@ -1013,6 +1014,8 @@ export async function fetchFromSpecificSource(
         }
     }
 
+    if (get(appSettings).offlineMode) return null;
+
     try {
         let result: LyricsResult | null;
         if (override) {
@@ -1223,7 +1226,9 @@ export const lyricsStore = {
         lyricsData.set(null);
         lyricsError.set(null);
         await refreshAvailableSources(track.path, !!track.source_type);
-        await fetchLyricsForTrack();
+        if (get(appSettings).lyricsAutoFetch) {
+            await fetchLyricsForTrack();
+        }
     },
 
     /** Delete the cached lyrics for a specific source on the current track. */
@@ -1236,7 +1241,9 @@ export const lyricsStore = {
         await refreshAvailableSources(track.path, !!track.source_type);
         if (get(lyricsData)?.source === sourceId) {
             lyricsData.set(null);
-            await fetchLyricsForTrack();
+            if (get(appSettings).lyricsAutoFetch) {
+                await fetchLyricsForTrack();
+            }
         }
     },
 
@@ -1304,7 +1311,9 @@ export const lyricsStore = {
         lyricsData.set(null);
         lyricsError.set(null);
         await refreshAvailableSources(track.path, isStream);
-        await fetchLyricsForTrack();
+        if (get(appSettings).lyricsAutoFetch) {
+            await fetchLyricsForTrack();
+        }
     },
 
     /**

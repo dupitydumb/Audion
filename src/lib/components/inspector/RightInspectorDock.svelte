@@ -4,6 +4,8 @@
   import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "svelte/store";
+  import { appSettings } from "$lib/stores/settings";
+  import { globalProviders } from "$lib/plugins/providers";
   import {
     isInspectorOpen,
     activeInspectorTab,
@@ -180,6 +182,10 @@
 
   async function fetchArtistBio(artistName?: string | null) {
     if (!artistName || !isTauri()) {
+      mbInfo = null;
+      return;
+    }
+    if (get(appSettings).offlineMode || !globalProviders.isProviderEnabled("metadata", "musicbrainz")) {
       mbInfo = null;
       return;
     }
