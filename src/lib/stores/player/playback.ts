@@ -1504,13 +1504,16 @@ export async function resume(): Promise<void> {
         if (!track) return;
 
         if (get(currentTime) >= get(duration) && get(duration) > 0) {
+            syncPlayerQueue();
             await playTrack(track);
         } else if (get(activeBackend) === 'none') {
+            syncPlayerQueue();
             await playTrack(track, false, get(currentTime));
         } else if (get(activeBackend) === 'html5') {
             await html5Resume();
             isPlaying.set(true);
             updateMediaSessionPlaybackState('playing');
+            _scheduleHtml5Preload();
         } else if (get(activeBackend) === 'native') {
             await nativeAudioResume();
             isPlaying.set(true);

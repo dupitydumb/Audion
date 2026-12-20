@@ -28,6 +28,7 @@
 - Fixed Settings rows with wide inline controls (such as USB DAC Sample-Rate Matching / Exclusive DAC Mode on mobile) squishing title and description text into a narrow column, and ensured all setting titles and sub-texts wrap cleanly across screen sizes and platforms.
 - Disabled accidental pinch-to-zoom on mobile WebViews (Android and iOS).
 - Added an **Offline Mode** toggle in **Settings → Privacy & Data** and a **Check for updates on startup** toggle in **Settings → About**, bundled the `Inter` UI font locally (removing Google Fonts network requests), skipped update checks for disabled plugins, prevented Home charts from fetching when hidden, and respected the MusicBrainz provider, cover auto-fetch, and lyrics auto-fetch toggles across album, artist, inspector, and recap views so Audion makes no unintended background internet connections.
+- Fixed iOS playback stopping or playing only a single song instead of advancing through the queue after being idle or reopening the app by syncing the restored queue (with clamped `queueIndex`) to the Rust player engine on startup and resume, refreshing `AVQueuePlayer` next-track preloads on resume, observing failed/expired preloaded `AVPlayerItem`s, guarding `AVAudioSession` deactivation so it cannot interrupt active streams, routing interruption resume only to the backend that was playing, preserving native playback position when reopening a parked output stream, and removing the hardcoded `cachedPlaying = true` overwrite on iOS `TimeUpdate` events.
 
 ### Mobile & UI Improvements
 

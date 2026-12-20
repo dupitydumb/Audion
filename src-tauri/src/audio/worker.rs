@@ -831,12 +831,32 @@ impl PlaybackStateSync {
                                 );
 
                                 if is_play {
-                                    // nothing preceded this track through the gated pipeline yet
-                                    // so a freshly opened current track just starts playing immediately
-                                    // the same primitive schedule_now exists for
-                                    handle.schedule_now(&engine.gated_clock);
-
+                                    // Preserve an initial offset populated by switch_output() when
+                                    // reopening a parked stream after an idle pause (dispatch_gated_open
+                                    // already seeked the decoder to that offset).
                                     let duration = handle.duration;
+                                    let mut initial_pos_secs = engine
+                                        .current_info
+                                        .as_ref()
+                                        .map(|i| i.offset.as_secs_f64())
+                                        .unwrap_or(0.0);
+                                    if let Some(dur) = duration {
+                                        initial_pos_secs = initial_pos_secs.min(dur.as_secs_f64());
+                                    }
+
+                                    if initial_pos_secs > 0.0 {
+                                        let seek_frames = (initial_pos_secs
+                                            * engine.device_sample_rate.get() as f64)
+                                            .round() as u64;
+                                        let clock_now = engine.gated_clock.now();
+                                        handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                    } else {
+                                        // nothing preceded this track through the gated pipeline yet
+                                        // so a freshly opened current track just starts playing immediately
+                                        // the same primitive schedule_now exists for
+                                        handle.schedule_now(&engine.gated_clock);
+                                    }
+
                                     if let Some(ref mut info) = engine.current_info {
                                         info.duration = duration;
                                     }
@@ -853,7 +873,6 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    let mut initial_pos_secs = 0.0_f64;
 
                                     if let Some(frac) = engine.pending_seek_fraction.take() {
                                         if let Some(dur) = duration {

@@ -94,7 +94,6 @@ export async function iosAudioEnsureListener(callbacks: IosAudioCallbacks): Prom
             case 'TimeUpdate':
                 cachedPos = payload.data.position;
                 if (payload.data.duration > 0) cachedDur = payload.data.duration;
-                cachedPlaying = true;
                 lastSyncAtMs = now;
                 registeredCallbacks?.onTimeUpdate(cachedPos, cachedDur);
                 break;

@@ -228,25 +228,22 @@ pub extern "C" fn audion_ios_interruption_event(kind: i32) {
 
     // Apply directly to the native audio engine so interruptions work even if
     // WKWebView JS execution is throttled while backgrounded, and also notify frontend.
-    if let Some(pb) = app.try_state::<PlaybackStateSync>() {
-        match kind {
-            1 => {
-                let _ = pb.send(AudioCommand::Pause);
-            }
-            2 => {
-                ensure_session_active();
-                let _ = pb.send(AudioCommand::Resume);
-            }
-            _ => {}
-        }
-    }
-
     match kind {
         1 => {
+            if let Some(pb) = app.try_state::<PlaybackStateSync>() {
+                let _ = pb.send(AudioCommand::Pause);
+            }
             avplayer_pause();
             emit_remote(RemoteEvent::Pause);
         }
         2 => {
+            ensure_session_active();
+            if let Some(pb) = app.try_state::<PlaybackStateSync>() {
+                let _ = pb.send(AudioCommand::Resume);
+            }
+            emit_remote(RemoteEvent::Play);
+        }
+        3 => {
             ensure_session_active();
             avplayer_resume();
             emit_remote(RemoteEvent::Play);

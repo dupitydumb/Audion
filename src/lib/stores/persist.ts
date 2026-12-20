@@ -3,7 +3,7 @@ import { get } from 'svelte/store';
 import {
     volume, localVolume, shouldFollowDeviceMediaVolume, currentTrack, queue, queueIndex, userQueueCount,
     shuffle, repeat, shuffledIndices, shuffledIndex,
-    playbackContext, currentTime, duration, isPlaying, type PlaybackContext
+    playbackContext, currentTime, duration, isPlaying, syncPlayerQueue, type PlaybackContext
 } from './player';
 import { isWindowHidden } from './offstage';
 import { lyricsVisible } from './lyrics';
@@ -119,8 +119,9 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
 
     // Restore queue and playback state
     if (state.queue && state.queue.length > 0) {
+        const safeQueueIndex = Math.max(0, Math.min(state.queueIndex || 0, state.queue.length - 1));
         queue.set(state.queue);
-        queueIndex.set(state.queueIndex || 0);
+        queueIndex.set(safeQueueIndex);
         userQueueCount.set(state.userQueueCount || 0);
 
         // Restore shuffle state
@@ -138,6 +139,11 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
             playbackContext.set(state.playbackContext);
         }
 
+        // Keep Rust's player.rs queue mirror in sync with the restored queue so
+        // resuming a restored track advances through the full queue instead of
+        // hitting QueueExhausted after one song.
+        syncPlayerQueue();
+
         if (pendingJumpListTrackId !== null) {
             // jump list track is about to take over. don't display anything
             return;
@@ -150,16 +156,16 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
 
         // If we have a valid queue index, use that track
         const idx = state.shuffle ?
-            (state.shuffledIndices[state.shuffledIndex] ?? state.queueIndex) :
-            state.queueIndex;
+            (state.shuffledIndices[state.shuffledIndex] ?? safeQueueIndex) :
+            safeQueueIndex;
 
         // Actually, queueIndex is the canonical source of truth for "current track" in normal mode
         // In shuffle mode, shuffledIndices[shuffledIndex] -> queue index -> queue[index]
         // But player.ts updates queueIndex even in shuffle mode to match the playing track.
         // So queue[queueIndex] should be the current track.
 
-        if (state.queue[state.queueIndex]) {
-            trackToRestore = state.queue[state.queueIndex];
+        if (state.queue[safeQueueIndex]) {
+            trackToRestore = state.queue[safeQueueIndex];
         }
 
         if (trackToRestore) {

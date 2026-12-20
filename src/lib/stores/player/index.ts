@@ -19,6 +19,7 @@ export {
     toggleShuffle, cycleRepeat,
     stripFetchedCoversFromPlayer,
     registerSleepTimerHooks,
+    syncPlayerQueue,
 } from './playback';
 
 // Queue management
