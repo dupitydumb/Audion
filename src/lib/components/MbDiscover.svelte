@@ -38,6 +38,7 @@
     import {
         artists as libraryArtists,
         albums as libraryAlbums,
+        tracks as libraryTracks,
         addExternalTrackToLibrary,
     } from "$lib/stores/library";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
@@ -119,12 +120,56 @@
             ? currentArtistDetail.tracks.every((t) => isTrackSaved(t))
             : false);
 
+    $: libraryExternalKeys = new Set(
+        $libraryTracks
+            .filter((t) => t.source_type && t.external_id)
+            .map((t) => `${t.source_type}:${t.external_id}`),
+    );
+
     function discoverTrackKey(track: MetadataTrackItem): string {
         return track.external_id || track.id || track.title;
     }
 
     function isTrackSaved(track: MetadataTrackItem): boolean {
-        return savedDiscoverKeys.has(discoverTrackKey(track));
+        const key = discoverTrackKey(track);
+        if (savedDiscoverKeys.has(key)) return true;
+        const sourceType =
+            track.source_type ||
+            (track.provider_id === "musicbrainz"
+                ? "musicbrainz"
+                : track.provider_id || "plugin");
+        const extId = track.external_id || track.id;
+        return !!(extId && libraryExternalKeys.has(`${sourceType}:${extId}`));
+    }
+
+    $: isAudionTrackSaved = (track: Track): boolean => {
+        if (track.id > 0) return true;
+        if (track.external_id && savedDiscoverKeys.has(track.external_id)) {
+            return true;
+        }
+        return !!(
+            track.source_type &&
+            track.external_id &&
+            libraryExternalKeys.has(`${track.source_type}:${track.external_id}`)
+        );
+    };
+
+    async function handleDiscoverSaveTrack(track: Track) {
+        if (isAudionTrackSaved(track)) return;
+        await saveTrackToLibrary({
+            id: track.external_id || String(track.id),
+            external_id: track.external_id || String(track.id),
+            source_type: track.source_type || "plugin",
+            provider_id: track.source_type || "plugin",
+            title: track.title || "Unknown Title",
+            artist: track.artist || "Unknown Artist",
+            album: track.album || undefined,
+            duration: track.duration ?? undefined,
+            cover_url: track.cover_url || undefined,
+            track_number: track.track_number ?? undefined,
+            disc_number: track.disc_number ?? undefined,
+            preview_url: track.path?.startsWith("http") ? track.path : undefined,
+        });
     }
 
     async function saveTrackToLibrary(
@@ -1334,6 +1379,9 @@
                                     onPlayTrack={handleDiscoverSearchTrackPlay}
                                     onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                     onGoToArtist={handleDiscoverTrackGoToArtist}
+                                    onSaveTrack={handleDiscoverSaveTrack}
+                                    isTrackSaved={isAudionTrackSaved}
+                                    savingTrackKey={savingId}
                                 />
                             </section>
                         {/if}
@@ -1420,6 +1468,9 @@
                                 onPlayTrack={handleDiscoverSearchTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
+                                onSaveTrack={handleDiscoverSaveTrack}
+                                isTrackSaved={isAudionTrackSaved}
+                                savingTrackKey={savingId}
                             />
                         {/if}
 
@@ -1610,6 +1661,9 @@
                                 onPlayTrack={handleDiscoverTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
+                                onSaveTrack={handleDiscoverSaveTrack}
+                                isTrackSaved={isAudionTrackSaved}
+                                savingTrackKey={savingId}
                             />
                         {:else}
                             <p class="hint">
@@ -1774,6 +1828,9 @@
                                 onPlayTrack={handleDiscoverTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
+                                onSaveTrack={handleDiscoverSaveTrack}
+                                isTrackSaved={isAudionTrackSaved}
+                                savingTrackKey={savingId}
                             />
                         </section>
                     {/if}

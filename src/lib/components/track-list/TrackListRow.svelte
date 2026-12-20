@@ -32,6 +32,9 @@
   export let onPointerDown: (e: PointerEvent, index: number) => void;
   export let onImageError: (art: string) => void;
   export let onMoreClick: ((e: MouseEvent, track: Track, index: number) => void) | undefined = undefined;
+  export let onSaveTrack: ((track: Track) => void) | undefined = undefined;
+  export let isSaved = false;
+  export let isSaving = false;
   export let formattedDate: string = '';
 
   /** row's own hover state, used to drive marquee start/stop for the
@@ -280,7 +283,59 @@
   {/if}
   <span class="col-duration">{formatDuration(track.duration)}</span>
   {#if !$isMobile}
-    <span class="col-date-added">{formattedDate}</span>
+    <span class="col-date-added">
+      {#if onSaveTrack}
+        <button
+          type="button"
+          class="row-save-btn"
+          class:saved={isSaved}
+          disabled={isSaved || isSaving}
+          title={isSaved ? $_('discover.inLibrary', { default: 'In Library' }) : $_('contextMenu.saveToLibrary', { default: 'Save to Library' })}
+          aria-label={isSaved ? $_('discover.inLibrary', { default: 'In Library' }) : $_('contextMenu.saveToLibrary', { default: 'Save to Library' })}
+          on:click|stopPropagation={() => onSaveTrack?.(track)}
+          on:dblclick|stopPropagation
+        >
+          {#if isSaving}
+            <span class="row-save-spinner" aria-hidden="true"></span>
+          {:else if isSaved}
+            <Icon name="check" size={16} />
+          {:else}
+            <Icon name="plus" size={16} />
+          {/if}
+        </button>
+      {:else}
+        {formattedDate}
+      {/if}
+    </span>
+  {:else if onSaveTrack}
+    <div class="mobile-row-actions">
+      <button
+        type="button"
+        class="row-save-btn"
+        class:saved={isSaved}
+        disabled={isSaved || isSaving}
+        title={isSaved ? $_('discover.inLibrary', { default: 'In Library' }) : $_('contextMenu.saveToLibrary', { default: 'Save to Library' })}
+        aria-label={isSaved ? $_('discover.inLibrary', { default: 'In Library' }) : $_('contextMenu.saveToLibrary', { default: 'Save to Library' })}
+        on:click|stopPropagation={() => onSaveTrack?.(track)}
+        on:dblclick|stopPropagation
+      >
+        {#if isSaving}
+          <span class="row-save-spinner" aria-hidden="true"></span>
+        {:else if isSaved}
+          <Icon name="check" size={18} />
+        {:else}
+          <Icon name="plus" size={18} />
+        {/if}
+      </button>
+      <button
+        type="button"
+        class="row-more-btn"
+        aria-label={$_('playlist.moreOptions')}
+        on:click|stopPropagation={(e) => onMoreClick?.(e, track, actualIndex)}
+      >
+        <Icon name="more-vertical" size={20} />
+      </button>
+    </div>
   {:else}
     <button
       type="button"

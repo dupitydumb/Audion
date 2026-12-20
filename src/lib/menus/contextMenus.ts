@@ -31,7 +31,7 @@ import {
     getTrackById,
 } from '$lib/api/tauri';
 import { playTracks, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
-import { playlists, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
+import { playlists, tracks as libraryTracks, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
 import { goToAlbumDetail, goToArtistDetail } from '$lib/stores/view';
 import { pinItem, unpinItem, isPinned, pinnedItems } from '$lib/stores/pinned';
@@ -853,6 +853,21 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
 
     // full (TrackList, SearchResults)========================================================================
     const isCatalogTrack = track.id < 0;
+    const savedLibraryExternalKeys = isCatalogTrack
+        ? new Set(
+            get(libraryTracks)
+                .filter((lt) => lt.source_type && lt.external_id)
+                .map((lt) => `${lt.source_type}:${lt.external_id}`),
+        )
+        : null;
+    const isUnsavedCatalogTrack = (tr: Track) =>
+        tr.id < 0 &&
+        !!tr.source_type &&
+        !!tr.external_id &&
+        !(savedLibraryExternalKeys?.has(`${tr.source_type}:${tr.external_id}`) ?? false);
+    const unsavedCatalogTracks = isCatalogTrack
+        ? targetTracks.filter(isUnsavedCatalogTrack)
+        : [];
     const localSendIds = get(appSettings).remoteControlEnabled
         ? targetTracks
             .filter((tr) => !tr.source_type || tr.source_type === 'local')
@@ -875,6 +890,54 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             },
         },
         likeItem,
+        ...(isCatalogTrack
+            ? [
+                unsavedCatalogTracks.length > 0
+                    ? {
+                        label: withCount(t('contextMenu.saveToLibrary', { default: 'Save to Library' })),
+                        icon: 'plus' as const,
+                        action: async () => {
+                            try {
+                                const results = await Promise.allSettled(
+                                    unsavedCatalogTracks.map((tr) => ensureTrackPersisted(tr)),
+                                );
+                                const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+                                const failed = results.length - succeeded;
+                                if (succeeded > 0) {
+                                    addToast(
+                                        succeeded === 1
+                                            ? t('contextMenu.savedToLibrary', { default: 'Saved to library' })
+                                            : `Saved ${succeeded} tracks to library`,
+                                        'success',
+                                    );
+                                }
+                                if (failed > 0) {
+                                    console.error(
+                                        `[contextMenus] saveToLibrary: ${failed} of ${results.length} tracks failed`,
+                                        results.filter((r) => r.status === 'rejected'),
+                                    );
+                                    addToast(
+                                        t('contextMenu.saveToLibraryFailed', { default: 'Failed to save to library' }),
+                                        'error',
+                                    );
+                                }
+                            } catch (err) {
+                                console.error('[contextMenus] saveToLibrary failed:', err);
+                                addToast(
+                                    t('contextMenu.saveToLibraryFailed', { default: 'Failed to save to library' }),
+                                    'error',
+                                );
+                            }
+                        },
+                    }
+                    : {
+                        label: t('discover.inLibrary', { default: 'In Library' }),
+                        icon: 'check' as const,
+                        disabled: true,
+                        action: () => {},
+                    },
+            ]
+            : []),
         SEP,
         addToPlaylistItem,
     ];

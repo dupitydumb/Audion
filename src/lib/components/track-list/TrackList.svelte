@@ -83,6 +83,9 @@
   export let onPlayTrack: ((track: Track, index: number, sortedTracks: Track[]) => void) | undefined = undefined;
   export let onGoToAlbum: ((track: Track) => void) | undefined = undefined;
   export let onGoToArtist: ((artistName: string, track: Track) => void) | undefined = undefined;
+  export let onSaveTrack: ((track: Track) => void) | undefined = undefined;
+  export let isTrackSaved: ((track: Track) => boolean) | undefined = undefined;
+  export let savingTrackKey: string | null = null;
   export let menuSurface: PluginMenuSurface = 'library';
 
   let localSelectMode = false;
@@ -698,7 +701,7 @@
       { field: "artist", label: $_("sidebar.artists") },
       ...(showAlbum ? [{ field: "album" as SortField, label: $_("trackList.album") }] : []),
       { field: "duration", label: $_("trackList.duration") },
-      { field: "date_added", label: $_("trackList.dateAdded") },
+      ...(!onSaveTrack ? [{ field: "date_added" as SortField, label: $_("trackList.dateAdded") }] : []),
     ];
     contextMenu.set({
       visible: true,
@@ -771,7 +774,7 @@
   function handleBodyClick(e: MouseEvent) {
     if (justSwiped) return;
     const targetEl = e.target as HTMLElement;
-    if (targetEl.closest(".drag-handle, .row-more-btn, .track-artist, .col-album-cell")) {
+    if (targetEl.closest(".drag-handle, .row-more-btn, .row-save-btn, .track-artist, .col-album-cell")) {
       return;
     }
 
@@ -819,7 +822,11 @@
 
   function handleBodyDoubleClick(e: MouseEvent) {
     if ($isMobile || effectiveMultiSelectMode) return;
-    const row = (e.target as HTMLElement).closest(".track-row");
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest(".drag-handle, .row-more-btn, .row-save-btn, .track-artist, .col-album-cell")) {
+      return;
+    }
+    const row = targetEl.closest(".track-row");
     if (!row) return;
 
     const trackId = parseInt(row.getAttribute("data-track-id") || "0");
@@ -857,7 +864,7 @@
   }) {
     if (effectiveMultiSelectMode || isDragging) return;
     const el = target instanceof HTMLElement ? target : null;
-    if (!el || el.closest(".drag-handle") || el.closest(".track-overflow-btn")) return;
+    if (!el || el.closest(".drag-handle, .track-overflow-btn, .row-more-btn, .row-save-btn")) return;
 
     const row = el.closest(".track-row");
     if (!row) return;
@@ -1054,7 +1061,7 @@
   function handleSwipeTouchStart(e: TouchEvent) {
     if (!$isMobile || effectiveMultiSelectMode) return;
     // Don't swipe on drag handles or overflow button
-    if ((e.target as HTMLElement).closest(".drag-handle, .row-more-btn")) return;
+    if ((e.target as HTMLElement).closest(".drag-handle, .row-more-btn, .row-save-btn")) return;
 
     const touch = e.touches[0];
     swipeStartX = touch.clientX;
@@ -1446,19 +1453,36 @@
         ? currentState.focusedIndex
         : (activeRowIndex !== null && !Number.isNaN(activeRowIndex) ? activeRowIndex : null);
 
-    // D-Pad Left/Right between track row and its overflow menu button on mobile/TV
-    if (($isMobile || $isTV) && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-      if (e.key === "ArrowRight" && activeRow && !activeEl?.closest(".row-more-btn")) {
-        const moreBtn = activeRow.querySelector<HTMLButtonElement>(".row-more-btn");
-        if (moreBtn) {
+    // D-Pad Left/Right between track row, save button (if enabled), and overflow menu button on mobile/TV
+    if (($isMobile || $isTV) && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && activeRow) {
+      const saveBtn = activeRow.querySelector<HTMLButtonElement>(".row-save-btn:not(:disabled)");
+      const moreBtn = activeRow.querySelector<HTMLButtonElement>(".row-more-btn");
+      const inSave = !!activeEl?.closest(".row-save-btn");
+      const inMore = !!activeEl?.closest(".row-more-btn");
+
+      if (e.key === "ArrowRight") {
+        if (!inSave && !inMore) {
+          const target = saveBtn || moreBtn;
+          if (target) {
+            e.preventDefault();
+            target.focus();
+            return;
+          }
+        } else if (inSave && moreBtn) {
           e.preventDefault();
           moreBtn.focus();
           return;
         }
-      } else if (e.key === "ArrowLeft" && activeEl?.closest(".row-more-btn") && activeRow) {
-        e.preventDefault();
-        activeRow.focus();
-        return;
+      } else if (e.key === "ArrowLeft") {
+        if (inMore) {
+          e.preventDefault();
+          (saveBtn || activeRow).focus();
+          return;
+        } else if (inSave) {
+          e.preventDefault();
+          activeRow.focus();
+          return;
+        }
       }
     }
 
@@ -1736,6 +1760,7 @@
     {toggleSort}
     {allowMultiSelectEntry}
     {onEnterMultiSelect}
+    hasSaveAction={!!onSaveTrack}
   />
 
   <!-- Virtualized scrolling container -->
@@ -1749,6 +1774,7 @@
       class:mobile-album={mobileViewMode === "album"}
       class:mobile-playlist={mobileViewMode === "playlist"}
       class:mobile-library={mobileViewMode === "library"}
+      class:has-save-action={!!onSaveTrack}
       class:is-dragging={isDragging}
       on:scroll={handleScroll}
       on:click={handleBodyClick}
@@ -1794,6 +1820,9 @@
               onPointerDown={handlePointerDown}
               onImageError={handleImageError}
               onMoreClick={handleRowMoreClick}
+              {onSaveTrack}
+              isSaved={isTrackSaved ? isTrackSaved(track) : false}
+              isSaving={savingTrackKey !== null && (track.external_id === savingTrackKey || String(track.id) === savingTrackKey)}
             />
           {/each}
         </div>
@@ -2121,6 +2150,12 @@
   :global(.list-header.no-album.with-drag) { grid-template-columns: 32px 40px 1fr 80px 140px; }
   :global(.list-header.multiselect) { grid-template-columns: 40px 40px 1fr 1fr 80px 140px; }
   :global(.list-header.multiselect.no-album) { grid-template-columns: 40px 40px 1fr 80px 140px; }
+  :global(.list-header.has-save-action) { grid-template-columns: 40px 1fr 1fr 80px 64px; }
+  :global(.list-header.has-save-action.with-drag) { grid-template-columns: 32px 40px 1fr 1fr 80px 64px; }
+  :global(.list-header.has-save-action.no-album) { grid-template-columns: 40px 1fr 80px 64px; }
+  :global(.list-header.has-save-action.no-album.with-drag) { grid-template-columns: 32px 40px 1fr 80px 64px; }
+  :global(.list-header.has-save-action.multiselect) { grid-template-columns: 40px 40px 1fr 1fr 80px 64px; }
+  :global(.list-header.has-save-action.multiselect.no-album) { grid-template-columns: 40px 40px 1fr 80px 64px; }
 
   :global(.col-header) {
     background: none; border: none; padding: 0; font: inherit; color: inherit;
@@ -2172,6 +2207,12 @@
   .list-body.no-album.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 80px 140px; }
   .list-body.multiselect :global(.track-row) { grid-template-columns: 40px 40px 1fr 1fr 80px 140px; }
   .list-body.multiselect.no-album :global(.track-row) { grid-template-columns: 40px 40px 1fr 80px 140px; }
+  .list-body.has-save-action :global(.track-row) { grid-template-columns: 40px 1fr 1fr 80px 64px; }
+  .list-body.has-save-action.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 1fr 80px 64px; }
+  .list-body.has-save-action.no-album :global(.track-row) { grid-template-columns: 40px 1fr 80px 64px; }
+  .list-body.has-save-action.no-album.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 80px 64px; }
+  .list-body.has-save-action.multiselect :global(.track-row) { grid-template-columns: 40px 40px 1fr 1fr 80px 64px; }
+  .list-body.has-save-action.multiselect.no-album :global(.track-row) { grid-template-columns: 40px 40px 1fr 80px 64px; }
 
   :global(.track-row.selected) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.16); }
   :global(.track-row.selected:hover) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.22); }
@@ -2261,6 +2302,69 @@
   :global(.col-album-cell:hover:not(:disabled)) { color: var(--text-primary); text-decoration: underline; cursor: pointer; }
   :global(.col-duration) { text-align: right; font-size: var(--font-size-base); color: var(--text-subdued); display: flex; align-items: center; justify-content: flex-end; }
   :global(.col-date-added) { text-align: right; font-size: var(--font-size-sm); color: var(--text-subdued); display: flex; align-items: center; justify-content: flex-end; }
+  :global(.row-save-btn) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: var(--radius-full);
+    border: none;
+    background: transparent;
+    color: var(--text-subdued);
+    cursor: pointer;
+    transition: color var(--transition-fast), background-color var(--transition-fast);
+  }
+  :global(.row-save-btn:hover:not(:disabled)) {
+    color: var(--text-primary);
+    background-color: var(--bg-highlight, rgba(255, 255, 255, 0.08));
+  }
+  :global(.row-save-btn.saved) {
+    color: var(--accent-primary);
+    cursor: default;
+  }
+  :global(.row-save-btn:disabled:not(.saved)) {
+    cursor: wait;
+    opacity: 0.7;
+  }
+  :global(.row-save-btn:focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+  :global(.row-save-spinner) {
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    border-top-color: var(--accent-primary);
+    border-radius: 50%;
+    animation: row-save-spin 0.7s linear infinite;
+  }
+  @keyframes row-save-spin {
+    to { transform: rotate(360deg); }
+  }
+  :global(html.layout-mobile .mobile-row-actions) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0;
+    margin-right: -4px;
+  }
+  :global(html.layout-mobile .row-save-btn) {
+    width: 36px;
+    height: 44px;
+    min-width: 36px;
+    min-height: 44px;
+  }
+  :global(html.layout-mobile .mobile-row-actions .row-more-btn) {
+    width: 40px;
+    min-width: 40px;
+  }
+  :global(html.layout-mobile .row-save-btn:active:not(:disabled)) {
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
+  }
 
   .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--spacing-xl); color: var(--text-subdued); text-align: center; gap: var(--spacing-sm); height: 100%; }
   .empty-state h3 { font-size: 1.25rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); }
@@ -2588,6 +2692,48 @@
   :global(html.layout-wide-mobile) .list-body.mobile-library.multiselect:not(.no-album) :global(.track-row-inner),
   :global(html.layout-tv) .list-body.mobile-library.multiselect:not(.no-album) :global(.track-row-inner) {
     grid-template-columns: 44px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+  }
+
+  /* Save-action column overrides (placed last so they win over base mobile/wide/TV grids) */
+  :global(html.layout-mobile) .list-body.mobile-album.has-save-action :global(.track-row-inner) {
+    grid-template-columns: 32px 1fr auto auto;
+  }
+  :global(html.layout-mobile) .list-body.mobile-album.has-save-action.with-drag :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-album.has-save-action.multiselect :global(.track-row-inner) {
+    grid-template-columns: 44px 32px 1fr auto auto;
+  }
+  :global(html.layout-mobile) .list-body.mobile-playlist.has-save-action :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action :global(.track-row-inner) {
+    grid-template-columns: 48px 1fr auto auto;
+  }
+  :global(html.layout-mobile) .list-body.mobile-playlist.has-save-action.with-drag :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-playlist.has-save-action.multiselect :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action.with-drag :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action.multiselect :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action.multiselect.no-album :global(.track-row-inner) {
+    grid-template-columns: 44px 48px 1fr auto auto;
+  }
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.has-save-action:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.has-save-action:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.has-save-action:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.has-save-action:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 48px minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+  }
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.has-save-action.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.has-save-action.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.has-save-action.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.has-save-action.multiselect:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 44px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+  }
+  :global(html.layout-mobile .row-save-btn:focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
   }
 
   :global(html.layout-mobile .track-row.swipe-queue-added .swipe-bg .swipe-icon-check) { display: inline-flex; }
