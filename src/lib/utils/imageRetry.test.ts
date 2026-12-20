@@ -24,6 +24,14 @@ describe('imageRetry', () => {
       dispatchEvent: windowTarget.dispatchEvent.bind(windowTarget),
     });
 
+    const docTarget = new EventTarget();
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: docTarget.addEventListener.bind(docTarget),
+      removeEventListener: docTarget.removeEventListener.bind(docTarget),
+      dispatchEvent: docTarget.dispatchEvent.bind(docTarget),
+    });
+
     vi.stubGlobal(
       'Image',
       class FakeImage {
@@ -43,37 +51,25 @@ describe('imageRetry', () => {
     vi.unstubAllGlobals();
   });
 
-  it('retries failed HTTP(S) URLs with backoff and stops after 3 attempts', async () => {
+  it('retries failed HTTP(S) URLs with backoff and stops after 5 attempts', async () => {
     const { failedImageUrls, markImageFailed } = await import('./imageRetry');
     const url = 'https://example.com/a.jpg';
 
     markImageFailed(url);
     expect(get(failedImageUrls).has(url)).toBe(true);
 
-    // Attempt 1 at 3s
-    await vi.advanceTimersByTimeAsync(2999);
-    expect(probes).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(probes).toHaveLength(1);
-    probes[0].onerror?.();
+    const delays = [3000, 7000, 15000, 30000, 60000];
+    for (let i = 0; i < delays.length; i++) {
+      await vi.advanceTimersByTimeAsync(delays[i] - 1);
+      expect(probes).toHaveLength(i);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(probes).toHaveLength(i + 1);
+      probes[i].onerror?.();
+    }
 
-    // Attempt 2 at 7s
-    await vi.advanceTimersByTimeAsync(6999);
-    expect(probes).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(probes).toHaveLength(2);
-    probes[1].onerror?.();
-
-    // Attempt 3 at 15s
-    await vi.advanceTimersByTimeAsync(14999);
-    expect(probes).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(probes).toHaveLength(3);
-    probes[2].onerror?.();
-
-    // Stops after 3 attempts
-    await vi.advanceTimersByTimeAsync(60000);
-    expect(probes).toHaveLength(3);
+    // Stops after 5 attempts
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(probes).toHaveLength(5);
     expect(get(failedImageUrls).has(url)).toBe(true);
   });
 
@@ -129,13 +125,13 @@ describe('imageRetry', () => {
     expect(get(failedImageUrls).has(url)).toBe(true);
   });
 
-  it('caps concurrent background probes at 2', async () => {
+  it('caps concurrent background probes at 2 across hosts', async () => {
     const { markImageFailed } = await import('./imageRetry');
     const urls = [
-      'https://example.com/1.jpg',
-      'https://example.com/2.jpg',
-      'https://example.com/3.jpg',
-      'https://example.com/4.jpg',
+      'https://host1.example.com/1.jpg',
+      'https://host2.example.com/2.jpg',
+      'https://host3.example.com/3.jpg',
+      'https://host4.example.com/4.jpg',
     ];
     for (const u of urls) markImageFailed(u);
 
@@ -149,20 +145,82 @@ describe('imageRetry', () => {
     expect(probes).toHaveLength(4);
   });
 
+  it('triggers host cooldown on burst failures and probes one URL at a time per host', async () => {
+    const { markImageFailed } = await import('./imageRetry');
+    markImageFailed('https://lh3.googleusercontent.com/1.jpg');
+    markImageFailed('https://lh3.googleusercontent.com/2.jpg');
+    markImageFailed('https://lh3.googleusercontent.com/3.jpg');
+
+    // Should NOT retry at 3s because the burst triggered a 15s host cooldown
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(probes).toHaveLength(0);
+
+    // At 15s cooldown expiry, only 1 probe runs for this host
+    await vi.advanceTimersByTimeAsync(11500);
+    expect(probes).toHaveLength(1);
+
+    // When it succeeds, cooldown clears and next probe runs after 350ms spacing
+    probes[0].onload?.();
+    await vi.advanceTimersByTimeAsync(349);
+    expect(probes).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(probes).toHaveLength(2);
+  });
+
   it('reschedules exhausted HTTP(S) URLs when browser comes back online', async () => {
     const { markImageFailed } = await import('./imageRetry');
     const url = 'https://example.com/offline.jpg';
 
     markImageFailed(url);
-    for (const delay of [3000, 7000, 15000]) {
+    for (const delay of [3000, 7000, 15000, 30000, 60000]) {
       await vi.advanceTimersByTimeAsync(delay);
       probes[probes.length - 1].onerror?.();
     }
-    expect(probes).toHaveLength(3);
+    expect(probes).toHaveLength(5);
 
     windowTarget.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(3000);
-    expect(probes).toHaveLength(4);
+    expect(probes).toHaveLength(6);
+  });
+
+  it('nudges other exhausted URLs on the same host when one probe succeeds', async () => {
+    const { failedImageUrls, markImageFailed } = await import('./imageRetry');
+    const a = 'https://cdn.example.com/a.jpg';
+    const b = 'https://cdn.example.com/b.jpg';
+
+    markImageFailed(a);
+    for (const delay of [3000, 7000, 15000, 30000, 60000]) {
+      await vi.advanceTimersByTimeAsync(delay);
+      probes[probes.length - 1].onerror?.();
+    }
+    expect(probes).toHaveLength(5);
+    expect(get(failedImageUrls).has(a)).toBe(true);
+
+    // Later b on the same host succeeds after host cooldown expires; a should be rescheduled automatically
+    markImageFailed(b);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(probes).toHaveLength(6);
+    probes[5].onload?.();
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(probes).toHaveLength(7);
+    expect(probes[6].src).toBe(a);
+  });
+
+  it('reschedules exhausted HTTP(S) URLs when tab becomes visible', async () => {
+    const { markImageFailed } = await import('./imageRetry');
+    const url = 'https://example.com/vis.jpg';
+
+    markImageFailed(url);
+    for (const delay of [3000, 7000, 15000, 30000, 60000]) {
+      await vi.advanceTimersByTimeAsync(delay);
+      probes[probes.length - 1].onerror?.();
+    }
+    expect(probes).toHaveLength(5);
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(probes).toHaveLength(6);
   });
 
   it('does not schedule probes for non-HTTP(S) URLs', async () => {
