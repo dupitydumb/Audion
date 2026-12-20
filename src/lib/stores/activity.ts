@@ -10,6 +10,7 @@ export const continueListening = writable<Track[]>([]);
 export const recentlyAddedAlbums = writable<Album[]>([]);
 export const statsSummary = writable<StatsSummary | null>(null);
 export const isLoadingActivity = writable<boolean>(false);
+export const activityError = writable<string | null>(null);
 
 export interface RecentPlayContext {
     type: 'playlist' | 'album' | 'artist';
@@ -87,6 +88,7 @@ export async function loadActivityData(): Promise<void> {
     if (get(isLoadingActivity)) return;
 
     isLoadingActivity.set(true);
+    activityError.set(null);
     try {
         const [topT, topA, topArt, recent, stats, contList, recAdd] = await Promise.all([
             getTopTracks(50),
@@ -106,6 +108,7 @@ export async function loadActivityData(): Promise<void> {
         recentlyAddedAlbums.set(recAdd);
     } catch (error) {
         console.error('[Activity] Failed to load activity data:', error);
+        activityError.set(error instanceof Error ? error.message : String(error));
     } finally {
         isLoadingActivity.set(false);
     }
@@ -130,6 +133,7 @@ export function clearActivityData(): void {
     continueListening.set([]);
     recentlyAddedAlbums.set([]);
     statsSummary.set(null);
+    activityError.set(null);
     recentPlayContexts.set([]);
     if (typeof localStorage !== 'undefined') {
         try {

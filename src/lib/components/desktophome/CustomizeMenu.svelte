@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { homeLayout, toggleSection } from "$lib/stores/homeLayout";
+    import { homeLayout, homePreset, setHomePreset, toggleSection } from "$lib/stores/homeLayout";
     import { createEventDispatcher } from "svelte";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
@@ -43,6 +43,7 @@
             case 'added': return $_('home.sections.added');
             case 'topTracks': return $_('home.sections.topTracks');
             case 'topAlbums': return $_('home.sections.topAlbums');
+            case 'topArtists': return $_('home.sections.topArtists', { default: 'Top Artists' });
             case 'charts': return $_('home.sections.charts');
             default: return id;
         }
@@ -141,6 +142,33 @@
             </button>
         </div>
         <div class="customize-body">
+            <div class="preset-group">
+                <span class="preset-group-label">{$_('home.preset.label', { default: 'Home Layout' })}</span>
+                <div class="preset-segmented" role="radiogroup" aria-label={$_('home.preset.label', { default: 'Home Layout' })}>
+                    <button
+                        type="button"
+                        role="radio"
+                        aria-checked={$homePreset === 'editorial'}
+                        class="preset-option"
+                        class:active={$homePreset === 'editorial'}
+                        on:click={() => setHomePreset('editorial')}
+                    >
+                        <span class="preset-title">{$_('home.preset.editorial', { default: 'Editorial' })}</span>
+                        <span class="preset-hint">{$_('home.preset.editorialHint', { default: 'Featured album spotlight with varied shelf layouts' })}</span>
+                    </button>
+                    <button
+                        type="button"
+                        role="radio"
+                        aria-checked={$homePreset === 'classic'}
+                        class="preset-option"
+                        class:active={$homePreset === 'classic'}
+                        on:click={() => setHomePreset('classic')}
+                    >
+                        <span class="preset-title">{$_('home.preset.classic', { default: 'Classic' })}</span>
+                        <span class="preset-hint">{$_('home.preset.classicHint', { default: 'Compact quick-play grid with uniform shelves' })}</span>
+                    </button>
+                </div>
+            </div>
             <p class="customize-instructions">{$_('home.customizeHint')}</p>
             <div class="sections-list" bind:this={sectionsListEl}>
                 {#each $homeLayout as section, i (section.id)}
@@ -228,6 +256,67 @@
         align-items: center;
         border-bottom: 1px solid var(--border-color);
         padding-bottom: 12px;
+    }
+
+    .preset-group {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+
+    .preset-group-label {
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-semibold, 600);
+        color: var(--text-subdued);
+    }
+
+    .preset-segmented {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .preset-option {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+        padding: 10px 12px;
+        min-height: 44px;
+        border-radius: var(--radius-md, 8px);
+        border: 1px solid var(--border-subtle, var(--border-color));
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        text-align: left;
+        cursor: pointer;
+        transition: border-color var(--transition-fast), background-color var(--transition-fast);
+    }
+
+    .preset-option:hover {
+        background: var(--bg-highlight);
+    }
+
+    .preset-option.active {
+        border-color: var(--accent-primary);
+        background: var(--accent-subtle);
+    }
+
+    .preset-option:focus-visible {
+        outline: 2px solid var(--accent-hover, var(--accent-primary));
+        outline-offset: 2px;
+    }
+
+    .preset-title {
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold, 600);
+        color: var(--text-primary);
+    }
+
+    .preset-hint {
+        font-size: 0.72rem;
+        line-height: 1.3;
+        color: var(--text-subdued);
     }
 
     .customize-header h3 {

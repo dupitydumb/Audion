@@ -148,8 +148,29 @@
       "added": "Recently Added",
       "topTracks": "Your Top Songs",
       "topAlbums": "Most Played Albums",
+      "topArtists": "Top Artists",
       "charts": "Charts & Trends"
     },
+    "preset": {
+      "label": "Home Layout",
+      "editorial": "Editorial",
+      "classic": "Classic",
+      "editorialHint": "Featured album spotlight with varied shelf layouts",
+      "classicHint": "Compact quick-play grid with uniform shelves"
+    },
+    "spotlight": {
+      "featured": "Featured",
+      "nowPlaying": "Now Playing",
+      "recentlyPlayed": "Last Played",
+      "playAlbum": "Play album",
+      "resumeAlbum": "Resume album",
+      "openAlbum": "Open album",
+      "upNext": "Pick up where you left off",
+      "tracksCount": "{count} tracks",
+      "singleTrack": "1 track"
+    },
+    "loadingActivity": "Loading your listening history...",
+    "activityError": "Could not load listening history.",
     "topTrackBadge": "YOUR #1 TRACK",
     "monthly": "MONTHLY",
     "recapTeaser": "Check out your music month in review",

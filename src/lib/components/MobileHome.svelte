@@ -50,14 +50,18 @@
     import { likedTrackIds } from "$lib/stores/liked";
     import { pinnedItems } from "$lib/stores/pinned";
     import { playlistCovers } from "$lib/stores/playlistCovers";
-    import { homeLayout } from "$lib/stores/homeLayout";
+    import { homeLayout, homePreset } from "$lib/stores/homeLayout";
     import {
         topTracks,
         topAlbums,
+        topArtists,
         recentlyPlayed,
         continueListening,
         recentlyAddedAlbums,
         statsSummary,
+        recentPlayContexts,
+        isLoadingActivity,
+        activityError,
         loadActivityData,
     } from "$lib/stores/activity";
     import {
@@ -65,11 +69,16 @@
         getHomeGreetingKey,
         selectQuickPlayAlbums,
         dedupeRecentlyAddedAlbums,
+        selectSpotlightAlbum,
+        selectPickUpNextTracks,
     } from "$lib/stores/home";
     import type { ChartData, AudionApiTrack } from "$lib/api/audion-api";
     import { buildAlbumContextMenu, buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
     import { longpress } from "$lib/actions/longpress";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
+    import HomeSpotlight from "$lib/components/desktophome/HomeSpotlight.svelte";
+    import TopArtistsStrip from "$lib/components/desktophome/TopArtistsStrip.svelte";
+    import StatsPulseStrip from "$lib/components/desktophome/StatsPulseStrip.svelte";
     import StatsWidget from "$lib/components/desktophome/StatsWidget.svelte";
     import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
     import EmptyState from "./EmptyState.svelte";
@@ -229,7 +238,22 @@
     $: pausedTrackId = !playing ? playingTrackId : null;
 
     $: quickPlayAlbums = selectQuickPlayAlbums($topAlbums, $albums, 6);
-    $: displayAddedAlbums = dedupeRecentlyAddedAlbums($recentlyAddedAlbums, quickPlayAlbums);
+    $: spotlight = selectSpotlightAlbum({
+        currentAlbumId: playingAlbumId,
+        recentPlayContexts: $recentPlayContexts,
+        topAlbums: $topAlbums,
+        libraryAlbums: $albums,
+    });
+    $: pickUpNextTracks = selectPickUpNextTracks(
+        $recentlyPlayed,
+        $continueListening,
+        spotlight?.album.id ?? null,
+        4,
+    );
+    $: displayAddedAlbums = dedupeRecentlyAddedAlbums(
+        $recentlyAddedAlbums,
+        $homePreset === "editorial" && spotlight ? [spotlight.album] : quickPlayAlbums,
+    );
     $: topTrackList = $topTracks.map((t) => t.track);
 
     $: pinnedAlbums = $pinnedItems.albums
@@ -560,7 +584,7 @@
 
             <button type="button" class="quick-chip" on:click={() => isStatsWrappedOpen.set(true)}>
                 <span class="chip-icon">
-                    <Icon name="star" size={16} />
+                    <Icon name="bar-chart-2" size={16} />
                 </span>
                 <span>{$_("home.recap", { values: { month: currentMonthName } })}</span>
             </button>
@@ -577,12 +601,34 @@
             {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
                 <button type="button" class="quick-chip" on:click={goToListenBrainz}>
                     <span class="chip-icon">
-                        <Icon name="sparkles" size={16} />
+                        <Icon name="compass" size={16} />
                     </span>
                     <span>{$_("sidebar.recommendations")}</span>
                 </button>
             {/if}
         </div>
+
+        {#if $statsSummary && $statsSummary.total_plays > 0}
+            <div class="home-section-pad pulse-pad">
+                <StatsPulseStrip statsSummary={$statsSummary} />
+            </div>
+        {/if}
+
+        {#if $activityError}
+            <div class="home-section-pad">
+                <div class="activity-status-banner error" role="alert">
+                    <Icon name="alert-circle" size={16} />
+                    <span>{$_("home.activityError", { default: "Could not load listening history." })}</span>
+                    <button type="button" class="status-retry-btn" on:click={() => loadActivityData()}>
+                        {$_("common.retry", { default: "Retry" })}
+                    </button>
+                </div>
+            </div>
+        {:else if $isLoadingActivity && $recentlyPlayed.length === 0 && $topAlbums.length === 0}
+            <p class="activity-loading-note home-section-pad" role="status">
+                {$_("home.loadingActivity", { default: "Loading your listening history..." })}
+            </p>
+        {/if}
 
         <!-- Customizable Home Sections (shared order/visibility with Desktop) -->
         {#each $homeLayout as section (section.id)}
@@ -607,7 +653,7 @@
                                         ? pausedAlbumId === item.id
                                         : $currentPlaylistId === item.id && !playing}
                                     <div
-                                        class="spotify-card"
+                                        class="album-shelf-card"
                                         role="button"
                                         tabindex="0"
                                         aria-label={item.data.name}
@@ -682,7 +728,31 @@
                         </section>
                     {/if}
                 {:else if section.id === "quickplay"}
-                    {#if quickPlayAlbums.length > 0}
+                    {#if $homePreset === "editorial" && spotlight}
+                        <div class="home-section-pad">
+                            <HomeSpotlight
+                                {spotlight}
+                                pickUpNext={pickUpNextTracks}
+                                {playingAlbumId}
+                                {pausedAlbumId}
+                                {playingTrackId}
+                                {pausedTrackId}
+                                {playing}
+                                onPlayAlbum={playAlbum}
+                                onPlayTrack={(_track, index, list) => playTracks(list, index)}
+                                onAlbumContextMenu={(album, e) => {
+                                    e.preventDefault();
+                                    openAlbumMenu(album, e.clientX, e.clientY);
+                                }}
+                                onTrackContextMenu={(track, index, list, e) => {
+                                    e.preventDefault();
+                                    openTrackMenu(track, index, list, e.clientX, e.clientY);
+                                }}
+                                onAlbumLongPress={(album, x, y) => openAlbumMenu(album, x, y)}
+                                onTrackLongPress={(track, index, list, x, y) => openTrackMenu(track, index, list, x, y)}
+                            />
+                        </div>
+                    {:else if quickPlayAlbums.length > 0}
                         <div class="quick-play-grid">
                             {#each quickPlayAlbums as album (album.id)}
                                 {@const isNowPlaying = playingAlbumId === album.id && playing}
@@ -728,7 +798,7 @@
                 {:else if section.id === "recent"}
                     {#if $recentlyPlayed.length > 0}
                         <section class="carousel-section wide-cards">
-                            <h2 class="section-title">{$_("home.jumpBackIn")}</h2>
+                            <h2 class="section-title">{$_("home.recentlyPlayed")}</h2>
                             <div class="carousel-container">
                                 {#each $recentlyPlayed.slice(0, 12) as track, i (`${track.id}-${i}`)}
                                     {@const isNowPlaying = playingTrackId === track.id && playing}
@@ -828,7 +898,7 @@
                                     {@const isNowPlaying = playingAlbumId === album.id && playing}
                                     {@const isPaused = pausedAlbumId === album.id}
                                     <div
-                                        class="spotify-card"
+                                        class="album-shelf-card"
                                         role="button"
                                         tabindex="0"
                                         aria-label={album.name}
@@ -873,6 +943,12 @@
                                 {/each}
                             </div>
                         </section>
+                    {/if}
+                {:else if section.id === "topArtists"}
+                    {#if $topArtists.length > 0}
+                        <div class="home-section-pad">
+                            <TopArtistsStrip artists={$topArtists} compact />
+                        </div>
                     {/if}
                 {:else if section.id === "topTracks"}
                     {#if $topTracks.length > 0}
@@ -1374,7 +1450,7 @@
     }
 
     /* ===== Album / Pinned Card ===== */
-    .spotify-card {
+    .album-shelf-card {
         flex: 0 0 auto;
         width: 148px;
         scroll-snap-align: start;
@@ -1389,7 +1465,7 @@
         -webkit-tap-highlight-color: transparent;
     }
 
-    .spotify-card:active {
+    .album-shelf-card:active {
         background-color: var(--bg-highlight);
     }
 
@@ -1760,7 +1836,7 @@
     .header-icon-btn:focus-visible,
     .quick-chip:focus-visible,
     .quick-play-card:focus-visible,
-    .spotify-card:focus-visible,
+    .album-shelf-card:focus-visible,
     .wide-card:focus-visible,
     .top-song-item:focus-visible,
     .chart-mini-row:focus-visible {
@@ -1807,7 +1883,60 @@
         font-size: 1.4rem;
     }
 
-    :global(html.layout-tv) .spotify-card {
+    .pulse-pad {
+        margin-top: -6px;
+        margin-bottom: 4px;
+    }
+
+    .activity-status-banner {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: var(--radius-md);
+        background: var(--bg-surface);
+        border: 1px solid color-mix(in srgb, var(--error-color) 40%, var(--border-color));
+        color: var(--text-primary);
+        font-size: var(--font-size-sm);
+    }
+
+    .activity-status-banner.error :global(svg) {
+        color: var(--error-color);
+        flex-shrink: 0;
+    }
+
+    .status-retry-btn {
+        margin-inline-start: auto;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-subtle, var(--border-color));
+        background: var(--bg-elevated);
+        color: var(--text-primary);
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+    }
+
+    .activity-loading-note {
+        margin: 0;
+        font-size: var(--font-size-sm);
+        color: var(--text-subdued);
+    }
+
+    /* ===== Intermediate Tablet Portrait & Landscape ===== */
+    @media (min-width: 640px) {
+        .album-shelf-card {
+            width: 168px;
+        }
+
+        .wide-card {
+            width: 260px;
+        }
+    }
+
+    :global(html.layout-tv) .album-shelf-card {
         width: 180px;
     }
 
