@@ -798,11 +798,14 @@ fn merge_provider_results(
 
 /// Non-destructive multi-provider metadata lookup across MusicBrainz, Deezer, iTunes, and Discogs.
 /// All four providers work out of the box with no API keys required.
+/// Pass `enabled_providers` (e.g. `["musicbrainz", "deezer"]`) to restrict network requests
+/// strictly to the user-enabled providers.
 #[tauri::command]
 pub async fn lookup_track_metadata_all(
     artist: String,
     title: String,
     album: Option<String>,
+    enabled_providers: Option<Vec<String>>,
 ) -> Result<MultiProviderEnrichment, String> {
     let artist_trim = artist.trim().to_string();
     let title_trim = title.trim().to_string();
@@ -810,19 +813,80 @@ pub async fn lookup_track_metadata_all(
         return Err("Artist and title are required for metadata lookup".to_string());
     }
 
+    let (want_mb, want_deezer, want_itunes, want_discogs) =
+        resolve_enabled_providers(enabled_providers.as_deref());
+
+    if !want_mb && !want_deezer && !want_itunes && !want_discogs {
+        return Ok(MultiProviderEnrichment::default());
+    }
+
     let (mb_res, deezer, itunes, discogs) = tokio::join!(
-        super::musicbrainz::lookup_track_metadata_mb(
-            artist_trim.clone(),
-            title_trim.clone(),
-            album.clone(),
-        ),
-        fetch_deezer(&artist_trim, &title_trim),
-        fetch_itunes(&artist_trim, &title_trim),
-        fetch_discogs(&artist_trim, &title_trim, album.as_deref()),
+        async {
+            if want_mb {
+                super::musicbrainz::lookup_track_metadata_mb(
+                    artist_trim.clone(),
+                    title_trim.clone(),
+                    album.clone(),
+                )
+                .await
+                .ok()
+            } else {
+                None
+            }
+        },
+        async {
+            if want_deezer {
+                fetch_deezer(&artist_trim, &title_trim).await
+            } else {
+                ProviderPartial {
+                    provider: "Deezer",
+                    ..Default::default()
+                }
+            }
+        },
+        async {
+            if want_itunes {
+                fetch_itunes(&artist_trim, &title_trim).await
+            } else {
+                ProviderPartial {
+                    provider: "iTunes",
+                    ..Default::default()
+                }
+            }
+        },
+        async {
+            if want_discogs {
+                fetch_discogs(&artist_trim, &title_trim, album.as_deref()).await
+            } else {
+                ProviderPartial {
+                    provider: "Discogs",
+                    ..Default::default()
+                }
+            }
+        },
     );
 
-    let mb = mb_res.ok();
-    Ok(merge_provider_results(mb, deezer, itunes, discogs))
+    Ok(merge_provider_results(mb_res, deezer, itunes, discogs))
+}
+
+fn resolve_enabled_providers(enabled: Option<&[String]>) -> (bool, bool, bool, bool) {
+    let Some(list) = enabled else {
+        return (true, true, true, true);
+    };
+    let mut mb = false;
+    let mut deezer = false;
+    let mut itunes = false;
+    let mut discogs = false;
+    for raw in list {
+        match raw.trim().to_lowercase().as_str() {
+            "musicbrainz" => mb = true,
+            "deezer" => deezer = true,
+            "itunes" => itunes = true,
+            "discogs" => discogs = true,
+            _ => {}
+        }
+    }
+    (mb, deezer, itunes, discogs)
 }
 
 #[cfg(test)]
@@ -907,5 +971,13 @@ mod tests {
         assert_eq!(merged.fields["STYLE"].source, "Discogs");
         assert_eq!(merged.fields["Producer"].source, "Discogs");
         assert_eq!(merged.fields["Rating"].source, "Discogs (Community)");
+    }
+
+    #[test]
+    fn test_resolve_enabled_providers_filtering() {
+        assert_eq!(resolve_enabled_providers(None), (true, true, true, true));
+        assert_eq!(resolve_enabled_providers(Some(&[])), (false, false, false, false));
+        let subset = vec!["MusicBrainz".to_string(), "deezer".to_string()];
+        assert_eq!(resolve_enabled_providers(Some(&subset)), (true, true, false, false));
     }
 }

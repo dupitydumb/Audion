@@ -1810,11 +1810,13 @@ export async function lookupTrackMetadataAll(
     artist: string,
     title: string,
     album?: string | null,
+    enabledProviders?: string[],
 ): Promise<MultiProviderEnrichment> {
     return await invoke('lookup_track_metadata_all', {
         artist,
         title,
         album: album ?? null,
+        enabledProviders: enabledProviders ?? null,
     });
 }
 

@@ -486,10 +486,23 @@
         return rows;
     }
 
+    $: enabledEnricherProviders = (
+        ["musicbrainz", "deezer", "itunes", "discogs"] as const
+    ).filter((id) => $appSettings.metadataEnricherProviders?.[id] !== false);
+
     $: enrichDiffRows = buildEnrichDiffRows(enrichPreview);
 
     async function handleLookupEnrich() {
         if (lookingUpEnrich) return;
+        if (!$appSettings.metadataEnricherEnabled || enabledEnricherProviders.length === 0) {
+            addToast(
+                $_("metadata.enrichNoProviders", {
+                    default: "Enable at least one metadata provider in Settings",
+                }),
+                "info",
+            );
+            return;
+        }
         const artist = activeTrack.artist?.trim();
         const title = activeTrack.title?.trim();
         if (!artist || !title) {
@@ -504,7 +517,12 @@
         lookingUpEnrich = true;
         enrichPreview = null;
         try {
-            const res = await lookupTrackMetadataAll(artist, title, activeTrack.album);
+            const res = await lookupTrackMetadataAll(
+                artist,
+                title,
+                activeTrack.album,
+                enabledEnricherProviders,
+            );
             if (!res.found) {
                 addToast(
                     $_("metadata.enrichNoMatch", {
@@ -756,19 +774,24 @@
                             <Icon name="edit" size={14} />
                             <span>{$_("metadata.editTags", { default: "Edit Tags" })}</span>
                         </button>
-                        <button
-                            type="button"
-                            class="action-btn"
-                            disabled={lookingUpEnrich || $appSettings.offlineMode}
-                            on:click={handleLookupEnrich}
-                        >
-                            <Icon name={lookingUpEnrich ? "loader" : "sparkles"} size={14} />
-                            <span>
-                                {lookingUpEnrich
-                                    ? $_("metadata.lookingUpMb", { default: "Looking up…" })
-                                    : $_("metadata.enrichAll", { default: "Enrich Metadata" })}
-                            </span>
-                        </button>
+                        {#if $appSettings.metadataEnricherEnabled}
+                            <button
+                                type="button"
+                                class="action-btn"
+                                disabled={lookingUpEnrich || $appSettings.offlineMode || enabledEnricherProviders.length === 0}
+                                title={enabledEnricherProviders.length === 0
+                                    ? $_("metadata.enrichNoProviders", { default: "Enable at least one metadata provider in Settings" })
+                                    : undefined}
+                                on:click={handleLookupEnrich}
+                            >
+                                <Icon name={lookingUpEnrich ? "loader" : "sparkles"} size={14} />
+                                <span>
+                                    {lookingUpEnrich
+                                        ? $_("metadata.lookingUpMb", { default: "Looking up…" })
+                                        : $_("metadata.enrichAll", { default: "Enrich Metadata" })}
+                                </span>
+                            </button>
+                        {/if}
                         {#if isLocalTrack}
                             <button
                                 type="button"

@@ -20,6 +20,15 @@ export type StartupPage = Exclude<
     'album-detail' | 'artist-detail' | 'playlist-detail' | 'tracks-multiselect'
 > | 'last-visited';
 
+export type MetadataEnricherProviderId = 'musicbrainz' | 'deezer' | 'itunes' | 'discogs';
+
+export interface MetadataEnricherProviders {
+    musicbrainz: boolean;
+    deezer: boolean;
+    itunes: boolean;
+    discogs: boolean;
+}
+
 export interface AppSettings {
     downloadLocation: string | null;
     autoAddToLibrary: boolean;
@@ -85,6 +94,10 @@ export interface AppSettings {
     offlineMode: boolean;
     /** when true, edits & star ratings on local tracks are also written into embedded audio tags */
     writeMetadataToFile: boolean;
+    /** master toggle for the online multi-provider metadata enricher in Track Properties */
+    metadataEnricherEnabled: boolean;
+    /** per-provider enablement for online metadata enrichment */
+    metadataEnricherProviders: MetadataEnricherProviders;
 
     /** Cascade configuration for provider failover and retries */
     cascadeEnabled: boolean;
@@ -149,6 +162,13 @@ const defaultSettings: AppSettings = {
     checkUpdatesOnStartup: true,
     offlineMode: false,
     writeMetadataToFile: false,
+    metadataEnricherEnabled: true,
+    metadataEnricherProviders: {
+        musicbrainz: true,
+        deezer: true,
+        itunes: true,
+        discogs: true,
+    },
 
     // Cascade settings
     cascadeEnabled: true,
@@ -166,7 +186,15 @@ function loadSettings(): AppSettings {
     try {
         const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
         if (stored) {
-            return { ...defaultSettings, ...JSON.parse(stored) };
+            const parsed = JSON.parse(stored);
+            return {
+                ...defaultSettings,
+                ...parsed,
+                metadataEnricherProviders: {
+                    ...defaultSettings.metadataEnricherProviders,
+                    ...(parsed?.metadataEnricherProviders ?? {}),
+                },
+            };
         }
     } catch (error) {
         console.error('[Settings] Failed to load:', error);
@@ -212,6 +240,28 @@ function createSettingsStore() {
         setWriteMetadataToFile(enabled: boolean) {
             update(state => {
                 const newState = { ...state, writeMetadataToFile: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setMetadataEnricherEnabled(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, metadataEnricherEnabled: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setMetadataEnricherProvider(provider: MetadataEnricherProviderId, enabled: boolean) {
+            update(state => {
+                const newState = {
+                    ...state,
+                    metadataEnricherProviders: {
+                        ...state.metadataEnricherProviders,
+                        [provider]: enabled,
+                    },
+                };
                 saveSettings(newState);
                 return newState;
             });

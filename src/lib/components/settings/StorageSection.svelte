@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { appSettings } from "$lib/stores/settings";
+  import { appSettings, type MetadataEnricherProviderId } from "$lib/stores/settings";
   import {
     pickFolder,
     addFolder,
@@ -325,6 +325,38 @@
     if (unlistenMetadataRefresh) unlistenMetadataRefresh();
   });
 
+  const ENRICHER_PROVIDER_META: Array<{
+    id: MetadataEnricherProviderId;
+    name: string;
+    descKey: string;
+    defaultDesc: string;
+  }> = [
+    {
+      id: "musicbrainz",
+      name: "MusicBrainz",
+      descKey: "settings.enricherProviderMusicBrainzDesc",
+      defaultDesc: "Canonical title, album artist, label, catalog #, country, ISRC, MBIDs",
+    },
+    {
+      id: "deezer",
+      name: "Deezer",
+      descKey: "settings.enricherProviderDeezerDesc",
+      defaultDesc: "BPM, ISRC, release date, explicit flag, track & disc position",
+    },
+    {
+      id: "itunes",
+      name: "iTunes",
+      descKey: "settings.enricherProviderItunesDesc",
+      defaultDesc: "Primary genre, year, track & disc totals, country, explicit flag",
+    },
+    {
+      id: "discogs",
+      name: "Discogs",
+      descKey: "settings.enricherProviderDiscogsDesc",
+      defaultDesc: "Subgenres/styles, barcode, media type, credits, optional community rating",
+    },
+  ];
+
   async function handleRefreshAllMetadata() {
     if (isRefreshingMetadata) return;
     isRefreshingMetadata = true;
@@ -632,6 +664,43 @@
 
         <div class="divider"></div>
 
+        <!-- Online metadata enricher master + per-provider gate -->
+        <div class="toggle-container" id="setting-metadata-enricher">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.metadataEnricherTitle', { default: 'Online metadata enrichment' })}</span>
+            <span class="setting-description">
+              {$_('settings.metadataEnricherDesc', {
+                default: 'Allow Track Properties to look up missing tags on demand from free public music databases (no API keys required).',
+              })}
+            </span>
+          </div>
+          <SettingToggle
+            checked={$appSettings.metadataEnricherEnabled}
+            label={$_('settings.metadataEnricherToggleLabel', { default: 'Toggle online metadata enrichment' })}
+            on:change={(e) => appSettings.setMetadataEnricherEnabled(e.detail)}
+          />
+        </div>
+
+        {#if $appSettings.metadataEnricherEnabled}
+          <div class="enricher-providers-list" transition:slide={{ duration: 160 }}>
+            {#each ENRICHER_PROVIDER_META as prov (prov.id)}
+              <div class="enricher-provider-row">
+                <div class="toggle-info">
+                  <span class="enricher-provider-name">{prov.name}</span>
+                  <span class="setting-description">{$_(prov.descKey, { default: prov.defaultDesc })}</span>
+                </div>
+                <SettingToggle
+                  checked={$appSettings.metadataEnricherProviders?.[prov.id] !== false}
+                  label={`${prov.name}`}
+                  on:change={(e) => appSettings.setMetadataEnricherProvider(prov.id, e.detail)}
+                />
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="divider"></div>
+
         <div class="toggle-container" id="setting-refresh-metadata">
           <div class="toggle-info">
             <span class="setting-title">{$_('settings.refreshMetadataTitle', { default: 'Refresh all track metadata' })}</span>
@@ -747,5 +816,35 @@
 
   :global(html.layout-mobile) .button-group-row .btn-outline-compact {
     flex: 1 1 140px;
+  }
+
+  .enricher-providers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .enricher-provider-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+  }
+
+  .enricher-provider-row + .enricher-provider-row {
+    border-top: 1px solid var(--border-subtle, var(--border-color));
+    padding-top: 8px;
+  }
+
+  .enricher-provider-name {
+    font-size: 0.85rem;
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
   }
 </style>
