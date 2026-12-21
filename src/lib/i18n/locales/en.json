@@ -68,7 +68,9 @@
     "defaultOrder": "Default",
     "sortTitleAZ": "Name (A-Z)",
     "sortTitleZA": "Name (Z-A)",
-    "streamFormat": "STREAM"
+    "streamFormat": "STREAM",
+    "localOnly": "Local only",
+    "localOnlyShort": "Local"
   },
   "album": {
     "loading": "Loading album...",
@@ -230,7 +232,9 @@
     "seeAll": "See all",
     "showLess": "Show Less",
     "song": "song",
-    "songs": "songs"
+    "songs": "songs",
+    "pullToRefresh": "Pull to rescan",
+    "track": "Track"
   },
   "player": {
     "nowPlaying": "Now Playing",
@@ -1457,7 +1461,9 @@
     "searchHistory": "Recent searches",
     "searchHistoryClear": "Clear all",
     "searchHistoryEmpty": "No recent searches",
-    "searchHistoryRemove": "Remove"
+    "searchHistoryRemove": "Remove",
+    "searching": "Searching…",
+    "topResult": "Top result"
   },
   "subsonic": {
     "songs": "Songs",
@@ -1563,7 +1569,18 @@
     "actionOpenCrossfade": "Open Crossfade",
     "actionOpenSkipSilence": "Open Skip Silence",
     "actionOpenAutomix": "Open Automix",
-    "actionCheckOutputDriver": "Check Output Driver"
+    "actionCheckOutputDriver": "Check Output Driver",
+    "spectrogramTitle": "Spectrogram",
+    "spectrogramAnalyzing": "Analyzing…",
+    "spectrogramRerun": "Re-run",
+    "spectrogramInspect": "Inspect Spectrum",
+    "spectrogramStreamNote": "Available for local audio files only.",
+    "spectrogramNativeNote": "Available in the desktop app only.",
+    "spectrogramCutoff": "Possible cutoff near {freq}. Some genuine masters naturally roll off early.",
+    "spectrogramFull": "Energy extends to ~{freq}.",
+    "spectrogramQuiet": "Track is too quiet to estimate a frequency cutoff.",
+    "spectrogramHint": "Check the frequency spectrum up to Nyquist to spot lossy cutoffs in FLAC/WAV files.",
+    "streamBuffer": "Stream buffer"
   },
   "transfer": {
     "title": "Wi-Fi Music Transfer",
@@ -1652,5 +1669,14 @@
     "cameraDenied": "Could not open camera ({error}). Try \"Scan from Photo\" instead.",
     "qrNotFound": "No QR code found in that image.",
     "toastInvalidQr": "Scanned QR code is not a valid Audion pairing link."
+  },
+  "onboarding": {
+    "miniPlayerGestures": "Swipe left/right to skip • Swipe up for fullscreen"
+  },
+  "syncNudge": {
+    "limitReached": "Free sync limit reached — upgrade to keep syncing.",
+    "trialEndingToday": "Your cloud sync trial ends soon.",
+    "trialEndingDays": "{days} days left in your cloud sync trial.",
+    "trialExpired": "Your trial ended. Upgrade to keep unlimited cloud sync."
   }
 }
