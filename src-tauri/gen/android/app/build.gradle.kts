@@ -51,8 +51,24 @@ android {
         applicationId = "com.audionplayer.audion"
         minSdk = 26
         targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        val rawVersionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        val computedVersionCode = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-(\d+)(?:[^0-9].*)?|-.+)?$""")
+            .matchEntire(rawVersionName.trim())
+            ?.let { match ->
+                val major = match.groupValues[1].toInt()
+                val minor = match.groupValues[2].toInt().coerceIn(0, 99)
+                val patch = match.groupValues[3].toInt().coerceIn(0, 999)
+                val preRaw = match.groupValues[4]
+                val pre = when {
+                    preRaw.isNotEmpty() -> preRaw.toInt().coerceIn(0, 98)
+                    rawVersionName.contains('-') -> 0
+                    else -> 99
+                }
+                major * 10_000_000 + minor * 100_000 + patch * 100 + pre
+            }
+            ?: tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        versionCode = computedVersionCode
+        versionName = rawVersionName
     }
     buildTypes {
         getByName("debug") {
