@@ -322,6 +322,8 @@
     let hoveredQueueKey: string | null = null;
     let dragGhost: HTMLElement | null = null;
     let dragGrabOffsetY = 0;
+    let dragGhostBaseTop = 0;
+    let dragGhostOffsetY = 0;
     let dragRowHeight = TRACK_ROW_HEIGHT;
     let dragShifts: Record<number, number> = {};
 
@@ -345,6 +347,8 @@
         const rect = sourceRow.getBoundingClientRect();
         dragRowHeight = TRACK_ROW_HEIGHT;
         dragGrabOffsetY = clientY - rect.top;
+        dragGhostBaseTop = rect.top;
+        dragGhostOffsetY = 0;
 
         const ghost = sourceRow.cloneNode(true) as HTMLElement;
         ghost.classList.remove("dragging", "drag-over", "current");
@@ -359,11 +363,11 @@
             `opacity: 0.95`,
             `border-radius: var(--radius-md, 8px)`,
             `box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.25)`,
-            `transform: rotate(1.5deg) scale(1.02)`,
+            `transform: translate3d(0, 0, 0) rotate(1.5deg) scale(1.02)`,
             `transform-origin: center center`,
             `background: var(--bg-highlight)`,
             `transition: none`,
-            `will-change: top`,
+            `will-change: transform`,
         ].join("; ");
         document.body.appendChild(ghost);
         return ghost;
@@ -373,7 +377,7 @@
         if (!dragGhost) return;
         dragGhost.style.transition = "opacity 120ms ease, transform 120ms ease";
         dragGhost.style.opacity = "0";
-        dragGhost.style.transform = "scale(0.96)";
+        dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) scale(0.96)`;
         const g = dragGhost;
         setTimeout(() => g.remove(), 130);
         dragGhost = null;
@@ -419,7 +423,8 @@
         if (!isDragging || draggedIndex === null) return;
 
         if (dragGhost) {
-            dragGhost.style.top = `${e.clientY - dragGrabOffsetY}px`;
+            dragGhostOffsetY = e.clientY - dragGrabOffsetY - dragGhostBaseTop;
+            dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) rotate(1.5deg) scale(1.02)`;
         }
 
         let newOver: number | null = null;
@@ -898,7 +903,7 @@
         color: var(--text-secondary);
         padding: var(--spacing-xs) var(--spacing-sm);
         border-radius: var(--radius-sm);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .clear-btn:hover {
@@ -914,7 +919,7 @@
         height: 36px;
         border-radius: var(--radius-full);
         color: var(--text-secondary);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .close-btn:hover {
@@ -1062,7 +1067,7 @@
         color: var(--text-subdued);
         cursor: grab;
         opacity: 0;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
         user-select: none;
         -webkit-user-select: none;
@@ -1187,7 +1192,7 @@
         border-radius: var(--radius-full);
         color: var(--text-subdued);
         opacity: 0;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .queue-track:hover .remove-btn {

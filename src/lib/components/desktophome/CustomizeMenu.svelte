@@ -425,7 +425,7 @@
         border-radius: 8px;
         padding: 12px 16px;
         cursor: grab;
-        transition: all 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
     }
 
     .section-item:active {

@@ -36,7 +36,6 @@
     import SearchHistoryDropdown from "./SearchHistoryDropdown.svelte";
     import ErrorBoundary from "./ErrorBoundary.svelte";
     import { isMobile, useDesktopTitleBar, mobileSearchOpen } from "$lib/stores/mobile";
-    import { nativeTransitionActive } from "$lib/stores/ui";
     import MobileHome from "./MobileHome.svelte";
     import MobileLibraryAll from "./MobileLibraryAll.svelte";
     import DesktopHome from "./DesktopHome.svelte";
@@ -84,11 +83,48 @@
     $: filteredAlbums = filterAlbumsBySource($albums, $tracks, effectiveSourceFilter);
     $: filteredArtists = filterArtistsBySource($artists, $tracks, effectiveSourceFilter);
 
-    import { tick, onMount } from "svelte";
+    import { tick, onMount, onDestroy } from "svelte";
     import { fade, fly } from "svelte/transition";
     import { isReducedMotion } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
     import { hapticSelection } from "$lib/utils/haptics";
+
+    let activeTransitionCount = 0;
+    let isViewTransitioning = false;
+    let transitionSafetyTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function syncTransitionClass(active: boolean) {
+        isViewTransitioning = active;
+        if (typeof document !== "undefined") {
+            document.documentElement.classList.toggle("view-transitioning", active);
+        }
+    }
+
+    function handleViewTransitionStart() {
+        activeTransitionCount++;
+        syncTransitionClass(true);
+        if (transitionSafetyTimer) clearTimeout(transitionSafetyTimer);
+        transitionSafetyTimer = setTimeout(() => {
+            activeTransitionCount = 0;
+            syncTransitionClass(false);
+        }, 400);
+    }
+
+    function handleViewTransitionEnd() {
+        activeTransitionCount = Math.max(0, activeTransitionCount - 1);
+        if (activeTransitionCount === 0) {
+            if (transitionSafetyTimer) {
+                clearTimeout(transitionSafetyTimer);
+                transitionSafetyTimer = null;
+            }
+            syncTransitionClass(false);
+        }
+    }
+
+    onDestroy(() => {
+        if (transitionSafetyTimer) clearTimeout(transitionSafetyTimer);
+        syncTransitionClass(false);
+    });
 
     const PEER_TAB_VIEWS = new Set(["home", "library-all", "discover", "plugins"]);
     const LIBRARY_SUBTABS = ["library-all", "tracks", "albums", "artists", "playlists"] as const;
@@ -144,7 +180,7 @@
             easing: cubicOut,
             css: (t: number) => {
                 const s = isOut ? 1 : 0.988 + 0.012 * t;
-                return `opacity: ${t}; transform: scale(${s});`;
+                return `opacity: ${t}; transform: translate3d(0, 0, 0) scale(${s});`;
             },
         };
     }
@@ -166,14 +202,14 @@
             return desktopDepth(node, { duration: 220, isOut: false, back: $navDirection === "back" });
         }
         if (mobileTransitionMode === "crossfade") {
-            return mobileCrossfade(node, { duration: 165, isOut: false });
+            return mobileCrossfade(node, { duration: 180, isOut: false });
         }
         if (mobileTransitionMode === "subtab") {
-            return mobileSlide(node, { x: subtabDelta > 0 ? 44 : -44, duration: 220 });
+            return mobileSlide(node, { x: subtabDelta > 0 ? 40 : -40, duration: 210 });
         }
         return mobileSlide(node, {
-            x: $navDirection === "back" ? -36 : 56,
-            duration: 260,
+            x: $navDirection === "back" ? -32 : 48,
+            duration: 240,
         });
     }
 
@@ -183,14 +219,14 @@
             return desktopDepth(node, { duration: 140, isOut: true, back: $navDirection === "back" });
         }
         if (mobileTransitionMode === "crossfade") {
-            return mobileCrossfade(node, { duration: 120, isOut: true });
+            return mobileCrossfade(node, { duration: 130, isOut: true });
         }
         if (mobileTransitionMode === "subtab") {
-            return mobileSlide(node, { x: subtabDelta > 0 ? -28 : 28, duration: 165 });
+            return mobileSlide(node, { x: subtabDelta > 0 ? -24 : 24, duration: 160 });
         }
         return mobileSlide(node, {
-            x: $navDirection === "back" ? 56 : -36,
-            duration: 210,
+            x: $navDirection === "back" ? 48 : -32,
+            duration: 190,
         });
     }
     import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -924,6 +960,8 @@
 
 <main
     class="main-view"
+    class:library-collapsible={$isMobile && !$useDesktopTitleBar && isLibraryView && !$mobileSearchOpen && !isSearching}
+    class:library-top-bar-collapsed={mobileTopBarHidden && isLibraryView && !$mobileSearchOpen && !isSearching}
     on:dragover={handleDragOver}
     on:dragenter={handleDragEnter}
     on:dragleave={handleDragLeave}
@@ -1145,8 +1183,13 @@
         {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
+                class:is-transitioning={isViewTransitioning}
                 in:pageIn
                 out:pageOut
+                on:introstart={handleViewTransitionStart}
+                on:introend={handleViewTransitionEnd}
+                on:outrostart={handleViewTransitionStart}
+                on:outroend={handleViewTransitionEnd}
             >
                 <ErrorBoundary
                     label={isSearching ? "search results" : $currentView.type}
@@ -1396,6 +1439,12 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+    }
+
+    .transition-wrapper.is-transitioning {
+        will-change: transform, opacity;
     }
 
     .main-view {
@@ -1528,7 +1577,7 @@
         color: var(--text-subdued);
         padding: 4px;
         border-radius: 4px;
-        transition: all var(--transition-fast);
+        transition: color var(--transition-fast), background-color var(--transition-fast);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1553,7 +1602,6 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        transition: flex 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
     }
 
     :global(.view-container.no-padding .view-content) {
@@ -1706,13 +1754,41 @@
         backdrop-filter: var(--chrome-blur, none);
         -webkit-backdrop-filter: var(--chrome-blur, none);
         border-bottom: 1px solid var(--border-subtle);
-        transition: margin-top 200ms var(--ease-spring-smooth, ease), opacity 160ms ease;
+        transition: transform 200ms var(--ease-spring-smooth, cubic-bezier(0.22, 1, 0.36, 1)), opacity 160ms ease;
     }
 
     .mobile-top-bar.collapsed {
-        margin-top: -48px;
+        transform: translate3d(0, -48px, 0);
         opacity: 0;
         pointer-events: none;
+    }
+
+    .main-view.library-collapsible .mobile-library-tabs-wrapper,
+    .main-view.library-collapsible .view-transition-container {
+        transition: transform 200ms var(--ease-spring-smooth, cubic-bezier(0.22, 1, 0.36, 1));
+    }
+
+    .main-view.library-collapsible .view-transition-container {
+        margin-bottom: -48px;
+    }
+
+    .main-view.library-collapsible :global(.library-all),
+    .main-view.library-collapsible :global(.list-body),
+    .main-view.library-collapsible :global(.virtualized-grid-container) {
+        padding-bottom: calc(var(--spacing-lg, 24px) + 48px);
+    }
+
+    .main-view.library-top-bar-collapsed .mobile-library-tabs-wrapper,
+    .main-view.library-top-bar-collapsed .view-transition-container {
+        transform: translate3d(0, -48px, 0);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .mobile-top-bar,
+        .main-view.library-collapsible .mobile-library-tabs-wrapper,
+        .main-view.library-collapsible .view-transition-container {
+            transition: none;
+        }
     }
 
     .mobile-top-left {

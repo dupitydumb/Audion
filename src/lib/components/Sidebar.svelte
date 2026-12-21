@@ -1315,7 +1315,7 @@
         border: none;
         color: var(--text-subdued);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
         margin-left: auto;
     }
@@ -1367,7 +1367,7 @@
         text-transform: uppercase;
         letter-spacing: 0.05em;
         margin-top: 2px;
-        transition: all 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
         animation: glow 3s infinite ease-in-out;
     }
 
@@ -1581,7 +1581,7 @@
         color: var(--text-primary);
         border-radius: var(--radius-md);
         font-weight: var(--font-weight-medium);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .add-folder-btn:hover:not(:disabled) {

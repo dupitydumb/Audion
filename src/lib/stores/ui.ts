@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { tick } from 'svelte';
-import { isTauri, isAndroid, getIsLinux, type Track, type Album, type Playlist } from '$lib/api/tauri';
+import { isTauri, isAndroid, isIOS, getIsLinux, type Track, type Album, type Playlist } from '$lib/api/tauri';
 
 export const isFullScreen = writable(false);
 export const isMiniPlayer = writable(false);
@@ -213,6 +213,11 @@ export function withViewTransition(mutate: () => void, label: string = 'unlabele
 }
 
 function mutateFullScreen(mutate: () => void) {
+    // iOS WKWebView snapshots the whole page (including backdrop blurs) for a native view transition, which drops frames. FullScreenPlayer falls back to its own compositor-only Svelte transition.
+    if (isIOS()) {
+        mutate();
+        return;
+    }
     const transition = withViewTransition(mutate, 'fullscreen');
     if (transition) {
         nativeTransitionActive.set(true);

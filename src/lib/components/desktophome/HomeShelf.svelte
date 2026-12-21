@@ -16,9 +16,19 @@
     let canScrollNext = false;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let resizeObserver: ResizeObserver | null = null;
+    let boundsRaf: number | null = null;
+    let tracksScrollControls = false;
+
+    function scheduleScrollBounds() {
+        if (!tracksScrollControls || boundsRaf !== null) return;
+        boundsRaf = requestAnimationFrame(() => {
+            boundsRaf = null;
+            updateScrollBounds();
+        });
+    }
 
     function updateScrollBounds() {
-        if (!trackEl) return;
+        if (!trackEl || !tracksScrollControls) return;
         const maxScroll = Math.max(0, trackEl.scrollWidth - trackEl.clientWidth);
         const prevDisabledBefore = !canScrollPrev;
         const nextDisabledBefore = !canScrollNext;
@@ -43,9 +53,9 @@
     }
 
     function handleScroll() {
-        if ("onscrollend" in window) return;
+        if (!tracksScrollControls || "onscrollend" in window) return;
         if (settleTimer) clearTimeout(settleTimer);
-        settleTimer = setTimeout(updateScrollBounds, 120);
+        settleTimer = setTimeout(scheduleScrollBounds, 120);
     }
 
     function scrollShelf(direction: -1 | 1) {
@@ -61,19 +71,25 @@
     }
 
     onMount(() => {
-        updateScrollBounds();
+        tracksScrollControls =
+            showControls &&
+            typeof window !== "undefined" &&
+            !window.matchMedia?.("(pointer: coarse)").matches;
+        if (!tracksScrollControls) return;
+        scheduleScrollBounds();
         if (trackEl && typeof ResizeObserver !== "undefined") {
-            resizeObserver = new ResizeObserver(updateScrollBounds);
+            resizeObserver = new ResizeObserver(scheduleScrollBounds);
             resizeObserver.observe(trackEl);
         }
     });
 
     afterUpdate(() => {
-        updateScrollBounds();
+        scheduleScrollBounds();
     });
 
     onDestroy(() => {
         if (settleTimer) clearTimeout(settleTimer);
+        if (boundsRaf !== null) cancelAnimationFrame(boundsRaf);
         resizeObserver?.disconnect();
     });
 </script>

@@ -1065,12 +1065,12 @@
                 {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
                   <div
                     class="progress-buffered"
-                    style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+                    style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
                   ></div>
                 {/if}
                 <div
                   class="progress-fill"
-                  style="width: {displayProgress * 100}%"
+                  style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                 >
                   <div class="progress-shimmer"></div>
                 </div>
@@ -1202,12 +1202,12 @@
                   {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
                     <div
                       class="progress-buffered"
-                      style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+                      style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
                     ></div>
                   {/if}
                   <div
                     class="progress-fill"
-                    style="width: {displayProgress * 100}%"
+                    style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                   >
                     <div class="progress-shimmer"></div>
                   </div>
@@ -1715,7 +1715,7 @@
     justify-content: center;
     color: #fff;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
     border: none;
     z-index: 100;
   }
@@ -1930,7 +1930,7 @@
     justify-content: center;
     border: none;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   .action-btn svg {
@@ -2088,7 +2088,7 @@
   }
 
   .mobile-player-container.is-dragging {
-    will-change: transform, border-radius;
+    will-change: transform;
   }
 
   .mobile-header-zone {
@@ -2621,10 +2621,12 @@
     top: 0;
     left: 0;
     bottom: 0;
+    width: 100%;
+    transform-origin: left center;
     background: rgba(255, 255, 255, 0.24);
     border-radius: 9999px;
     pointer-events: none;
-    transition: width 150ms linear;
+    transition: transform 150ms linear;
   }
 
   .mobile-view .scrubber-meta-row {
@@ -2699,17 +2701,19 @@
   }
 
   .mobile-view .progress-fill {
+    width: 100%;
     height: 100%;
+    transform-origin: left center;
     background: linear-gradient(
       90deg,
       var(--accent-primary) 0%,
       color-mix(in srgb, var(--accent-primary) 70%, var(--fs-text)) 50%,
       var(--accent-primary) 100%
     );
-    background-size: 200% 100%;
     border-radius: 9999px;
     position: relative;
-    transition: width 100ms linear;
+    overflow: hidden;
+    transition: transform 100ms linear;
   }
 
   .mobile-view .progress-bar.active-seeking .progress-fill {
@@ -2725,16 +2729,15 @@
       rgba(255, 255, 255, 0.28) 50%,
       transparent 100%
     );
-    background-size: 200% 100%;
     animation: shimmer-sheen 3.2s infinite linear;
   }
 
   @keyframes shimmer-sheen {
     0% {
-      background-position: 200% 0;
+      transform: translate3d(-100%, 0, 0);
     }
     100% {
-      background-position: -200% 0;
+      transform: translate3d(100%, 0, 0);
     }
   }
 

@@ -906,6 +906,8 @@
   let isDragging = false;
   let dragGhost: HTMLElement | null = null;
   let dragGrabOffsetY = 0;
+  let dragGhostBaseTop = 0;
+  let dragGhostOffsetY = 0;
   let dragRowHeight = 48;
 
   /** Per-row translateY in px, keyed by actual track index. */
@@ -928,6 +930,8 @@
     const rect = sourceRow.getBoundingClientRect();
     dragRowHeight = rect.height;
     dragGrabOffsetY = clientY - rect.top;
+    dragGhostBaseTop = rect.top;
+    dragGhostOffsetY = 0;
 
     const ghost = sourceRow.cloneNode(true) as HTMLElement;
     ghost.classList.remove("dragging", "drag-over", "playing", "selected");
@@ -942,11 +946,11 @@
       `opacity: 0.95`,
       `border-radius: var(--radius-md, 8px)`,
       `box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.25)`,
-      `transform: rotate(1.5deg) scale(1.02)`,
+      `transform: translate3d(0, 0, 0) rotate(1.5deg) scale(1.02)`,
       `transform-origin: center center`,
       `background: var(--bg-highlight)`,
       `transition: none`,
-      `will-change: top`,
+      `will-change: transform`,
     ].join('; ');
     document.body.appendChild(ghost);
     return ghost;
@@ -985,7 +989,8 @@
 
     // Move ghost
     if (dragGhost) {
-      dragGhost.style.top = `${e.clientY - dragGrabOffsetY}px`;
+      dragGhostOffsetY = e.clientY - dragGrabOffsetY - dragGhostBaseTop;
+      dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) rotate(1.5deg) scale(1.02)`;
     }
 
     // Compute target index from pointer position relative to the scroll container.
@@ -1011,7 +1016,7 @@
     if (dragGhost) {
       dragGhost.style.transition = 'opacity 120ms ease, transform 120ms ease';
       dragGhost.style.opacity = '0';
-      dragGhost.style.transform = 'scale(0.96)';
+      dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) scale(0.96)`;
       const g = dragGhost;
       setTimeout(() => g.remove(), 130);
       dragGhost = null;
@@ -2126,7 +2131,7 @@
     padding: 2px 8px;
     font-size: var(--font-size-xs);
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .advanced-toggle:hover {
@@ -2245,7 +2250,7 @@
   :global(.drag-handle) {
     display: flex; align-items: center; justify-content: center;
     width: 24px; height: 24px; color: var(--text-subdued); cursor: grab; opacity: 0;
-    transition: all var(--transition-fast); flex-shrink: 0;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast); flex-shrink: 0;
     user-select: none; -webkit-user-select: none; touch-action: none;
   }
   :global(.track-row:hover .drag-handle) { opacity: 1; }
@@ -2394,7 +2399,7 @@
     opacity: 1;
     pointer-events: auto;
   }
-  :global(.custom-checkbox) { width: 20px; height: 20px; border: 2px solid var(--border-color); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; transition: all var(--transition-fast); background-color: transparent; position: relative; }
+  :global(.custom-checkbox) { width: 20px; height: 20px; border: 2px solid var(--border-color); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast); background-color: transparent; position: relative; }
   :global(.custom-checkbox:hover) { border-color: var(--accent-primary); background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.1); }
   :global(.custom-checkbox.checked) { background-color: var(--accent-primary); border-color: var(--accent-primary); }
   :global(.custom-checkbox.indeterminate) { background-color: var(--accent-primary); border-color: var(--accent-primary); }

@@ -434,7 +434,7 @@ a:hover {
   height: 36px;
   border-radius: var(--radius-full);
   color: var(--text-secondary);
-  transition: all var(--transition-fast);
+  transition: color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
 }
 
 .icon-btn:hover {
@@ -462,7 +462,7 @@ a:hover {
   color: var(--text-on-accent, #fff);
   font-weight: 600;
   border-radius: var(--radius-full);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
 }
 
 .btn-primary:hover {
@@ -482,7 +482,7 @@ a:hover {
   font-weight: 500;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-full);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
 
 .btn-secondary:hover {
@@ -511,13 +511,21 @@ a:hover {
 
 /* Skeleton loading shimmer */
 .skeleton {
-  background: linear-gradient(90deg,
-      var(--bg-surface) 25%,
-      var(--bg-highlight) 50%,
-      var(--bg-surface) 75%);
-  background-size: 200% 100%;
-  animation: shimmer 1.5s ease-in-out infinite;
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-surface);
   border-radius: var(--radius-md);
+}
+
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg,
+      transparent 0%,
+      var(--bg-highlight) 50%,
+      transparent 100%);
+  animation: shimmer 1.5s ease-in-out infinite;
 }
 
 /* Ripple effect container */
@@ -580,11 +588,11 @@ a:hover {
 
 @keyframes shimmer {
   0% {
-    background-position: -200% 0;
+    transform: translate3d(-100%, 0, 0);
   }
 
   100% {
-    background-position: 200% 0;
+    transform: translate3d(100%, 0, 0);
   }
 }
 
@@ -840,13 +848,26 @@ html.platform-ios {
   --chrome-blur: blur(20px) saturate(165%);
 }
 
+/* Relax heavy per-frame re-blurring on iOS WKWebView during view transitions */
+html.platform-ios.view-transitioning {
+  --chrome-blur: none;
+  --chrome-surface: rgba(22, 22, 27, 0.94);
+}
+
 html.platform-ios[data-theme="light"] {
   --chrome-surface: rgba(255, 255, 255, 0.78);
+}
+
+html.platform-ios.view-transitioning[data-theme="light"] {
+  --chrome-surface: rgba(255, 255, 255, 0.94);
 }
 
 @media (prefers-color-scheme: light) {
   html.platform-ios:not([data-theme="dark"]) {
     --chrome-surface: rgba(255, 255, 255, 0.78);
+  }
+  html.platform-ios.view-transitioning:not([data-theme="dark"]) {
+    --chrome-surface: rgba(255, 255, 255, 0.94);
   }
 }
 

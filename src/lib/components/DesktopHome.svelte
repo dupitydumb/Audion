@@ -72,10 +72,18 @@
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
 
     let homeEl: HTMLDivElement;
-    let scrollRestored = false;
     let currentScrollTop = 0;
+    let deferredLoadTimer: ReturnType<typeof setTimeout> | null = null;
+
+    function restoreHomeScroll(node: HTMLElement) {
+        const saved = getScroll("home");
+        if (saved > 0) {
+            node.scrollTop = saved;
+        }
+    }
 
     onDestroy(() => {
+        if (deferredLoadTimer) clearTimeout(deferredLoadTimer);
         saveScroll("home", currentScrollTop);
     });
 
@@ -88,6 +96,7 @@
     let charts: ChartData[] = [];
     let loadingCharts = false;
     let chartsLoaded = false;
+    let homeSettled = false;
 
     $: chartsSectionVisible = $homeLayout.some((s) => s.id === "charts" && s.visible);
 
@@ -106,18 +115,17 @@
         }
     }
 
-    $: if (chartsSectionVisible && !$appSettings.offlineMode && !chartsLoaded) {
+    $: if (homeSettled && chartsSectionVisible && !$appSettings.offlineMode && !chartsLoaded) {
         void loadChartsIfEnabled();
     }
 
-    onMount(async () => {
-        loadActivityData();
-        const saved = getScroll("home");
-        if (saved > 0 && homeEl) {
-            homeEl.scrollTop = saved;
-        }
-        scrollRestored = true;
-        await loadChartsIfEnabled();
+    onMount(() => {
+        deferredLoadTimer = setTimeout(() => {
+            deferredLoadTimer = null;
+            homeSettled = true;
+            loadActivityData();
+            void loadChartsIfEnabled();
+        }, 180);
     });
 
     // Playback state
@@ -322,9 +330,7 @@
 <div
     class="desktop-home"
     bind:this={homeEl}
-    style="visibility: {scrollRestored || getScroll('home') === 0
-        ? 'visible'
-        : 'hidden'};"
+    use:restoreHomeScroll
     on:scroll={(e) => {
         currentScrollTop = (e.target as HTMLElement).scrollTop;
     }}

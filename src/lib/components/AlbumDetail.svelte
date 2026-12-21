@@ -1063,7 +1063,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .back-btn:hover {
@@ -1183,7 +1183,7 @@
         display: flex;
         align-items: center;
         gap: var(--spacing-sm);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         padding: var(--spacing-sm) var(--spacing-xl);
         border-radius: var(--radius-full);
         font-size: var(--font-size-md);

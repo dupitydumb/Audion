@@ -219,7 +219,7 @@
         background: transparent;
         border: none;
         cursor: pointer;
-        transition: all 0.15s;
+        transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s, transform 0.15s;
         flex-shrink: 0;
     }
 

@@ -646,7 +646,7 @@
         letter-spacing: 0.3px;
         text-transform: uppercase;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         white-space: nowrap;
     }
 
@@ -693,7 +693,7 @@
         font-weight: var(--font-weight-medium);
         color: var(--text-secondary);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .source-menu-item:hover { background: var(--bg-highlight); color: var(--text-primary); }
     .source-menu-item.active { color: var(--text-primary); font-weight: var(--font-weight-semibold); }
@@ -731,7 +731,7 @@
         border-radius: var(--radius-full);
         color: #e05555;
         background: transparent;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         margin-left: 2px;
     }
     .source-menu-delete:hover:not(:disabled) {
@@ -756,7 +756,7 @@
         height: 36px;
         border-radius: var(--radius-full);
         color: var(--text-secondary);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .icon-btn:hover,
     .close-btn:hover {
@@ -856,7 +856,7 @@
         color: var(--text-primary);
         font-size: 0.8rem;
         text-align: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .custom-query-input::placeholder { color: var(--text-subdued); }
     .custom-query-input:focus {
@@ -878,7 +878,7 @@
         font-size: 0.78rem;
         font-weight: 600;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         animation: menuIn 0.15s ease;
     }
     .custom-query-retry:hover { filter: brightness(1.1); }
@@ -918,7 +918,7 @@
         font-size: var(--font-size-xs);
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .source-try-btn:hover { background: var(--accent-primary); color: #fff; border-color: var(--accent-primary); }
 

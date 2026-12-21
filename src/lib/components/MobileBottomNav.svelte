@@ -287,7 +287,7 @@
         z-index: 2;
         pointer-events: none;
         transform: translate3d(calc(var(--active-tab-idx, 0) * 100%), 0, 0);
-        transition: transform 0.28s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)), width 0.25s ease;
+        transition: transform 0.28s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
         will-change: transform;
     }
 

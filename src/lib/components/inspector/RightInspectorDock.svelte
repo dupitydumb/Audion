@@ -1076,7 +1076,7 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    transition: all 0.18s ease;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, opacity 0.18s ease, transform 0.18s ease;
     white-space: nowrap;
   }
 
@@ -1112,7 +1112,7 @@
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .close-btn:hover {
@@ -1245,7 +1245,7 @@
     font-size: 0.76rem;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .quick-action-btn:hover {
@@ -1506,7 +1506,7 @@
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .lyrics-action-btn:hover {
@@ -1532,7 +1532,7 @@
     font-size: 0.82rem;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .empty-import-btn:hover {
@@ -1597,7 +1597,7 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .clear-queue-action:hover {
@@ -1737,7 +1737,7 @@
     font-size: 0.75rem;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .source-pill:hover,
@@ -1825,7 +1825,7 @@
     color: var(--error-color, #e05555);
     cursor: pointer;
     padding: 2px;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .source-menu-delete:hover:not(:disabled) {

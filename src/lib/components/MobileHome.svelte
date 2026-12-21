@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onMount, onDestroy } from "svelte";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { artistPictureCache, getCachedArtistPicture } from "$lib/plugins/artist-picture";
     import {
@@ -93,6 +93,7 @@
     let charts: ChartData[] = [];
     let loadingCharts = false;
     let chartsLoaded = false;
+    let homeSettled = false;
     let expandedCharts: Record<string, boolean> = {};
 
     $: chartsSectionVisible = $homeLayout.some((s) => s.id === "charts" && s.visible);
@@ -112,7 +113,7 @@
         }
     }
 
-    $: if (chartsSectionVisible && !$appSettings.offlineMode && !chartsLoaded) {
+    $: if (homeSettled && chartsSectionVisible && !$appSettings.offlineMode && !chartsLoaded) {
         void loadChartsIfEnabled();
     }
     let hasPluginActions = false;
@@ -225,10 +226,20 @@
         });
     }
 
-    onMount(async () => {
+    let deferredLoadTimer: ReturnType<typeof setTimeout> | null = null;
+
+    onMount(() => {
         hasPluginActions = uiSlotManager.getSlotContent("playerbar:menu").length > 0;
-        loadActivityData();
-        await loadChartsIfEnabled();
+        deferredLoadTimer = setTimeout(() => {
+            deferredLoadTimer = null;
+            homeSettled = true;
+            loadActivityData();
+            void loadChartsIfEnabled();
+        }, 200);
+    });
+
+    onDestroy(() => {
+        if (deferredLoadTimer) clearTimeout(deferredLoadTimer);
     });
 
     $: playingAlbumId = $currentAlbumId;

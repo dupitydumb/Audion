@@ -677,12 +677,12 @@
                             {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
                                 <div
                                     class="progress-buffered"
-                                    style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+                                    style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
                                 ></div>
                             {/if}
                             <div
                                 class="progress-fill"
-                                style="width: {displayProgress * 100}%"
+                                style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                             >
                                 <div class="progress-shimmer"></div>
                             </div>
@@ -1301,7 +1301,7 @@
         align-items: center;
         justify-content: center;
         border-radius: 50%;
-        transition: all 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
         flex-shrink: 0;
         margin-left: 8px;
     }
@@ -1410,7 +1410,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
         z-index: 10;
     }
@@ -1556,10 +1556,12 @@
         left: 0;
         top: 0;
         bottom: 0;
+        width: 100%;
+        transform-origin: left center;
         background-color: color-mix(in srgb, var(--text-primary) 26%, transparent);
         border-radius: var(--radius-full);
         pointer-events: none;
-        transition: width 180ms linear;
+        transition: transform 180ms linear;
     }
 
     .automix-cue-zone {
@@ -1590,14 +1592,16 @@
     }
 
     .progress-bar:not(.live-bar) .progress-fill {
+        width: 100%;
+        transform-origin: left center;
         background: linear-gradient(
             90deg,
             var(--accent-primary) 0%,
             color-mix(in srgb, var(--accent-primary) 70%, var(--text-primary)) 50%,
             var(--accent-primary) 100%
         );
-        background-size: 200% 100%;
         position: relative;
+        overflow: hidden;
     }
 
     .progress-shimmer {
@@ -1609,21 +1613,20 @@
             rgba(255, 255, 255, 0.28) 50%,
             transparent 100%
         );
-        background-size: 200% 100%;
         animation: playerbar-shimmer-sheen 3.2s infinite linear;
     }
 
     @keyframes playerbar-shimmer-sheen {
         0% {
-            background-position: 200% 0;
+            transform: translate3d(-100%, 0, 0);
         }
         100% {
-            background-position: -200% 0;
+            transform: translate3d(100%, 0, 0);
         }
     }
 
     .progress-bar:not(.seeking) .progress-fill {
-        transition: background-color var(--transition-fast), width 100ms linear;
+        transition: background-color var(--transition-fast), transform 100ms linear;
     }
 
     .progress-bar.seeking .progress-fill,
@@ -1764,21 +1767,26 @@
     }
 
     .live-fill {
+        position: relative;
         width: 100% !important;
-        background: linear-gradient(90deg, var(--error-color, #e53935), var(--accent-warning, #ff7043), var(--error-color, #e53935));
-        background-size: 200% 100%;
-        animation: live-bar-shimmer 3s ease-in-out infinite;
+        overflow: hidden;
+        background: var(--error-color, #e53935);
+    }
+
+    .live-fill::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent 0%, var(--accent-warning, #ff7043) 50%, transparent 100%);
+        animation: live-bar-shimmer 2.4s ease-in-out infinite;
     }
 
     @keyframes live-bar-shimmer {
         0% {
-            background-position: 0% 50%;
-        }
-        50% {
-            background-position: 100% 50%;
+            transform: translate3d(-100%, 0, 0);
         }
         100% {
-            background-position: 0% 50%;
+            transform: translate3d(100%, 0, 0);
         }
     }
 
@@ -1861,7 +1869,7 @@
         font-size: var(--font-size-xs);
         height: 30px;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .sleep-preset-btn:hover,
@@ -1897,7 +1905,7 @@
         color: var(--text-subdued);
         font-size: 0.7rem;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .sleep-fade-toggle-row:hover {
@@ -2011,7 +2019,7 @@
         color: var(--text-secondary);
         font-size: var(--font-size-xs);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         text-align: left;
         width: 100%;
         gap: 8px;
@@ -2111,7 +2119,7 @@
         color: var(--text-secondary);
         font-size: var(--font-size-xs);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         text-align: left;
         width: 100%;
     }

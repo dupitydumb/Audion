@@ -1264,7 +1264,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .back-btn:hover {
@@ -1369,7 +1369,7 @@
         color: var(--text-secondary);
         border-bottom: 2px solid transparent;
         margin-bottom: -1px;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .tab:hover {
@@ -1394,7 +1394,7 @@
         display: flex;
         align-items: center;
         gap: var(--spacing-sm);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         padding: var(--spacing-sm) var(--spacing-xl);
         border-radius: var(--radius-full);
         font-size: var(--font-size-md);
@@ -1490,7 +1490,7 @@
         padding: var(--spacing-xs) var(--spacing-md);
         width: fit-content;
         text-decoration: none;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .wiki-link:hover {
@@ -1573,7 +1573,7 @@
         font-size: 0.72rem;
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         white-space: nowrap;
     }
 

@@ -224,7 +224,7 @@
         background: transparent;
         color: inherit;
         font: inherit;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         -webkit-tap-highlight-color: transparent;
     }
 
@@ -248,7 +248,7 @@
         width: 15px; /* Slightly smaller for elegance */
         height: 15px;
         color: var(--text-subdued);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .sync-status.mobile :global(.icon) {

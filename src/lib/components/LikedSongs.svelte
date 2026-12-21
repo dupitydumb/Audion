@@ -422,7 +422,7 @@
             var(--bg-base) 100%
         );
         flex-shrink: 0;
-        transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: background-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), color 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
         transform-origin: center top;
         z-index: 10;
         pointer-events: auto;
@@ -531,7 +531,7 @@
         border-radius: var(--radius-full);
         font-size: 1.05rem;
         cursor: pointer;
-        transition: all var(--transition-normal);
+        transition: background-color var(--transition-normal), border-color var(--transition-normal), color var(--transition-normal), opacity var(--transition-normal), transform var(--transition-normal);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
     }
 
@@ -572,7 +572,7 @@
         border-radius: var(--radius-full);
         font-size: var(--font-size-md);
         cursor: pointer;
-        transition: all var(--transition-normal);
+        transition: background-color var(--transition-normal), border-color var(--transition-normal), color var(--transition-normal), opacity var(--transition-normal), transform var(--transition-normal);
     }
 
     .shuffle-btn:hover:not(:disabled) {

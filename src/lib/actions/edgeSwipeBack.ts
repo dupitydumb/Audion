@@ -39,7 +39,7 @@ export function edgeSwipeBack(node: HTMLElement, initialOptions: EdgeSwipeBackOp
   function applyTransform(x: number, animate: boolean) {
     cancelFrame();
     node.style.transition = animate
-      ? 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s ease'
+      ? 'transform 0.26s cubic-bezier(0.22, 1, 0.36, 1)'
       : 'none';
     if (x <= 0) {
       node.style.transform = '';

@@ -300,7 +300,7 @@
         cursor: pointer;
         padding: 4px;
         border-radius: var(--radius-sm);
-        transition: all 0.2s;
+        transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s;
     }
 
     .close-btn:hover {
@@ -421,7 +421,7 @@
         font-weight: var(--font-weight-medium);
         font-size: var(--font-size-base);
         cursor: pointer;
-        transition: all 0.2s;
+        transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s;
         background-color: var(--accent-primary);
         color: var(--text-on-accent, #000000);
         border: none;
@@ -443,7 +443,7 @@
         font-weight: var(--font-weight-medium);
         font-size: var(--font-size-base);
         cursor: pointer;
-        transition: all 0.2s;
+        transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s;
         background-color: transparent;
         color: var(--text-secondary);
         border: 1px solid var(--border-color);

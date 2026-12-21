@@ -153,9 +153,9 @@
                     </div>
                 </header>
 
-                {#if albumMetaLine}
-                    <p class="spotlight-meta">{albumMetaLine}</p>
-                {/if}
+                <p class="spotlight-meta" aria-hidden={!albumMetaLine}>
+                    {albumMetaLine || "\u00a0"}
+                </p>
 
                 <footer class="spotlight-actions">
                     <button
@@ -377,6 +377,7 @@
 
     .spotlight-meta {
         margin: 0;
+        min-height: 1.25em;
         font-size: var(--font-size-xs);
         color: var(--text-subdued);
         font-variant-numeric: tabular-nums;

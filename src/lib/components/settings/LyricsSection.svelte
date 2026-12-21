@@ -542,7 +542,7 @@
     border: 1px solid rgba(239, 68, 68, 0.3);
     border-radius: var(--radius-sm, 6px);
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .btn-danger-compact:hover:not(:disabled) {

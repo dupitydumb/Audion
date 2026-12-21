@@ -850,6 +850,15 @@
         align-items: flex-start;
         gap: 2px;
     }
+    :global(html.layout-mobile) .lyric-line,
+    :global(html.reduced-effects) .lyric-line {
+        transition:
+            transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+            opacity 0.35s cubic-bezier(0.25, 0.1, 0.25, 1),
+            color 0.35s cubic-bezier(0.25, 0.1, 0.25, 1);
+        filter: none !important;
+    }
+
     .lyric-line:hover { color: var(--text-secondary); filter: blur(0px); opacity: 1; }
 
     /* reducedMotion: keep color/opacity grading , drop blur/transform/text-shadow */
@@ -937,7 +946,7 @@
     .lyrics-lines.mode-dynamic .lyric-line:not(.opposite):not(.opposite-bg) .primary-words,
     .lyrics-lines.mode-dynamic .lyric-line:not(.opposite):not(.opposite-bg) .bg-vocal {
         left: 50%;
-        transform: translateX(-50%);
+        transform: translate3d(-50%, 0, 0);
     }
     .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) {
         text-align: left;
@@ -946,7 +955,7 @@
     .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) .primary-words,
     .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) .bg-vocal {
         left: 0;
-        transform: translateX(0);
+        transform: translate3d(0, 0, 0);
     }
 
     /* ------------------------------------------------------------------ */
@@ -1092,12 +1101,12 @@
         display: block;
         position: relative;
         left: 0;
-        transform: translateX(0);
+        transform: translate3d(0, 0, 0);
     }
     .lyrics-lines.switching-mode .primary-words {
-        will-change: left, transform;
-        transition: left 1s cubic-bezier(0.175, 0.885, 0.32, 1.275),
-                    transform 1s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        will-change: transform;
+        transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     /* ------------------------------------------------------------------ */
@@ -1113,12 +1122,12 @@
         font-weight: var(--font-weight-semibold);
         position: relative;
         left: 0;
-        transform: translateX(0);
+        transform: translate3d(0, 0, 0);
     }
     .lyrics-lines.switching-mode .bg-vocal {
-        will-change: left, transform;
-        transition: left 1s cubic-bezier(0.175, 0.885, 0.32, 1.275),
-                    transform 1s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        will-change: transform;
+        transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+                    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .lyric-line.active .bg-vocal { opacity: 0.7; }
 </style>

@@ -700,10 +700,10 @@
         {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
           <div
             class="mini-progress-buffered"
-            style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+            style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
           ></div>
         {/if}
-        <div class="mini-progress-fill" style="width: {$progress * 100}%"></div>
+        <div class="mini-progress-fill" style="transform: scaleX({Math.min(1, Math.max(0, $progress))})"></div>
       {/if}
     </div>
 
@@ -1000,41 +1000,50 @@
     left: 0;
     top: 0;
     bottom: 0;
+    width: 100%;
+    transform-origin: left center;
     background: color-mix(in srgb, var(--text-primary) 26%, transparent);
-    transition: width 180ms linear;
+    transition: transform 180ms linear;
     border-radius: 0 2px 2px 0;
     pointer-events: none;
   }
 
   .mini-progress-fill {
     position: relative;
+    width: 100%;
     height: 100%;
+    transform-origin: left center;
     background: var(--accent-primary);
-    transition: width 100ms linear;
+    transition: transform 100ms linear;
     border-radius: 0 2px 2px 0;
   }
 
   .mini-progress-fill.live {
     width: 100%;
+    transform: none !important;
+    background: var(--error-color, #e53935);
+    overflow: hidden;
+  }
+
+  .mini-progress-fill.live::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--error-color, #e53935),
-      var(--accent-warning, #ff7043),
-      var(--error-color, #e53935)
+      transparent 0%,
+      var(--accent-warning, #ff7043) 50%,
+      transparent 100%
     );
-    background-size: 200% 100%;
-    animation: mini-live-shimmer 3s ease-in-out infinite;
+    animation: mini-live-shimmer 2.4s ease-in-out infinite;
   }
 
   @keyframes mini-live-shimmer {
     0% {
-      background-position: 0% 50%;
-    }
-    50% {
-      background-position: 100% 50%;
+      transform: translate3d(-100%, 0, 0);
     }
     100% {
-      background-position: 0% 50%;
+      transform: translate3d(100%, 0, 0);
     }
   }
 
@@ -1379,15 +1388,23 @@
   }
 
   .wide-slider-fill.live {
+    position: relative;
     width: 100%;
+    overflow: hidden;
+    background: var(--error-color, #e53935);
+  }
+
+  .wide-slider-fill.live::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--error-color, #e53935),
-      var(--accent-warning, #ff7043),
-      var(--error-color, #e53935)
+      transparent 0%,
+      var(--accent-warning, #ff7043) 50%,
+      transparent 100%
     );
-    background-size: 200% 100%;
-    animation: mini-live-shimmer 3s ease-in-out infinite;
+    animation: mini-live-shimmer 2.4s ease-in-out infinite;
   }
 
   .wide-slider-thumb {

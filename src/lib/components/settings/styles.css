@@ -65,7 +65,7 @@ html.layout-mobile .view-header h1 {
   border: none;
   cursor: pointer;
   color: var(--text-secondary);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   text-align: left;
   border-radius: var(--radius-md);
 }
@@ -209,7 +209,7 @@ html.layout-mobile .view-header h1 {
   background-color: var(--bg-surface);
   border-radius: var(--radius-md);
   color: var(--text-secondary);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   border: 2px solid transparent;
 }
 
@@ -244,7 +244,7 @@ html.layout-mobile .view-header h1 {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   border: 2px solid transparent;
   width: 100%;
   max-width: 48px;
@@ -315,7 +315,7 @@ html.layout-mobile .view-header h1 {
   color: var(--text-on-accent, #fff);
   font-weight: var(--font-weight-semibold);
   border-radius: var(--radius-sm);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .add-btn:hover {
@@ -738,7 +738,7 @@ html.layout-mobile .eq-q-slider::-moz-range-thumb {
   border: 1px solid var(--border-color);
   border-radius: 100px;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -775,7 +775,7 @@ html.layout-mobile .eq-q-slider::-moz-range-thumb {
   font-weight: var(--font-weight-semibold);
   padding: 5px 10px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s;
 }
 
 .btn-text-small:hover {
@@ -878,7 +878,7 @@ html.layout-mobile .eq-q-slider::-moz-range-thumb {
   font-family: inherit;
   cursor: pointer;
   width: 100%;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   min-height: 0 !important;
   /* Reset touch target min-height for cards */
 }
@@ -1231,7 +1231,7 @@ html.layout-mobile .accordion-title {
   cursor: pointer;
   padding: 8px 14px;
   flex-shrink: 0;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .selector-btn:hover {
@@ -1401,7 +1401,7 @@ html.layout-mobile .accordion-title {
   background: var(--surface-subtle, rgba(255, 255, 255, 0.02));
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
 }
 
 .account-option-card:hover {
@@ -1551,7 +1551,7 @@ html.layout-mobile .account-options-grid {
   color: var(--text-primary);
   text-decoration: none;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   background: transparent;
 }
 
@@ -1906,7 +1906,7 @@ html.layout-mobile .account-options-grid {
   cursor: pointer;
   padding: var(--spacing-xs);
   border-radius: var(--radius-sm);
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .modal-close:hover {
@@ -2013,7 +2013,7 @@ html.layout-mobile .account-options-grid {
   border-radius: var(--radius-sm);
   font-weight: var(--font-weight-medium);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .cancel-btn:hover:not(:disabled) {
@@ -2033,7 +2033,7 @@ html.layout-mobile .account-options-grid {
   border-radius: var(--radius-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .confirm-danger-btn:hover:not(:disabled) {
@@ -2134,7 +2134,7 @@ html.layout-mobile .setting-select {
   border-radius: var(--radius-sm);
   font-size: var(--font-size-base);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .reset-btn:hover:not(:disabled) {
@@ -2221,7 +2221,7 @@ html.layout-mobile .setting-select {
   border: 1px solid var(--border-color);
   cursor: pointer;
   padding: 0;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.3s cubic-bezier(0.4, 0, 0.2, 1), color 0.3s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.3s cubic-bezier(0.4, 0, 0.2, 1), transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   flex-shrink: 0;
 }
 
@@ -2312,7 +2312,7 @@ html.layout-mobile .setting-select {
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
   border-radius: calc(var(--radius-lg) - 2px);
-  transition: all 0.2s ease;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3433,7 +3433,7 @@ html.layout-mobile .device-info-popover {
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   white-space: nowrap;
 }
 
@@ -3517,7 +3517,7 @@ html.layout-mobile .device-info-popover {
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
   padding: 5px 10px;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
 }
 
 .lyrics-priority-clear:hover {
@@ -3556,7 +3556,7 @@ html.layout-mobile .device-info-popover {
   background: rgba(220, 53, 69, 0.1);
   color: var(--error-color);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   margin-left: auto;
 }
 

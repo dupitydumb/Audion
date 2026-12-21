@@ -252,7 +252,7 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     background: rgba(255, 255, 255, 0.06);
     color: var(--text-secondary, rgba(255, 255, 255, 0.75));
-    transition: all var(--transition-fast, 150ms ease);
+    transition: background-color var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease), color var(--transition-fast, 150ms ease), opacity var(--transition-fast, 150ms ease), transform var(--transition-fast, 150ms ease);
     cursor: default;
     user-select: none;
     -webkit-tap-highlight-color: transparent;

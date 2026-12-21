@@ -1117,7 +1117,7 @@
         align-items: center;
         justify-content: center;
         color: white;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         border: 1px solid rgba(255, 255, 255, 0.15);
     }
 

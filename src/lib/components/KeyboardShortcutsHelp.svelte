@@ -547,7 +547,7 @@
         font-weight: var(--font-weight-medium);
         color: var(--text-secondary);
         border: 1px solid var(--bg-highlight);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .edit-btn:hover,
@@ -576,7 +576,7 @@
         padding: var(--spacing-xs);
         border-radius: var(--radius-sm);
         color: var(--text-secondary);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .close-btn:hover {
@@ -706,7 +706,7 @@
         border: 1px dashed var(--text-subdued);
         background: transparent;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .key-capture-btn:hover {
@@ -735,7 +735,7 @@
         border-radius: var(--radius-sm);
         border: 1px solid var(--bg-highlight);
         color: var(--text-subdued);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
     }
 
@@ -769,7 +769,7 @@
         border-radius: var(--radius-sm);
         border: 1px solid var(--bg-highlight);
         color: var(--text-subdued);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
     }
 
