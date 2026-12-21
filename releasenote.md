@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- **Restored Home page transition**: Returning to the redesigned Home screen now animates in smoothly from the first frame instead of flashing hidden while restoring scroll position, and avoids mid-transition layout jumps as album metadata and activity shelves load.
 - **Discover now shows the right album name on the All tab**: When searching with YouTube Music (or another provider that leaves album names out of general results), Audion automatically fills in the real album names so songs no longer show up as **Unknown Album**.
 - **Fewer crashes and safer recovery**: Fixed duplicate-item errors that could crash pages like the Equalizer and Discover. If a screen ever runs into an unexpected error, your music keeps playing and you can return home or retry without restarting the app.
 - **Covers recover automatically when blocked**: When an online album cover or artist photo fails to load or gets rate-limited, Audion now automatically looks for another copy from your other enabled music/cover sources so you don't get stuck with missing artwork.
@@ -39,6 +40,7 @@
 
 ### Mobile & UI Improvements
 
+- **Smoother 60 fps+ mobile & iOS animations**: Moved page transitions, the collapsing Library top bar, playback progress and shimmer bars, drag-to-reorder previews, edge swipe-back, synced lyrics transitions, and iOS full-screen player transitions onto the GPU compositor while relaxing iOS backdrop blur during view switches for smoother native refresh-rate motion.
 - **Fresh Homepage Design**: Enjoy a new featured spotlight at the top, more varied music shelves, and a dedicated **Top Artists** row so your favorite music is easier to jump back into.
 - **Upgraded Share Cards**: The share screen for songs, albums, playlists, and lyrics is easier to navigate and customize, with new **Vivid** and **Paper** styles, popular font options, and a text color picker so your text always stays readable against any cover art.
 - **One-Click Save on Discover**: You can now save songs you find in Discover straight to your library using the new **`+`** button on each row or the **Save to Library** menu option. Saved songs show a checkmark automatically.
