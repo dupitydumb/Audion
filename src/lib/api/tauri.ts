@@ -1790,6 +1790,34 @@ export async function refreshLibraryMetadata(): Promise<MetadataRefreshResult> {
     return await invoke('refresh_library_metadata');
 }
 
+export interface EnrichedField {
+    value: string;
+    source: string;
+}
+
+export interface MultiProviderEnrichment {
+    found: boolean;
+    providers_matched: string[];
+    fields: Record<string, EnrichedField>;
+    cover_url: string | null;
+}
+
+/**
+ * Non-destructive multi-provider metadata lookup across MusicBrainz, Deezer, iTunes, and Discogs
+ * (all free, no API keys required).
+ */
+export async function lookupTrackMetadataAll(
+    artist: string,
+    title: string,
+    album?: string | null,
+): Promise<MultiProviderEnrichment> {
+    return await invoke('lookup_track_metadata_all', {
+        artist,
+        title,
+        album: album ?? null,
+    });
+}
+
 /**
  * Non-destructive MusicBrainz lookup returning rich recording + release tags for preview.
  */

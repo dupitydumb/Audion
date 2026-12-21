@@ -14,9 +14,9 @@
         updateTrackMetadata,
         setTrackRating,
         reextractTrackMetadata,
-        lookupTrackMetadataMb,
+        lookupTrackMetadataAll,
         type Track,
-        type MbRichEnrichment,
+        type MultiProviderEnrichment,
     } from "$lib/api/tauri";
     import { patchTrackInStore } from "$lib/stores/library";
     import { currentTrack } from "$lib/stores/player";
@@ -46,7 +46,7 @@
     $: if (track && track.id !== activeTrack?.id) {
         activeTrack = track;
         exitEditMode();
-        mbPreview = null;
+        enrichPreview = null;
     }
 
     let activeTab: ModalTab = "metadata";
@@ -75,10 +75,10 @@
     let newCustomKey = "";
     let newCustomValue = "";
 
-    // MusicBrainz preview state
-    let lookingUpMb = false;
-    let mbPreview: MbRichEnrichment | null = null;
-    let mbSelectedFields: Record<string, boolean> = {};
+    // Multi-provider enricher preview state
+    let lookingUpEnrich = false;
+    let enrichPreview: MultiProviderEnrichment | null = null;
+    let enrichSelectedFields: Record<string, boolean> = {};
 
     const EDITABLE_STANDARD_FIELDS: Array<{ key: string; labelKey: string; fallback: string; placeholder?: string }> = [
         { key: "AlbumArtist", labelKey: "metadata.field.AlbumArtist", fallback: "Album Artist" },
@@ -375,92 +375,186 @@
         }
     }
 
-    // ── MusicBrainz Enricher Preview ──────────────────────────────────────────
+    // ── Multi-Provider Enricher Preview (MusicBrainz + Deezer + iTunes + Discogs) ─
 
-    interface MbDiffRow {
+    interface EnrichDiffRow {
         id: string;
         label: string;
         current: string;
         proposed: string;
+        source: string;
     }
 
-    function buildMbDiffRows(preview: MbRichEnrichment | null): MbDiffRow[] {
+    const ENRICH_FIELD_ORDER: Array<{ id: string; fallback: string }> = [
+        { id: "title", fallback: "Title" },
+        { id: "artist", fallback: "Artist" },
+        { id: "album", fallback: "Album" },
+        { id: "AlbumArtist", fallback: "Album Artist" },
+        { id: "Genre", fallback: "Genre" },
+        { id: "STYLE", fallback: "Style" },
+        { id: "Year", fallback: "Year" },
+        { id: "ReleaseDate", fallback: "Release Date" },
+        { id: "Bpm", fallback: "BPM" },
+        { id: "Label", fallback: "Label" },
+        { id: "CatalogNumber", fallback: "Catalog #" },
+        { id: "ReleaseCountry", fallback: "Country" },
+        { id: "OriginalMediaType", fallback: "Media Type" },
+        { id: "Barcode", fallback: "Barcode" },
+        { id: "track_number", fallback: "Track #" },
+        { id: "TrackTotal", fallback: "Total Tracks" },
+        { id: "disc_number", fallback: "Disc #" },
+        { id: "DiscTotal", fallback: "Total Discs" },
+        { id: "Composer", fallback: "Composer" },
+        { id: "Producer", fallback: "Producer" },
+        { id: "Engineer", fallback: "Engineer" },
+        { id: "MixEngineer", fallback: "Mix Engineer" },
+        { id: "Remixer", fallback: "Remixer" },
+        { id: "Conductor", fallback: "Conductor" },
+        { id: "ParentalAdvisory", fallback: "Parental Advisory" },
+        { id: "Isrc", fallback: "ISRC" },
+        { id: "MusicBrainzRecordingId", fallback: "MB Recording ID" },
+        { id: "MusicBrainzReleaseId", fallback: "MB Release ID" },
+        { id: "MusicBrainzArtistId", fallback: "MB Artist ID" },
+        { id: "Rating", fallback: "Rating" },
+    ];
+
+    function getCurrentFieldValue(fieldId: string): string {
+        switch (fieldId) {
+            case "title":
+                return activeTrack.title ?? "";
+            case "artist":
+                return activeTrack.artist ?? "";
+            case "album":
+                return activeTrack.album ?? "";
+            case "track_number":
+                return activeTrack.track_number ? String(activeTrack.track_number) : "";
+            case "disc_number":
+                return activeTrack.disc_number ? String(activeTrack.disc_number) : "";
+            case "Rating":
+                return parsed.rating ? String(parsed.rating) : "";
+            default:
+                return parsed.rawTags[fieldId] ?? "";
+        }
+    }
+
+    function buildEnrichDiffRows(preview: MultiProviderEnrichment | null): EnrichDiffRow[] {
         if (!preview || !preview.found) return [];
-        const candidates: Array<{ id: string; label: string; current: string; proposed: string | null }> = [
-            { id: "title", label: $_("metadata.field.TrackTitle", { default: "Title" }), current: activeTrack.title ?? "", proposed: preview.title },
-            { id: "artist", label: $_("metadata.field.TrackArtist", { default: "Artist" }), current: activeTrack.artist ?? "", proposed: preview.artist },
-            { id: "album", label: $_("metadata.field.AlbumTitle", { default: "Album" }), current: activeTrack.album ?? "", proposed: preview.album },
-            { id: "AlbumArtist", label: $_("metadata.field.AlbumArtist", { default: "Album Artist" }), current: parsed.rawTags.AlbumArtist ?? "", proposed: preview.album_artist },
-            { id: "Year", label: $_("metadata.field.Year", { default: "Year" }), current: parsed.rawTags.Year ?? "", proposed: preview.year },
-            { id: "ReleaseDate", label: $_("metadata.field.ReleaseDate", { default: "Release Date" }), current: parsed.rawTags.ReleaseDate ?? "", proposed: preview.release_date },
-            { id: "Genre", label: $_("metadata.field.Genre", { default: "Genre" }), current: parsed.rawTags.Genre ?? "", proposed: preview.genre },
-            { id: "Label", label: $_("metadata.field.Label", { default: "Label" }), current: parsed.rawTags.Label ?? "", proposed: preview.label },
-            { id: "CatalogNumber", label: $_("metadata.field.CatalogNumber", { default: "Catalog #" }), current: parsed.rawTags.CatalogNumber ?? "", proposed: preview.catalog_number },
-            { id: "ReleaseCountry", label: $_("metadata.field.ReleaseCountry", { default: "Country" }), current: parsed.rawTags.ReleaseCountry ?? "", proposed: preview.country },
-            { id: "track_number", label: $_("metadata.field.TrackNumber", { default: "Track #" }), current: activeTrack.track_number ? String(activeTrack.track_number) : "", proposed: preview.track_number ? String(preview.track_number) : null },
-            { id: "TrackTotal", label: $_("metadata.field.TrackTotal", { default: "Total Tracks" }), current: parsed.rawTags.TrackTotal ?? "", proposed: preview.track_total ? String(preview.track_total) : null },
-            { id: "disc_number", label: $_("metadata.field.DiscNumber", { default: "Disc #" }), current: activeTrack.disc_number ? String(activeTrack.disc_number) : "", proposed: preview.disc_number ? String(preview.disc_number) : null },
-            { id: "Isrc", label: $_("metadata.field.Isrc", { default: "ISRC" }), current: parsed.rawTags.Isrc ?? "", proposed: preview.isrc },
-            { id: "MusicBrainzRecordingId", label: $_("metadata.field.MusicBrainzRecordingId", { default: "MB Recording ID" }), current: parsed.rawTags.MusicBrainzRecordingId ?? "", proposed: preview.mb_recording_id },
-            { id: "MusicBrainzReleaseId", label: $_("metadata.field.MusicBrainzReleaseId", { default: "MB Release ID" }), current: parsed.rawTags.MusicBrainzReleaseId ?? "", proposed: preview.mb_release_id },
-        ];
-        return candidates
-            .filter((c) => c.proposed && c.proposed.trim() !== "" && c.proposed.trim() !== c.current.trim())
-            .map((c) => ({
-                id: c.id,
-                label: c.label,
-                current: c.current,
-                proposed: c.proposed!.trim(),
-            }));
+        const rows: EnrichDiffRow[] = [];
+        const seen = new Set<string>();
+
+        for (const spec of ENRICH_FIELD_ORDER) {
+            const hit = preview.fields[spec.id];
+            if (!hit || !hit.value.trim()) continue;
+            seen.add(spec.id);
+            const current = getCurrentFieldValue(spec.id);
+            if (hit.value.trim() === current.trim()) continue;
+            const i18nKey =
+                spec.id === "title"
+                    ? "metadata.field.TrackTitle"
+                    : spec.id === "artist"
+                      ? "metadata.field.TrackArtist"
+                      : spec.id === "album"
+                        ? "metadata.field.AlbumTitle"
+                        : spec.id === "track_number"
+                          ? "metadata.field.TrackNumber"
+                          : spec.id === "disc_number"
+                            ? "metadata.field.DiscNumber"
+                            : `metadata.field.${spec.id}`;
+            rows.push({
+                id: spec.id,
+                label: $_(i18nKey, { default: spec.fallback }),
+                current,
+                proposed: hit.value.trim(),
+                source: hit.source,
+            });
+        }
+
+        // Include any extra fields returned by providers outside ENRICH_FIELD_ORDER
+        for (const [id, hit] of Object.entries(preview.fields)) {
+            if (seen.has(id) || !hit?.value?.trim()) continue;
+            const current = getCurrentFieldValue(id);
+            if (hit.value.trim() === current.trim()) continue;
+            rows.push({
+                id,
+                label: $_(`metadata.field.${id}`, { default: formatMetadataKey(id) }),
+                current,
+                proposed: hit.value.trim(),
+                source: hit.source,
+            });
+        }
+
+        return rows;
     }
 
-    $: mbDiffRows = buildMbDiffRows(mbPreview);
+    $: enrichDiffRows = buildEnrichDiffRows(enrichPreview);
 
-    async function handleLookupMusicBrainz() {
-        if (lookingUpMb) return;
+    async function handleLookupEnrich() {
+        if (lookingUpEnrich) return;
         const artist = activeTrack.artist?.trim();
         const title = activeTrack.title?.trim();
         if (!artist || !title) {
-            addToast($_("metadata.mbNeedsArtistTitle", { default: "Track needs both Artist and Title for MusicBrainz lookup" }), "info");
+            addToast(
+                $_("metadata.enrichNeedsArtistTitle", {
+                    default: "Track needs both Artist and Title to fetch metadata",
+                }),
+                "info",
+            );
             return;
         }
-        lookingUpMb = true;
-        mbPreview = null;
+        lookingUpEnrich = true;
+        enrichPreview = null;
         try {
-            const res = await lookupTrackMetadataMb(artist, title, activeTrack.album);
+            const res = await lookupTrackMetadataAll(artist, title, activeTrack.album);
             if (!res.found) {
-                addToast($_("metadata.mbNoMatch", { default: "No matching recording found on MusicBrainz" }), "info");
+                addToast(
+                    $_("metadata.enrichNoMatch", {
+                        default: "No matching metadata found across providers",
+                    }),
+                    "info",
+                );
                 return;
             }
-            mbPreview = res;
-            const rows = buildMbDiffRows(res);
+            enrichPreview = res;
+            const rows = buildEnrichDiffRows(res);
             if (rows.length === 0) {
-                addToast($_("metadata.mbAlreadyUpToDate", { default: "Track metadata already matches MusicBrainz" }), "success");
-                mbPreview = null;
+                addToast(
+                    $_("metadata.enrichAlreadyUpToDate", {
+                        default: "Track metadata is already up to date",
+                    }),
+                    "success",
+                );
+                enrichPreview = null;
                 return;
             }
             const nextSel: Record<string, boolean> = {};
-            // Pre-check fields that are currently empty; let user opt into overwriting existing fields
+            // Pre-check missing fields (keep community Rating opt-in so personal ratings aren't overwritten)
             for (const row of rows) {
-                nextSel[row.id] = row.current.trim() === "";
+                nextSel[row.id] = row.current.trim() === "" && row.id !== "Rating";
             }
             if (!Object.values(nextSel).some(Boolean)) {
-                for (const row of rows) nextSel[row.id] = true;
+                for (const row of rows) {
+                    if (row.id !== "Rating") nextSel[row.id] = true;
+                }
             }
-            mbSelectedFields = nextSel;
+            enrichSelectedFields = nextSel;
         } catch (err) {
-            console.error("[MetadataModal] MusicBrainz lookup failed:", err);
-            addToast($_("metadata.mbLookupFailed", { default: "MusicBrainz lookup failed" }), "error");
+            console.error("[MetadataModal] Multi-provider lookup failed:", err);
+            addToast(
+                $_("metadata.enrichFailed", {
+                    default: "Metadata lookup failed",
+                }),
+                "error",
+            );
         } finally {
-            lookingUpMb = false;
+            lookingUpEnrich = false;
         }
     }
 
-    async function handleApplyMbPreview() {
-        if (!mbPreview || savingTags) return;
-        const selected = mbDiffRows.filter((r) => mbSelectedFields[r.id]);
+    async function handleApplyEnrichPreview() {
+        if (!enrichPreview || savingTags) return;
+        const selected = enrichDiffRows.filter((r) => enrichSelectedFields[r.id]);
         if (selected.length === 0) {
-            mbPreview = null;
+            enrichPreview = null;
             return;
         }
         savingTags = true;
@@ -505,17 +599,17 @@
                 isLocalTrack && $appSettings.writeMetadataToFile,
             );
             applyTrackUpdate(updated);
-            mbPreview = null;
+            enrichPreview = null;
             addToast(
-                $_("metadata.mbApplied", {
+                $_("metadata.enrichApplied", {
                     values: { count: selected.length },
-                    default: `Applied ${selected.length} fields from MusicBrainz`,
+                    default: `Applied ${selected.length} enriched field(s)`,
                 }),
                 "success",
                 2500,
             );
         } catch (err) {
-            console.error("[MetadataModal] Apply MusicBrainz failed:", err);
+            console.error("[MetadataModal] Apply enrichment failed:", err);
             addToast($_("metadata.saveFailed", { default: "Failed to save metadata" }), "error");
         } finally {
             savingTags = false;
@@ -665,14 +759,14 @@
                         <button
                             type="button"
                             class="action-btn"
-                            disabled={lookingUpMb || $appSettings.offlineMode}
-                            on:click={handleLookupMusicBrainz}
+                            disabled={lookingUpEnrich || $appSettings.offlineMode}
+                            on:click={handleLookupEnrich}
                         >
-                            <Icon name={lookingUpMb ? "loader" : "sparkles"} size={14} />
+                            <Icon name={lookingUpEnrich ? "loader" : "sparkles"} size={14} />
                             <span>
-                                {lookingUpMb
+                                {lookingUpEnrich
                                     ? $_("metadata.lookingUpMb", { default: "Looking up…" })
-                                    : $_("metadata.enrichMb", { default: "Enrich via MusicBrainz" })}
+                                    : $_("metadata.enrichAll", { default: "Enrich Metadata" })}
                             </span>
                         </button>
                         {#if isLocalTrack}
@@ -695,24 +789,29 @@
                     {/if}
                 </div>
 
-                <!-- MusicBrainz preview diff card -->
-                {#if mbPreview && mbDiffRows.length > 0 && !editMode}
+                <!-- Multi-provider preview diff card -->
+                {#if enrichPreview && enrichDiffRows.length > 0 && !editMode}
                     <section class="mb-preview-card">
                         <div class="mb-preview-header">
                             <div>
-                                <h4>{$_("metadata.mbPreviewTitle", { default: "MusicBrainz Match Found" })}</h4>
+                                <h4>{$_("metadata.enrichPreviewTitle", { default: "Enriched Metadata Found" })}</h4>
+                                <div class="provider-pills">
+                                    {#each enrichPreview.providers_matched as prov}
+                                        <span class="provider-pill">{prov}</span>
+                                    {/each}
+                                </div>
                                 <p>{$_("metadata.mbPreviewHint", { default: "Select the fields you want to apply:" })}</p>
                             </div>
-                            <button type="button" class="icon-btn-sm" on:click={() => (mbPreview = null)} aria-label="Dismiss">
+                            <button type="button" class="icon-btn-sm" on:click={() => (enrichPreview = null)} aria-label="Dismiss">
                                 <Icon name="x" size={14} />
                             </button>
                         </div>
                         <div class="mb-diff-list">
-                            {#each mbDiffRows as row}
+                            {#each enrichDiffRows as row}
                                 <label class="mb-diff-row">
                                     <input
                                         type="checkbox"
-                                        bind:checked={mbSelectedFields[row.id]}
+                                        bind:checked={enrichSelectedFields[row.id]}
                                     />
                                     <span class="mb-diff-key">{row.label}</span>
                                     <span class="mb-diff-vals">
@@ -721,19 +820,20 @@
                                             <span class="mb-arrow">→</span>
                                         {/if}
                                         <span class="mb-new">{row.proposed}</span>
+                                        <span class="source-tag">{row.source}</span>
                                     </span>
                                 </label>
                             {/each}
                         </div>
                         <div class="mb-preview-actions">
-                            <button type="button" class="action-btn" on:click={() => (mbPreview = null)}>
+                            <button type="button" class="action-btn" on:click={() => (enrichPreview = null)}>
                                 {$_("common.cancel", { default: "Cancel" })}
                             </button>
                             <button
                                 type="button"
                                 class="action-btn primary"
                                 disabled={savingTags}
-                                on:click={handleApplyMbPreview}
+                                on:click={handleApplyEnrichPreview}
                             >
                                 <Icon name="check" size={14} />
                                 <span>{$_("metadata.applySelected", { default: "Apply Selected" })}</span>
@@ -1373,6 +1473,34 @@
     .mb-new {
         color: var(--text-primary);
         font-weight: var(--font-weight-medium);
+    }
+
+    .provider-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.3rem;
+        margin-top: 0.3rem;
+    }
+
+    .provider-pill {
+        font-size: 0.66rem;
+        font-weight: var(--font-weight-semibold);
+        padding: 0.1rem 0.42rem;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
+        color: var(--accent-primary);
+    }
+
+    .source-tag {
+        font-size: 0.64rem;
+        font-weight: var(--font-weight-semibold);
+        padding: 0.06rem 0.36rem;
+        border-radius: var(--radius-sm);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        color: var(--text-subdued);
+        margin-left: auto;
+        flex-shrink: 0;
     }
 
     .mb-preview-actions {

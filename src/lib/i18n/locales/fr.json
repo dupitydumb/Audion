@@ -1278,6 +1278,13 @@
     "reloadFromFileHint": "Relire tous les tags intégrés depuis le fichier audio",
     "reloadedFromFile": "Tags rechargés depuis le fichier",
     "enrichMb": "Enrichir via MusicBrainz",
+    "enrichAll": "Enrichir les métadonnées",
+    "enrichPreviewTitle": "Métadonnées trouvées",
+    "enrichNeedsArtistTitle": "La piste doit avoir un artiste et un titre pour rechercher des métadonnées",
+    "enrichNoMatch": "Aucune correspondance trouvée auprès des fournisseurs",
+    "enrichAlreadyUpToDate": "Les métadonnées de la piste sont déjà à jour",
+    "enrichFailed": "Échec de la recherche de métadonnées",
+    "enrichApplied": "{count} champ(s) appliqué(s)",
     "lookingUpMb": "Recherche…",
     "mbPreviewTitle": "Correspondance MusicBrainz trouvée",
     "mbPreviewHint": "Sélectionnez les champs à appliquer :",
@@ -1323,7 +1330,15 @@
       "ReplayGainAlbumGain": "Gain album",
       "ReplayGainAlbumPeak": "Pic album",
       "MusicBrainzRecordingId": "ID enregistrement MB",
-      "MusicBrainzReleaseId": "ID édition MB"
+      "MusicBrainzReleaseId": "ID édition MB",
+      "MusicBrainzArtistId": "ID artiste MB",
+      "STYLE": "Style",
+      "Barcode": "Code-barres",
+      "OriginalMediaType": "Support",
+      "Engineer": "Ingénieur",
+      "MixEngineer": "Ingénieur mixage",
+      "Remixer": "Remixeur",
+      "ParentalAdvisory": "Avertissement"
     }
   },
   "nav": {

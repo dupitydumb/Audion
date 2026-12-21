@@ -1278,6 +1278,13 @@
     "reloadFromFileHint": "Повторно считать все встроенные теги из аудиофайла на диске",
     "reloadedFromFile": "Теги перечитаны из файла",
     "enrichMb": "Обогатить через MusicBrainz",
+    "enrichAll": "Обогатить метаданные",
+    "enrichPreviewTitle": "Найдены метаданные",
+    "enrichNeedsArtistTitle": "Для поиска метаданных нужны Исполнитель и Название",
+    "enrichNoMatch": "Совпадения у провайдеров не найдены",
+    "enrichAlreadyUpToDate": "Метаданные трека уже актуальны",
+    "enrichFailed": "Ошибка поиска метаданных",
+    "enrichApplied": "Применено полей: {count}",
     "lookingUpMb": "Поиск…",
     "mbPreviewTitle": "Найдено совпадение на MusicBrainz",
     "mbPreviewHint": "Выберите поля для применения:",
@@ -1323,7 +1330,15 @@
       "ReplayGainAlbumGain": "Усиление альбома",
       "ReplayGainAlbumPeak": "Пик альбома",
       "MusicBrainzRecordingId": "ID записи MB",
-      "MusicBrainzReleaseId": "ID релиза MB"
+      "MusicBrainzReleaseId": "ID релиза MB",
+      "MusicBrainzArtistId": "ID исполнителя MB",
+      "STYLE": "Стиль",
+      "Barcode": "Штрихкод",
+      "OriginalMediaType": "Носитель",
+      "Engineer": "Инженер",
+      "MixEngineer": "Инженер сведения",
+      "Remixer": "Ремиксер",
+      "ParentalAdvisory": "Возрастной рейтинг"
     }
   },
   "nav": {
