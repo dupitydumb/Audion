@@ -12,6 +12,7 @@
   } from "$lib/api/tauri";
   import Icon from "$lib/components/Icon.svelte";
   import { seenHints, dismissHint } from "$lib/stores/onboarding";
+  import { parseTrackMetadata } from "$lib/utils/metadata";
 
   export let track: Track | null = null;
   export let variant: "compact" | "pill" | "full" = "pill";
@@ -173,8 +174,9 @@
 
   $: hasCodec = !!codec && !EMPTY_CODECS.has(codec);
 
-  $: bitDepth = effectiveTelemetry?.bit_depth ?? null;
-  $: sampleRate = effectiveTelemetry?.sample_rate ?? null;
+  $: parsedTech = parseTrackMetadata(activeTrack).tech;
+  $: bitDepth = effectiveTelemetry?.bit_depth ?? parsedTech?.bit_depth ?? null;
+  $: sampleRate = effectiveTelemetry?.sample_rate ?? parsedTech?.sample_rate ?? null;
 
   $: isHiRes =
     (sampleRate !== null && sampleRate > 48000) ||

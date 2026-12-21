@@ -8,19 +8,123 @@
         responsiveModalOutTransition,
     } from "$lib/motion";
     import { sheetDragDismiss } from "$lib/actions/sheetDrag";
-  import { portal } from "$lib/actions/portal";
-    import { getTrackCoverSrc, type Track } from "$lib/api/tauri";
+    import { portal } from "$lib/actions/portal";
+    import {
+        getTrackCoverSrc,
+        updateTrackMetadata,
+        setTrackRating,
+        reextractTrackMetadata,
+        lookupTrackMetadataMb,
+        type Track,
+        type MbRichEnrichment,
+    } from "$lib/api/tauri";
+    import { patchTrackInStore } from "$lib/stores/library";
+    import { currentTrack } from "$lib/stores/player";
+    import { appSettings } from "$lib/stores/settings";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { addToast } from "$lib/stores/toast";
+    import {
+        parseTrackMetadata,
+        formatSampleRate,
+        formatBitDepth,
+        formatChannels,
+        formatFileSize,
+        formatAudioSpecPill,
+        formatMetadataKey,
+        type MetadataCategory,
+    } from "$lib/utils/metadata";
     import Icon from "$lib/components/Icon.svelte";
+    import StarRating from "$lib/components/StarRating.svelte";
 
     export let track: Track;
     export let onClose: () => void;
+    export let onTrackUpdated: ((updated: Track) => void) | undefined = undefined;
 
+    type ModalTab = "metadata" | "properties" | "lyrics";
+
+    let activeTrack: Track = track;
+    $: if (track && track.id !== activeTrack?.id) {
+        activeTrack = track;
+        exitEditMode();
+        mbPreview = null;
+    }
+
+    let activeTab: ModalTab = "metadata";
     let unregisterBackHandler: (() => void) | null = null;
     let copiedPath = false;
 
-    $: coverSrc = getTrackCoverSrc(track);
+    // Rating / reload / save busy states
+    let savingRating = false;
+    let reloadingFile = false;
+    let savingTags = false;
+
+    // Edit mode state
+    let editMode = false;
+    let writeToFile = $appSettings.writeMetadataToFile;
+    let editCore = {
+        title: "",
+        artist: "",
+        album: "",
+        track_number: "",
+        disc_number: "",
+    };
+    let editStandard: Record<string, string> = {};
+    let editCustom: Array<{ key: string; value: string; originalKey?: string }> = [];
+    let editLyrics = "";
+    let removedKeys: Set<string> = new Set();
+    let newCustomKey = "";
+    let newCustomValue = "";
+
+    // MusicBrainz preview state
+    let lookingUpMb = false;
+    let mbPreview: MbRichEnrichment | null = null;
+    let mbSelectedFields: Record<string, boolean> = {};
+
+    const EDITABLE_STANDARD_FIELDS: Array<{ key: string; labelKey: string; fallback: string; placeholder?: string }> = [
+        { key: "AlbumArtist", labelKey: "metadata.field.AlbumArtist", fallback: "Album Artist" },
+        { key: "Genre", labelKey: "metadata.field.Genre", fallback: "Genre", placeholder: "Rock; Electronic" },
+        { key: "Year", labelKey: "metadata.field.Year", fallback: "Year", placeholder: "2024" },
+        { key: "RecordingDate", labelKey: "metadata.field.RecordingDate", fallback: "Date", placeholder: "2024-05-12" },
+        { key: "TrackTotal", labelKey: "metadata.field.TrackTotal", fallback: "Total Tracks" },
+        { key: "DiscTotal", labelKey: "metadata.field.DiscTotal", fallback: "Total Discs" },
+        { key: "Composer", labelKey: "metadata.field.Composer", fallback: "Composer" },
+        { key: "Producer", labelKey: "metadata.field.Producer", fallback: "Producer" },
+        { key: "Conductor", labelKey: "metadata.field.Conductor", fallback: "Conductor" },
+        { key: "Label", labelKey: "metadata.field.Label", fallback: "Label" },
+        { key: "CatalogNumber", labelKey: "metadata.field.CatalogNumber", fallback: "Catalog #" },
+        { key: "ReleaseCountry", labelKey: "metadata.field.ReleaseCountry", fallback: "Country", placeholder: "US" },
+        { key: "Bpm", labelKey: "metadata.field.Bpm", fallback: "BPM", placeholder: "120" },
+        { key: "InitialKey", labelKey: "metadata.field.InitialKey", fallback: "Musical Key", placeholder: "Am" },
+        { key: "Mood", labelKey: "metadata.field.Mood", fallback: "Mood" },
+        { key: "Isrc", labelKey: "metadata.field.Isrc", fallback: "ISRC" },
+        { key: "Comment", labelKey: "metadata.field.Comment", fallback: "Comment" },
+    ];
+
+    const CATEGORY_META: Array<{ id: MetadataCategory; labelKey: string; fallback: string }> = [
+        { id: "general", labelKey: "metadata.categoryGeneral", fallback: "General" },
+        { id: "credits", labelKey: "metadata.categoryCredits", fallback: "Credits & Composition" },
+        { id: "release", labelKey: "metadata.categoryRelease", fallback: "Release & Publishing" },
+        { id: "musical", labelKey: "metadata.categoryMusical", fallback: "Musical & ReplayGain" },
+        { id: "identifiers", labelKey: "metadata.categoryIdentifiers", fallback: "Identifiers & Links" },
+        { id: "custom", labelKey: "metadata.categoryCustom", fallback: "Custom Tags" },
+    ];
+
+    $: coverSrc = getTrackCoverSrc(activeTrack);
+    $: parsed = parseTrackMetadata(activeTrack);
+    $: isLocalTrack =
+        (!activeTrack.source_type || activeTrack.source_type === "local") &&
+        Boolean(activeTrack.path) &&
+        !activeTrack.path.startsWith("http://") &&
+        !activeTrack.path.startsWith("https://");
+    $: audioSpecPill = formatAudioSpecPill(parsed.tech);
+    $: hasLyricsTab = Boolean(parsed.lyrics) || editMode;
+    $: totalTagCount = parsed.entries.length + (parsed.rating ? 1 : 0);
+    $: replayGainEntries = [
+        { key: "ReplayGainTrackGain", label: $_("metadata.field.ReplayGainTrackGain", { default: "Track Gain" }), value: parsed.rawTags.ReplayGainTrackGain },
+        { key: "ReplayGainTrackPeak", label: $_("metadata.field.ReplayGainTrackPeak", { default: "Track Peak" }), value: parsed.rawTags.ReplayGainTrackPeak },
+        { key: "ReplayGainAlbumGain", label: $_("metadata.field.ReplayGainAlbumGain", { default: "Album Gain" }), value: parsed.rawTags.ReplayGainAlbumGain },
+        { key: "ReplayGainAlbumPeak", label: $_("metadata.field.ReplayGainAlbumPeak", { default: "Album Peak" }), value: parsed.rawTags.ReplayGainAlbumPeak },
+    ].filter((r) => Boolean(r.value));
 
     onMount(() => {
         unregisterBackHandler = registerBackHandler(() => {
@@ -36,55 +140,386 @@
         }
     });
 
+    function applyTrackUpdate(updated: Track) {
+        activeTrack = updated;
+        patchTrackInStore(updated);
+        if ($currentTrack && $currentTrack.id === updated.id) {
+            currentTrack.set({ ...$currentTrack, ...updated });
+        }
+        onTrackUpdated?.(updated);
+    }
+
     async function copyPath() {
-        if (!track.path) return;
+        if (!activeTrack.path) return;
         try {
-            await navigator.clipboard.writeText(track.path);
+            await navigator.clipboard.writeText(activeTrack.path);
             copiedPath = true;
-            addToast($_('common.copiedToClipboard', { default: 'Path copied to clipboard' }), 'success', 2000);
-            setTimeout(() => { copiedPath = false; }, 1500);
+            addToast($_("common.copiedToClipboard", { default: "Path copied to clipboard" }), "success", 2000);
+            setTimeout(() => {
+                copiedPath = false;
+            }, 1500);
         } catch {
-            addToast($_('common.copyFailed', { default: 'Failed to copy path' }), 'error');
+            addToast($_("common.copyFailed", { default: "Failed to copy path" }), "error");
         }
     }
 
-    // Parse metadata_json into a display-friendly object
-    $: metadata = (() => {
-        if (!track.metadata_json) return null;
+    async function handleRatingChange(nextRating: number | null) {
+        if (savingRating) return;
+        savingRating = true;
         try {
-            return JSON.parse(track.metadata_json) as Record<string, string>;
-        } catch {
-            return null;
+            const updated = await setTrackRating(
+                activeTrack.id,
+                nextRating,
+                isLocalTrack && $appSettings.writeMetadataToFile,
+            );
+            applyTrackUpdate(updated);
+        } catch (err) {
+            console.error("[MetadataModal] Rating update failed:", err);
+            addToast($_("metadata.ratingSaveFailed", { default: "Failed to update rating" }), "error");
+        } finally {
+            savingRating = false;
         }
-    })();
+    }
 
-    // Friendly labels for known keys
-    const KEY_LABELS: Record<string, string> = {
-        TrackTitle: "Title",
-        TrackArtist: "Artist",
-        AlbumTitle: "Album",
-        AlbumArtist: "Album Artist",
-        Composer: "Composer",
-        Genre: "Genre",
-        TrackNumber: "Track #",
-        TrackTotal: "Total Tracks",
-        DiscNumber: "Disc #",
-        DiscTotal: "Total Discs",
-        Year: "Year",
-        Bpm: "BPM",
-        Isrc: "ISRC",
-        Label: "Label",
-        CatalogNumber: "Catalog #",
-        Comment: "Comment",
-        Lyrics: "Lyrics",
-        Conductor: "Conductor",
-        Language: "Language",
-        Publisher: "Publisher",
-        EncoderSettings: "Encoder Settings",
-    };
+    async function handleReloadFromFile() {
+        if (!isLocalTrack || reloadingFile) return;
+        reloadingFile = true;
+        try {
+            const updated = await reextractTrackMetadata(activeTrack.id);
+            applyTrackUpdate(updated);
+            if (editMode) enterEditMode();
+            addToast($_("metadata.reloadedFromFile", { default: "Reloaded tags from file" }), "success", 2000);
+        } catch (err) {
+            console.error("[MetadataModal] Reload failed:", err);
+            addToast(String(err), "error");
+        } finally {
+            reloadingFile = false;
+        }
+    }
 
-    function formatKey(key: string): string {
-        return KEY_LABELS[key] ?? key.replace(/([A-Z])/g, " $1").trim();
+    function enterEditMode() {
+        editCore = {
+            title: activeTrack.title ?? parsed.rawTags.TrackTitle ?? "",
+            artist: activeTrack.artist ?? parsed.rawTags.TrackArtist ?? "",
+            album: activeTrack.album ?? parsed.rawTags.AlbumTitle ?? "",
+            track_number: activeTrack.track_number ? String(activeTrack.track_number) : (parsed.rawTags.TrackNumber ?? ""),
+            disc_number: activeTrack.disc_number ? String(activeTrack.disc_number) : (parsed.rawTags.DiscNumber ?? ""),
+        };
+
+        const std: Record<string, string> = {};
+        for (const f of EDITABLE_STANDARD_FIELDS) {
+            std[f.key] = parsed.rawTags[f.key] ?? "";
+        }
+        // Include any additional standard tags already present on the file
+        for (const entry of parsed.entries) {
+            if (
+                !entry.isCustom &&
+                !(entry.key in std) &&
+                !["TrackTitle", "TrackArtist", "AlbumTitle", "TrackNumber", "DiscNumber", "TagPlayCount"].includes(entry.key)
+            ) {
+                std[entry.key] = entry.value;
+            }
+        }
+        editStandard = std;
+        editCustom = parsed.customEntries.map((e) => ({
+            key: e.key,
+            value: e.value,
+            originalKey: e.key,
+        }));
+        editLyrics = parsed.lyrics ?? "";
+        removedKeys = new Set();
+        newCustomKey = "";
+        newCustomValue = "";
+        writeToFile = $appSettings.writeMetadataToFile;
+        editMode = true;
+    }
+
+    function exitEditMode() {
+        editMode = false;
+        newCustomKey = "";
+        newCustomValue = "";
+    }
+
+    function addCustomTag() {
+        const cleanKey = newCustomKey.trim().replace(/^_+/, "");
+        const cleanVal = newCustomValue.trim();
+        if (!cleanKey || !cleanVal) return;
+        const existingIdx = editCustom.findIndex(
+            (c) => c.key.toLowerCase() === cleanKey.toLowerCase(),
+        );
+        if (existingIdx >= 0) {
+            editCustom[existingIdx] = { ...editCustom[existingIdx], value: cleanVal };
+            editCustom = [...editCustom];
+        } else {
+            editCustom = [...editCustom, { key: cleanKey, value: cleanVal }];
+        }
+        removedKeys.delete(cleanKey);
+        newCustomKey = "";
+        newCustomValue = "";
+    }
+
+    function removeCustomTag(index: number) {
+        const target = editCustom[index];
+        if (target?.originalKey) {
+            removedKeys.add(target.originalKey);
+        } else if (target?.key) {
+            removedKeys.add(target.key);
+        }
+        editCustom = editCustom.filter((_, i) => i !== index);
+    }
+
+    function handleWriteToFileToggle(e: Event) {
+        const checked = (e.target as HTMLInputElement).checked;
+        writeToFile = checked;
+        appSettings.setWriteMetadataToFile(checked);
+    }
+
+    async function handleSaveEdits() {
+        if (savingTags) return;
+        savingTags = true;
+        try {
+            // Auto-commit pending custom tag row if user filled both fields without clicking +
+            if (newCustomKey.trim() && newCustomValue.trim()) {
+                addCustomTag();
+            }
+
+            const nextMeta: Record<string, unknown> = {};
+            if (parsed.tech) {
+                nextMeta._tech = parsed.tech;
+            }
+            if (parsed.rating !== null) {
+                nextMeta.Rating = String(parsed.rating);
+            }
+            if (parsed.tagPlayCount !== null) {
+                nextMeta.TagPlayCount = String(parsed.tagPlayCount);
+            }
+
+            const trackNum = parseInt(editCore.track_number, 10);
+            const discNum = parseInt(editCore.disc_number, 10);
+            const trimmedTitle = editCore.title.trim();
+            const trimmedArtist = editCore.artist.trim();
+            const trimmedAlbum = editCore.album.trim();
+
+            if (trimmedTitle) nextMeta.TrackTitle = trimmedTitle;
+            if (trimmedArtist) nextMeta.TrackArtist = trimmedArtist;
+            if (trimmedAlbum) nextMeta.AlbumTitle = trimmedAlbum;
+            else removedKeys.add("AlbumTitle");
+
+            if (Number.isFinite(trackNum) && trackNum > 0) nextMeta.TrackNumber = String(trackNum);
+            else if (parsed.rawTags.TrackNumber) removedKeys.add("TrackNumber");
+
+            if (Number.isFinite(discNum) && discNum > 0) nextMeta.DiscNumber = String(discNum);
+            else if (parsed.rawTags.DiscNumber) removedKeys.add("DiscNumber");
+
+            for (const [k, v] of Object.entries(editStandard)) {
+                const tv = v.trim();
+                if (tv) {
+                    nextMeta[k] = tv;
+                    removedKeys.delete(k);
+                } else if (parsed.rawTags[k]) {
+                    removedKeys.add(k);
+                }
+            }
+
+            for (const row of editCustom) {
+                const ck = row.key.trim().replace(/^_+/, "");
+                const cv = row.value.trim();
+                if (row.originalKey && row.originalKey !== ck) {
+                    removedKeys.add(row.originalKey);
+                }
+                if (ck && cv) {
+                    nextMeta[ck] = cv;
+                    removedKeys.delete(ck);
+                } else if (ck) {
+                    removedKeys.add(ck);
+                }
+            }
+
+            const trimmedLyrics = editLyrics.trim();
+            if (trimmedLyrics) {
+                nextMeta.Lyrics = trimmedLyrics;
+                removedKeys.delete("Lyrics");
+            } else if (parsed.lyrics) {
+                removedKeys.add("Lyrics");
+                removedKeys.add("UnsyncLyrics");
+            }
+
+            const updated = await updateTrackMetadata(
+                activeTrack.id,
+                {
+                    title: trimmedTitle || undefined,
+                    artist: trimmedArtist || undefined,
+                    album: trimmedAlbum || null,
+                    track_number: Number.isFinite(trackNum) && trackNum > 0 ? trackNum : null,
+                    disc_number: Number.isFinite(discNum) && discNum > 0 ? discNum : null,
+                    metadata_json: JSON.stringify(nextMeta),
+                    removed_keys: Array.from(removedKeys),
+                },
+                isLocalTrack && writeToFile,
+            );
+
+            applyTrackUpdate(updated);
+            exitEditMode();
+            addToast(
+                isLocalTrack && writeToFile
+                    ? $_("metadata.savedWithFile", { default: "Metadata saved to library and audio file" })
+                    : $_("metadata.saved", { default: "Metadata saved" }),
+                "success",
+                2500,
+            );
+        } catch (err) {
+            console.error("[MetadataModal] Save failed:", err);
+            addToast($_("metadata.saveFailed", { default: "Failed to save metadata" }) + `: ${err}`, "error");
+        } finally {
+            savingTags = false;
+        }
+    }
+
+    // ── MusicBrainz Enricher Preview ──────────────────────────────────────────
+
+    interface MbDiffRow {
+        id: string;
+        label: string;
+        current: string;
+        proposed: string;
+    }
+
+    function buildMbDiffRows(preview: MbRichEnrichment | null): MbDiffRow[] {
+        if (!preview || !preview.found) return [];
+        const candidates: Array<{ id: string; label: string; current: string; proposed: string | null }> = [
+            { id: "title", label: $_("metadata.field.TrackTitle", { default: "Title" }), current: activeTrack.title ?? "", proposed: preview.title },
+            { id: "artist", label: $_("metadata.field.TrackArtist", { default: "Artist" }), current: activeTrack.artist ?? "", proposed: preview.artist },
+            { id: "album", label: $_("metadata.field.AlbumTitle", { default: "Album" }), current: activeTrack.album ?? "", proposed: preview.album },
+            { id: "AlbumArtist", label: $_("metadata.field.AlbumArtist", { default: "Album Artist" }), current: parsed.rawTags.AlbumArtist ?? "", proposed: preview.album_artist },
+            { id: "Year", label: $_("metadata.field.Year", { default: "Year" }), current: parsed.rawTags.Year ?? "", proposed: preview.year },
+            { id: "ReleaseDate", label: $_("metadata.field.ReleaseDate", { default: "Release Date" }), current: parsed.rawTags.ReleaseDate ?? "", proposed: preview.release_date },
+            { id: "Genre", label: $_("metadata.field.Genre", { default: "Genre" }), current: parsed.rawTags.Genre ?? "", proposed: preview.genre },
+            { id: "Label", label: $_("metadata.field.Label", { default: "Label" }), current: parsed.rawTags.Label ?? "", proposed: preview.label },
+            { id: "CatalogNumber", label: $_("metadata.field.CatalogNumber", { default: "Catalog #" }), current: parsed.rawTags.CatalogNumber ?? "", proposed: preview.catalog_number },
+            { id: "ReleaseCountry", label: $_("metadata.field.ReleaseCountry", { default: "Country" }), current: parsed.rawTags.ReleaseCountry ?? "", proposed: preview.country },
+            { id: "track_number", label: $_("metadata.field.TrackNumber", { default: "Track #" }), current: activeTrack.track_number ? String(activeTrack.track_number) : "", proposed: preview.track_number ? String(preview.track_number) : null },
+            { id: "TrackTotal", label: $_("metadata.field.TrackTotal", { default: "Total Tracks" }), current: parsed.rawTags.TrackTotal ?? "", proposed: preview.track_total ? String(preview.track_total) : null },
+            { id: "disc_number", label: $_("metadata.field.DiscNumber", { default: "Disc #" }), current: activeTrack.disc_number ? String(activeTrack.disc_number) : "", proposed: preview.disc_number ? String(preview.disc_number) : null },
+            { id: "Isrc", label: $_("metadata.field.Isrc", { default: "ISRC" }), current: parsed.rawTags.Isrc ?? "", proposed: preview.isrc },
+            { id: "MusicBrainzRecordingId", label: $_("metadata.field.MusicBrainzRecordingId", { default: "MB Recording ID" }), current: parsed.rawTags.MusicBrainzRecordingId ?? "", proposed: preview.mb_recording_id },
+            { id: "MusicBrainzReleaseId", label: $_("metadata.field.MusicBrainzReleaseId", { default: "MB Release ID" }), current: parsed.rawTags.MusicBrainzReleaseId ?? "", proposed: preview.mb_release_id },
+        ];
+        return candidates
+            .filter((c) => c.proposed && c.proposed.trim() !== "" && c.proposed.trim() !== c.current.trim())
+            .map((c) => ({
+                id: c.id,
+                label: c.label,
+                current: c.current,
+                proposed: c.proposed!.trim(),
+            }));
+    }
+
+    $: mbDiffRows = buildMbDiffRows(mbPreview);
+
+    async function handleLookupMusicBrainz() {
+        if (lookingUpMb) return;
+        const artist = activeTrack.artist?.trim();
+        const title = activeTrack.title?.trim();
+        if (!artist || !title) {
+            addToast($_("metadata.mbNeedsArtistTitle", { default: "Track needs both Artist and Title for MusicBrainz lookup" }), "info");
+            return;
+        }
+        lookingUpMb = true;
+        mbPreview = null;
+        try {
+            const res = await lookupTrackMetadataMb(artist, title, activeTrack.album);
+            if (!res.found) {
+                addToast($_("metadata.mbNoMatch", { default: "No matching recording found on MusicBrainz" }), "info");
+                return;
+            }
+            mbPreview = res;
+            const rows = buildMbDiffRows(res);
+            if (rows.length === 0) {
+                addToast($_("metadata.mbAlreadyUpToDate", { default: "Track metadata already matches MusicBrainz" }), "success");
+                mbPreview = null;
+                return;
+            }
+            const nextSel: Record<string, boolean> = {};
+            // Pre-check fields that are currently empty; let user opt into overwriting existing fields
+            for (const row of rows) {
+                nextSel[row.id] = row.current.trim() === "";
+            }
+            if (!Object.values(nextSel).some(Boolean)) {
+                for (const row of rows) nextSel[row.id] = true;
+            }
+            mbSelectedFields = nextSel;
+        } catch (err) {
+            console.error("[MetadataModal] MusicBrainz lookup failed:", err);
+            addToast($_("metadata.mbLookupFailed", { default: "MusicBrainz lookup failed" }), "error");
+        } finally {
+            lookingUpMb = false;
+        }
+    }
+
+    async function handleApplyMbPreview() {
+        if (!mbPreview || savingTags) return;
+        const selected = mbDiffRows.filter((r) => mbSelectedFields[r.id]);
+        if (selected.length === 0) {
+            mbPreview = null;
+            return;
+        }
+        savingTags = true;
+        try {
+            const nextMeta: Record<string, unknown> = { ...parsed.rawTags };
+            if (parsed.tech) nextMeta._tech = parsed.tech;
+            if (parsed.rating !== null) nextMeta.Rating = String(parsed.rating);
+            if (parsed.lyrics) nextMeta.Lyrics = parsed.lyrics;
+
+            const payload: Record<string, any> = {};
+            for (const row of selected) {
+                if (row.id === "title") {
+                    payload.title = row.proposed;
+                    nextMeta.TrackTitle = row.proposed;
+                } else if (row.id === "artist") {
+                    payload.artist = row.proposed;
+                    nextMeta.TrackArtist = row.proposed;
+                } else if (row.id === "album") {
+                    payload.album = row.proposed;
+                    nextMeta.AlbumTitle = row.proposed;
+                } else if (row.id === "track_number") {
+                    const n = parseInt(row.proposed, 10);
+                    if (Number.isFinite(n) && n > 0) {
+                        payload.track_number = n;
+                        nextMeta.TrackNumber = String(n);
+                    }
+                } else if (row.id === "disc_number") {
+                    const n = parseInt(row.proposed, 10);
+                    if (Number.isFinite(n) && n > 0) {
+                        payload.disc_number = n;
+                        nextMeta.DiscNumber = String(n);
+                    }
+                } else {
+                    nextMeta[row.id] = row.proposed;
+                }
+            }
+            payload.metadata_json = JSON.stringify(nextMeta);
+
+            const updated = await updateTrackMetadata(
+                activeTrack.id,
+                payload,
+                isLocalTrack && $appSettings.writeMetadataToFile,
+            );
+            applyTrackUpdate(updated);
+            mbPreview = null;
+            addToast(
+                $_("metadata.mbApplied", {
+                    values: { count: selected.length },
+                    default: `Applied ${selected.length} fields from MusicBrainz`,
+                }),
+                "success",
+                2500,
+            );
+        } catch (err) {
+            console.error("[MetadataModal] Apply MusicBrainz failed:", err);
+            addToast($_("metadata.saveFailed", { default: "Failed to save metadata" }), "error");
+        } finally {
+            savingTags = false;
+        }
     }
 
     function handleBackdropClick(e: MouseEvent) {
@@ -94,7 +529,10 @@
     }
 
     function handleKeydown(e: KeyboardEvent) {
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") {
+            if (editMode) exitEditMode();
+            else onClose();
+        }
     }
 </script>
 
@@ -111,24 +549,25 @@
     <div
         class="modal"
         class:mobile-menu-sheet={$isMobile}
-        use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
+        use:sheetDragDismiss={{ enabled: $isMobile && !editMode, onClose }}
         in:responsiveModalInTransition
         out:responsiveModalOutTransition
         role="dialog"
         aria-modal="true"
-        aria-label="Track metadata"
+        aria-label={$_("metadata.title", { default: "Track Properties" })}
     >
         {#if $isMobile}
             <div class="sheet-handle-zone" aria-hidden="true">
                 <div class="sheet-handle"></div>
             </div>
         {/if}
+
         <header class="modal-header">
             <div class="cover-thumb">
                 {#if coverSrc && !$failedImageUrls.has(coverSrc)}
                     <img
                         src={coverSrc}
-                        alt={track.album ?? track.title ?? ''}
+                        alt={activeTrack.album ?? activeTrack.title ?? ""}
                         on:load={() => clearImageFailed(coverSrc)}
                         on:error={() => markImageFailed(coverSrc)}
                     />
@@ -137,58 +576,424 @@
                 {/if}
             </div>
             <div class="modal-title">
-                <h2>{track.title ?? $_('common.unknownTrack')}</h2>
+                <h2>{activeTrack.title ?? $_("common.unknownTrack")}</h2>
                 <p class="subtitle">
-                    {track.artist ?? $_('common.unknownArtist')}{track.album
-                        ? " · " + track.album
+                    {activeTrack.artist ?? $_("common.unknownArtist")}{activeTrack.album
+                        ? " · " + activeTrack.album
                         : ""}
                 </p>
-                {#if track.format || track.bitrate || track.duration}
+                <div class="header-meta-row">
                     <div class="spec-pills">
-                        {#if track.format}
-                            <span class="spec-pill">{track.format.toUpperCase()}</span>
+                        {#if activeTrack.format}
+                            <span class="spec-pill accent">{activeTrack.format.toUpperCase()}</span>
                         {/if}
-                        {#if track.bitrate}
-                            <span class="spec-pill">{track.bitrate} kbps</span>
+                        {#if audioSpecPill}
+                            <span class="spec-pill">{audioSpecPill}</span>
                         {/if}
-                        {#if track.duration}
+                        {#if activeTrack.bitrate}
+                            <span class="spec-pill">{activeTrack.bitrate} kbps</span>
+                        {/if}
+                        {#if activeTrack.duration}
                             <span class="spec-pill">
-                                {Math.floor(track.duration / 60)}:{String(Math.floor(track.duration % 60)).padStart(2, "0")}
+                                {Math.floor(activeTrack.duration / 60)}:{String(Math.floor(activeTrack.duration % 60)).padStart(2, "0")}
                             </span>
                         {/if}
                     </div>
-                {/if}
+                    <StarRating
+                        rating={parsed.rating}
+                        size={16}
+                        disabled={savingRating}
+                        onChange={handleRatingChange}
+                    />
+                </div>
             </div>
-            <button class="close-btn" on:click={onClose} aria-label="Close">
+            <button class="close-btn" on:click={onClose} aria-label={$_("common.close", { default: "Close" })}>
                 <Icon name="x" size={18} />
             </button>
         </header>
 
+        <div class="modal-tabs" role="tablist">
+            <button
+                type="button"
+                role="tab"
+                class="tab-btn"
+                class:active={activeTab === "metadata"}
+                aria-selected={activeTab === "metadata"}
+                on:click={() => (activeTab = "metadata")}
+            >
+                <Icon name="tag" size={14} />
+                <span>{$_("metadata.tabMetadata", { default: "Metadata" })}</span>
+                {#if totalTagCount > 0}
+                    <span class="tab-count">{totalTagCount}</span>
+                {/if}
+            </button>
+            <button
+                type="button"
+                role="tab"
+                class="tab-btn"
+                class:active={activeTab === "properties"}
+                aria-selected={activeTab === "properties"}
+                on:click={() => (activeTab = "properties")}
+            >
+                <Icon name="sliders" size={14} />
+                <span>{$_("metadata.tabProperties", { default: "Properties" })}</span>
+            </button>
+            {#if hasLyricsTab}
+                <button
+                    type="button"
+                    role="tab"
+                    class="tab-btn"
+                    class:active={activeTab === "lyrics"}
+                    aria-selected={activeTab === "lyrics"}
+                    on:click={() => (activeTab = "lyrics")}
+                >
+                    <Icon name="file-text" size={14} />
+                    <span>{$_("metadata.tabLyrics", { default: "Lyrics" })}</span>
+                </button>
+            {/if}
+        </div>
+
         <div class="modal-body">
-            <!-- Core info always shown -->
-            {#if track.date_added || track.path}
+            {#if activeTab === "metadata"}
+                <!-- Action bar -->
+                <div class="action-bar">
+                    {#if !editMode}
+                        <button type="button" class="action-btn primary" on:click={enterEditMode}>
+                            <Icon name="edit" size={14} />
+                            <span>{$_("metadata.editTags", { default: "Edit Tags" })}</span>
+                        </button>
+                        <button
+                            type="button"
+                            class="action-btn"
+                            disabled={lookingUpMb || $appSettings.offlineMode}
+                            on:click={handleLookupMusicBrainz}
+                        >
+                            <Icon name={lookingUpMb ? "loader" : "sparkles"} size={14} />
+                            <span>
+                                {lookingUpMb
+                                    ? $_("metadata.lookingUpMb", { default: "Looking up…" })
+                                    : $_("metadata.enrichMb", { default: "Enrich via MusicBrainz" })}
+                            </span>
+                        </button>
+                        {#if isLocalTrack}
+                            <button
+                                type="button"
+                                class="action-btn"
+                                disabled={reloadingFile}
+                                on:click={handleReloadFromFile}
+                                title={$_("metadata.reloadFromFileHint", { default: "Re-read all embedded tags from the audio file on disk" })}
+                            >
+                                <Icon name={reloadingFile ? "loader" : "refresh"} size={14} />
+                                <span>{$_("metadata.reloadFromFile", { default: "Reload from File" })}</span>
+                            </button>
+                        {/if}
+                    {:else}
+                        <span class="edit-banner">
+                            <Icon name="edit" size={14} />
+                            {$_("metadata.editingMode", { default: "Editing track metadata" })}
+                        </span>
+                    {/if}
+                </div>
+
+                <!-- MusicBrainz preview diff card -->
+                {#if mbPreview && mbDiffRows.length > 0 && !editMode}
+                    <section class="mb-preview-card">
+                        <div class="mb-preview-header">
+                            <div>
+                                <h4>{$_("metadata.mbPreviewTitle", { default: "MusicBrainz Match Found" })}</h4>
+                                <p>{$_("metadata.mbPreviewHint", { default: "Select the fields you want to apply:" })}</p>
+                            </div>
+                            <button type="button" class="icon-btn-sm" on:click={() => (mbPreview = null)} aria-label="Dismiss">
+                                <Icon name="x" size={14} />
+                            </button>
+                        </div>
+                        <div class="mb-diff-list">
+                            {#each mbDiffRows as row}
+                                <label class="mb-diff-row">
+                                    <input
+                                        type="checkbox"
+                                        bind:checked={mbSelectedFields[row.id]}
+                                    />
+                                    <span class="mb-diff-key">{row.label}</span>
+                                    <span class="mb-diff-vals">
+                                        {#if row.current}
+                                            <span class="mb-old">{row.current}</span>
+                                            <span class="mb-arrow">→</span>
+                                        {/if}
+                                        <span class="mb-new">{row.proposed}</span>
+                                    </span>
+                                </label>
+                            {/each}
+                        </div>
+                        <div class="mb-preview-actions">
+                            <button type="button" class="action-btn" on:click={() => (mbPreview = null)}>
+                                {$_("common.cancel", { default: "Cancel" })}
+                            </button>
+                            <button
+                                type="button"
+                                class="action-btn primary"
+                                disabled={savingTags}
+                                on:click={handleApplyMbPreview}
+                            >
+                                <Icon name="check" size={14} />
+                                <span>{$_("metadata.applySelected", { default: "Apply Selected" })}</span>
+                            </button>
+                        </div>
+                    </section>
+                {/if}
+
+                {#if !editMode}
+                    <!-- Categorized foobar2000-style metadata view -->
+                    {#if parsed.entries.length > 0 || parsed.rating !== null}
+                        {#each CATEGORY_META as cat}
+                            {@const items = parsed.byCategory[cat.id]}
+                            {#if items.length > 0 || (cat.id === "general" && parsed.rating !== null)}
+                                <section class="metadata-section">
+                                    <h3 class="section-label">
+                                        {$_(cat.labelKey, { default: cat.fallback })}
+                                        {#if cat.id === "custom"}
+                                            <span class="section-badge">{items.length}</span>
+                                        {/if}
+                                    </h3>
+                                    <div class="metadata-grid">
+                                        {#if cat.id === "general" && parsed.rating !== null}
+                                            <div class="metadata-row">
+                                                <span class="meta-key">{$_("metadata.field.Rating", { default: "Rating" })}</span>
+                                                <span class="meta-value rating-cell">
+                                                    <StarRating rating={parsed.rating} readonly size={14} />
+                                                    <span class="rating-num">{parsed.rating} / 5</span>
+                                                </span>
+                                            </div>
+                                        {/if}
+                                        {#each items as entry}
+                                            <div class="metadata-row">
+                                                <span class="meta-key" title={entry.key}>
+                                                    {$_(`metadata.field.${entry.key}`, { default: entry.label })}
+                                                </span>
+                                                <span class="meta-value">{entry.value}</span>
+                                            </div>
+                                        {/each}
+                                    </div>
+                                </section>
+                            {/if}
+                        {/each}
+                    {:else}
+                        <div class="no-metadata">
+                            <p>{$_("metadata.noMetadata")}</p>
+                            {#if isLocalTrack}
+                                <button type="button" class="action-btn" on:click={handleReloadFromFile} disabled={reloadingFile}>
+                                    <Icon name="refresh" size={14} />
+                                    <span>{$_("metadata.reloadFromFile", { default: "Reload from File" })}</span>
+                                </button>
+                            {/if}
+                        </div>
+                    {/if}
+                {:else}
+                    <!-- Edit Mode -->
+                    <section class="metadata-section">
+                        <h3 class="section-label">{$_("metadata.coreFields", { default: "Core Info" })}</h3>
+                        <div class="edit-grid">
+                            <label class="edit-row">
+                                <span class="meta-key">{$_("metadata.field.TrackTitle", { default: "Title" })}</span>
+                                <input class="meta-input" type="text" bind:value={editCore.title} />
+                            </label>
+                            <label class="edit-row">
+                                <span class="meta-key">{$_("metadata.field.TrackArtist", { default: "Artist" })}</span>
+                                <input class="meta-input" type="text" bind:value={editCore.artist} />
+                            </label>
+                            <label class="edit-row">
+                                <span class="meta-key">{$_("metadata.field.AlbumTitle", { default: "Album" })}</span>
+                                <input class="meta-input" type="text" bind:value={editCore.album} />
+                            </label>
+                            <div class="edit-row split">
+                                <span class="meta-key">{$_("metadata.trackAndDisc", { default: "Track / Disc #" })}</span>
+                                <div class="split-inputs">
+                                    <input class="meta-input" type="number" min="1" placeholder="Track" bind:value={editCore.track_number} />
+                                    <input class="meta-input" type="number" min="1" placeholder="Disc" bind:value={editCore.disc_number} />
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="metadata-section">
+                        <h3 class="section-label">{$_("metadata.standardTags", { default: "Standard Tags" })}</h3>
+                        <div class="edit-grid">
+                            {#each Object.keys(editStandard) as key}
+                                {@const fieldDef = EDITABLE_STANDARD_FIELDS.find((f) => f.key === key)}
+                                <label class="edit-row">
+                                    <span class="meta-key">
+                                        {fieldDef
+                                            ? $_(fieldDef.labelKey, { default: fieldDef.fallback })
+                                            : $_(`metadata.field.${key}`, { default: formatMetadataKey(key) })}
+                                    </span>
+                                    <input
+                                        class="meta-input"
+                                        type="text"
+                                        placeholder={fieldDef?.placeholder ?? ""}
+                                        bind:value={editStandard[key]}
+                                    />
+                                </label>
+                            {/each}
+                        </div>
+                    </section>
+
+                    <section class="metadata-section">
+                        <h3 class="section-label">{$_("metadata.categoryCustom", { default: "Custom Tags" })}</h3>
+                        <div class="edit-grid">
+                            {#each editCustom as row, idx}
+                                <div class="edit-row custom-edit-row">
+                                    <input
+                                        class="meta-input custom-key-input"
+                                        type="text"
+                                        bind:value={row.key}
+                                        placeholder="TAG_NAME"
+                                    />
+                                    <input
+                                        class="meta-input"
+                                        type="text"
+                                        bind:value={row.value}
+                                        placeholder={$_("metadata.customValuePlaceholder", { default: "Value" })}
+                                    />
+                                    <button
+                                        type="button"
+                                        class="delete-tag-btn"
+                                        on:click={() => removeCustomTag(idx)}
+                                        aria-label={$_("metadata.removeTag", { default: "Remove tag" })}
+                                    >
+                                        <Icon name="trash" size={14} />
+                                    </button>
+                                </div>
+                            {/each}
+                            <div class="edit-row custom-add-row">
+                                <input
+                                    class="meta-input custom-key-input"
+                                    type="text"
+                                    bind:value={newCustomKey}
+                                    placeholder={$_("metadata.customKeyPlaceholder", { default: "e.g. EVENT, OCCASION" })}
+                                    on:keydown={(e) => e.key === "Enter" && addCustomTag()}
+                                />
+                                <input
+                                    class="meta-input"
+                                    type="text"
+                                    bind:value={newCustomValue}
+                                    placeholder={$_("metadata.customValuePlaceholder", { default: "Value" })}
+                                    on:keydown={(e) => e.key === "Enter" && addCustomTag()}
+                                />
+                                <button
+                                    type="button"
+                                    class="add-tag-btn"
+                                    on:click={addCustomTag}
+                                    disabled={!newCustomKey.trim() || !newCustomValue.trim()}
+                                    aria-label={$_("metadata.addCustomTag", { default: "Add custom tag" })}
+                                >
+                                    <Icon name="plus" size={15} />
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+                {/if}
+            {:else if activeTab === "properties"}
+                <!-- Technical audio properties -->
                 <section class="metadata-section">
-                    <h3 class="section-label">{$_('metadata.fileInfo')}</h3>
+                    <h3 class="section-label">{$_("metadata.audioProperties", { default: "Audio Properties" })}</h3>
                     <div class="metadata-grid">
-                        {#if track.date_added}
+                        {#if parsed.tech?.codec || activeTrack.format}
                             <div class="metadata-row">
-                                <span class="meta-key">{$_('trackList.dateAdded')}</span>
+                                <span class="meta-key">{$_("metadata.format")}</span>
+                                <span class="meta-value">{(parsed.tech?.codec || activeTrack.format || "").toUpperCase()}</span>
+                            </div>
+                        {/if}
+                        {#if parsed.tech?.sample_rate}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.sampleRate", { default: "Sample Rate" })}</span>
+                                <span class="meta-value">{formatSampleRate(parsed.tech.sample_rate)} ({parsed.tech.sample_rate.toLocaleString()} Hz)</span>
+                            </div>
+                        {/if}
+                        {#if parsed.tech?.bit_depth}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.bitDepth", { default: "Bit Depth" })}</span>
+                                <span class="meta-value">{formatBitDepth(parsed.tech.bit_depth)}</span>
+                            </div>
+                        {/if}
+                        {#if parsed.tech?.channels}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.channels", { default: "Channels" })}</span>
+                                <span class="meta-value">{formatChannels(parsed.tech.channels)}</span>
+                            </div>
+                        {/if}
+                        {#if activeTrack.bitrate || parsed.tech?.audio_bitrate}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.bitrate")}</span>
+                                <span class="meta-value">{activeTrack.bitrate ?? parsed.tech?.audio_bitrate} kbps</span>
+                            </div>
+                        {/if}
+                        {#if parsed.tech?.overall_bitrate && parsed.tech.overall_bitrate !== (activeTrack.bitrate ?? parsed.tech.audio_bitrate)}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.overallBitrate", { default: "Overall Bitrate" })}</span>
+                                <span class="meta-value">{parsed.tech.overall_bitrate} kbps</span>
+                            </div>
+                        {/if}
+                        {#if activeTrack.duration}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("trackList.duration", { default: "Duration" })}</span>
                                 <span class="meta-value">
-                                    {new Date(track.date_added).toLocaleDateString()}
+                                    {Math.floor(activeTrack.duration / 60)}:{String(Math.floor(activeTrack.duration % 60)).padStart(2, "0")} ({activeTrack.duration}s)
                                 </span>
                             </div>
                         {/if}
-                        {#if track.path}
+                        {#if parsed.tech?.tag_types && parsed.tech.tag_types.length > 0}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.tagType", { default: "Tag Format" })}</span>
+                                <span class="meta-value">{parsed.tech.tag_types.join(", ")}</span>
+                            </div>
+                        {/if}
+                    </div>
+                </section>
+
+                {#if replayGainEntries.length > 0}
+                    <section class="metadata-section">
+                        <h3 class="section-label">ReplayGain</h3>
+                        <div class="metadata-grid">
+                            {#each replayGainEntries as rg}
+                                <div class="metadata-row">
+                                    <span class="meta-key">{rg.label}</span>
+                                    <span class="meta-value mono">{rg.value}</span>
+                                </div>
+                            {/each}
+                        </div>
+                    </section>
+                {/if}
+
+                <section class="metadata-section">
+                    <h3 class="section-label">{$_("metadata.fileInfo")}</h3>
+                    <div class="metadata-grid">
+                        {#if parsed.tech?.file_size}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("metadata.fileSize", { default: "File Size" })}</span>
+                                <span class="meta-value">{formatFileSize(parsed.tech.file_size)}</span>
+                            </div>
+                        {/if}
+                        <div class="metadata-row">
+                            <span class="meta-key">{$_("metadata.source", { default: "Source" })}</span>
+                            <span class="meta-value">{activeTrack.source_type || "local"}</span>
+                        </div>
+                        {#if activeTrack.date_added}
+                            <div class="metadata-row">
+                                <span class="meta-key">{$_("trackList.dateAdded")}</span>
+                                <span class="meta-value">{new Date(activeTrack.date_added).toLocaleString()}</span>
+                            </div>
+                        {/if}
+                        {#if activeTrack.path}
                             <div class="metadata-row file-path-row">
-                                <span class="meta-key">{$_('metadata.path')}</span>
+                                <span class="meta-key">{$_("metadata.path")}</span>
                                 <div class="path-value-wrap">
-                                    <span class="meta-value path">{track.path}</span>
+                                    <span class="meta-value path">{activeTrack.path}</span>
                                     <button
                                         type="button"
                                         class="copy-path-btn"
                                         on:click={copyPath}
-                                        title={$_('common.copy', { default: 'Copy path' })}
-                                        aria-label={$_('common.copy', { default: 'Copy path' })}
+                                        title={$_("common.copy", { default: "Copy path" })}
+                                        aria-label={$_("common.copy", { default: "Copy path" })}
                                     >
                                         <Icon name={copiedPath ? "check" : "copy"} size={14} />
                                     </button>
@@ -197,39 +1002,52 @@
                         {/if}
                     </div>
                 </section>
-            {/if}
-
-            <!-- Embedded tags -->
-            {#if metadata && Object.keys(metadata).length > 0}
+            {:else if activeTab === "lyrics"}
                 <section class="metadata-section">
-                    <h3 class="section-label">{$_('metadata.embeddedTags')}</h3>
-                    <div class="metadata-grid">
-                        {#each Object.entries(metadata) as [key, value]}
-                            {#if value && key !== "Lyrics"}
-                                <div class="metadata-row">
-                                    <span class="meta-key"
-                                        >{$_(`metadata.field.${key}`, { default: formatKey(key) })}</span
-                                    >
-                                    <span class="meta-value">{value}</span>
-                                </div>
-                            {/if}
-                        {/each}
-                    </div>
+                    <h3 class="section-label">{$_("metadata.embeddedLyrics")}</h3>
+                    {#if editMode}
+                        <textarea
+                            class="lyrics-editor"
+                            rows="14"
+                            bind:value={editLyrics}
+                            placeholder={$_("metadata.lyricsPlaceholder", { default: "Paste or edit embedded lyrics..." })}
+                        ></textarea>
+                    {:else if parsed.lyrics}
+                        <pre class="lyrics-block">{parsed.lyrics}</pre>
+                    {:else}
+                        <div class="no-metadata">
+                            <span>{$_("metadata.noLyrics", { default: "No embedded lyrics." })}</span>
+                        </div>
+                    {/if}
                 </section>
-
-                <!-- Lyrics shown separately if present -->
-                {#if metadata["Lyrics"]}
-                    <section class="metadata-section">
-                        <h3 class="section-label">{$_('metadata.embeddedLyrics')}</h3>
-                        <pre class="lyrics-block">{metadata["Lyrics"]}</pre>
-                    </section>
-                {/if}
-            {:else}
-                <div class="no-metadata">
-                    <span>{$_('metadata.noMetadata')}</span>
-                </div>
             {/if}
         </div>
+
+        {#if editMode}
+            <footer class="edit-footer">
+                {#if isLocalTrack}
+                    <label class="write-file-toggle">
+                        <input
+                            type="checkbox"
+                            checked={writeToFile}
+                            on:change={handleWriteToFileToggle}
+                        />
+                        <span>{$_("metadata.writeToFile", { default: "Write changes to audio file" })}</span>
+                    </label>
+                {:else}
+                    <span></span>
+                {/if}
+                <div class="edit-footer-actions">
+                    <button type="button" class="action-btn" on:click={exitEditMode} disabled={savingTags}>
+                        {$_("common.cancel", { default: "Cancel" })}
+                    </button>
+                    <button type="button" class="action-btn primary" on:click={handleSaveEdits} disabled={savingTags}>
+                        <Icon name={savingTags ? "loader" : "check"} size={14} />
+                        <span>{savingTags ? $_("common.saving", { default: "Saving…" }) : $_("common.save", { default: "Save" })}</span>
+                    </button>
+                </div>
+            </footer>
+        {/if}
     </div>
 </div>
 
@@ -250,7 +1068,7 @@
         background: var(--bg-elevated);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-lg);
-        width: min(680px, 100%);
+        width: min(720px, 100%);
         max-height: 90dvh;
         display: flex;
         flex-direction: column;
@@ -262,15 +1080,15 @@
         display: flex;
         align-items: center;
         gap: 0.9rem;
-        padding: 1.15rem 1.25rem 1rem;
+        padding: 1.1rem 1.25rem 0.9rem;
         border-bottom: 1px solid var(--border-color);
         flex-shrink: 0;
         position: relative;
     }
 
     .cover-thumb {
-        width: 54px;
-        height: 54px;
+        width: 58px;
+        height: 58px;
         border-radius: var(--radius-md);
         background: var(--bg-surface);
         border: 1px solid var(--border-color);
@@ -313,15 +1131,22 @@
         text-overflow: ellipsis;
     }
 
+    .header-meta-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.5rem 0.75rem;
+        margin-top: 0.45rem;
+    }
+
     .spec-pills {
         display: flex;
         flex-wrap: wrap;
         gap: 0.35rem;
-        margin-top: 0.45rem;
     }
 
     .spec-pill {
-        font-size: 0.7rem;
+        font-size: 0.69rem;
         font-weight: var(--font-weight-semibold);
         color: var(--text-secondary);
         background: var(--bg-surface);
@@ -329,6 +1154,11 @@
         border-radius: var(--radius-sm);
         padding: 0.12rem 0.45rem;
         line-height: 1.3;
+    }
+
+    .spec-pill.accent {
+        color: var(--accent-primary);
+        border-color: color-mix(in srgb, var(--accent-primary) 35%, var(--border-color));
     }
 
     .close-btn {
@@ -346,9 +1176,7 @@
         justify-content: center;
         align-self: flex-start;
         flex-shrink: 0;
-        transition:
-            background var(--transition-fast),
-            color var(--transition-fast);
+        transition: background var(--transition-fast), color var(--transition-fast);
     }
 
     .close-btn:hover {
@@ -356,28 +1184,227 @@
         color: var(--text-primary);
     }
 
+    .modal-tabs {
+        display: flex;
+        gap: 0.25rem;
+        padding: 0.45rem 1.25rem 0;
+        border-bottom: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        flex-shrink: 0;
+    }
+
+    .tab-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.5rem 0.85rem;
+        background: transparent;
+        border: none;
+        border-bottom: 2px solid transparent;
+        color: var(--text-secondary);
+        font-size: 0.82rem;
+        font-weight: var(--font-weight-semibold);
+        cursor: pointer;
+        transition: color var(--transition-fast), border-color var(--transition-fast);
+    }
+
+    .tab-btn:hover {
+        color: var(--text-primary);
+    }
+
+    .tab-btn.active {
+        color: var(--text-primary);
+        border-bottom-color: var(--accent-primary);
+    }
+
+    .tab-count {
+        font-size: 0.68rem;
+        padding: 0.05rem 0.38rem;
+        border-radius: 999px;
+        background: var(--bg-surface);
+        color: var(--text-subdued);
+    }
+
     .modal-body {
-        padding: 1rem 1.25rem 1.25rem;
+        padding: 0.9rem 1.25rem 1.25rem;
         overflow-y: auto;
         overscroll-behavior: contain;
         display: flex;
         flex-direction: column;
-        gap: 1.25rem;
+        gap: 1.15rem;
+        flex: 1;
+        min-height: 0;
+    }
+
+    .action-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+    }
+
+    .action-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.42rem 0.78rem;
+        font-size: 0.78rem;
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-primary);
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
+        cursor: pointer;
+        transition: background var(--transition-fast), border-color var(--transition-fast);
+    }
+
+    .action-btn:hover:not(:disabled) {
+        background: var(--bg-highlight);
+    }
+
+    .action-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .action-btn.primary {
+        background: var(--accent-primary);
+        border-color: var(--accent-primary);
+        color: var(--bg-base, #000);
+    }
+
+    .action-btn.primary:hover:not(:disabled) {
+        filter: brightness(1.08);
+    }
+
+    .edit-banner {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.8rem;
+        font-weight: var(--font-weight-semibold);
+        color: var(--accent-primary);
+    }
+
+    .mb-preview-card {
+        border: 1px solid color-mix(in srgb, var(--accent-primary) 40%, var(--border-color));
+        background: var(--bg-surface);
+        border-radius: var(--radius-md);
+        padding: 0.85rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.65rem;
+    }
+
+    .mb-preview-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 0.5rem;
+    }
+
+    .mb-preview-header h4 {
+        margin: 0;
+        font-size: 0.86rem;
+        color: var(--text-primary);
+    }
+
+    .mb-preview-header p {
+        margin: 0.15rem 0 0;
+        font-size: 0.76rem;
+        color: var(--text-secondary);
+    }
+
+    .icon-btn-sm {
+        background: transparent;
+        border: none;
+        color: var(--text-subdued);
+        cursor: pointer;
+        padding: 4px;
+        border-radius: var(--radius-sm);
+    }
+
+    .mb-diff-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        max-height: 210px;
+        overflow-y: auto;
+    }
+
+    .mb-diff-row {
+        display: grid;
+        grid-template-columns: auto minmax(95px, 26%) 1fr;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.78rem;
+        padding: 0.3rem 0.4rem;
+        border-radius: var(--radius-sm);
+        cursor: pointer;
+    }
+
+    .mb-diff-row:hover {
+        background: var(--bg-highlight);
+    }
+
+    .mb-diff-key {
+        color: var(--text-secondary);
+        font-weight: var(--font-weight-medium);
+    }
+
+    .mb-diff-vals {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem;
+        min-width: 0;
+        word-break: break-word;
+    }
+
+    .mb-old {
+        color: var(--text-subdued);
+        text-decoration: line-through;
+    }
+
+    .mb-arrow {
+        color: var(--text-subdued);
+    }
+
+    .mb-new {
+        color: var(--text-primary);
+        font-weight: var(--font-weight-medium);
+    }
+
+    .mb-preview-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.45rem;
     }
 
     .section-label {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
         font-size: 0.68rem;
         font-weight: var(--font-weight-semibold);
         text-transform: uppercase;
         letter-spacing: 0.1em;
         color: var(--text-subdued);
-        margin: 0 0 0.5rem;
+        margin: 0 0 0.45rem;
     }
 
-    .metadata-grid {
+    .section-badge {
+        font-size: 0.65rem;
+        padding: 0.04rem 0.36rem;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+        color: var(--accent-primary);
+    }
+
+    .metadata-grid,
+    .edit-grid {
         display: flex;
         flex-direction: column;
-        gap: 0;
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
         overflow: hidden;
@@ -388,17 +1415,89 @@
         grid-template-columns: minmax(115px, 32%) 1fr;
         align-items: baseline;
         gap: 0.75rem;
-        padding: 0.52rem 0.85rem;
+        padding: 0.5rem 0.85rem;
         border-bottom: 1px solid var(--border-color);
         transition: background var(--transition-fast);
     }
 
-    .metadata-row:last-child {
+    .metadata-row:last-child,
+    .edit-row:last-child {
         border-bottom: none;
     }
 
     .metadata-row:hover {
         background: var(--bg-surface);
+    }
+
+    .edit-row {
+        display: grid;
+        grid-template-columns: minmax(115px, 32%) 1fr;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.4rem 0.75rem;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .custom-edit-row,
+    .custom-add-row {
+        grid-template-columns: minmax(110px, 32%) 1fr auto;
+    }
+
+    .split-inputs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.45rem;
+    }
+
+    .meta-input {
+        width: 100%;
+        min-width: 0;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        color: var(--text-primary);
+        font-size: 0.82rem;
+        padding: 0.36rem 0.55rem;
+        box-sizing: border-box;
+    }
+
+    .meta-input:focus {
+        outline: none;
+        border-color: var(--accent-primary);
+    }
+
+    .custom-key-input {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.76rem;
+    }
+
+    .delete-tag-btn,
+    .add-tag-btn {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        border-radius: var(--radius-sm);
+        width: 30px;
+        height: 30px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+    }
+
+    .delete-tag-btn:hover {
+        color: var(--error-color, #ef4444);
+        border-color: var(--error-color, #ef4444);
+    }
+
+    .add-tag-btn:hover:not(:disabled) {
+        color: var(--accent-primary);
+        border-color: var(--accent-primary);
+    }
+
+    .add-tag-btn:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
     }
 
     .meta-key {
@@ -412,6 +1511,22 @@
         word-break: break-word;
         min-width: 0;
         user-select: text;
+    }
+
+    .meta-value.mono {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.78rem;
+    }
+
+    .rating-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+    }
+
+    .rating-num {
+        font-size: 0.76rem;
+        color: var(--text-secondary);
     }
 
     .file-path-row {
@@ -445,9 +1560,6 @@
         justify-content: center;
         cursor: pointer;
         flex-shrink: 0;
-        transition:
-            background var(--transition-fast),
-            color var(--transition-fast);
     }
 
     .copy-path-btn:hover {
@@ -466,8 +1578,25 @@
         white-space: pre-wrap;
         user-select: text;
         margin: 0;
-        max-height: 200px;
-        overflow-y: auto;
+    }
+
+    .lyrics-editor {
+        width: 100%;
+        box-sizing: border-box;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-md);
+        color: var(--text-primary);
+        padding: 0.8rem;
+        font-family: inherit;
+        font-size: 0.84rem;
+        line-height: 1.6;
+        resize: vertical;
+    }
+
+    .lyrics-editor:focus {
+        outline: none;
+        border-color: var(--accent-primary);
     }
 
     .no-metadata {
@@ -477,11 +1606,50 @@
         font-size: 0.85rem;
         background: var(--bg-surface);
         border-radius: var(--radius-md);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.75rem;
     }
 
-    /* Mobile: uses shared .mobile-menu-backdrop / .mobile-menu-sheet from app.css */
+    .no-metadata p {
+        margin: 0;
+    }
+
+    .edit-footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.65rem;
+        padding: 0.75rem 1.25rem;
+        border-top: 1px solid var(--border-color);
+        background: var(--bg-elevated);
+        flex-shrink: 0;
+    }
+
+    .write-file-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        font-size: 0.78rem;
+        color: var(--text-secondary);
+        cursor: pointer;
+    }
+
+    .edit-footer-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+    }
+
+    /* Mobile layout overrides */
     :global(html.layout-mobile) .modal-header {
         padding: 0.25rem 1rem 0.75rem;
+    }
+
+    :global(html.layout-mobile) .modal-tabs {
+        padding: 0.25rem 1rem 0;
     }
 
     :global(html.layout-mobile) .modal-body {
@@ -495,30 +1663,26 @@
         min-height: 44px;
     }
 
-    :global(html.layout-mobile) .lyrics-block {
-        max-height: none;
-        overflow-y: visible;
+    :global(html.layout-mobile) .copy-path-btn,
+    :global(html.layout-mobile) .delete-tag-btn,
+    :global(html.layout-mobile) .add-tag-btn {
+        width: 40px;
+        height: 40px;
     }
 
-    :global(html.layout-mobile) .meta-key {
-        min-width: 0;
-        font-size: var(--font-size-xs);
-    }
-
-    :global(html.layout-mobile) .copy-path-btn {
-        width: 44px;
-        height: 44px;
-        min-width: 44px;
-        min-height: 44px;
-    }
-
-    :global(html.layout-mobile) .meta-value {
-        font-size: 0.8rem;
-    }
-
-    :global(html.layout-mobile) .metadata-row {
+    :global(html.layout-mobile) .metadata-row,
+    :global(html.layout-mobile) .edit-row {
         grid-template-columns: minmax(90px, 35%) 1fr;
         padding: 0.55rem 0.75rem;
         gap: 0.5rem;
+    }
+
+    :global(html.layout-mobile) .custom-edit-row,
+    :global(html.layout-mobile) .custom-add-row {
+        grid-template-columns: 1fr 1fr auto;
+    }
+
+    :global(html.layout-mobile) .edit-footer {
+        padding: 0.75rem 1rem;
     }
 </style>

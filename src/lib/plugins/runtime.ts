@@ -1086,6 +1086,34 @@ export class PluginRuntime {
           return updatedTrack;
         })();
 
+      case 'library.setTrackRating':
+        // args: [trackId, rating, options?]
+        if (typeof args[0] !== 'number') {
+          throw new Error('Invalid trackId');
+        }
+        return (async () => {
+          const trackId = args[0] as number;
+          const rating = typeof args[1] === 'number' ? args[1] : null;
+          const options = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as {
+            writeToFile?: boolean;
+          };
+          const updatedTrack = await invoke<any>('set_track_rating', {
+            trackId,
+            rating,
+            writeToFile: Boolean(options.writeToFile),
+          });
+          const playing = get(currentTrack);
+          if (playing && playing.id === trackId && updatedTrack) {
+            currentTrack.set({ ...playing, ...updatedTrack });
+          }
+          try {
+            await refreshAll();
+          } catch (refreshErr) {
+            console.warn('[PluginRuntime] Failed to refresh library after rating update:', refreshErr);
+          }
+          return updatedTrack;
+        })();
+
       case 'settings.setDownloadLocation':
         // args: [path]
         try {
@@ -1222,6 +1250,11 @@ export class PluginRuntime {
         },
         options?: { writeToFile?: boolean; mergeMetadataJson?: boolean }
       ) => this.callHost(pluginName, 'library.updateTrackMetadata', trackId, metadata, options);
+      api.library.setTrackRating = (
+        trackId: number,
+        rating: number | null,
+        options?: { writeToFile?: boolean }
+      ) => this.callHost(pluginName, 'library.setTrackRating', trackId, rating, options);
     }
 
     if (this.hasPermission(pluginName, 'library:read')) {

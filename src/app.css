@@ -848,26 +848,13 @@ html.platform-ios {
   --chrome-blur: blur(20px) saturate(165%);
 }
 
-/* Relax heavy per-frame re-blurring on iOS WKWebView during view transitions */
-html.platform-ios.view-transitioning {
-  --chrome-blur: none;
-  --chrome-surface: rgba(22, 22, 27, 0.94);
-}
-
 html.platform-ios[data-theme="light"] {
   --chrome-surface: rgba(255, 255, 255, 0.78);
-}
-
-html.platform-ios.view-transitioning[data-theme="light"] {
-  --chrome-surface: rgba(255, 255, 255, 0.94);
 }
 
 @media (prefers-color-scheme: light) {
   html.platform-ios:not([data-theme="dark"]) {
     --chrome-surface: rgba(255, 255, 255, 0.78);
-  }
-  html.platform-ios.view-transitioning:not([data-theme="dark"]) {
-    --chrome-surface: rgba(255, 255, 255, 0.94);
   }
 }
 

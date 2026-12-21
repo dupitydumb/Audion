@@ -7,7 +7,13 @@
     import {
         getAlbumCoverFromTracks,
         loadMoreAlbums,
+        resolveAlbumArtist,
+        tracks as libraryTracks,
     } from "$lib/stores/library";
+
+    function getAlbumArtist(album: Album, fallback: string, _trackCount: number): string {
+        return resolveAlbumArtist(album, undefined, fallback);
+    }
     import { contextMenu } from "$lib/stores/ui";
     import { getTracksByAlbum } from "$lib/api/tauri";
     import {
@@ -230,11 +236,12 @@
         on:pause={togglePlay}
     >
         <svelte:fragment slot="secondary" let:isActive>
+            {@const resolvedArtist = getAlbumArtist(album, $_("common.unknownArtist"), $libraryTracks.length)}
             {#if $isMobile}
-                <span class="text-inner">{album.artist || $_("common.unknownArtist")}</span>
+                <span class="text-inner">{resolvedArtist}</span>
             {:else}
                 <ArtistLinks
-                    artist={album.artist || $_("common.unknownArtist")}
+                    artist={resolvedArtist}
                     artists={album.artists}
                     chipClass="text-inner secondary-link"
                     marquee

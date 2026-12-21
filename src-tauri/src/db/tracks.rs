@@ -120,6 +120,8 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
         None
     };
 
+    let extracted_genre = crate::scanner::tags::extract_genre_from_json(track.metadata_json.as_deref());
+
     if let Some(track_id) = existing_id {
         // update existing track
         conn.execute(
@@ -143,6 +145,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 file_id = ?18,
                 mtime = ?19,
                 size = ?20,
+                genre = COALESCE(?21, genre),
                 date_added = COALESCE(date_added, CURRENT_TIMESTAMP)
              WHERE id = ?14",
             params![
@@ -166,6 +169,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 track.file_id,
                 track.mtime,
                 track.size,
+                extracted_genre,
             ],
         )?;
 
@@ -175,8 +179,8 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
     } else {
         // insert new track
         conn.execute(
-            "INSERT INTO tracks (path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, content_hash, local_src, disc_number, musicbrainz_recording_id, metadata_json, file_id, mtime, size, date_added)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, CURRENT_TIMESTAMP)",
+            "INSERT INTO tracks (path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, content_hash, local_src, disc_number, musicbrainz_recording_id, metadata_json, file_id, mtime, size, genre, date_added)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, CURRENT_TIMESTAMP)",
             params![
                 track.path,
                 track.title,
@@ -198,6 +202,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 track.file_id,
                 track.mtime,
                 track.size,
+                extracted_genre,
             ],
         )?;
 
@@ -972,10 +977,78 @@ pub fn update_track_metadata(
         Some(None) => None,
         None => existing.cover_url.clone(),
     };
-    let next_metadata_json = match &patch.metadata_json {
-        Some(v) => v.clone(),
-        None => existing.metadata_json.clone(),
+    let next_metadata_json = {
+        // Preserve immutable `_tech` audio properties from existing metadata_json so tag edits never wipe them
+        let existing_tech = existing
+            .metadata_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok())
+            .and_then(|m| m.get("_tech").cloned());
+
+        let base_json = match &patch.metadata_json {
+            Some(v) => v.clone(),
+            None => existing.metadata_json.clone(),
+        };
+        let mut map: serde_json::Map<String, serde_json::Value> = base_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw).ok())
+            .unwrap_or_default();
+
+        if !map.contains_key("_tech") {
+            if let Some(tech) = existing_tech {
+                map.insert("_tech".to_string(), tech);
+            }
+        }
+
+        if patch.title.is_some() {
+            if let Some(ref t) = next_title {
+                map.insert("TrackTitle".to_string(), serde_json::Value::String(t.clone()));
+            }
+        }
+        if patch.artist.is_some() {
+            if let Some(ref a) = next_artist {
+                map.insert("TrackArtist".to_string(), serde_json::Value::String(a.clone()));
+            }
+        }
+        if patch.album.is_some() {
+            match next_album {
+                Some(ref a) => {
+                    map.insert("AlbumTitle".to_string(), serde_json::Value::String(a.clone()));
+                }
+                None => {
+                    map.remove("AlbumTitle");
+                }
+            }
+        }
+        if patch.track_number.is_some() {
+            match next_track_number {
+                Some(n) => {
+                    map.insert("TrackNumber".to_string(), serde_json::Value::String(n.to_string()));
+                }
+                None => {
+                    map.remove("TrackNumber");
+                }
+            }
+        }
+        if patch.disc_number.is_some() {
+            match next_disc_number {
+                Some(n) => {
+                    map.insert("DiscNumber".to_string(), serde_json::Value::String(n.to_string()));
+                }
+                None => {
+                    map.remove("DiscNumber");
+                }
+            }
+        }
+
+        if map.is_empty() {
+            base_json
+        } else {
+            serde_json::to_string(&map).ok().or(base_json)
+        }
     };
+
+    let next_genre = crate::scanner::tags::extract_genre_from_json(next_metadata_json.as_deref());
 
     let next_album_id = if patch.album.is_some() || patch.artist.is_some() {
         match next_album.as_deref() {
@@ -1002,8 +1075,9 @@ pub fn update_track_metadata(
              disc_number = ?6,
              duration = ?7,
              cover_url = ?8,
-             metadata_json = ?9
-         WHERE id = ?10",
+             metadata_json = ?9,
+             genre = COALESCE(?10, genre)
+         WHERE id = ?11",
         params![
             next_title,
             next_artist,
@@ -1014,6 +1088,7 @@ pub fn update_track_metadata(
             next_duration,
             next_cover_url,
             next_metadata_json,
+            next_genre,
             track_id
         ],
     )?;
@@ -1094,8 +1169,81 @@ mod tests {
         assert_eq!(updated.album.as_deref(), Some("New Album"));
         assert_eq!(updated.track_number, Some(3));
         assert_eq!(updated.disc_number, Some(2));
-        assert_eq!(updated.metadata_json.as_deref(), Some("{\"bpm\":128}"));
+        let parsed: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(updated.metadata_json.as_deref().unwrap()).unwrap();
+        assert_eq!(parsed.get("bpm").and_then(|v| v.as_i64()), Some(128));
+        assert_eq!(parsed.get("TrackTitle").and_then(|v| v.as_str()), Some("New Title"));
+        assert_eq!(parsed.get("AlbumTitle").and_then(|v| v.as_str()), Some("New Album"));
+        assert_eq!(parsed.get("TrackNumber").and_then(|v| v.as_str()), Some("3"));
+        assert_eq!(parsed.get("DiscNumber").and_then(|v| v.as_str()), Some("2"));
         assert!(updated.album_id.is_some());
         assert_eq!(updated.artists.len(), 2);
+    }
+
+    #[test]
+    fn update_track_metadata_preserves_tech_and_updates_genre() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+
+        let (track_id, _) = insert_or_update_track(
+            &conn,
+            &TrackInsert {
+                path: "/music/hires.flac".to_string(),
+                title: Some("Track".to_string()),
+                artist: Some("Artist".to_string()),
+                album: Some("Album".to_string()),
+                album_artist: None,
+                track_number: Some(1),
+                duration: Some(200),
+                album_art: None,
+                track_cover: None,
+                format: Some("FLAC".to_string()),
+                bitrate: Some(2500),
+                source_type: Some("local".to_string()),
+                cover_url: None,
+                external_id: None,
+                content_hash: None,
+                local_src: None,
+                musicbrainz_recording_id: None,
+                disc_number: None,
+                metadata_json: Some(
+                    "{\"Genre\":\"Jazz\",\"_tech\":{\"sample_rate\":96000,\"bit_depth\":24}}"
+                        .to_string(),
+                ),
+                file_id: None,
+                mtime: None,
+                size: None,
+            },
+        )
+        .unwrap();
+
+        let updated = update_track_metadata(
+            &conn,
+            track_id,
+            &TrackMetadataPatch {
+                metadata_json: Some(Some(
+                    "{\"Genre\":\"Fusion\",\"Rating\":\"5\",\"EVENT\":\"Tokyo Jazz\"}".to_string(),
+                )),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .expect("track should exist");
+
+        let parsed: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(updated.metadata_json.as_deref().unwrap()).unwrap();
+        assert_eq!(parsed.get("Rating").and_then(|v| v.as_str()), Some("5"));
+        assert_eq!(parsed.get("EVENT").and_then(|v| v.as_str()), Some("Tokyo Jazz"));
+        assert_eq!(
+            parsed
+                .get("_tech")
+                .and_then(|t| t.get("sample_rate"))
+                .and_then(|v| v.as_u64()),
+            Some(96000)
+        );
+        let db_genre: Option<String> = conn
+            .query_row("SELECT genre FROM tracks WHERE id = ?1", [track_id], |r| r.get(0))
+            .unwrap();
+        assert_eq!(db_genre.as_deref(), Some("Fusion"));
     }
 }

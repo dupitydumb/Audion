@@ -8,6 +8,7 @@
         artists,
         playlists,
         getAlbumCoverFromTracks,
+        resolveAlbumArtist,
         resolveTrackCover,
     } from "$lib/stores/library";
     import { likedTrackIds } from "$lib/stores/liked";
@@ -52,7 +53,9 @@
     function ensureArtistPic(name: string) {
         if (!requestedArtistPics.has(name) && !getCachedArtistPicture(name)) {
             requestedArtistPics.add(name);
-            void resolveArtistPicture(name);
+            queueMicrotask(() => {
+                void resolveArtistPicture(name);
+            });
         }
     }
 
@@ -88,7 +91,7 @@
                     key: `album:${alb.id}`,
                     type: "album" as const,
                     title: alb.name,
-                    subtitle: `${$_("album.type")} · ${alb.artist || $_("common.unknownArtist")}`,
+                    subtitle: `${$_("album.type")} · ${resolveAlbumArtist(alb, $tracks, $_("common.unknownArtist"))}`,
                     cover: getAlbumCoverFromTracks(alb.id),
                     round: false,
                     onClick: () => goToAlbumDetail(alb.id),
@@ -218,7 +221,7 @@
                         <span class="row-meta">
                             <span class="row-title">{album.name}</span>
                             <span class="row-sub">
-                                <Icon name="pin" size={11} /> {album.artist || $_("common.unknownArtist")}
+                                <Icon name="pin" size={11} /> {resolveAlbumArtist(album, $tracks, $_("common.unknownArtist"))}
                             </span>
                         </span>
                         <Icon name="chevron-right" size={18} className="row-chevron" />

@@ -83,6 +83,8 @@ export interface AppSettings {
     checkUpdatesOnStartup: boolean;
     /** when true, block all background internet requests (updates, charts, metadata, covers, lyrics, sync, scrobbling) */
     offlineMode: boolean;
+    /** when true, edits & star ratings on local tracks are also written into embedded audio tags */
+    writeMetadataToFile: boolean;
 
     /** Cascade configuration for provider failover and retries */
     cascadeEnabled: boolean;
@@ -146,6 +148,7 @@ const defaultSettings: AppSettings = {
     coverAutoFetch: true,
     checkUpdatesOnStartup: true,
     offlineMode: false,
+    writeMetadataToFile: false,
 
     // Cascade settings
     cascadeEnabled: true,
@@ -201,6 +204,14 @@ function createSettingsStore() {
         setAutoAddToLibrary(enabled: boolean) {
             update(state => {
                 const newState = { ...state, autoAddToLibrary: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setWriteMetadataToFile(enabled: boolean) {
+            update(state => {
+                const newState = { ...state, writeMetadataToFile: enabled };
                 saveSettings(newState);
                 return newState;
             });

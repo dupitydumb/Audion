@@ -11,10 +11,12 @@
     scanFolder,
     removeFolder,
     getMusicFolders,
+    refreshLibraryMetadata,
     isAndroid,
     hasAndroidAllFilesAccess,
     requestAndroidAllFilesAccess,
     type MergeCoverResult,
+    type MetadataRefreshProgress,
   } from "$lib/api/tauri";
   import { loadLibrary, purgeFetchedCovers } from "$lib/stores/library";
   import { stripFetchedCoversFromPlayer } from "$lib/stores/player";
@@ -280,8 +282,14 @@
   let mergeProgress: MergeProgressUpdate | null = null;
   let mergePercentage = 0;
 
+  let isRefreshingMetadata = false;
+  let metadataRefreshMessage = "";
+  let metadataRefreshSuccess = false;
+  let metadataRefreshProgress: MetadataRefreshProgress | null = null;
+
   let unlistenSync: UnlistenFn | null = null;
   let unlistenMerge: UnlistenFn | null = null;
+  let unlistenMetadataRefresh: UnlistenFn | null = null;
 
   onMount(async () => {
     // load registered music folders
@@ -304,6 +312,9 @@
         mergePercentage = Math.round((mergeProgress.current_album / mergeProgress.total_albums) * 100);
       }
     });
+    unlistenMetadataRefresh = await listen("metadata-refresh-progress", (event) => {
+      metadataRefreshProgress = event.payload as MetadataRefreshProgress;
+    });
   });
 
   onDestroy(() => {
@@ -311,7 +322,41 @@
     document.removeEventListener("visibilitychange", refreshAllFilesAccess);
     if (unlistenSync) unlistenSync();
     if (unlistenMerge) unlistenMerge();
+    if (unlistenMetadataRefresh) unlistenMetadataRefresh();
   });
+
+  async function handleRefreshAllMetadata() {
+    if (isRefreshingMetadata) return;
+    isRefreshingMetadata = true;
+    metadataRefreshMessage = "";
+    metadataRefreshSuccess = false;
+    metadataRefreshProgress = null;
+    try {
+      const result = await refreshLibraryMetadata();
+      await loadLibrary();
+      metadataRefreshSuccess = result.failed === 0;
+      metadataRefreshMessage =
+        result.failed === 0
+          ? $_('settings.refreshMetadataDone', {
+              values: { updated: result.updated },
+              default: `Refreshed full metadata for ${result.updated} track(s).`,
+            })
+          : $_('settings.refreshMetadataDoneWithErrors', {
+              values: { updated: result.updated, failed: result.failed },
+              default: `Refreshed ${result.updated} track(s), ${result.failed} failed.`,
+            });
+    } catch (error) {
+      metadataRefreshSuccess = false;
+      metadataRefreshMessage = `Failed to refresh metadata: ${error}`;
+      console.error("[Settings] Refresh metadata failed:", error);
+    } finally {
+      isRefreshingMetadata = false;
+      metadataRefreshProgress = null;
+      setTimeout(() => {
+        metadataRefreshMessage = "";
+      }, 6000);
+    }
+  }
 
   function formatBytes(bytes: number): string {
     if (bytes === 0) return "0 B";
@@ -560,6 +605,56 @@
             </div>
           {/if}
         </div>
+
+        <div class="divider"></div>
+
+        <!-- Metadata & Tags section -->
+        <div class="card-title-group compact" id="setting-metadata-management">
+          <h3 class="setting-title">{$_('settings.metadataManagement', { default: 'Tags & Metadata' })}</h3>
+          <span class="setting-description">{$_('settings.metadataManagementDesc', { default: 'Read full embedded tags, custom fields, ratings, and audio specs' })}</span>
+        </div>
+
+        <div class="toggle-container" id="setting-write-metadata-to-file">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.writeMetadataToFileTitle', { default: 'Write tag & rating edits to audio files' })}</span>
+            <span class="setting-description">
+              {$_('settings.writeMetadataToFileDesc', {
+                default: 'When enabled, edits and star ratings on local tracks are also saved into embedded file tags (POPM / RATING / Vorbis / TXXX / MP4).',
+              })}
+            </span>
+          </div>
+          <SettingToggle
+            checked={$appSettings.writeMetadataToFile}
+            label={$_('settings.writeMetadataToFileToggleLabel', { default: 'Toggle writing metadata to local audio files' })}
+            on:change={(e) => appSettings.setWriteMetadataToFile(e.detail)}
+          />
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="toggle-container" id="setting-refresh-metadata">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.refreshMetadataTitle', { default: 'Refresh all track metadata' })}</span>
+            <span class="setting-description">
+              {$_('settings.refreshMetadataDesc', {
+                default: 'Re-read all standard tags, custom fields, ratings, and technical audio properties from local files without affecting likes, playlists, or play history.',
+              })}
+            </span>
+          </div>
+          <button class="btn-outline-compact" on:click={handleRefreshAllMetadata} disabled={isRefreshingMetadata}>
+            {#if isRefreshingMetadata && metadataRefreshProgress && metadataRefreshProgress.total > 0}
+              {metadataRefreshProgress.current} / {metadataRefreshProgress.total}
+            {:else if isRefreshingMetadata}
+              {$_('settings.refreshingMetadata', { default: 'Refreshing...' })}
+            {:else}
+              {$_('settings.refreshMetadataBtn', { default: 'Refresh Metadata' })}
+            {/if}
+          </button>
+        </div>
+
+        {#if metadataRefreshMessage}
+          <div class="sync-message {metadataRefreshSuccess ? 'success' : 'error'}">{metadataRefreshMessage}</div>
+        {/if}
 
         <div class="divider"></div>
 

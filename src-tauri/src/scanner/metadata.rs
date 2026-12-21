@@ -2,7 +2,6 @@
 use lofty::prelude::*;
 use lofty::probe::Probe;
 use lofty::mp4::{Mp4Codec, Mp4File, AtomIdent, AtomData};
-use lofty::tag::Tag as LoftyTag;
 use lofty::config::{ParseOptions, ParsingMode};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -69,10 +68,28 @@ fn extract_metadata_symphonia(path: &Path) -> Result<TrackInsert, String> {
         )
         .map_err(|e| format!("probe failed: {}", e))?;
 
-    let (track_id, time_base, header_duration) = match format.default_track(TrackType::Audio) {
-        Some(t) => (t.id, t.time_base, t.duration),
-        None => return Err("no audio track".to_string()),
-    };
+    let (track_id, time_base, header_duration, sample_rate, bit_depth, channels) =
+        match format.default_track(TrackType::Audio) {
+            Some(t) => (
+                t.id,
+                t.time_base,
+                t.duration,
+                t.codec_params
+                    .as_ref()
+                    .and_then(|p| p.audio())
+                    .and_then(|a| a.sample_rate),
+                t.codec_params
+                    .as_ref()
+                    .and_then(|p| p.audio())
+                    .and_then(|a| a.bits_per_sample)
+                    .map(|b| b as u8),
+                t.codec_params
+                    .as_ref()
+                    .and_then(|p| p.audio())
+                    .and_then(|a| a.channels.as_ref().map(|c| c.count() as u8)),
+            ),
+            None => return Err("no audio track".to_string()),
+        };
     let mut duration = match (time_base, header_duration) {
         (Some(tb), Some(d)) => tb
             .calc_time(Timestamp::from(d.get() as i64))
@@ -145,18 +162,18 @@ fn extract_metadata_symphonia(path: &Path) -> Result<TrackInsert, String> {
     }
 
     let leading_int = |v: &str| v.split('/').next().and_then(|n| n.trim().parse::<i32>().ok());
-    for (key, v) in raw_pairs {
+    for (key, v) in &raw_pairs {
         match key.as_str() {
-            "TITLE" if title.is_none() => title = Some(v),
-            "ARTIST" if artist.is_none() => artist = Some(v),
-            "ALBUM" if album.is_none() => album = Some(v),
-            "ALBUMARTIST" | "ALBUM_ARTIST" if album_artist.is_none() => album_artist = Some(v),
+            "TITLE" if title.is_none() => title = Some(v.clone()),
+            "ARTIST" if artist.is_none() => artist = Some(v.clone()),
+            "ALBUM" if album.is_none() => album = Some(v.clone()),
+            "ALBUMARTIST" | "ALBUM_ARTIST" if album_artist.is_none() => album_artist = Some(v.clone()),
             "PART_NUMBER" | "TRACKNUMBER" | "TRACK" if track_number.is_none() => {
-                track_number = leading_int(&v)
+                track_number = leading_int(v)
             }
-            "DISCNUMBER" | "DISC" if disc_number.is_none() => disc_number = leading_int(&v),
-            "GENRE" if genre.is_none() => genre = Some(v),
-            "COMPOSER" if composer.is_none() => composer = Some(v),
+            "DISCNUMBER" | "DISC" if disc_number.is_none() => disc_number = leading_int(v),
+            "GENRE" if genre.is_none() => genre = Some(v.clone()),
+            "COMPOSER" if composer.is_none() => composer = Some(v.clone()),
             _ => {}
         }
     }
@@ -188,8 +205,7 @@ fn extract_metadata_symphonia(path: &Path) -> Result<TrackInsert, String> {
 
     let title = title.or_else(|| get_filename_without_ext(path));
 
-    // same key names as the lofty path so the json looks the same
-    let mut json = serde_json::Map::new();
+    let mut std_entries: Vec<(&str, String)> = Vec::new();
     for (key, val) in [
         ("TrackTitle", &title),
         ("TrackArtist", &artist),
@@ -197,28 +213,29 @@ fn extract_metadata_symphonia(path: &Path) -> Result<TrackInsert, String> {
         ("AlbumArtist", &album_artist),
         ("Genre", &genre),
         ("Composer", &composer),
+        ("MusicBrainzRecordingId", &musicbrainz_recording_id),
     ] {
         if let Some(v) = val {
-            json.insert(key.to_string(), serde_json::Value::String(v.clone()));
+            std_entries.push((key, v.clone()));
         }
     }
     if let Some(n) = track_number {
-        json.insert(
-            "TrackNumber".to_string(),
-            serde_json::Value::String(n.to_string()),
-        );
+        std_entries.push(("TrackNumber", n.to_string()));
     }
     if let Some(n) = disc_number {
-        json.insert(
-            "DiscNumber".to_string(),
-            serde_json::Value::String(n.to_string()),
-        );
+        std_entries.push(("DiscNumber", n.to_string()));
     }
-    let metadata_json = if json.is_empty() {
-        None
-    } else {
-        serde_json::to_string(&json).ok()
-    };
+    let codec_str = ext.as_ref().map(|e| e.to_uppercase());
+    let tech = super::tags::build_tech_json_raw(
+        sample_rate,
+        bit_depth,
+        channels,
+        bitrate.map(|b| b as u32),
+        if file_len > 0 { Some(file_len) } else { None },
+        codec_str.as_deref(),
+        &[],
+    );
+    let metadata_json = super::tags::collect_from_raw_pairs(std_entries, raw_pairs, tech).metadata_json;
 
     let content_hash = Some(generate_content_hash(
         title.as_deref(),
@@ -488,11 +505,19 @@ fn extract_metadata_inner(path: &str) -> Option<TrackInsert> {
 
             // Extract MusicBrainz Recording ID for ListenBrainz matching
             let musicbrainz_recording_id = tag
-                .get_string(ItemKey::MusicBrainzTrackId)
+                .get_string(ItemKey::MusicBrainzRecordingId)
+                .or_else(|| tag.get_string(ItemKey::MusicBrainzTrackId))
                 .map(|s| s.to_string());
 
-            // Extract all available metadata keys into JSON
-            let metadata_json = collect_all_metadata(tag);
+            let file_size = std::fs::metadata(path).ok().map(|m| m.len());
+            // Extract ALL standard tags, custom user tags, normalized ratings, and technical audio properties
+            let extracted = super::tags::extract_all_tags(
+                &tagged_file,
+                path,
+                file_size,
+                format.as_deref(),
+            );
+            let metadata_json = extracted.metadata_json;
 
             Some(TrackInsert {
                 path: path.to_string_lossy().to_string(),
@@ -520,11 +545,19 @@ fn extract_metadata_inner(path: &str) -> Option<TrackInsert> {
             })
         }
         None => {
-            // No tags found, use fallback
+            // No tags found, still capture technical audio properties
             let mut track = create_fallback_metadata(path);
             track.duration = Some(duration);
-            track.format = format;
+            track.format = format.clone();
             track.bitrate = bitrate;
+            let file_size = std::fs::metadata(path).ok().map(|m| m.len());
+            track.metadata_json = super::tags::extract_all_tags(
+                &tagged_file,
+                path,
+                file_size,
+                format.as_deref(),
+            )
+            .metadata_json;
             // Generate content hash for fallback
             track.content_hash = Some(generate_content_hash(
                 track.title.as_deref(),
@@ -535,50 +568,6 @@ fn extract_metadata_inner(path: &str) -> Option<TrackInsert> {
             Some(track)
         }
     }
-}
-
-fn collect_all_metadata(tag: &LoftyTag) -> Option<String> {
-    use serde_json::{Map, Value};
-    let mut metadata = Map::new();
-
-    // Standard Lofty keys to extract
-    let keys = [
-        ItemKey::TrackTitle,
-        ItemKey::TrackArtist,
-        ItemKey::AlbumTitle,
-        ItemKey::AlbumArtist,
-        ItemKey::Composer,
-        ItemKey::Genre,
-        ItemKey::TrackNumber,
-        ItemKey::TrackTotal,
-        ItemKey::DiscNumber,
-        ItemKey::DiscTotal,
-        ItemKey::Year,
-        ItemKey::Bpm,
-        ItemKey::Isrc,
-        ItemKey::Label,
-        ItemKey::CatalogNumber,
-        ItemKey::Comment,
-        ItemKey::Lyrics,
-        ItemKey::UnsyncLyrics, // added in lofty 0.23.0 . both of them are viable hence both of them are kept
-        ItemKey::Conductor,
-        ItemKey::Language,
-        ItemKey::Publisher,
-        ItemKey::EncoderSettings,
-    ];
-
-    for key in keys {
-        let key_name = format!("{:?}", key);
-        if let Some(val) = tag.get_string(key) {
-            metadata.insert(key_name, Value::String(val.to_string()));
-        }
-    }
-
-    if metadata.is_empty() {
-        return None;
-    }
-
-    serde_json::to_string(&metadata).ok()
 }
 
 fn create_fallback_metadata(path: &Path) -> TrackInsert {
@@ -666,6 +655,18 @@ fn extract_alac_metadata_fallback(path: &Path) -> Option<TrackInsert> {
         duration,
     ));
 
+    let file_size = std::fs::metadata(path).ok().map(|m| m.len());
+    let tech = super::tags::build_tech_json_raw(
+        Some(properties.sample_rate()).filter(|&v| v > 0),
+        properties.bit_depth(),
+        Some(properties.channels()).filter(|&v| v > 0),
+        bitrate.map(|b| b as u32),
+        file_size,
+        format.as_deref(),
+        &["MP4 ilst"],
+    );
+    let metadata_json = super::tags::collect_from_mp4_ilst(ilst, tech).metadata_json;
+
     Some(TrackInsert {
         path: path.to_string_lossy().to_string(),
         title,
@@ -687,7 +688,7 @@ fn extract_alac_metadata_fallback(path: &Path) -> Option<TrackInsert> {
         content_hash,
         local_src: None,
         musicbrainz_recording_id: None,
-        metadata_json: None,
+        metadata_json,
         file_id: None,
         mtime: None,
         size: None,
@@ -738,6 +739,27 @@ fn extract_flac_metadata_fallback(path: &Path, _duration_hint: Option<i32>) -> O
                 duration,
             ));
 
+            let file_size = std::fs::metadata(path).ok().map(|m| m.len());
+            let stream_info = tag.get_streaminfo();
+            let tech = super::tags::build_tech_json_raw(
+                stream_info.map(|si| si.sample_rate),
+                stream_info.map(|si| si.bits_per_sample),
+                stream_info.map(|si| si.num_channels),
+                None,
+                file_size,
+                format.as_deref(),
+                &["Vorbis Comments"],
+            );
+            let mut vorbis_pairs: Vec<(String, String)> = Vec::new();
+            if let Some(vc) = vorbis {
+                for (k, vals) in &vc.comments {
+                    for v in vals {
+                        vorbis_pairs.push((k.clone(), v.clone()));
+                    }
+                }
+            }
+            let metadata_json = super::tags::collect_from_vorbis_pairs(vorbis_pairs, tech).metadata_json;
+
             Some(TrackInsert {
                 path: path.to_string_lossy().to_string(),
                 title,
@@ -757,7 +779,7 @@ fn extract_flac_metadata_fallback(path: &Path, _duration_hint: Option<i32>) -> O
                 content_hash: content_hash,
                 local_src: None,
                 musicbrainz_recording_id: None,
-                metadata_json: None,
+                metadata_json,
                 file_id: None,
                 mtime: None,
                 size: None,

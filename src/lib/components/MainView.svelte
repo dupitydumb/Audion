@@ -83,55 +83,20 @@
     $: filteredAlbums = filterAlbumsBySource($albums, $tracks, effectiveSourceFilter);
     $: filteredArtists = filterArtistsBySource($artists, $tracks, effectiveSourceFilter);
 
-    import { tick, onMount, onDestroy } from "svelte";
-    import { fade, fly } from "svelte/transition";
+    import { tick, onMount } from "svelte";
+    import { fade, fly, slide } from "svelte/transition";
     import { isReducedMotion } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
     import { hapticSelection } from "$lib/utils/haptics";
 
-    let activeTransitionCount = 0;
-    let isViewTransitioning = false;
-    let transitionSafetyTimer: ReturnType<typeof setTimeout> | null = null;
-
-    function syncTransitionClass(active: boolean) {
-        isViewTransitioning = active;
-        if (typeof document !== "undefined") {
-            document.documentElement.classList.toggle("view-transitioning", active);
-        }
-    }
-
-    function handleViewTransitionStart() {
-        activeTransitionCount++;
-        syncTransitionClass(true);
-        if (transitionSafetyTimer) clearTimeout(transitionSafetyTimer);
-        transitionSafetyTimer = setTimeout(() => {
-            activeTransitionCount = 0;
-            syncTransitionClass(false);
-        }, 400);
-    }
-
-    function handleViewTransitionEnd() {
-        activeTransitionCount = Math.max(0, activeTransitionCount - 1);
-        if (activeTransitionCount === 0) {
-            if (transitionSafetyTimer) {
-                clearTimeout(transitionSafetyTimer);
-                transitionSafetyTimer = null;
-            }
-            syncTransitionClass(false);
-        }
-    }
-
-    onDestroy(() => {
-        if (transitionSafetyTimer) clearTimeout(transitionSafetyTimer);
-        syncTransitionClass(false);
-    });
-
-    const PEER_TAB_VIEWS = new Set(["home", "library-all", "discover", "plugins"]);
+    const PEER_TAB_VIEWS = ["home", "library-all", "discover", "plugins"] as const;
+    type PeerTabView = (typeof PEER_TAB_VIEWS)[number];
     const LIBRARY_SUBTABS = ["library-all", "tracks", "albums", "artists", "playlists"] as const;
     type LibrarySubtab = (typeof LIBRARY_SUBTABS)[number];
 
     let lastViewType: string = $currentView.type;
-    let mobileTransitionMode: "crossfade" | "subtab" | "push" = "crossfade";
+    let mobileTransitionMode: "peer" | "subtab" | "push" = "peer";
+    let peerDelta = 1;
     let subtabDelta = 1;
 
     $: if ($currentView.type !== lastViewType) {
@@ -139,11 +104,14 @@
         const next = $currentView.type;
         const prevLibIdx = LIBRARY_SUBTABS.indexOf(prev as LibrarySubtab);
         const nextLibIdx = LIBRARY_SUBTABS.indexOf(next as LibrarySubtab);
+        const prevPeerIdx = PEER_TAB_VIEWS.indexOf(prev as PeerTabView);
+        const nextPeerIdx = PEER_TAB_VIEWS.indexOf(next as PeerTabView);
         if (prevLibIdx !== -1 && nextLibIdx !== -1) {
             mobileTransitionMode = "subtab";
             subtabDelta = nextLibIdx >= prevLibIdx ? 1 : -1;
-        } else if (PEER_TAB_VIEWS.has(prev) && PEER_TAB_VIEWS.has(next)) {
-            mobileTransitionMode = "crossfade";
+        } else if (prevPeerIdx !== -1 && nextPeerIdx !== -1) {
+            mobileTransitionMode = "peer";
+            peerDelta = nextPeerIdx >= prevPeerIdx ? 1 : -1;
         } else {
             mobileTransitionMode = "push";
         }
@@ -171,20 +139,6 @@
         };
     }
 
-    function mobileCrossfade(
-        _node: Element,
-        { duration, isOut }: { duration: number; isOut: boolean }
-    ) {
-        return {
-            duration,
-            easing: cubicOut,
-            css: (t: number) => {
-                const s = isOut ? 1 : 0.988 + 0.012 * t;
-                return `opacity: ${t}; transform: translate3d(0, 0, 0) scale(${s});`;
-            },
-        };
-    }
-
     function mobileSlide(
         _node: Element,
         { duration, x }: { duration: number; x: number }
@@ -201,8 +155,8 @@
         if (!$isMobile) {
             return desktopDepth(node, { duration: 220, isOut: false, back: $navDirection === "back" });
         }
-        if (mobileTransitionMode === "crossfade") {
-            return mobileCrossfade(node, { duration: 180, isOut: false });
+        if (mobileTransitionMode === "peer") {
+            return mobileSlide(node, { x: peerDelta > 0 ? 28 : -28, duration: 220 });
         }
         if (mobileTransitionMode === "subtab") {
             return mobileSlide(node, { x: subtabDelta > 0 ? 40 : -40, duration: 210 });
@@ -218,8 +172,8 @@
         if (!$isMobile) {
             return desktopDepth(node, { duration: 140, isOut: true, back: $navDirection === "back" });
         }
-        if (mobileTransitionMode === "crossfade") {
-            return mobileCrossfade(node, { duration: 130, isOut: true });
+        if (mobileTransitionMode === "peer") {
+            return mobileSlide(node, { x: peerDelta > 0 ? -18 : 18, duration: 170 });
         }
         if (mobileTransitionMode === "subtab") {
             return mobileSlide(node, { x: subtabDelta > 0 ? -24 : 24, duration: 160 });
@@ -252,14 +206,10 @@
 
     // clear or restore search on navigation (only when the view actually changes)
     let _prevView = $currentView;
-    let mobileTopBarHidden = false;
-    let lastObservedScrollTop = 0;
 
     $: if ($currentView !== _prevView) {
         const nextView = $currentView;
         _prevView = nextView;
-        mobileTopBarHidden = false;
-        lastObservedScrollTop = 0;
         if ($navDirection === "back") {
             const restored = restoreSuspendedSearch(nextView);
             if (restored !== null) {
@@ -280,24 +230,7 @@
     }
 
     $: if ($mobileSearchOpen || isSearching) {
-        mobileTopBarHidden = false;
         tick().then(() => mobileSearchInputEl?.focus());
-    }
-
-    function handleMobileContentScroll(e: Event) {
-        if (!$isMobile || !isLibraryView || $mobileSearchOpen || isSearching) return;
-        const target = e.target as HTMLElement | null;
-        if (!target || target.scrollHeight <= target.clientHeight + 48) return;
-        const st = target.scrollTop;
-        const delta = st - lastObservedScrollTop;
-        if (st <= 16) {
-            mobileTopBarHidden = false;
-        } else if (delta > 10 && st > 56) {
-            mobileTopBarHidden = true;
-        } else if (delta < -8) {
-            mobileTopBarHidden = false;
-        }
-        lastObservedScrollTop = st;
     }
 
     // Horizontal swipe navigation between Library sub-tabs
@@ -960,8 +893,6 @@
 
 <main
     class="main-view"
-    class:library-collapsible={$isMobile && !$useDesktopTitleBar && isLibraryView && !$mobileSearchOpen && !isSearching}
-    class:library-top-bar-collapsed={mobileTopBarHidden && isLibraryView && !$mobileSearchOpen && !isSearching}
     on:dragover={handleDragOver}
     on:dragenter={handleDragEnter}
     on:dragleave={handleDragLeave}
@@ -1025,8 +956,8 @@
     {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "liked-songs", "playlist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
         <header
             class="mobile-top-bar"
-            class:collapsed={mobileTopBarHidden && isLibraryView && !$mobileSearchOpen && !isSearching}
             class:search-active={$mobileSearchOpen || isSearching}
+            transition:slide={{ duration: isReducedMotion() ? 0 : 180, easing: cubicOut }}
         >
             {#if $mobileSearchOpen || isSearching}
                 <div
@@ -1133,7 +1064,10 @@
 
     <!-- Mobile: Sticky library sub-tabs -->
     {#if $isMobile && isLibraryView && !isSearching}
-        <div class="mobile-library-tabs-wrapper">
+        <div
+            class="mobile-library-tabs-wrapper"
+            transition:slide={{ duration: isReducedMotion() ? 0 : 180, easing: cubicOut }}
+        >
             <div class="mobile-library-tabs">
                 <button
                     class="lib-tab"
@@ -1176,20 +1110,14 @@
 
     <div
         class="view-transition-container"
-        on:scroll|capture={handleMobileContentScroll}
         on:touchstart|passive={handleLibrarySwipeStart}
         on:touchend|passive={handleLibrarySwipeEnd}
     >
         {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
-                class:is-transitioning={isViewTransitioning}
                 in:pageIn
                 out:pageOut
-                on:introstart={handleViewTransitionStart}
-                on:introend={handleViewTransitionEnd}
-                on:outrostart={handleViewTransitionStart}
-                on:outroend={handleViewTransitionEnd}
             >
                 <ErrorBoundary
                     label={isSearching ? "search results" : $currentView.type}
@@ -1443,7 +1371,7 @@
         -webkit-backface-visibility: hidden;
     }
 
-    .transition-wrapper.is-transitioning {
+    :global(html.layout-mobile) .transition-wrapper {
         will-change: transform, opacity;
     }
 
@@ -1747,48 +1675,12 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--spacing-sm);
-        min-height: 48px;
         height: 48px;
         padding: 2px calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 2px calc(var(--spacing-md) + var(--safe-area-left, 0px));
         background: var(--chrome-surface, var(--bg-base));
         backdrop-filter: var(--chrome-blur, none);
         -webkit-backdrop-filter: var(--chrome-blur, none);
         border-bottom: 1px solid var(--border-subtle);
-        transition: transform 200ms var(--ease-spring-smooth, cubic-bezier(0.22, 1, 0.36, 1)), opacity 160ms ease;
-    }
-
-    .mobile-top-bar.collapsed {
-        transform: translate3d(0, -48px, 0);
-        opacity: 0;
-        pointer-events: none;
-    }
-
-    .main-view.library-collapsible .mobile-library-tabs-wrapper,
-    .main-view.library-collapsible .view-transition-container {
-        transition: transform 200ms var(--ease-spring-smooth, cubic-bezier(0.22, 1, 0.36, 1));
-    }
-
-    .main-view.library-collapsible .view-transition-container {
-        margin-bottom: -48px;
-    }
-
-    .main-view.library-collapsible :global(.library-all),
-    .main-view.library-collapsible :global(.list-body),
-    .main-view.library-collapsible :global(.virtualized-grid-container) {
-        padding-bottom: calc(var(--spacing-lg, 24px) + 48px);
-    }
-
-    .main-view.library-top-bar-collapsed .mobile-library-tabs-wrapper,
-    .main-view.library-top-bar-collapsed .view-transition-container {
-        transform: translate3d(0, -48px, 0);
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .mobile-top-bar,
-        .main-view.library-collapsible .mobile-library-tabs-wrapper,
-        .main-view.library-collapsible .view-transition-container {
-            transition: none;
-        }
     }
 
     .mobile-top-left {
@@ -1920,7 +1812,7 @@
         position: sticky;
         top: 0;
         z-index: var(--z-sticky, 100);
-        min-height: 44px;
+        height: 44px;
         display: flex;
         align-items: stretch;
         padding: 0 calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-sm) + var(--safe-area-left, 0px));
@@ -2017,7 +1909,6 @@
 
     .mobile-top-bar.search-active {
         height: 56px;
-        min-height: 56px;
         padding-top: 6px;
         padding-bottom: 6px;
     }

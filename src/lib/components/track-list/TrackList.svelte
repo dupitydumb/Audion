@@ -59,6 +59,7 @@
   import TrackListHeader from "./TrackListHeader.svelte";
   import TrackListRow from "./TrackListRow.svelte";
   import { hapticImpact } from "$lib/utils/haptics";
+  import { getTrackRating, getTrackYear, getTrackGenre } from "$lib/utils/metadata";
 
   // MetadataModal state
   let metadataModalTrack: Track | null = null;
@@ -266,8 +267,14 @@
       }
     } else {
       sortField = field;
-      // For date_added, default to descending (Recently added)
-      sortDirection = field === "date_added" ? "desc" : "asc";
+      // Default to descending for date_added, rating, year, and bitrate
+      sortDirection =
+        field === "date_added" ||
+        field === "rating" ||
+        field === "year" ||
+        field === "bitrate"
+          ? "desc"
+          : "asc";
     }
     trackSelectionStore.resetAnchor();
     persistSortState();
@@ -320,6 +327,22 @@
             case "date_added":
               valA = a.date_added || "";
               valB = b.date_added || "";
+              break;
+            case "rating":
+              valA = getTrackRating(a) ?? 0;
+              valB = getTrackRating(b) ?? 0;
+              break;
+            case "year":
+              valA = Number(getTrackYear(a) ?? 0);
+              valB = Number(getTrackYear(b) ?? 0);
+              break;
+            case "genre":
+              valA = (getTrackGenre(a) || "").toLowerCase();
+              valB = (getTrackGenre(b) || "").toLowerCase();
+              break;
+            case "bitrate":
+              valA = a.bitrate || 0;
+              valB = b.bitrate || 0;
               break;
           }
 
@@ -689,6 +712,14 @@
         return $_("trackList.duration");
       case "date_added":
         return $_("trackList.dateAdded");
+      case "rating":
+        return $_("metadata.field.Rating", { default: "Rating" });
+      case "year":
+        return $_("metadata.field.Year", { default: "Year" });
+      case "genre":
+        return $_("metadata.field.Genre", { default: "Genre" });
+      case "bitrate":
+        return $_("metadata.bitrate", { default: "Bitrate" });
       default:
         return $_("trackList.sort", { default: "Sort" });
     }
@@ -701,6 +732,10 @@
       { field: "title", label: $_("trackList.title") },
       { field: "artist", label: $_("sidebar.artists") },
       ...(showAlbum ? [{ field: "album" as SortField, label: $_("trackList.album") }] : []),
+      { field: "rating", label: $_("metadata.field.Rating", { default: "Rating" }) },
+      { field: "year", label: $_("metadata.field.Year", { default: "Year" }) },
+      { field: "genre", label: $_("metadata.field.Genre", { default: "Genre" }) },
+      { field: "bitrate", label: $_("metadata.bitrate", { default: "Bitrate" }) },
       { field: "duration", label: $_("trackList.duration") },
       ...(!onSaveTrack ? [{ field: "date_added" as SortField, label: $_("trackList.dateAdded") }] : []),
     ];
@@ -1659,6 +1694,14 @@
               ? $_('trackList.detailsShown')
               : $_('trackList.minimalView')}</span
           >
+          <button
+            type="button"
+            class="advanced-toggle"
+            title={$_('trackList.sort', { default: 'Sort' })}
+            on:click|stopPropagation={openMobileSortMenu}
+          >
+            {sortField ? `${sortFieldLabel(sortField)} ${sortDirection === 'asc' ? '▲' : '▼'}` : $_('trackList.sort', { default: 'Sort' })}
+          </button>
           <button
             class="advanced-toggle"
             title={$_('trackList.toggleMetadataTitle')}

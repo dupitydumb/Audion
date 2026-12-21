@@ -74,7 +74,11 @@
   import LyricCardModal from "../LyricCardModal.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import AudioQualityBadge from "$lib/components/AudioQualityBadge.svelte";
+  import StarRating from "$lib/components/StarRating.svelte";
   import { appSettings } from "$lib/stores/settings";
+  import { setTrackRating } from "$lib/api/tauri";
+  import { patchTrackInStore } from "$lib/stores/library";
+  import { parseTrackMetadata } from "$lib/utils/metadata";
 
   let showMeshSettings = false;
   let showLyricCardModal = false;
@@ -84,6 +88,33 @@
   let showMobileMenu = false;
   $: connectedDevices = $wsStore.devices.length;
   $: isCurrentLiked = $currentTrack ? $likedTrackIds.has($currentTrack.id) : false;
+  $: currentParsedMeta = parseTrackMetadata($currentTrack);
+  let savingFsRating = false;
+
+  async function handleFsRatingChange(next: number | null) {
+    if (!$currentTrack || savingFsRating) return;
+    savingFsRating = true;
+    try {
+      const tr = $currentTrack;
+      const isLocal =
+        (!tr.source_type || tr.source_type === "local") &&
+        !tr.path.startsWith("http://") &&
+        !tr.path.startsWith("https://");
+      const updated = await setTrackRating(
+        tr.id,
+        next,
+        isLocal && $appSettings.writeMetadataToFile,
+      );
+      patchTrackInStore(updated);
+      if ($currentTrack && $currentTrack.id === updated.id) {
+        currentTrack.set({ ...$currentTrack, ...updated });
+      }
+    } catch (err) {
+      console.error("[FullScreenPlayer] Failed to update rating:", err);
+    } finally {
+      savingFsRating = false;
+    }
+  }
   $: sourceTitle =
     $playbackContext?.displayName ||
     $currentTrack?.album ||
@@ -886,6 +917,11 @@
                 </MarqueeText>
                 <div class="quality-badge-wrapper mobile-quality-badge">
                   <AudioQualityBadge variant="compact" />
+                  {#if $currentTrack && $currentTrack.id > 0 && currentParsedMeta.rating}
+                    <span class="fs-mobile-rating">
+                      <StarRating rating={currentParsedMeta.rating} readonly compact size={11} />
+                    </span>
+                  {/if}
                 </div>
               </div>
               <button
@@ -1477,6 +1513,16 @@
 
               <div class="quality-badge-wrapper desktop-quality-badge">
                 <AudioQualityBadge variant="full" />
+                {#if $currentTrack && $currentTrack.id > 0}
+                  <div class="fs-rating-wrap">
+                    <StarRating
+                      rating={currentParsedMeta.rating}
+                      size={15}
+                      disabled={savingFsRating}
+                      onChange={handleFsRatingChange}
+                    />
+                  </div>
+                {/if}
               </div>
 
               <div class="action-buttons">
@@ -2497,6 +2543,20 @@
 
   .mobile-quality-badge {
     flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .desktop-quality-badge {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .fs-rating-wrap,
+  .fs-mobile-rating {
     display: inline-flex;
     align-items: center;
   }

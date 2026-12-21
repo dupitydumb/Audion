@@ -499,9 +499,83 @@ struct MbRecordingSearchResponse {
 #[derive(Debug, Deserialize)]
 struct MbRecordingResult {
     id: String,
+    title: Option<String>,
     tags: Option<Vec<MbTag>>,
     genres: Option<Vec<MbTag>>,
     isrcs: Option<Vec<String>>,
+    #[serde(rename = "artist-credit")]
+    artist_credit: Option<Vec<MbRecordingArtistCredit>>,
+    releases: Option<Vec<MbRecordingRelease>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingArtistCredit {
+    name: Option<String>,
+    joinphrase: Option<String>,
+    artist: Option<MbCreditArtist>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbCreditArtist {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingRelease {
+    id: String,
+    title: Option<String>,
+    date: Option<String>,
+    country: Option<String>,
+    #[serde(rename = "artist-credit")]
+    artist_credit: Option<Vec<MbRecordingArtistCredit>>,
+    #[serde(rename = "label-info")]
+    label_info: Option<Vec<MbRecordingLabelInfo>>,
+    media: Option<Vec<MbRecordingMedium>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingLabelInfo {
+    #[serde(rename = "catalog-number")]
+    catalog_number: Option<String>,
+    label: Option<MbLabel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingMedium {
+    position: Option<u32>,
+    #[serde(rename = "track-count")]
+    track_count: Option<u32>,
+    track: Option<Vec<MbRecordingTrack>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingTrack {
+    number: Option<String>,
+    position: Option<u32>,
+}
+
+/// Rich non-destructive preview of MusicBrainz metadata for Track Properties enrichment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MbRichEnrichment {
+    pub found: bool,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub year: Option<String>,
+    pub release_date: Option<String>,
+    pub genre: Option<String>,
+    pub label: Option<String>,
+    pub catalog_number: Option<String>,
+    pub country: Option<String>,
+    pub track_number: Option<i32>,
+    pub track_total: Option<i32>,
+    pub disc_number: Option<i32>,
+    pub isrc: Option<String>,
+    pub mb_recording_id: Option<String>,
+    pub mb_release_id: Option<String>,
+    pub mb_artist_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -696,6 +770,37 @@ pub async fn enrich_track_metadata_mb(
             top_genre.as_deref(),
         )
         .ok();
+
+        // Also merge fetched fields into metadata_json so Track Properties reflects them
+        if let Ok(Some(existing)) = crate::db::tracks::get_track_by_id(&conn, track_id) {
+            let mut map: serde_json::Map<String, serde_json::Value> = existing
+                .metadata_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+            map.insert(
+                "MusicBrainzRecordingId".to_string(),
+                serde_json::Value::String(mbid.clone()),
+            );
+            if let Some(ref g) = top_genre {
+                map.entry("Genre".to_string())
+                    .or_insert_with(|| serde_json::Value::String(g.clone()));
+            }
+            if let Some(first_isrc) = isrcs.first() {
+                map.entry("Isrc".to_string())
+                    .or_insert_with(|| serde_json::Value::String(first_isrc.clone()));
+            }
+            if let Ok(json_str) = serde_json::to_string(&map) {
+                let _ = crate::db::tracks::update_track_metadata(
+                    &conn,
+                    track_id,
+                    &crate::db::tracks::TrackMetadataPatch {
+                        metadata_json: Some(Some(json_str)),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
     }
 
     Ok(MbTrackEnrichment {
@@ -703,6 +808,179 @@ pub async fn enrich_track_metadata_mb(
         genre: top_genre,
         isrcs,
     })
+}
+
+fn format_artist_credits(credits: Option<&Vec<MbRecordingArtistCredit>>) -> (Option<String>, Option<String>) {
+    let Some(credits) = credits else {
+        return (None, None);
+    };
+    if credits.is_empty() {
+        return (None, None);
+    }
+    let mut joined = String::new();
+    let mut first_id = None;
+    for credit in credits {
+        let name = credit
+            .name
+            .as_deref()
+            .or_else(|| credit.artist.as_ref().map(|a| a.name.as_str()))
+            .unwrap_or("");
+        joined.push_str(name);
+        if let Some(ref jp) = credit.joinphrase {
+            joined.push_str(jp);
+        }
+        if first_id.is_none() {
+            first_id = credit.artist.as_ref().map(|a| a.id.clone());
+        }
+    }
+    let trimmed = joined.trim().to_string();
+    (if trimmed.is_empty() { None } else { Some(trimmed) }, first_id)
+}
+
+/// Non-destructive MusicBrainz lookup returning rich recording + release tags for user preview.
+#[tauri::command]
+pub async fn lookup_track_metadata_mb(
+    artist: String,
+    title: String,
+    album: Option<String>,
+) -> Result<MbRichEnrichment, String> {
+    let artist_clean = artist.replace('"', "");
+    let title_clean = title.replace('"', "");
+    let mut query = format!("artist:\"{}\" AND recording:\"{}\"", artist_clean, title_clean);
+    if let Some(ref alb) = album {
+        let alb_clean = alb.trim().replace('"', "");
+        if !alb_clean.is_empty() {
+            query.push_str(&format!(" AND release:\"{}\"", alb_clean));
+        }
+    }
+
+    let rec_url = format!("{}/recording", MB_API_BASE);
+    let data: MbRecordingSearchResponse = mb_get_json(
+        &rec_url,
+        &[
+            ("query", query.as_str()),
+            ("limit", "3"),
+            ("fmt", "json"),
+        ],
+        MB_SEARCH_TTL,
+        "MusicBrainz recording lookup",
+    )
+    .await?;
+
+    let mut recording = data.recordings.and_then(|v| v.into_iter().next());
+
+    // Fallback without album constraint if strict search returned nothing
+    if recording.is_none() && album.as_deref().map_or(false, |a| !a.trim().is_empty()) {
+        let fallback_query = format!("artist:\"{}\" AND recording:\"{}\"", artist_clean, title_clean);
+        let fallback_data: MbRecordingSearchResponse = mb_get_json(
+            &rec_url,
+            &[
+                ("query", fallback_query.as_str()),
+                ("limit", "3"),
+                ("fmt", "json"),
+            ],
+            MB_SEARCH_TTL,
+            "MusicBrainz recording fallback lookup",
+        )
+        .await?;
+        recording = fallback_data.recordings.and_then(|v| v.into_iter().next());
+    }
+
+    let Some(rec) = recording else {
+        return Ok(MbRichEnrichment::default());
+    };
+
+    // Fetch full recording detail with releases, ISRCs, genres, tags, artist-credits
+    let detail_url = format!("{}/recording/{}", MB_API_BASE, rec.id);
+    let detailed: MbRecordingResult = mb_get_json(
+        &detail_url,
+        &[
+            ("inc", "releases+isrcs+genres+tags+artist-credits+media+labels"),
+            ("fmt", "json"),
+        ],
+        MB_DETAIL_TTL,
+        "MusicBrainz recording detail",
+    )
+    .await
+    .unwrap_or(rec);
+
+    let (artist_name, mb_artist_id) = format_artist_credits(detailed.artist_credit.as_ref());
+    let genres = collect_genres(detailed.tags.as_ref(), detailed.genres.as_ref(), 3);
+    let genre = if genres.is_empty() {
+        None
+    } else {
+        Some(genres.join("; "))
+    };
+    let isrc = detailed.isrcs.as_ref().and_then(|v| v.first().cloned());
+
+    // Pick best matching release (prefer matching album title if supplied, else earliest dated release)
+    let chosen_release = detailed.releases.as_ref().and_then(|rels| {
+        if let Some(ref want_alb) = album {
+            let want_lower = want_alb.trim().to_lowercase();
+            if !want_lower.is_empty() {
+                if let Some(exact) = rels.iter().find(|r| {
+                    r.title
+                        .as_deref()
+                        .map_or(false, |t| t.to_lowercase() == want_lower)
+                }) {
+                    return Some(exact);
+                }
+            }
+        }
+        rels.iter()
+            .filter(|r| r.date.as_deref().map_or(false, |d| !d.is_empty()))
+            .min_by(|a, b| a.date.cmp(&b.date))
+            .or_else(|| rels.first())
+    });
+
+    let mut out = MbRichEnrichment {
+        found: true,
+        title: detailed.title.clone(),
+        artist: artist_name,
+        genre,
+        isrc,
+        mb_recording_id: Some(detailed.id.clone()),
+        mb_artist_id,
+        ..Default::default()
+    };
+
+    if let Some(rel) = chosen_release {
+        out.album = rel.title.clone();
+        out.mb_release_id = Some(rel.id.clone());
+        out.country = rel.country.clone().filter(|c| !c.is_empty());
+        if let Some(ref date) = rel.date {
+            if !date.trim().is_empty() {
+                out.release_date = Some(date.clone());
+                let y = year_from_date(date);
+                if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) {
+                    out.year = Some(y);
+                }
+            }
+        }
+        let (alb_artist, _) = format_artist_credits(rel.artist_credit.as_ref());
+        out.album_artist = alb_artist;
+
+        if let Some(li) = rel.label_info.as_ref().and_then(|v| v.first()) {
+            out.label = li.label.as_ref().map(|l| l.name.clone());
+            out.catalog_number = li
+                .catalog_number
+                .clone()
+                .filter(|c| !c.trim().is_empty() && !c.eq_ignore_ascii_case("[none]"));
+        }
+
+        if let Some(med) = rel.media.as_ref().and_then(|v| v.first()) {
+            out.disc_number = med.position.map(|p| p as i32);
+            out.track_total = med.track_count.map(|c| c as i32);
+            if let Some(tr) = med.track.as_ref().and_then(|v| v.first()) {
+                out.track_number = tr
+                    .position
+                    .map(|p| p as i32)
+                    .or_else(|| tr.number.as_deref().and_then(|n| n.parse::<i32>().ok()));
+            }
+        }
+    }
+
+    Ok(out)
 }
 
 /// Search MusicBrainz for a release matching the given album + artist name.

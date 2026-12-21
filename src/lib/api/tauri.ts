@@ -1704,6 +1704,107 @@ export interface MbDiscographyItem {
     cover_url: string;
 }
 
+export interface MbRichEnrichment {
+    found: boolean;
+    title: string | null;
+    artist: string | null;
+    album: string | null;
+    album_artist: string | null;
+    year: string | null;
+    release_date: string | null;
+    genre: string | null;
+    label: string | null;
+    catalog_number: string | null;
+    country: string | null;
+    track_number: number | null;
+    track_total: number | null;
+    disc_number: number | null;
+    isrc: string | null;
+    mb_recording_id: string | null;
+    mb_release_id: string | null;
+    mb_artist_id: string | null;
+}
+
+export interface TrackMetadataUpdatePayload {
+    title?: string;
+    artist?: string;
+    album?: string | null;
+    track_number?: number | null;
+    disc_number?: number | null;
+    duration?: number | null;
+    cover_url?: string | null;
+    metadata_json?: string | null;
+    removed_keys?: string[];
+}
+
+export interface MetadataRefreshProgress {
+    current: number;
+    total: number;
+    updated: number;
+    failed: number;
+}
+
+export interface MetadataRefreshResult {
+    total: number;
+    updated: number;
+    failed: number;
+}
+
+/**
+ * Update a track's metadata in SQLite and optionally write all standard/custom tags
+ * and ratings back to the local audio file.
+ */
+export async function updateTrackMetadata(
+    trackId: number,
+    metadata: TrackMetadataUpdatePayload,
+    writeToFile = false,
+): Promise<Track> {
+    return await invoke('update_track_metadata', { trackId, metadata, writeToFile });
+}
+
+/**
+ * Set or clear a track's 1-5 star rating in SQLite (and optionally write to local audio file
+ * or sync to Subsonic).
+ */
+export async function setTrackRating(
+    trackId: number,
+    rating: number | null,
+    writeToFile = false,
+): Promise<Track> {
+    return await invoke('set_track_rating', { trackId, rating, writeToFile });
+}
+
+/**
+ * Re-extract full embedded tags, custom fields, ratings, and technical audio properties
+ * from disk for a single local track.
+ */
+export async function reextractTrackMetadata(trackId: number): Promise<Track> {
+    return await invoke('reextract_track_metadata', { trackId });
+}
+
+/**
+ * Background re-extraction of full metadata for all local tracks without touching
+ * likes, playlists, play history, or artwork.
+ */
+export async function refreshLibraryMetadata(): Promise<MetadataRefreshResult> {
+    return await invoke('refresh_library_metadata');
+}
+
+/**
+ * Non-destructive MusicBrainz lookup returning rich recording + release tags for preview.
+ */
+export async function lookupTrackMetadataMb(
+    artist: string,
+    title: string,
+    album?: string | null,
+): Promise<MbRichEnrichment> {
+    return await invoke('lookup_track_metadata_mb', {
+        artist,
+        title,
+        album: album ?? null,
+    });
+}
+
 /**
  * Enrich a local track with MusicBrainz recording data.
  * Writes MBID + genre back to the local DB and returns ISRC codes.

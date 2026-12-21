@@ -18,7 +18,7 @@
     import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
-    import { getAlbumCoverFromTracks } from "$lib/stores/library";
+    import { getAlbumCoverFromTracks, resolveAlbumArtist } from "$lib/stores/library";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
     import { extractPalette } from "$lib/stores/palette";
@@ -399,7 +399,7 @@
                 <div class="sticky-meta" class:revealed={isScrolledPastHero}>
                     <span class="sticky-title">{album.name}</span>
                     <span class="sticky-sep">•</span>
-                    <span class="sticky-artist">{album.artist || $_("common.unknownArtist")}</span>
+                    <span class="sticky-artist">{resolveAlbumArtist(album, tracks, $_("common.unknownArtist"))}</span>
                 </div>
             </div>
             <div class="sticky-right">
@@ -484,7 +484,7 @@
                 <h1 class="album-title">{album.name}</h1>
                 <div class="album-meta">
                     <ArtistLinks
-                        artist={album.artist || $_("common.unknownArtist")}
+                        artist={resolveAlbumArtist(album, tracks, $_("common.unknownArtist"))}
                         artists={album.artists}
                         chipClass="album-artist link"
                         wrapClass="album-artist-links"

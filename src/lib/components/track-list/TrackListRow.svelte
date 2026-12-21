@@ -1,15 +1,19 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import type { Track } from "$lib/api/tauri";
+  import { setTrackRating, type Track } from "$lib/api/tauri";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
   import Icon from "$lib/components/Icon.svelte";
   import MarqueeText from "$lib/components/MarqueeText.svelte";
+  import StarRating from "$lib/components/StarRating.svelte";
   import { formatDuration } from "$lib/api/tauri";
   import { isMobile } from "$lib/stores/mobile";
-  import { isTrackLoading } from "$lib/stores/player";
+  import { isTrackLoading, currentTrack } from "$lib/stores/player";
+  import { patchTrackInStore } from "$lib/stores/library";
+  import { appSettings } from "$lib/stores/settings";
   import { multiSelect } from "$lib/stores/multiselect";
   import { trackSelectionStore } from "$lib/stores/trackSelectionStore";
   import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+  import { parseTrackMetadata, formatAudioSpecPill } from "$lib/utils/metadata";
 
   export let track: Track;
   export let albumArt: string | null = null;
@@ -40,8 +44,35 @@
   /** row's own hover state, used to drive marquee start/stop for the
    *  artist chips in this row (see ArtistLinks marqueeTrigger=external */
   let rowHovered = false;
+  let savingRowRating = false;
 
   $: isMobilePlaying = $isMobile && playingTrackId === track.id && isPlaying;
+  $: parsedMeta = parseTrackMetadata(track);
+  $: audioSpecPill = formatAudioSpecPill(parsedMeta.tech);
+
+  async function handleRowRating(next: number | null) {
+    if (savingRowRating) return;
+    savingRowRating = true;
+    try {
+      const isLocal =
+        (!track.source_type || track.source_type === "local") &&
+        !track.path.startsWith("http://") &&
+        !track.path.startsWith("https://");
+      const updated = await setTrackRating(
+        track.id,
+        next,
+        isLocal && $appSettings.writeMetadataToFile,
+      );
+      patchTrackInStore(updated);
+      if ($currentTrack && $currentTrack.id === updated.id) {
+        currentTrack.set({ ...$currentTrack, ...updated });
+      }
+    } catch (err) {
+      console.error("[TrackListRow] Failed to update rating:", err);
+    } finally {
+      savingRowRating = false;
+    }
+  }
 
   function handleArtistSelect(name: string) {
     if (name) {
@@ -226,6 +257,11 @@
         <span class="track-artist truncate">
           {track.artist || $_('common.unknownArtist')}
         </span>
+        {#if parsedMeta.rating}
+          <span class="mobile-row-rating" aria-label={`${parsedMeta.rating}/5`}>
+            <StarRating rating={parsedMeta.rating} readonly compact size={10} />
+          </span>
+        {/if}
       </div>
     </div>
   {:else}
@@ -247,9 +283,16 @@
         {/if}
       </span>
       <div class="artist-meta">
-        <span class="track-name truncate"
-          >{track.title || $_('player.unknownTitle')}</span
-        >
+        <div class="desktop-title-line">
+          <span class="track-name truncate"
+            >{track.title || $_('player.unknownTitle')}</span
+          >
+          {#if !showAdvancedMetadata && parsedMeta.rating}
+            <span class="row-rating-pill" title={`${parsedMeta.rating} / 5`}>
+              <StarRating rating={parsedMeta.rating} readonly compact size={11} />
+            </span>
+          {/if}
+        </div>
         <ArtistLinks
           artist={track.artist || $_('common.unknownArtist')}
           artists={track.artists}
@@ -263,12 +306,30 @@
         {#if showAdvancedMetadata}
           <div class="media-metadata">
             <span class="meta-chip">{track.format ? track.format.toUpperCase() : (track.source_type && track.source_type !== "local" ? $_('trackList.streamFormat', { default: 'STREAM' }) : $_('trackList.unknownFormat'))}</span>
+            {#if audioSpecPill}
+              <span class="meta-chip">{audioSpecPill}</span>
+            {/if}
             {#if track.bitrate}
               <span class="meta-chip">{track.bitrate} kbps</span>
             {/if}
-            {#if track.source_type}
+            {#if parsedMeta.genre}
+              <span class="meta-chip">{parsedMeta.genre}</span>
+            {/if}
+            {#if parsedMeta.year}
+              <span class="meta-chip">{parsedMeta.year}</span>
+            {/if}
+            {#if track.source_type && track.source_type !== "local"}
               <span class="meta-chip">{track.source_type}</span>
             {/if}
+            <span class="meta-rating-inline" on:click|stopPropagation on:dblclick|stopPropagation role="presentation">
+              <StarRating
+                rating={parsedMeta.rating}
+                compact
+                size={12}
+                disabled={savingRowRating}
+                onChange={handleRowRating}
+              />
+            </span>
           </div>
         {/if}
       </div>
@@ -364,5 +425,26 @@
     to {
       transform: rotate(360deg);
     }
+  }
+
+  .desktop-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .row-rating-pill,
+  .mobile-row-rating {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+
+  .meta-rating-inline {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 2px;
   }
 </style>
