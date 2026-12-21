@@ -14,7 +14,13 @@
  */
 
 import type { ContextMenuItem } from '$lib/stores/ui';
-import { openShareSongModal, openShareAlbumModal, openSharePlaylistModal } from '$lib/stores/ui';
+import {
+    openShareSongModal,
+    openShareAlbumModal,
+    openSharePlaylistModal,
+    openAlbumInfoModal,
+    openArtistInfoModal,
+} from '$lib/stores/ui';
 import { openLanTransferModal } from '$lib/stores/transfer';
 import type { Track, Album, Artist, Playlist } from '$lib/api/tauri';
 import type { PlaybackContext } from '$lib/stores/player';
@@ -1176,6 +1182,11 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
         ...(showPlay || showAddToQueue ? [SEP] : []),
         ...(showPin ? [buildPinItem(t, 'album', album.id)] : []),
         ...(showChangeArtwork ? [buildChangeArtworkItem(t, 'album', album.id)] : []),
+        {
+            label: t('contextMenu.showMoreInfo'),
+            icon: 'info',
+            action: () => openAlbumInfoModal(album),
+        },
         buildShareItem(t, {
             primaryLabel: t('contextMenu.shareAlbum'),
             onPrimary: () => openShareAlbumModal(album),
@@ -1317,6 +1328,11 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
         ...(showPlay || showAddToQueue ? [SEP] : []),
         ...(showPin ? [buildPinItem(t, 'artist', artist.name)] : []),
         ...(showChangeArtwork ? [buildChangeArtworkItem(t, 'artist', artist.name)] : []),
+        {
+            label: t('contextMenu.showMoreInfo'),
+            icon: 'info',
+            action: () => openArtistInfoModal(artist),
+        },
         addToPlaylistItem,
     ];
 

@@ -14,10 +14,10 @@
         updateTrackMetadata,
         setTrackRating,
         reextractTrackMetadata,
-        lookupTrackMetadataAll,
         type Track,
         type MultiProviderEnrichment,
     } from "$lib/api/tauri";
+    import { enrichTrackWithProviders } from "$lib/services/enricher";
     import { patchTrackInStore } from "$lib/stores/library";
     import { currentTrack } from "$lib/stores/player";
     import { appSettings } from "$lib/stores/settings";
@@ -486,15 +486,17 @@
         return rows;
     }
 
-    $: enabledEnricherProviders = (
+    $: enabledBuiltInEnrichers = (
         ["musicbrainz", "deezer", "itunes", "discogs"] as const
     ).filter((id) => $appSettings.metadataEnricherProviders?.[id] !== false);
+    $: includePluginEnrichers = $appSettings.metadataEnricherProviders?.plugins !== false;
+    $: hasAnyEnricherEnabled = enabledBuiltInEnrichers.length > 0 || includePluginEnrichers;
 
     $: enrichDiffRows = buildEnrichDiffRows(enrichPreview);
 
     async function handleLookupEnrich() {
         if (lookingUpEnrich) return;
-        if (!$appSettings.metadataEnricherEnabled || enabledEnricherProviders.length === 0) {
+        if (!$appSettings.metadataEnricherEnabled || !hasAnyEnricherEnabled) {
             addToast(
                 $_("metadata.enrichNoProviders", {
                     default: "Enable at least one metadata provider in Settings",
@@ -517,12 +519,10 @@
         lookingUpEnrich = true;
         enrichPreview = null;
         try {
-            const res = await lookupTrackMetadataAll(
-                artist,
-                title,
-                activeTrack.album,
-                enabledEnricherProviders,
-            );
+            const res = await enrichTrackWithProviders(activeTrack, {
+                builtInProviders: enabledBuiltInEnrichers,
+                includePlugins: includePluginEnrichers,
+            });
             if (!res.found) {
                 addToast(
                     $_("metadata.enrichNoMatch", {
@@ -778,8 +778,8 @@
                             <button
                                 type="button"
                                 class="action-btn"
-                                disabled={lookingUpEnrich || $appSettings.offlineMode || enabledEnricherProviders.length === 0}
-                                title={enabledEnricherProviders.length === 0
+                                disabled={lookingUpEnrich || $appSettings.offlineMode || !hasAnyEnricherEnabled}
+                                title={!hasAnyEnricherEnabled
                                     ? $_("metadata.enrichNoProviders", { default: "Enable at least one metadata provider in Settings" })
                                     : undefined}
                                 on:click={handleLookupEnrich}

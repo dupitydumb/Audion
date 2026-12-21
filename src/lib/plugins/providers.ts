@@ -95,6 +95,43 @@ export interface MetadataSearchResult {
     artists?: MetadataArtistItem[];
 }
 
+export interface MetadataTrackEnrichResult {
+    title?: string;
+    artist?: string;
+    album?: string;
+    album_artist?: string;
+    track_number?: number;
+    track_total?: number;
+    disc_number?: number;
+    disc_total?: number;
+    year?: string | number;
+    release_date?: string;
+    genre?: string | string[];
+    style?: string | string[];
+    bpm?: string | number;
+    initial_key?: string;
+    mood?: string | string[];
+    composer?: string | string[];
+    producer?: string | string[];
+    engineer?: string | string[];
+    mix_engineer?: string | string[];
+    conductor?: string | string[];
+    remixer?: string | string[];
+    label?: string;
+    catalog_number?: string;
+    country?: string;
+    barcode?: string;
+    media_type?: string;
+    isrc?: string;
+    copyright?: string;
+    explicit?: boolean | string;
+    rating?: number;
+    cover_url?: string;
+    /** Any additional standard or custom tags (e.g. { EVENT: 'Live Tour', OCCASION: 'Chill' }) */
+    tags?: Record<string, string | number | boolean | null | undefined>;
+    [key: string]: any;
+}
+
 export interface MetadataProvider {
     id: string;
     name: string;
@@ -105,6 +142,22 @@ export interface MetadataProvider {
     getArtist?(id: string): Promise<any>;
     getTrack?(id: string): Promise<MetadataTrackItem | null>;
     getRelatedTracks?(trackId: string, track?: Partial<MetadataTrackItem>): Promise<MetadataTrackItem[]>;
+    enrichTrack?(track: {
+        title: string;
+        artist: string;
+        album?: string | null;
+        duration?: number | null;
+        external_id?: string | null;
+        source_type?: string | null;
+        isrc?: string | null;
+    }): Promise<MetadataTrackEnrichResult | null>;
+    enrichAlbum?(album: {
+        name: string;
+        artist?: string | null;
+    }): Promise<MetadataTrackEnrichResult | null>;
+    enrichArtist?(artist: {
+        name: string;
+    }): Promise<Record<string, any> | null>;
 }
 
 export interface LyricsProviderResult {

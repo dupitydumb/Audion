@@ -36,6 +36,24 @@ export function closeShareCollectionModal() {
     shareCollectionTarget.set(null);
 }
 
+export type EntityInfoTarget =
+    | { kind: 'album'; album: Album }
+    | { kind: 'artist'; artist: { name: string; track_count?: number; album_count?: number } };
+
+export const entityInfoTarget = writable<EntityInfoTarget | null>(null);
+
+export function openAlbumInfoModal(album: Album) {
+    entityInfoTarget.set({ kind: 'album', album });
+}
+
+export function openArtistInfoModal(artist: { name: string; track_count?: number; album_count?: number }) {
+    entityInfoTarget.set({ kind: 'artist', artist });
+}
+
+export function closeEntityInfoModal() {
+    entityInfoTarget.set(null);
+}
+
 // Prevent overlapping PiP transitions that can cause inconsistent window state.
 let miniPlayerTransitionInFlight = false;
 let miniPlayerExiting = false;

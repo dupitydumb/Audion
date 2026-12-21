@@ -328,6 +328,7 @@
   const ENRICHER_PROVIDER_META: Array<{
     id: MetadataEnricherProviderId;
     name: string;
+    nameKey?: string;
     descKey: string;
     defaultDesc: string;
   }> = [
@@ -354,6 +355,13 @@
       name: "Discogs",
       descKey: "settings.enricherProviderDiscogsDesc",
       defaultDesc: "Subgenres/styles, barcode, media type, credits, optional community rating",
+    },
+    {
+      id: "plugins",
+      name: "Installed Metadata Plugins",
+      nameKey: "settings.enricherProviderPluginsName",
+      descKey: "settings.enricherProviderPluginsDesc",
+      defaultDesc: "Query enabled Metadata Catalog Provider plugins from Extensions (in priority order)",
     },
   ];
 
@@ -686,7 +694,9 @@
             {#each ENRICHER_PROVIDER_META as prov (prov.id)}
               <div class="enricher-provider-row">
                 <div class="toggle-info">
-                  <span class="enricher-provider-name">{prov.name}</span>
+                  <span class="enricher-provider-name">
+                    {prov.nameKey ? $_(prov.nameKey, { default: prov.name }) : prov.name}
+                  </span>
                   <span class="setting-description">{$_(prov.descKey, { default: prov.defaultDesc })}</span>
                 </div>
                 <SettingToggle

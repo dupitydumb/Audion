@@ -20,13 +20,14 @@ export type StartupPage = Exclude<
     'album-detail' | 'artist-detail' | 'playlist-detail' | 'tracks-multiselect'
 > | 'last-visited';
 
-export type MetadataEnricherProviderId = 'musicbrainz' | 'deezer' | 'itunes' | 'discogs';
+export type MetadataEnricherProviderId = 'musicbrainz' | 'deezer' | 'itunes' | 'discogs' | 'plugins';
 
 export interface MetadataEnricherProviders {
     musicbrainz: boolean;
     deezer: boolean;
     itunes: boolean;
     discogs: boolean;
+    plugins: boolean;
 }
 
 export interface AppSettings {
@@ -168,6 +169,7 @@ const defaultSettings: AppSettings = {
         deezer: true,
         itunes: true,
         discogs: true,
+        plugins: true,
     },
 
     // Cascade settings

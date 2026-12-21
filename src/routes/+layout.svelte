@@ -56,6 +56,8 @@
     closeShareSongModal,
     shareCollectionTarget,
     closeShareCollectionModal,
+    entityInfoTarget,
+    closeEntityInfoModal,
   } from "$lib/stores/ui";
   import {
     confirmDialogStore,
@@ -71,6 +73,7 @@
   import StatsForNerdsModal from "$lib/components/StatsForNerdsModal.svelte";
   import SongCardModal from "$lib/components/SongCardModal.svelte";
   import CollectionCardModal from "$lib/components/CollectionCardModal.svelte";
+  import EntityInfoModal from "$lib/components/EntityInfoModal.svelte";
   import ErrorBoundary from "$lib/components/ErrorBoundary.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import LinuxResizeHandles from "$lib/components/LinuxResizeHandles.svelte";
@@ -629,6 +632,9 @@
 </ErrorBoundary>
 <ErrorBoundary modal label="share collection modal" onClose={closeShareCollectionModal}>
   <CollectionCardModal target={$shareCollectionTarget} onClose={closeShareCollectionModal} />
+</ErrorBoundary>
+<ErrorBoundary modal label="entity info modal" onClose={closeEntityInfoModal}>
+  <EntityInfoModal target={$entityInfoTarget} onClose={closeEntityInfoModal} />
 </ErrorBoundary>
 {/if}
 
