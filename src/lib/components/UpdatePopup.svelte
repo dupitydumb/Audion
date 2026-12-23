@@ -309,7 +309,7 @@
         cursor: pointer;
         padding: 4px;
         border-radius: var(--radius-sm);
-        transition: all 0.2s;
+        transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s;
     }
 
     .close-btn:hover {
@@ -453,7 +453,7 @@
         font-size: var(--font-size-base);
         font-weight: var(--font-weight-medium);
         cursor: pointer;
-        transition: all 0.2s;
+        transition: background-color 0.2s, border-color 0.2s, color 0.2s, opacity 0.2s, transform 0.2s;
     }
 
     .download-btn:hover {

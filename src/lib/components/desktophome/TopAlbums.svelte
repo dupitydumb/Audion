@@ -4,11 +4,13 @@
     import { playTracks, togglePlay } from "$lib/stores/player";
     import { getTracksByAlbum } from "$lib/api/tauri";
     import { contextMenu } from "$lib/stores/ui";
+    import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import MarqueeText from "$lib/components/MarqueeText.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { _ } from "svelte-i18n";
 
     export let topAlbums: AlbumWithCount[];
@@ -43,11 +45,15 @@
             visible: true,
             x: e.clientX,
             y: e.clientY,
-            items: [
-                { label: $_('contextMenu.play'), action: () => playAlbum(album) },
-                { label: $_('contextMenu.goToAlbum'), action: () => goToAlbumDetail(album.id) },
-                { label: $_('contextMenu.goToArtist'), action: () => goToArtistDetail((album.artists && album.artists[0]) || album.artist || "") },
-            ],
+            items: buildAlbumContextMenu({
+                album,
+                showGoToArtist: true,
+                showPin: false,
+                showChangeArtwork: false,
+                surface: "home",
+                onPlay: playAlbum,
+                t: $_,
+            }),
         });
     }
 
@@ -97,8 +103,8 @@
                     {/if}
                 </span>
                 <div class="top-track-art">
-                    {#if getAlbumCoverFromTracks(album.id)}
-                        <img src={getAlbumCoverFromTracks(album.id)} alt={album.name} loading="lazy" decoding="async" />
+                    {#if getAlbumCoverFromTracks(album.id) && !$failedImageUrls.has(getAlbumCoverFromTracks(album.id) || '')}
+                        <img src={getAlbumCoverFromTracks(album.id)} alt={album.name} loading="lazy" decoding="async" on:error={() => markImageFailed(getAlbumCoverFromTracks(album.id))} />
                     {:else}
                         <div class="top-track-art-placeholder">
                             <Icon name="disc" size={16} />
@@ -135,13 +141,33 @@
 </section>
 
 <style>
-    .home-section { margin-bottom: 32px; }
+    .home-section {
+        margin-bottom: 8px;
+        container: top-albums-chart / inline-size;
+        min-inline-size: 0;
+    }
 
     .section-title {
-        font-size: 1.4rem;
+        font-size: clamp(1.15rem, 0.95rem + 0.5vw, 1.375rem);
         font-weight: var(--font-weight-bold);
+        letter-spacing: -0.015em;
         color: var(--text-primary);
-        margin: 0 0 16px 0;
+        margin: 0 0 14px 0;
+        text-wrap: balance;
+    }
+
+    .top-tracks-list {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 4px;
+    }
+
+    @container top-albums-chart (inline-size >= 700px) {
+        .top-tracks-list {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            column-gap: 20px;
+            row-gap: 4px;
+        }
     }
 
     .top-track-row {
@@ -149,18 +175,24 @@
         align-items: center;
         gap: 12px;
         padding: 8px 12px;
+        min-block-size: 54px;
         border: none;
         background: transparent;
         cursor: pointer;
-        border-radius: 6px;
-        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        border-radius: var(--radius-md, 8px);
+        transition: background-color var(--transition-fast);
         text-align: left;
         width: 100%;
+        min-inline-size: 0;
+    }
+
+    .top-track-row:focus-visible {
+        outline: 2px solid var(--accent-hover, var(--accent-primary));
+        outline-offset: 2px;
     }
 
     .top-track-row:hover {
         background: var(--bg-highlight);
-        transform: translateX(4px);
     }
 
     .top-track-row.now-playing,
@@ -169,27 +201,25 @@
     .top-track-row.now-playing:hover,
     .top-track-row.paused:hover {
         background: var(--accent-subtle);
-        opacity: 0.95;
-        transform: translateX(4px);
     }
 
     .top-track-rank {
-        width: 32px;
-        font-size: var(--font-size-md);
-        font-weight: var(--font-weight-bold);
+        width: 24px;
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
         color: var(--text-subdued);
         text-align: center;
         flex-shrink: 0;
-        font-family: "JetBrains Mono", monospace;
-        opacity: 0.5;
+        font-family: inherit;
+        font-variant-numeric: tabular-nums;
         display: flex;
         align-items: center;
         justify-content: center;
     }
 
-    .top-track-row:hover .top-track-rank { color: var(--accent-primary); opacity: 1; }
+    .top-track-row:hover .top-track-rank,
     .top-track-row.now-playing .top-track-rank,
-    .top-track-row.paused .top-track-rank { opacity: 1; }
+    .top-track-row.paused .top-track-rank { color: var(--text-primary); }
 
     .equalizer {
         display: flex;
@@ -252,7 +282,10 @@
         flex-shrink: 0;
     }
 
-    .top-track-title.accent { color: var(--accent-primary); }
+    .top-track-title.accent {
+        color: var(--text-primary);
+        font-weight: var(--font-weight-semibold, 600);
+    }
 
     .top-track-artist {
         font-size: var(--font-size-xs);

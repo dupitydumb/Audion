@@ -10,11 +10,38 @@
     type ResolvedHistoryEntry,
   } from '$lib/stores/search';
   import { goToAlbumDetail, goToArtistDetail, goToPlaylistDetail } from '$lib/stores/view';
+  import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
   import Icon from '$lib/components/Icon.svelte';
   import ArtistLinks from '$lib/components/ArtistLinks.svelte';
 
   export let onSelectQuery: (query: string) => void;
   export let onClose: () => void;
+
+  let activeIndex = -1;
+  $: if ($resolvedSearchHistory) {
+    if (activeIndex >= $resolvedSearchHistory.length) activeIndex = -1;
+  }
+
+  export function handleInputKeydown(e: KeyboardEvent): boolean {
+    const entries = $resolvedSearchHistory;
+    if (entries.length === 0) return false;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeIndex = (activeIndex + 1) % entries.length;
+      return true;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIndex = activeIndex <= 0 ? entries.length - 1 : activeIndex - 1;
+      return true;
+    }
+    if (e.key === 'Enter' && activeIndex >= 0 && activeIndex < entries.length) {
+      e.preventDefault();
+      handleSelect(entries[activeIndex]);
+      return true;
+    }
+    return false;
+  }
 
   function handleSelect(entry: ResolvedHistoryEntry) {
     if (entry.type === 'query') {
@@ -25,6 +52,9 @@
     if (entry.type === 'album' && entry.id !== undefined) {
       clearSearch();
       goToAlbumDetail(entry.id);
+    } else if (entry.type === 'artist') {
+      clearSearch();
+      goToArtistDetail(entry.label);
     } else if (entry.type === 'playlist' && entry.id !== undefined) {
       clearSearch();
       goToPlaylistDetail(entry.id, entry.label);
@@ -52,6 +82,7 @@
   function iconForType(type: ResolvedHistoryEntry['type']): string {
     if (type === 'query') return 'search';
     if (type === 'track') return 'music';
+    if (type === 'artist') return 'user';
     if (type === 'album') return 'disc-3';
     return 'list-music';
   }
@@ -67,12 +98,20 @@
       </button>
     </div>
     <ul class="history-list">
-      {#each $resolvedSearchHistory as entry (entry.index)}
-        <li class="history-item" role="option" aria-selected="false" animate:flip={FLIP_MOTION}>
+      {#each $resolvedSearchHistory as entry, i (entry.index)}
+        <li
+          class="history-item"
+          class:active={i === activeIndex}
+          role="option"
+          aria-selected={i === activeIndex}
+          animate:flip={FLIP_MOTION}
+        >
           <div
             class="history-item-btn"
+            class:active={i === activeIndex}
             role="button"
             tabindex="0"
+            on:mouseenter={() => (activeIndex = i)}
             on:click={() => handleSelect(entry)}
             on:keydown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
@@ -82,12 +121,15 @@
             }}
           >
             <div class="item-art">
-              {#if entry.type !== 'query' && entry.art}
+              {#if entry.type !== 'query' && entry.art && !$failedImageUrls.has(entry.art)}
+                {@const artUrl = entry.art}
                 <img
-                  src={entry.art}
+                  src={artUrl}
                   alt=""
                   class="art-img"
                   class:round={entry.type === 'playlist'}
+                  on:load={() => clearImageFailed(artUrl)}
+                  on:error={() => markImageFailed(artUrl)}
                 />
               {:else}
                 <div class="art-icon" class:query-icon={entry.type === 'query'}>
@@ -201,7 +243,8 @@
     min-width: 0;
   }
 
-  .history-item-btn:hover { background-color: var(--bg-surface); }
+  .history-item-btn:hover,
+  .history-item-btn.active { background-color: var(--bg-surface); }
 
   .item-art {
     width: 36px;

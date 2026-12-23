@@ -60,7 +60,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    max-width: 60ch;
+    max-width: min(60ch, 100%);
     flex: 1;
     min-width: 0;
   }
@@ -72,6 +72,8 @@
     line-height: 1.3;
     margin: 0;
     user-select: text;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .setting-row-desc {
@@ -81,6 +83,8 @@
     line-height: 1.4;
     margin: 0;
     user-select: text;
+    min-width: 0;
+    overflow-wrap: break-word;
   }
 
   .setting-row-control {
@@ -88,6 +92,7 @@
     align-items: center;
     justify-content: flex-end;
     flex-shrink: 0;
+    max-width: 100%;
     min-height: 44px;
   }
 

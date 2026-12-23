@@ -9,6 +9,7 @@ mod integrations;
 mod scanner;
 mod security;
 mod sync;
+mod transfer;
 mod utils;
 
 // =============================================================================
@@ -34,7 +35,7 @@ mod android_audio_context {
     /// shared by both jni exports below
     /// any android.content.Context works here 
     /// (Activity, Application, and Service are all Context subclasses)
-    fn init_once(env: &jni::JNIEnv<'_>, context: jni::objects::JObject<'_>) {
+    pub fn init_once(env: &jni::JNIEnv<'_>, context: jni::objects::JObject<'_>) {
         INIT.call_once(|| {
             let vm = match env.get_java_vm() {
                 Ok(vm) => vm,
@@ -1069,6 +1070,7 @@ pub fn run() {
                 });
             }
             app.manage(commands::listenbrainz::ListenBrainzState::new());
+            app.manage(transfer::TransferManager::new());
             {
                 let subsonic_state = commands::subsonic::SubsonicState::new();
                 let app_handle = app.handle().clone();
@@ -1667,6 +1669,9 @@ pub fn run() {
                     commands::update_local_src,
                     commands::update_track_cover_url,
                     commands::update_track_metadata,
+                    commands::set_track_rating,
+                    commands::reextract_track_metadata,
+                    commands::refresh_library_metadata,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
                     commands::update_track_audio_info,
@@ -1740,6 +1745,20 @@ pub fn run() {
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
                     commands::subsonic_sync_library,
+                    // LAN Wi-Fi transfer commands
+                    commands::transfer_start_server,
+                    commands::transfer_stop_server,
+                    commands::transfer_get_status,
+                    commands::transfer_start_discovery,
+                    commands::transfer_stop_discovery,
+                    commands::transfer_get_peers,
+                    commands::transfer_pair_peer,
+                    commands::transfer_get_peer_manifest,
+                    commands::transfer_pull_tracks,
+                    commands::transfer_send_offer,
+                    commands::transfer_respond_offer,
+                    commands::transfer_cancel_job,
+                    commands::transfer_get_default_dest_dir,
                     commands::subsonic_purge_library,
                     commands::subsonic_fetch_cover_data,
                     commands::subsonic_get_playlist_mappings,
@@ -1748,6 +1767,8 @@ pub fn run() {
                     commands::get_artist_musicbrainz_info,
                     commands::get_top_genres_from_mb,
                     commands::enrich_track_metadata_mb,
+                    commands::lookup_track_metadata_mb,
+                    commands::lookup_track_metadata_all,
                     commands::get_release_mb_info,
                     commands::get_similar_artists_mb,
                     commands::get_artist_discography_mb,
@@ -1830,8 +1851,10 @@ pub fn run() {
                     commands::cancel_replay_gain_scan,
                     commands::get_replay_gain_stats,
                     commands::get_replay_gain_map,
+                    commands::generate_track_spectrogram,
                     audio::audio_set_skip_silence,
                     audio::audio_set_automix,
+                    audio::audio_set_automix_intensity,
                     audio::audio_set_exclusive_mode,
                     audio::audio_exclusive_capability,
                     audio::native_audio_available,
@@ -1976,6 +1999,9 @@ pub fn run() {
                     commands::update_local_src,
                     commands::update_track_cover_url,
                     commands::update_track_metadata,
+                    commands::set_track_rating,
+                    commands::reextract_track_metadata,
+                    commands::refresh_library_metadata,
                     commands::clear_fetched_covers,
                     commands::update_track_duration,
                     commands::update_track_audio_info,
@@ -2048,6 +2074,20 @@ pub fn run() {
                     commands::subsonic_update_playlist,
                     commands::subsonic_delete_playlist,
                     commands::subsonic_sync_library,
+                    // LAN Wi-Fi transfer commands
+                    commands::transfer_start_server,
+                    commands::transfer_stop_server,
+                    commands::transfer_get_status,
+                    commands::transfer_start_discovery,
+                    commands::transfer_stop_discovery,
+                    commands::transfer_get_peers,
+                    commands::transfer_pair_peer,
+                    commands::transfer_get_peer_manifest,
+                    commands::transfer_pull_tracks,
+                    commands::transfer_send_offer,
+                    commands::transfer_respond_offer,
+                    commands::transfer_cancel_job,
+                    commands::transfer_get_default_dest_dir,
                     commands::subsonic_purge_library,
                     commands::subsonic_fetch_cover_data,
                     commands::subsonic_get_playlist_mappings,
@@ -2056,6 +2096,8 @@ pub fn run() {
                     commands::get_artist_musicbrainz_info,
                     commands::get_top_genres_from_mb,
                     commands::enrich_track_metadata_mb,
+                    commands::lookup_track_metadata_mb,
+                    commands::lookup_track_metadata_all,
                     commands::get_release_mb_info,
                     commands::get_similar_artists_mb,
                     commands::get_artist_discography_mb,
@@ -2124,8 +2166,10 @@ pub fn run() {
                     commands::cancel_replay_gain_scan,
                     commands::get_replay_gain_stats,
                     commands::get_replay_gain_map,
+                    commands::generate_track_spectrogram,
                     audio::audio_set_skip_silence,
                     audio::audio_set_automix,
+                    audio::audio_set_automix_intensity,
                     audio::audio_set_exclusive_mode,
                     audio::audio_exclusive_capability,
                     audio::native_audio_available,

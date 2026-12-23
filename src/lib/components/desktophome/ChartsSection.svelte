@@ -4,6 +4,7 @@
     import { playTracks } from "$lib/stores/player";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
     export let charts: ChartData[];
     export let playingTrackId: number | string | null;
@@ -80,8 +81,14 @@
                         >
                             <span class="chart-rank">{i + 1}</span>
                             <div class="chart-art">
-                                {#if item.coverUrl}
-                                    <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" />
+                                {#if item.coverUrl && !$failedImageUrls.has(item.coverUrl)}
+                                    <img
+                                        src={item.coverUrl}
+                                        alt={item.title}
+                                        loading="lazy"
+                                        decoding="async"
+                                        on:error={() => markImageFailed(item.coverUrl)}
+                                    />
                                 {:else}
                                     <div class="art-placeholder">
                                         <Icon name="music" size={16} />
@@ -134,10 +141,12 @@
     }
 
     .section-title {
-        font-size: 1.4rem;
+        font-size: clamp(1.15rem, 0.95rem + 0.5vw, 1.375rem);
         font-weight: var(--font-weight-bold);
+        letter-spacing: -0.015em;
         color: var(--text-primary);
-        margin: 0 0 16px 0;
+        margin: 0 0 14px 0;
+        text-wrap: balance;
     }
 
     .view-all-link {

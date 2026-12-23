@@ -5,6 +5,7 @@
   // 3. always: scrolls continuously when overflowing (`pauseOnHover`: reset | freeze | none)
 
   import { onMount, onDestroy, tick as svelteTick } from "svelte";
+  import { isWindowHidden, isBackgroundFrozen } from "$lib/stores/offstage";
 
   /** scroll speed in px/second */
   export let speed = 40;
@@ -106,7 +107,7 @@
   }
 
   function startLoop() {
-    if (prefersReducedMotion()) return;
+    if (prefersReducedMotion() || $isWindowHidden || $isBackgroundFrozen) return;
     if (rafId === null) {
       rafId = requestAnimationFrame(tick);
     }
@@ -132,9 +133,11 @@
   }
 
   function tick(now: number) {
-    if (!overflowing || prefersReducedMotion()) {
-      offset = 0;
-      resetAnimation();
+    if (!overflowing || prefersReducedMotion() || $isWindowHidden || $isBackgroundFrozen) {
+      if (!overflowing || prefersReducedMotion()) {
+        offset = 0;
+        resetAnimation();
+      }
       rafId = null;
       return;
     }
@@ -227,6 +230,12 @@
       startLoop();
     }
   });
+
+  $: if ($isWindowHidden || $isBackgroundFrozen) {
+    stopLoop();
+  } else if (overflowing && (trigger === "always" || (trigger === "external" && active))) {
+    startLoop();
+  }
 
   onDestroy(() => {
     stopLoop();

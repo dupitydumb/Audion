@@ -1,5 +1,8 @@
 <script lang="ts">
     import { _, locale } from "svelte-i18n";
+    import { get } from "svelte/store";
+    import { appSettings } from "$lib/stores/settings";
+    import { globalProviders } from "$lib/plugins/providers";
     import { tweened } from "svelte/motion";
     import { fade, scale, fly } from "svelte/transition";
     import { cubicOut, backOut } from "svelte/easing";
@@ -15,6 +18,7 @@
         saveImageToGallery,
     } from "$lib/api/tauri";
     import { getAlbumCoverFromTracks, resolveTrackCover } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { isMobile } from "$lib/stores/mobile";
     import { addToast } from "$lib/stores/toast";
     import { formatTrackArtists } from "$lib/utils/artists";
@@ -138,6 +142,9 @@
 
     async function fetchGenres() {
         if (genresFetched || genresLoading) return;
+        if (get(appSettings).offlineMode || !globalProviders.isProviderEnabled("metadata", "musicbrainz")) {
+            return;
+        }
         genresLoading = true;
         try {
             topGenres = await getTopGenresFromMb(5);
@@ -1351,7 +1358,8 @@
                                 </div>
                             {:else}
                                 <div class="track-stack">
-                                    {#each $topTracks.slice(0, 5) as item, i (item.track.id)}
+                                    {#each $topTracks.slice(0, 5) as item, i (`${item.track.id}-${i}`)}
+                                        {@const trackCover = resolveTrackCover(item.track)}
                                         <div
                                             class="premium-track-item"
                                             class:top-one={i === 0}
@@ -1359,8 +1367,13 @@
                                         >
                                             <div class="track-rank-badge" class:accent={i === 0}>{i + 1}</div>
                                             <div class="track-cover-wrapper">
-                                                {#if resolveTrackCover(item.track)}
-                                                    <img src={resolveTrackCover(item.track)} alt="" />
+                                                {#if trackCover && !$failedImageUrls.has(trackCover)}
+                                                    <img
+                                                        src={trackCover}
+                                                        alt=""
+                                                        on:load={() => clearImageFailed(trackCover)}
+                                                        on:error={() => markImageFailed(trackCover)}
+                                                    />
                                                 {:else}
                                                     <div class="cover-placeholder">
                                                         <Icon name="music" size={20} />
@@ -1389,8 +1402,14 @@
                             {#if $topArtists[0]}
                                 <div class="artist-spotlight-art" in:scale={{ duration: 600, start: 0.72, easing: backOut }}>
                                     <div class="artist-vinyl-ring"></div>
-                                    {#if topArtistCover}
-                                        <img src={topArtistCover} alt={String($topArtists[0].artist)} class="artist-spot-img" />
+                                    {#if topArtistCover && !$failedImageUrls.has(topArtistCover)}
+                                        <img
+                                            src={topArtistCover}
+                                            alt={String($topArtists[0].artist)}
+                                            class="artist-spot-img"
+                                            on:load={() => clearImageFailed(topArtistCover)}
+                                            on:error={() => markImageFailed(topArtistCover)}
+                                        />
                                     {:else}
                                         <div class="artist-spot-placeholder">
                                             <Icon name="user" size={44} />
@@ -1504,12 +1523,14 @@
                                     </div>
                                     {#if recapCovers.length > 0}
                                         <div class="cover-stack" aria-hidden="true">
-                                            {#each recapCovers.slice(0, 4) as cover, ci}
+                                            {#each recapCovers.slice(0, 4).filter((c) => !$failedImageUrls.has(c)) as cover, ci}
                                                 <img
                                                     src={cover}
                                                     alt=""
                                                     class="cover-stack-img"
                                                     style="--stack-i: {ci};"
+                                                    on:load={() => clearImageFailed(cover)}
+                                                    on:error={() => markImageFailed(cover)}
                                                 />
                                             {/each}
                                         </div>

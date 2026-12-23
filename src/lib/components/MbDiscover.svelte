@@ -17,10 +17,14 @@
         type MetadataTrackItem,
         type MetadataAlbumItem,
         type MetadataArtistItem,
+        type CascadeOptions,
     } from "$lib/plugins/providers";
-    import { playTracks, currentTrack, isPlaying } from "$lib/stores/player";
+    import { get } from "svelte/store";
+    import { playTracks, appendToQueue, queue, currentTrack, isPlaying } from "$lib/stores/player";
     import { addToast } from "$lib/stores/toast";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { contextMenu } from "$lib/stores/ui";
+    import { appSettings } from "$lib/stores/settings";
     import {
         buildAlbumContextMenu,
         buildArtistContextMenu,
@@ -34,6 +38,7 @@
     import {
         artists as libraryArtists,
         albums as libraryAlbums,
+        tracks as libraryTracks,
         addExternalTrackToLibrary,
     } from "$lib/stores/library";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
@@ -100,6 +105,7 @@
     let savedDiscoverKeys = new Set<string>();
     let savingId: string | null = null;
     let isSavingAlbum = false;
+    let isSavingArtist = false;
 
     $: isCurrentAlbumSaved =
         !!currentAlbumDetail &&
@@ -108,12 +114,62 @@
                 ? currentAlbumDetail.tracks.every((t) => isTrackSaved(t))
                 : false));
 
+    $: isCurrentArtistSaved =
+        !!currentArtistDetail &&
+        (currentArtistDetail.tracks?.length
+            ? currentArtistDetail.tracks.every((t) => isTrackSaved(t))
+            : false);
+
+    $: libraryExternalKeys = new Set(
+        $libraryTracks
+            .filter((t) => t.source_type && t.external_id)
+            .map((t) => `${t.source_type}:${t.external_id}`),
+    );
+
     function discoverTrackKey(track: MetadataTrackItem): string {
         return track.external_id || track.id || track.title;
     }
 
     function isTrackSaved(track: MetadataTrackItem): boolean {
-        return savedDiscoverKeys.has(discoverTrackKey(track));
+        const key = discoverTrackKey(track);
+        if (savedDiscoverKeys.has(key)) return true;
+        const sourceType =
+            track.source_type ||
+            (track.provider_id === "musicbrainz"
+                ? "musicbrainz"
+                : track.provider_id || "plugin");
+        const extId = track.external_id || track.id;
+        return !!(extId && libraryExternalKeys.has(`${sourceType}:${extId}`));
+    }
+
+    $: isAudionTrackSaved = (track: Track): boolean => {
+        if (track.id > 0) return true;
+        if (track.external_id && savedDiscoverKeys.has(track.external_id)) {
+            return true;
+        }
+        return !!(
+            track.source_type &&
+            track.external_id &&
+            libraryExternalKeys.has(`${track.source_type}:${track.external_id}`)
+        );
+    };
+
+    async function handleDiscoverSaveTrack(track: Track) {
+        if (isAudionTrackSaved(track)) return;
+        await saveTrackToLibrary({
+            id: track.external_id || String(track.id),
+            external_id: track.external_id || String(track.id),
+            source_type: track.source_type || "plugin",
+            provider_id: track.source_type || "plugin",
+            title: track.title || "Unknown Title",
+            artist: track.artist || "Unknown Artist",
+            album: track.album || undefined,
+            duration: track.duration ?? undefined,
+            cover_url: track.cover_url || undefined,
+            track_number: track.track_number ?? undefined,
+            disc_number: track.disc_number ?? undefined,
+            preview_url: track.path?.startsWith("http") ? track.path : undefined,
+        });
     }
 
     async function saveTrackToLibrary(
@@ -121,6 +177,7 @@
         fallbackAlbum?: string,
         fallbackCover?: string,
         fallbackArtist?: string,
+        silent = false,
     ) {
         const key = discoverTrackKey(track);
         if (savingId === key) return;
@@ -172,12 +229,18 @@
                 addExternalTrackToLibrary({ ...libraryTrack, id: dbId });
             }
 
-            addToast("Saved to library", "success");
+            if (!silent) {
+                addToast("Saved to library", "success");
+            }
         } catch (e) {
             console.error("[Discover] saveTrackToLibrary failed:", e);
             savedDiscoverKeys.delete(key);
             savedDiscoverKeys = new Set(savedDiscoverKeys);
-            addToast("Failed to save track", "error");
+            if (!silent) {
+                addToast("Failed to save track", "error");
+            } else {
+                throw e;
+            }
         } finally {
             savingId = null;
         }
@@ -199,6 +262,7 @@
                     album.title,
                     album.cover_url,
                     album.artist,
+                    true,
                 );
                 savedCount++;
             }
@@ -208,6 +272,35 @@
             addToast("Failed to save some tracks from album", "error");
         } finally {
             isSavingAlbum = false;
+        }
+    }
+
+    async function saveArtistToLibrary(artist: MetadataArtistItem) {
+        if (!artist || !artist.tracks || artist.tracks.length === 0) {
+            addToast("No tracks for artist to save", "error");
+            return;
+        }
+        if (isSavingArtist) return;
+        isSavingArtist = true;
+
+        try {
+            let savedCount = 0;
+            for (const track of artist.tracks) {
+                await saveTrackToLibrary(
+                    track,
+                    track.album,
+                    track.cover_url || artist.avatar_url,
+                    track.artist || artist.name,
+                    true,
+                );
+                savedCount++;
+            }
+            addToast(`Saved ${savedCount} top songs by "${artist.name}"`, "success");
+        } catch (e) {
+            console.error("[Discover] saveArtistToLibrary failed:", e);
+            addToast("Failed to save some tracks from artist", "error");
+        } finally {
+            isSavingArtist = false;
         }
     }
 
@@ -277,12 +370,35 @@
                         ? "artist"
                         : "all";
 
-            const res = await globalProviders.searchProviderMetadata(
-                selectedProviderId,
-                q,
-                searchType,
-                1,
-            );
+            const cascadeEnabled = $appSettings.cascadeEnabled;
+            const continueOnSuccess = $appSettings.cascadeContinueMetadataOnSuccess;
+
+            let res;
+            if (cascadeEnabled && selectedProviderId === "all") {
+                // Use cascade when enabled and searching all providers
+                const cascadeOptions: CascadeOptions = {
+                    continueOnSuccess,
+                    cascadeConfig: {
+                        skipDegraded: $appSettings.cascadeSkipDegradedProviders,
+                        skipOffline: $appSettings.cascadeSkipOfflineProviders,
+                        maxErrorRate: $appSettings.cascadeErrorRateThreshold,
+                    },
+                };
+                res = await globalProviders.searchMetadataCascade(
+                    q,
+                    searchType,
+                    1,
+                    cascadeOptions,
+                );
+            } else {
+                // Single provider or cascade disabled
+                res = await globalProviders.searchProviderMetadata(
+                    selectedProviderId,
+                    q,
+                    searchType,
+                    1,
+                );
+            }
 
             trackResults = res.tracks || [];
             albumResults = res.albums || [];
@@ -578,11 +694,103 @@
         toNativeAlbum(a, currentArtistDetail?.name),
     );
 
+    let relatedQueueSeq = 0;
+
+    function trackIdentityKey(track: { title?: string | null; artist?: string | null }): string {
+        return `${String(track.title || "").trim().toLowerCase()}|${String(track.artist || "").trim().toLowerCase()}`;
+    }
+
+    async function populateRelatedQueue(seedTrack: Track) {
+        const seq = ++relatedQueueSeq;
+        const seedExtId = seedTrack.external_id || "";
+        const seedSource = seedTrack.source_type || undefined;
+        try {
+            const related = await globalProviders.getRelatedTracks(
+                {
+                    id: seedExtId || String(seedTrack.id),
+                    external_id: seedExtId || undefined,
+                    title: seedTrack.title || undefined,
+                    artist: seedTrack.artist || undefined,
+                    album: seedTrack.album || undefined,
+                    duration: seedTrack.duration || undefined,
+                    source_type: seedSource,
+                    provider_id: seedSource,
+                },
+                seedSource,
+            );
+            if (seq !== relatedQueueSeq || !related.length) return;
+
+            const active = get(currentTrack);
+            if (
+                !active ||
+                (seedExtId && active.external_id && active.external_id !== seedExtId) ||
+                (!active.external_id && active.id !== seedTrack.id)
+            ) {
+                return;
+            }
+
+            const existing = get(queue);
+            const existingExtIds = new Set(
+                existing
+                    .map((t) => (t.external_id ? `${String(t.source_type || "").toLowerCase()}::${t.external_id}` : ""))
+                    .filter(Boolean),
+            );
+            const existingKeys = new Set(existing.map((t) => trackIdentityKey(t)));
+
+            const toAppend: Track[] = [];
+            for (const item of related) {
+                const audionTrack = toAudionTrack(item);
+                const scopedExtId = audionTrack.external_id
+                    ? `${String(audionTrack.source_type || "").toLowerCase()}::${audionTrack.external_id}`
+                    : "";
+                const key = trackIdentityKey(audionTrack);
+                if ((scopedExtId && existingExtIds.has(scopedExtId)) || existingKeys.has(key)) {
+                    continue;
+                }
+                if (scopedExtId) existingExtIds.add(scopedExtId);
+                existingKeys.add(key);
+                toAppend.push(audionTrack);
+            }
+
+            if (toAppend.length > 0 && seq === relatedQueueSeq) {
+                appendToQueue(toAppend);
+            }
+        } catch (e) {
+            console.warn("[Discover] Failed to populate related tracks:", e);
+        }
+    }
+
+    async function handleDiscoverSearchTrackPlay(
+        track: Track,
+        _index: number,
+        _sortedTracks: Track[],
+    ) {
+        if (
+            track.source_type === "musicbrainz" &&
+            activeStreamProviders.length === 0
+        ) {
+            await playViaListenBrainz({
+                id: track.external_id || String(track.id),
+                external_id: track.external_id || undefined,
+                title: track.title || "Unknown Title",
+                artist: track.artist || "Unknown Artist",
+                album: track.album || undefined,
+                duration: track.duration || undefined,
+                cover_url: track.cover_url || undefined,
+                source_type: track.source_type || undefined,
+            });
+            return;
+        }
+        playTracks([track], 0);
+        void populateRelatedQueue(track);
+    }
+
     async function handleDiscoverTrackPlay(
         track: Track,
         index: number,
         sortedTracks: Track[],
     ) {
+        relatedQueueSeq++;
         if (
             track.source_type === "musicbrainz" &&
             activeStreamProviders.length === 0
@@ -706,6 +914,7 @@
                 showPin: false,
                 showChangeArtwork: false,
                 showDelete: false,
+                surface: "discover",
                 getTracks: fetchDiscoverAlbumTracks,
                 onPlay: handleDiscoverAlbumPlay,
                 onGoToArtist: (artistName) => {
@@ -758,6 +967,7 @@
                 showAddToQueue: true,
                 showPin: false,
                 showChangeArtwork: false,
+                surface: "discover",
                 getTracks: fetchDiscoverArtistTracks,
                 onPlay: handleDiscoverArtistPlay,
                 t: $_,
@@ -772,6 +982,7 @@
         fallbackCover?: string,
     ) {
         loadingStreamId = track.id || track.external_id || track.title;
+        relatedQueueSeq++;
         try {
             // Check if track is a MusicBrainz recording without external stream provider
             if (
@@ -1162,12 +1373,15 @@
                                 </div>
                                 <TrackList
                                     tracks={nativeSearchTopTracks}
-                                    queueTracks={nativeSearchTracks}
                                     externalScroll={true}
                                     showToolbar={false}
-                                    onPlayTrack={handleDiscoverTrackPlay}
+                                    menuSurface="discover"
+                                    onPlayTrack={handleDiscoverSearchTrackPlay}
                                     onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                     onGoToArtist={handleDiscoverTrackGoToArtist}
+                                    onSaveTrack={handleDiscoverSaveTrack}
+                                    isTrackSaved={isAudionTrackSaved}
+                                    savingTrackKey={savingId}
                                 />
                             </section>
                         {/if}
@@ -1250,9 +1464,13 @@
                             <TrackList
                                 tracks={nativeSearchTracks}
                                 externalScroll={true}
-                                onPlayTrack={handleDiscoverTrackPlay}
+                                menuSurface="discover"
+                                onPlayTrack={handleDiscoverSearchTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
+                                onSaveTrack={handleDiscoverSaveTrack}
+                                isTrackSaved={isAudionTrackSaved}
+                                savingTrackKey={savingId}
                             />
                         {/if}
 
@@ -1321,10 +1539,12 @@
                     <!-- Album Header Banner -->
                     <div class="hero-header album-hero">
                         <div class="hero-cover album-cover-lg">
-                            {#if currentAlbumDetail.cover_url}
+                            {#if currentAlbumDetail.cover_url && !$failedImageUrls.has(currentAlbumDetail.cover_url)}
                                 <img
                                     src={currentAlbumDetail.cover_url}
                                     alt={currentAlbumDetail.title}
+                                    on:load={() => clearImageFailed(currentAlbumDetail?.cover_url)}
+                                    on:error={() => markImageFailed(currentAlbumDetail?.cover_url)}
                                 />
                             {:else}
                                 <div class="cover-fallback">
@@ -1436,10 +1656,14 @@
                                 tracks={nativeAlbumTracks}
                                 externalScroll={true}
                                 showAlbum={false}
+                                menuSurface="discover"
                                 playbackContext={{ type: "album", displayName: currentAlbumDetail.title }}
                                 onPlayTrack={handleDiscoverTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
+                                onSaveTrack={handleDiscoverSaveTrack}
+                                isTrackSaved={isAudionTrackSaved}
+                                savingTrackKey={savingId}
                             />
                         {:else}
                             <p class="hint">
@@ -1462,10 +1686,12 @@
                     <!-- Artist Header Banner -->
                     <div class="hero-header artist-hero">
                         <div class="hero-avatar">
-                            {#if currentArtistDetail.avatar_url}
+                            {#if currentArtistDetail.avatar_url && !$failedImageUrls.has(currentArtistDetail.avatar_url)}
                                 <img
                                     src={currentArtistDetail.avatar_url}
                                     alt={currentArtistDetail.name}
+                                    on:load={() => clearImageFailed(currentArtistDetail?.avatar_url)}
+                                    on:error={() => markImageFailed(currentArtistDetail?.avatar_url)}
                                 />
                             {:else}
                                 <div class="avatar-fallback">
@@ -1531,6 +1757,25 @@
                                         {$_("discover.play")}
                                         {$_("discover.topSongs")}
                                     </button>
+                                    <button
+                                        class="btn-secondary"
+                                        on:click={() =>
+                                            currentArtistDetail &&
+                                            saveArtistToLibrary(currentArtistDetail)}
+                                        disabled={isSavingArtist}
+                                        title={isCurrentArtistSaved ? "Top songs saved in library" : "Save all top songs to library"}
+                                    >
+                                        {#if isSavingArtist}
+                                            <div class="spinner-tiny"></div>
+                                            <span>Saving...</span>
+                                        {:else if isCurrentArtistSaved}
+                                            <Icon name="heart-filled" size={16} />
+                                            <span>Saved</span>
+                                        {:else}
+                                            <Icon name="heart" size={16} />
+                                            <span>Save All</span>
+                                        {/if}
+                                    </button>
                                 {/if}
                                 {#if isArtistInLibrary(currentArtistDetail.name)}
                                     <button
@@ -1578,10 +1823,14 @@
                                 tracks={nativeArtistTopTracks}
                                 externalScroll={true}
                                 showToolbar={false}
+                                menuSurface="discover"
                                 playbackContext={{ type: "artist", artistName: currentArtistDetail.name, displayName: currentArtistDetail.name }}
                                 onPlayTrack={handleDiscoverTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
                                 onGoToArtist={handleDiscoverTrackGoToArtist}
+                                onSaveTrack={handleDiscoverSaveTrack}
+                                isTrackSaved={isAudionTrackSaved}
+                                savingTrackKey={savingId}
                             />
                         </section>
                     {/if}

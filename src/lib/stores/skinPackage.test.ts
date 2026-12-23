@@ -6,7 +6,14 @@ vi.mock('$lib/stores/palette', () => ({ albumPalette: { subscribe: () => () => {
 vi.mock('$lib/services/effect-overlay', () => ({ applyEffect: vi.fn() }));
 vi.mock('$lib/services/skin-css', () => ({ applySkinCss: vi.fn() }));
 
-import { parseSkinPackage, type CustomColors } from './theme';
+import {
+    parseSkinPackage,
+    exportSkinPackage,
+    defaultTypography,
+    defaultSurface,
+    type CustomColors,
+    type ThemeState,
+} from './theme';
 
 const ROOT = resolve(process.cwd());
 
@@ -74,5 +81,56 @@ describe('bundled showcase skins', () => {
             const b = readFileSync(resolve(ROOT, 'static/skins', rel), 'utf8');
             expect(a, `mirror mismatch for ${rel}`).toBe(b);
         }
+    });
+
+    it('round-trips portable typography and surface tokens while downgrading local custom fonts', () => {
+        const fakeState: ThemeState = {
+            mode: 'dark',
+            accentColor: '#1DB954',
+            customAccentColors: [],
+            customColors: {
+                bgBase: null, bgElevated: null, bgSurface: null, bgHighlight: null,
+                textPrimary: null, textSecondary: null, textSubdued: null,
+                borderColor: null, sidebarBg: null, playerBg: null,
+            },
+            background: { type: 'none', value: '', opacity: 1, blur: 0, fixed: false },
+            animation: {
+                reducedMotion: false, pageTransition: 'fade',
+                playerVisualization: 'bars', hoverScale: true,
+                accentPulse: true, transitionSpeed: 'normal',
+            },
+            typography: {
+                ...defaultTypography,
+                uiFont: 'custom',
+                customUiFontId: 'font_local',
+                customUiFontFamily: 'AudionCustom_font_local',
+                lyricsFont: 'serif',
+                fontScale: 1.1,
+                lyricsScale: 1.2,
+                letterSpacing: 'wide',
+            },
+            surface: {
+                ...defaultSurface,
+                cornerStyle: 'pill',
+                density: 'spacious',
+                glassIntensity: 85,
+                coverShape: 'vinyl',
+                gridDensity: 'large',
+            },
+            allowCustomJs: false,
+            customCss: '',
+            matchPlayerToArt: false,
+        };
+
+        const exported = exportSkinPackage(fakeState, 'Custom Test');
+        expect(exported.typography?.uiFont).toBe('inter');
+        expect(exported.typography?.lyricsFont).toBe('serif');
+        expect(exported.surface?.coverShape).toBe('vinyl');
+
+        const reparsed = parseSkinPackage(exported);
+        expect(reparsed.typography?.lyricsFont).toBe('serif');
+        expect(reparsed.typography?.fontScale).toBe(1.1);
+        expect(reparsed.surface?.cornerStyle).toBe('pill');
+        expect(reparsed.surface?.gridDensity).toBe('large');
     });
 });

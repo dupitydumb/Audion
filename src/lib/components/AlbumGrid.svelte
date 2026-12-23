@@ -7,7 +7,13 @@
     import {
         getAlbumCoverFromTracks,
         loadMoreAlbums,
+        resolveAlbumArtist,
+        tracks as libraryTracks,
     } from "$lib/stores/library";
+
+    function getAlbumArtist(album: Album, fallback: string, _trackCount: number): string {
+        return resolveAlbumArtist(album, undefined, fallback);
+    }
     import { contextMenu } from "$lib/stores/ui";
     import { getTracksByAlbum } from "$lib/api/tauri";
     import {
@@ -21,8 +27,15 @@
     import { onDestroy } from "svelte";
     import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
     import { pinnedItems, isPinned } from "$lib/stores/pinned";
+    import {
+        getAlbumGridSort,
+        setAlbumGridSort,
+        type AlbumSortMode,
+    } from "$lib/stores/gridSort";
     import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+    import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
 
     let currentScrollTop = getScroll("albums");
 
@@ -45,15 +58,20 @@
     $: playing = $isPlaying;
     $: pausedAlbumId = !playing ? playingAlbumId : null;
 
-    // Mobile sort state
-    type AlbumSortMode = "default" | "name-asc" | "name-desc" | "artist-asc";
-    let albumSortMode: AlbumSortMode = "default";
+    // Sort state (persisted across page navigation)
+    let albumSortMode: AlbumSortMode = getAlbumGridSort();
+
+    function updateAlbumSortMode(mode: AlbumSortMode) {
+        albumSortMode = mode;
+        setAlbumGridSort(mode);
+    }
 
     function albumSortLabel(mode: AlbumSortMode): string {
         switch (mode) {
             case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
             case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
             case "artist-asc": return $_("trackList.artist", { default: "Artist" });
+            case "recent-modified": return $_("sort.recentlyModified", { default: "Recently Modified" });
             default: return $_("trackList.sort", { default: "Sort" });
         }
     }
@@ -62,13 +80,14 @@
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
         contextMenu.set({
             visible: true,
-            x: rect.right - 160,
+            x: rect.right - 170,
             y: rect.bottom + 6,
             items: [
-                { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => { albumSortMode = "default"; } },
-                { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => { albumSortMode = "name-asc"; } },
-                { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => { albumSortMode = "name-desc"; } },
-                { label: $_("trackList.artist", { default: "Artist" }), icon: "user", action: () => { albumSortMode = "artist-asc"; } },
+                { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => updateAlbumSortMode("default") },
+                { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => updateAlbumSortMode("name-asc") },
+                { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => updateAlbumSortMode("name-desc") },
+                { label: $_("trackList.artist", { default: "Artist" }), icon: "user", action: () => updateAlbumSortMode("artist-asc") },
+                { label: $_("sort.recentlyModified", { default: "Recently Modified" }), icon: "clock", action: () => updateAlbumSortMode("recent-modified") },
             ],
         });
     }
@@ -82,6 +101,8 @@
             list.sort((a, b) => b.name.localeCompare(a.name));
         } else if (albumSortMode === "artist-asc") {
             list.sort((a, b) => (a.artist || "").localeCompare(b.artist || "") || a.name.localeCompare(b.name));
+        } else if (albumSortMode === "recent-modified") {
+            list.sort((a, b) => (b.last_modified ?? 0) - (a.last_modified ?? 0) || a.name.localeCompare(b.name));
         }
         if (disablePinSorting) return list;
         return list.sort((a, b) => {
@@ -93,21 +114,13 @@
         });
     })();
 
-    // Image error cache
-    let failedImages = new Set<string>();
-    const MAX_FAILED_IMAGES = 200;
-
-    function handleImageError(e: Event) {
-        const img = e.target as HTMLImageElement;
-        if (failedImages.size >= MAX_FAILED_IMAGES) {
-            const toKeep = Array.from(failedImages).slice(
-                -MAX_FAILED_IMAGES / 2,
-            );
-            failedImages.clear();
-            toKeep.forEach((s) => failedImages.add(s));
-        }
-        failedImages.add(img.src);
-        failedImages = failedImages;
+    function handleImageError(album: Album, failedUrl: string) {
+        markImageFailed(failedUrl);
+        void requestCoverFallback(failedUrl, {
+            type: "album",
+            album: album.name,
+            artist: album.artist,
+        });
     }
 
     // Playback
@@ -204,7 +217,8 @@
     emptyStateConfig={emptyState}
     let:item={album}
 >
-    {@const cover = getCoverUrl ? getCoverUrl(album) : getAlbumCoverFromTracks(album.id)}
+    {@const rawCover = getCoverUrl ? getCoverUrl(album) : getAlbumCoverFromTracks(album.id)}
+    {@const cover = rawCover ? ($coverFallbackUrls[rawCover] || rawCover) : null}
     {@const isNowPlaying = playingAlbumId === album.id && playing}
     {@const isPaused = pausedAlbumId === album.id}
 
@@ -222,11 +236,12 @@
         on:pause={togglePlay}
     >
         <svelte:fragment slot="secondary" let:isActive>
+            {@const resolvedArtist = getAlbumArtist(album, $_("common.unknownArtist"), $libraryTracks.length)}
             {#if $isMobile}
-                <span class="text-inner">{album.artist || $_("common.unknownArtist")}</span>
+                <span class="text-inner">{resolvedArtist}</span>
             {:else}
                 <ArtistLinks
-                    artist={album.artist || $_("common.unknownArtist")}
+                    artist={resolvedArtist}
                     artists={album.artists}
                     chipClass="text-inner secondary-link"
                     marquee
@@ -241,13 +256,13 @@
             {/if}
         </svelte:fragment>
         <svelte:fragment slot="cover">
-            {#if cover && !failedImages.has(cover)}
+            {#if cover && !$failedImageUrls.has(cover)}
                 <img
                     src={cover}
                     alt={album.name}
                     loading="lazy"
                     decoding="async"
-                    on:error={handleImageError}
+                    on:error={() => handleImageError(album, cover)}
                 />
             {:else}
                 <div class="placeholder">

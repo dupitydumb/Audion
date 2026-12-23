@@ -72,8 +72,11 @@ fn parse_gain_str(s: &str) -> Option<f32> {
 }
 
 #[inline]
-fn db_to_linear(db: f32) -> f32 {
-    10.0f32.powf(db / 20.0)
+pub(crate) fn db_to_linear(db: f32) -> f32 {
+    if !db.is_finite() {
+        return 1.0;
+    }
+    10.0f32.powf(db.clamp(-24.0, 6.0) / 20.0)
 }
 
 // =============================================================================
@@ -435,8 +438,9 @@ pub(crate) fn probe_with_fallback(
     mss: MediaSourceStream<'static>,
     hint: &Hint,
     event_tx: Option<Sender<AudioEvent>>,
+    generation: u64,
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
-    probe_with_fallback_diagnostics(path, mss, hint, event_tx, None)
+    probe_with_fallback_diagnostics(path, mss, hint, event_tx, None, generation)
 }
 
 fn probe_with_fallback_diagnostics(
@@ -445,6 +449,7 @@ fn probe_with_fallback_diagnostics(
     hint: &Hint,
     event_tx: Option<Sender<AudioEvent>>,
     diagnostics_out: Option<&mut Option<super::stream_source::StreamDiagnosticsHandle>>,
+    generation: u64,
 ) -> symphonia::core::errors::Result<Box<dyn FormatReader>> {
     use symphonia::core::errors::Error as SymphoniaError;
 
@@ -465,7 +470,7 @@ fn probe_with_fallback_diagnostics(
             // Reopen eagerly: formats that need the stream length or an
             // end-of-file moov atom (non-faststart MP4) require a seekable source.
             let (media_src, retry_diag) =
-                super::stream_source::open_media_source_with_diagnostics(path, event_tx).map_err(
+                super::stream_source::open_media_source_with_diagnostics(path, event_tx, generation).map_err(
                     |e| {
                         SymphoniaError::IoError(std::io::Error::new(
                             std::io::ErrorKind::NotFound,
@@ -526,6 +531,8 @@ pub struct SymphoniaSource {
     pub diagnostics: Option<super::stream_source::StreamDiagnosticsHandle>,
     pub packets_decoded: u64,
     pub decoded_frames: u64,
+    pub byte_len: Option<u64>,
+    pub container_format: Option<String>,
 }
 
 impl SymphoniaSource {
@@ -544,12 +551,17 @@ impl SymphoniaSource {
         let opened = super::stream_source::open_media_source_for_playback(
             path,
             Some(event_tx.clone()),
+            generation,
         )?;
         let super::stream_source::OpenedMediaSource {
             source,
             seek_gate,
             mut diagnostics,
+            content_type_ext,
         } = opened;
+
+        let byte_len = source.byte_len().or_else(|| std::fs::metadata(path).ok().map(|m| m.len()));
+        let container_format = super::mod_types::normalize_container_format(content_type_ext.as_deref(), path);
 
         let mss = MediaSourceStream::new(source, Default::default());
 
@@ -564,6 +576,7 @@ impl SymphoniaSource {
             &hint,
             Some(event_tx.clone()),
             Some(&mut diagnostics),
+            generation,
         )
         .map_err(|e| {
             if let Some(summary) = diagnostics.as_ref().and_then(|d| d.summary()) {
@@ -665,6 +678,8 @@ impl SymphoniaSource {
             diagnostics,
             packets_decoded: 0,
             decoded_frames: 0,
+            byte_len,
+            container_format,
         })
     }
 
@@ -828,11 +843,15 @@ impl Iterator for SymphoniaSource {
         }
 
         if self.frame_count == 0 {
-            if let Ok(pos) = self.seek_rx.try_recv() {
+            let mut latest_seek: Option<Duration> = None;
+            while let Ok(pos) = self.seek_rx.try_recv() {
                 if pos == Duration::MAX {
                     self.done = true;
                     return None;
                 }
+                latest_seek = Some(pos);
+            }
+            if let Some(pos) = latest_seek {
                 self.seek(pos);
                 let secs = pos.as_secs_f64();
                 let _ = self

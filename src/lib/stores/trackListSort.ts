@@ -10,6 +10,10 @@ export type TrackListSortField =
     | 'album'
     | 'duration'
     | 'date_added'
+    | 'rating'
+    | 'year'
+    | 'genre'
+    | 'bitrate'
     | null;
 
 export interface TrackListSortState {
@@ -25,6 +29,10 @@ const FIELDS: readonly Exclude<TrackListSortField, null>[] = [
     'album',
     'duration',
     'date_added',
+    'rating',
+    'year',
+    'genre',
+    'bitrate',
 ];
 
 export const DEFAULT_TRACKLIST_SORT: TrackListSortState = {

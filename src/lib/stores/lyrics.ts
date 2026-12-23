@@ -15,7 +15,7 @@ import {
     type WordTiming,
 } from '$lib/lyrics';
 import { addToast } from '$lib/stores/toast';
-import { globalProviders } from '$lib/plugins/providers';
+import { globalProviders, type CascadeOptions } from '$lib/plugins/providers';
 
 // re-exported so Settings > Lyrics can list
 // every valid priority/delete token without importing from $lib/lyrics directly
@@ -761,6 +761,7 @@ async function tryLoadOrFetchSource(
     }
 
     if (fetchId !== currentFetchId) return null;
+    if (get(appSettings).offlineMode) return null;
     try {
         const source = override ? LYRICS_SOURCES.find((s: LyricsSource) => s.id === sourceId) : null;
         const result = override && source
@@ -880,12 +881,30 @@ export async function fetchLyricsForTrack(override?: LyricsQueryOverride): Promi
         // 3. active plugins / custom LyricsProviders
         if (fetchId === currentFetchId && globalProviders.getAllLyricsProviders().length > 0) {
             try {
-                const providerRes = await globalProviders.fetchLyricsFromProviders({
-                    title: (override?.title ?? track.title) ?? '',
-                    artist: (override?.artist ?? track.artist) ?? '',
-                    album: (override?.album !== undefined ? override.album : track.album) ?? undefined,
-                    duration: (override?.duration !== undefined ? override.duration : track.duration) ?? undefined
-                });
+                const cascadeEnabled = get(appSettings).cascadeEnabled;
+                let providerRes = null;
+                if (cascadeEnabled) {
+                    const cascadeOptions: CascadeOptions = {
+                        cascadeConfig: {
+                            skipDegraded: get(appSettings).cascadeSkipDegradedProviders,
+                            skipOffline: get(appSettings).cascadeSkipOfflineProviders,
+                            maxErrorRate: get(appSettings).cascadeErrorRateThreshold,
+                        },
+                    };
+                    providerRes = await globalProviders.fetchLyricsCascade({
+                        title: (override?.title ?? track.title) ?? '',
+                        artist: (override?.artist ?? track.artist) ?? '',
+                        album: (override?.album !== undefined ? override.album : track.album) ?? undefined,
+                        duration: (override?.duration !== undefined ? override.duration : track.duration) ?? undefined
+                    }, cascadeOptions);
+                } else {
+                    providerRes = await globalProviders.fetchLyricsFromProviders({
+                        title: (override?.title ?? track.title) ?? '',
+                        artist: (override?.artist ?? track.artist) ?? '',
+                        album: (override?.album !== undefined ? override.album : track.album) ?? undefined,
+                        duration: (override?.duration !== undefined ? override.duration : track.duration) ?? undefined
+                    });
+                }
                 if (providerRes && providerRes.lines && providerRes.lines.length > 0 && fetchId === currentFetchId) {
                     const formattedResult: LyricsResult = {
                         lines: providerRes.lines as any,
@@ -994,6 +1013,8 @@ export async function fetchFromSpecificSource(
             if (result) return result;
         }
     }
+
+    if (get(appSettings).offlineMode) return null;
 
     try {
         let result: LyricsResult | null;
@@ -1205,7 +1226,9 @@ export const lyricsStore = {
         lyricsData.set(null);
         lyricsError.set(null);
         await refreshAvailableSources(track.path, !!track.source_type);
-        await fetchLyricsForTrack();
+        if (get(appSettings).lyricsAutoFetch) {
+            await fetchLyricsForTrack();
+        }
     },
 
     /** Delete the cached lyrics for a specific source on the current track. */
@@ -1218,7 +1241,9 @@ export const lyricsStore = {
         await refreshAvailableSources(track.path, !!track.source_type);
         if (get(lyricsData)?.source === sourceId) {
             lyricsData.set(null);
-            await fetchLyricsForTrack();
+            if (get(appSettings).lyricsAutoFetch) {
+                await fetchLyricsForTrack();
+            }
         }
     },
 
@@ -1286,7 +1311,9 @@ export const lyricsStore = {
         lyricsData.set(null);
         lyricsError.set(null);
         await refreshAvailableSources(track.path, isStream);
-        await fetchLyricsForTrack();
+        if (get(appSettings).lyricsAutoFetch) {
+            await fetchLyricsForTrack();
+        }
     },
 
     /**

@@ -258,6 +258,24 @@ pub struct SubsonicSong {
     pub suffix: Option<String>,
     #[serde(default)]
     pub bit_rate: Option<u32>,
+    #[serde(default)]
+    pub genre: Option<String>,
+    #[serde(default)]
+    pub user_rating: Option<u8>,
+    #[serde(default)]
+    pub play_count: Option<u64>,
+    #[serde(default)]
+    pub bit_depth: Option<u8>,
+    #[serde(default)]
+    pub sampling_rate: Option<u32>,
+    #[serde(default)]
+    pub channel_count: Option<u8>,
+    #[serde(default)]
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub music_brainz_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -324,7 +342,111 @@ fn parse_song(s: &serde_json::Value) -> SubsonicSong {
         year: s["year"].as_u64().map(|n| n as u32),
         suffix: s["suffix"].as_str().map(str::to_string),
         bit_rate: s["bitRate"].as_u64().map(|n| n as u32),
+        genre: s["genre"].as_str().map(str::to_string),
+        user_rating: s["userRating"]
+            .as_u64()
+            .filter(|&r| (1..=5).contains(&r))
+            .map(|r| r as u8),
+        play_count: s["playCount"].as_u64(),
+        bit_depth: s["bitDepth"].as_u64().filter(|&b| b > 0 && b <= 64).map(|b| b as u8),
+        sampling_rate: s["samplingRate"].as_u64().filter(|&r| r > 0).map(|r| r as u32),
+        channel_count: s["channelCount"].as_u64().filter(|&c| c > 0 && c <= 16).map(|c| c as u8),
+        comment: s["comment"].as_str().filter(|c| !c.trim().is_empty()).map(str::to_string),
+        size: s["size"].as_u64().filter(|&sz| sz > 0),
+        music_brainz_id: s["musicBrainzId"].as_str().filter(|id| !id.trim().is_empty()).map(str::to_string),
     }
+}
+
+fn build_subsonic_metadata_json(song: &SubsonicSong, album_artist: Option<&str>) -> Option<String> {
+    let mut map = serde_json::Map::new();
+    map.insert("TrackTitle".into(), serde_json::Value::String(song.title.clone()));
+    if let Some(ref a) = song.artist {
+        map.insert("TrackArtist".into(), serde_json::Value::String(a.clone()));
+    }
+    if let Some(ref alb) = song.album {
+        map.insert("AlbumTitle".into(), serde_json::Value::String(alb.clone()));
+    }
+    if let Some(aa) = album_artist {
+        map.insert("AlbumArtist".into(), serde_json::Value::String(aa.to_string()));
+    }
+    if let Some(n) = song.track {
+        map.insert("TrackNumber".into(), serde_json::Value::String(n.to_string()));
+    }
+    if let Some(n) = song.disc_number {
+        map.insert("DiscNumber".into(), serde_json::Value::String(n.to_string()));
+    }
+    if let Some(y) = song.year {
+        map.insert("Year".into(), serde_json::Value::String(y.to_string()));
+    }
+    if let Some(ref g) = song.genre {
+        if !g.trim().is_empty() {
+            map.insert("Genre".into(), serde_json::Value::String(g.trim().to_string()));
+        }
+    }
+    if let Some(r) = song.user_rating {
+        map.insert("Rating".into(), serde_json::Value::String(r.to_string()));
+    }
+    if let Some(pc) = song.play_count.filter(|&c| c > 0) {
+        map.insert("TagPlayCount".into(), serde_json::Value::String(pc.to_string()));
+    }
+    if let Some(ref c) = song.comment {
+        map.insert("Comment".into(), serde_json::Value::String(c.clone()));
+    }
+    if let Some(ref mbid) = song.music_brainz_id {
+        map.insert("MusicBrainzRecordingId".into(), serde_json::Value::String(mbid.clone()));
+    }
+
+    let codec = song.suffix.as_ref().map(|s| s.to_uppercase());
+    if let Some(tech) = crate::scanner::tags::build_tech_json_raw(
+        song.sampling_rate,
+        song.bit_depth,
+        song.channel_count,
+        song.bit_rate,
+        song.size,
+        codec.as_deref(),
+        &["Subsonic"],
+    ) {
+        map.insert("_tech".into(), tech);
+    }
+
+    if map.is_empty() {
+        None
+    } else {
+        serde_json::to_string(&map).ok()
+    }
+}
+
+/// Best-effort sync of a track rating (0 = clear, 1..=5 = stars) to the configured Subsonic server.
+pub async fn set_subsonic_rating_for_song(
+    state: &SubsonicState,
+    song_id: &str,
+    rating: u8,
+) -> Result<(), String> {
+    let cfg = state.config.lock().map_err(|e| e.to_string())?.clone();
+    if !cfg.enabled || cfg.url.is_empty() || cfg.username.is_empty() || cfg.password.is_empty() {
+        return Ok(());
+    }
+    let rating_str = rating.min(5).to_string();
+    let url = build_subsonic_url(
+        &cfg.url,
+        "setRating",
+        &cfg.username,
+        &cfg.password,
+        &[("id", song_id), ("rating", &rating_str)],
+    );
+    let resp = client()
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Subsonic setRating network error: {}", e))?;
+    if !resp.status().is_success() {
+        return Err(format!("Subsonic setRating HTTP {}", resp.status()));
+    }
+    let parsed: SubsonicResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Subsonic setRating parse error: {}", e))?;
+    check_ok(&parsed.inner)
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -1350,8 +1472,8 @@ pub async fn subsonic_sync_library(
                     external_id: Some(song.id.clone()),
                     content_hash: None,
                     local_src,
-                    musicbrainz_recording_id: None,
-                    metadata_json: None,
+                    musicbrainz_recording_id: song.music_brainz_id.clone(),
+                    metadata_json: build_subsonic_metadata_json(song, alb.artist.as_deref()),
                     file_id: None,
                     mtime: None,
                     size: None,

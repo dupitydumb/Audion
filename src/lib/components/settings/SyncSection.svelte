@@ -1,6 +1,7 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { syncStatus, isSyncing, triggerSync, isSupporter, isOnTrial } from "$lib/stores/sync";
+  import { syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openSubscribePortal } from "$lib/stores/sync";
+  import { addToast } from "$lib/stores/toast";
   import { trackCount, playlists } from "$lib/stores/library";
   import { slide } from "svelte/transition";
   import { createEventDispatcher } from "svelte";
@@ -9,7 +10,22 @@
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
 
+  let openingPortal = false;
+
+  async function handleUpgradeClick() {
+    if (openingPortal) return;
+    openingPortal = true;
+    try {
+      await openSubscribePortal();
+    } catch (err) {
+      addToast(String(err), "error");
+    } finally {
+      openingPortal = false;
+    }
+  }
+
   $: isUnlimitedTier = $isSupporter || $isOnTrial;
+  $: isLimitError = Boolean($syncStatus.last_error && /limit exceeded/i.test($syncStatus.last_error));
   $: libraryProgress = isUnlimitedTier ? 100 : Math.min(($trackCount / 100) * 100, 100);
   $: playlistProgress = isUnlimitedTier ? 100 : Math.min(($playlists.length / 3) * 100, 100);
 
@@ -172,16 +188,29 @@
             <Icon name="alert-circle" size="lg" className="error-icon" />
             <div class="error-text">
               <span class="error-message">
-                {#if $syncStatus.last_error.includes("Limit Exceeded") || $syncStatus.last_error.includes("limit exceeded")}
+                {#if isLimitError}
                   {$_('settings.limitExceeded')}
                 {:else}
                   {formatSyncError($syncStatus.last_error)}
                 {/if}
               </span>
-              {#if $syncStatus.last_error.includes("Limit Exceeded") || $syncStatus.last_error.includes("limit exceeded")}
+              {#if isLimitError}
                 <p class="error-hint">
                   {$_('settings.limitExceededDesc')}
                 </p>
+                {#if $isLoggedIn && !$isSupporter}
+                  <div class="error-actions">
+                    <button
+                      type="button"
+                      class="btn-primary-compact sync-upgrade-btn"
+                      disabled={openingPortal}
+                      on:click={handleUpgradeClick}
+                    >
+                      <Icon name="external-link" size={14} />
+                      <span>{$_('settings.upgradeOnWeb', { default: 'Upgrade on Web' })}</span>
+                    </button>
+                  </div>
+                {/if}
               {/if}
             </div>
           </div>
@@ -319,6 +348,31 @@
 
   .limit-bar-thick.is-full {
     background: var(--accent-error, #f15e6c);
+  }
+
+  .error-actions {
+    margin-top: 10px;
+  }
+
+  .sync-upgrade-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    cursor: pointer;
+    padding: 8px 14px;
+    font-size: 0.8125rem;
+  }
+
+  .sync-upgrade-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+  }
+
+  :global(html.layout-mobile) .sync-upgrade-btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
   }
 
   :global(html.layout-mobile) .sync-status-header {

@@ -1,5 +1,9 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
+    import { appSettings } from "$lib/stores/settings";
+    import { globalProviders } from "$lib/plugins/providers";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import type { Album, Track } from "$lib/api/tauri";
     import {
         getAlbumsByArtist,
@@ -12,7 +16,7 @@
         type MbSimilarArtist,
         type MbDiscographyItem,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import {
         goToArtists,
         goToAlbumDetail,
@@ -38,7 +42,12 @@
     import { addToast } from "$lib/stores/toast";
     import { contextMenu } from "$lib/stores/ui";
     import { buildArtistContextMenu } from "$lib/menus/contextMenus";
-    import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+    import {
+        artistPictureCache,
+        getCachedArtistPicture,
+        resolveArtistPicture,
+        resolveArtistPictureFallback,
+    } from "$lib/plugins/artist-picture";
     import { _, locale } from "svelte-i18n";
     import { isMobile } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
@@ -97,8 +106,12 @@
         failedCovers = failedCovers; // trigger reactivity
     }
 
+    function canUseMusicBrainz(): boolean {
+        return !get(appSettings).offlineMode && globalProviders.isProviderEnabled("metadata", "musicbrainz");
+    }
+
     async function loadMbInfo() {
-        if (mbFetched || mbLoading) return;
+        if (mbFetched || mbLoading || !canUseMusicBrainz()) return;
         mbLoading = true;
         mbError = null;
         try {
@@ -112,7 +125,7 @@
     }
 
     async function loadSimilarArtists() {
-        if (similarFetched || similarLoading) return;
+        if (similarFetched || similarLoading || !canUseMusicBrainz()) return;
         similarLoading = true;
         try {
             similarArtists = await getSimilarArtistsMb(artistName);
@@ -125,7 +138,7 @@
     }
 
     async function loadDiscography() {
-        if (discoFetched || discoLoading) return;
+        if (discoFetched || discoLoading || !canUseMusicBrainz()) return;
         discoLoading = true;
         try {
             discography = await getArtistDiscographyMb(artistName);
@@ -180,13 +193,12 @@
 
     function handleShufflePlay() {
         if (tracks.length === 0) return;
-        shuffle.set(true);
         const randomIndex = Math.floor(Math.random() * tracks.length);
         playTracks(tracks, randomIndex, {
             type: "artist",
             artistName,
             displayName: artistName,
-        });
+        }, { shuffle: true });
     }
 
     function handlePlayAll() {
@@ -195,7 +207,7 @@
                 type: "artist",
                 artistName: artistName,
                 displayName: artistName,
-            });
+            }, { shuffle: false });
         }
     }
 
@@ -207,30 +219,30 @@
     let isDownloading = false;
     let downloadProgress = "";
 
-    // Artist picture handling
-    let artistPictureUrl: string | null = null;
+    // Artist picture handling (reads shared reactive cache synchronously)
     let failedImage = false;
+    let requestedSimilarPics = new Set<string>();
+    $: artistPictureUrl = getCachedArtistPicture(artistName, $artistPictureCache);
 
-    // Get artist picture URL from Tidal search
     async function getArtistPicture(name: string) {
-        console.log("[ArtistDetail] getArtistPicture called for:", name);
-
-        if (!name) {
-            console.log("[ArtistDetail] No artist name provided");
-            return;
-        }
-
+        if (!name) return;
+        if (getCachedArtistPicture(name)) return;
         try {
-            const result = await resolveArtistPicture(name);
-            if (result) {
-                artistPictureUrl = result;
-                failedImage = false;
-            }
+            await resolveArtistPicture(name);
         } catch (error) {
             console.log(
                 "[ArtistDetail] Failed to fetch artist picture:",
                 error,
             );
+        }
+    }
+
+    $: if (similarArtists.length > 0) {
+        for (const a of similarArtists) {
+            if (!requestedSimilarPics.has(a.name) && !getCachedArtistPicture(a.name)) {
+                requestedSimilarPics.add(a.name);
+                void resolveArtistPicture(a.name);
+            }
         }
     }
 
@@ -240,13 +252,14 @@
 
     onMount(() => {
         loadArtistData();
-        getArtistPicture(artistName);
+        void getArtistPicture(artistName);
     });
 
     // Reload when artistName changes
     $: if (artistName) {
+        failedImage = false;
         loadArtistData();
-        getArtistPicture(artistName);
+        void getArtistPicture(artistName);
         // Reset MB info so it gets re-fetched for the new artist
         mbInfo = null;
         mbFetched = false;
@@ -348,14 +361,20 @@
 
     async function updateHeroPalette(coverUrl: string | null) {
         const thisRequestId = ++heroPaletteRequestId;
-        if (!coverUrl) {
+        const fallbackAlbumCover =
+            albums.length > 0 ? getAlbumCoverFromTracks(albums[0].id) : null;
+        if (!coverUrl && !fallbackAlbumCover) {
             heroAccentColor = null;
             heroIsLight = false;
             return;
         }
         try {
-            const palette = await extractPalette(coverUrl);
+            let palette = coverUrl ? await extractPalette(coverUrl) : null;
             if (thisRequestId !== heroPaletteRequestId) return;
+            if ((!palette || palette.length === 0) && fallbackAlbumCover && fallbackAlbumCover !== coverUrl) {
+                palette = await extractPalette(fallbackAlbumCover);
+                if (thisRequestId !== heroPaletteRequestId) return;
+            }
             if (palette && palette.length > 0) {
                 heroAccentColor = palette[0].hex;
                 heroIsLight = checkIsLight(palette[0].hex, palette[0].luminance) || !palette[0].isDark;
@@ -519,12 +538,15 @@
                 class="artist-avatar"
                 style:view-transition-name={$activeHeroKey === `artist:${artistName}` ? "active-hero-art" : "none"}
             >
-                {#if artistPictureUrl && !failedImage}
+                {#if artistPictureUrl && !failedImage && !$failedImageUrls.has(artistPictureUrl)}
                     <img
                         src={artistPictureUrl}
                         alt={artistName}
                         class="artist-picture"
-                        on:error={handleImageError}
+                        on:error={() => {
+                            markImageFailed(artistPictureUrl);
+                            void resolveArtistPictureFallback(artistName, artistPictureUrl);
+                        }}
                     />
                 {:else}
                     <span class="artist-initial"
@@ -754,6 +776,7 @@
                         {:else if similarArtists.length > 0}
                             <div class="similar-list">
                                 {#each similarArtists as a}
+                                    {@const simPic = getCachedArtistPicture(a.name, $artistPictureCache)}
                                     <MediaCard
                                         variant="round"
                                         primaryText={a.name}
@@ -763,9 +786,22 @@
                                             goToArtistDetail(a.name)}
                                     >
                                         <svelte:fragment slot="cover">
-                                            <div class="artist-initial-sm">
-                                                {a.name.charAt(0).toUpperCase()}
-                                            </div>
+                                            {#if simPic && !$failedImageUrls.has(simPic)}
+                                                <img
+                                                    src={simPic}
+                                                    alt={a.name}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    on:error={() => {
+                                                        markImageFailed(simPic);
+                                                        void resolveArtistPictureFallback(a.name, simPic);
+                                                    }}
+                                                />
+                                            {:else}
+                                                <div class="artist-initial-sm">
+                                                    {a.name.charAt(0).toUpperCase()}
+                                                </div>
+                                            {/if}
                                         </svelte:fragment>
                                         <svelte:fragment slot="extra-info">
                                             {#if a.in_library}
@@ -813,7 +849,7 @@
                             </div>
                         {:else if filteredDisco.length > 0}
                             <div class="disco-grid">
-                                {#each filteredDisco as item (item.mbid)}
+                                {#each filteredDisco as item, i (`${item.mbid || item.title}-${i}`)}
                                     <MediaCard
                                         primaryText={item.title}
                                         secondaryText={item.year
@@ -822,17 +858,14 @@
                                         ariaLabel={item.title}
                                     >
                                         <svelte:fragment slot="cover">
-                                            {#if !failedCovers.has(item.mbid)}
+                                            {#if item.cover_url && !failedCovers.has(item.mbid) && !$failedImageUrls.has(item.cover_url)}
                                                 <img
                                                     class="disco-cover"
                                                     src={item.cover_url}
                                                     alt={item.title}
                                                     loading="lazy"
                                                     decoding="async"
-                                                    on:error={() =>
-                                                        handleCoverError(
-                                                            item.mbid,
-                                                        )}
+                                                    on:error={() => markImageFailed(item.cover_url)}
                                                 />
                                             {:else}
                                                 <div
@@ -1231,7 +1264,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .back-btn:hover {
@@ -1336,7 +1369,7 @@
         color: var(--text-secondary);
         border-bottom: 2px solid transparent;
         margin-bottom: -1px;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .tab:hover {
@@ -1361,7 +1394,7 @@
         display: flex;
         align-items: center;
         gap: var(--spacing-sm);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         padding: var(--spacing-sm) var(--spacing-xl);
         border-radius: var(--radius-full);
         font-size: var(--font-size-md);
@@ -1457,7 +1490,7 @@
         padding: var(--spacing-xs) var(--spacing-md);
         width: fit-content;
         text-decoration: none;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .wiki-link:hover {
@@ -1540,7 +1573,7 @@
         font-size: 0.72rem;
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         white-space: nowrap;
     }
 
@@ -1614,16 +1647,11 @@
     }
 
     /* ── Mobile ── */
-    :global(html.layout-mobile) .sticky-action-bar {
-        padding-top: var(--safe-area-top, 0px);
-        height: calc(56px + var(--safe-area-top, 0px));
-    }
-
     :global(html.layout-mobile) .artist-header {
         flex-direction: column;
         align-items: stretch;
         text-align: left;
-        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        padding: calc(56px + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
     }
 

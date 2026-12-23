@@ -138,7 +138,7 @@
           <span class="setting-description">{$_('settings.artistSplitRulesDesc', { default: 'Delimiters used to split a raw artist tag into individual artists, tried in order (top = highest priority). Escape a delimiter with a backslash (e.g. "Simon \\& Garfunkel") to keep it as one artist.' })}</span>
 
           <div class="delimiter-list">
-            {#each delimiters as delim, i (delim)}
+            {#each delimiters as delim, i (`${delim}-${i}`)}
               <div class="delimiter-row">
                 <span class="delimiter-priority">{i + 1}</span>
                 <code class="delimiter-value">{delim}</code>

@@ -4,10 +4,10 @@
 export type { ActiveBackend, PlaybackContext } from './stores';
 export {
     activeBackend, currentTrack, currentTrackId, currentTime, duration, bufferedProgress,
-    isPlaying, isTrackLoading, queue, queueIndex, userQueueCount, volume, shuffle, repeat,
+    isPlaying, isTrackLoading, queue, queueIndex, userQueueCount, volume, localVolume, shuffle, repeat,
     shuffledIndices, shuffledIndex, playbackContext, currentPlaylistId,
     currentAlbumId, currentArtistName, pluginEvents,
-    sliderToAudioVolume, audioVolumeToSlider, isStreaming,
+    sliderToAudioVolume, audioVolumeToSlider, isStreaming, shouldFollowDeviceMediaVolume,
 } from './stores';
 
 // Playback controls
@@ -19,11 +19,12 @@ export {
     toggleShuffle, cycleRepeat,
     stripFetchedCoversFromPlayer,
     registerSleepTimerHooks,
+    syncPlayerQueue,
 } from './playback';
 
 // Queue management
 export {
-    addToQueue, removeFromQueue, reorderQueue, clearUpcoming,
+    addToQueue, appendToQueue, removeFromQueue, reorderQueue, clearUpcoming,
     isPlaylistPlaying, isAlbumPlaying, isArtistPlaying,
     progress,
 } from './queue';
@@ -32,7 +33,7 @@ export {
 export { initAudioBackend, cleanupPlayer, shutdownPlayer, openAssociatedFile } from './backend';
 
 // Remote
-export { sendRemoteCommand, transferPlayback, resolveRemoteTrackObject, syncRemoteTicker } from './remote';
+export { sendRemoteCommand, transferPlayback, resolveRemoteTrackObject, syncRemoteTicker, exitRemoteSession } from './remote';
 
 // Media session / SMTC (consumed directly by persist.ts for restoring
 // last-played-track state into the os media controls on startup

@@ -27,6 +27,7 @@ import { submitListenbrainzListen, submitLastfmNowPlaying, submitLastfmScrobble 
 import { activeRemoteDevice } from '$lib/stores/websocket';
 import { pluginStore } from '$lib/stores/plugin-store';
 import { buildSmartOrder, type TrackAffinity } from './smartShuffle';
+import { streamFallbackManager } from './streamFallbackManager';
 import {
     nativeAudioPlay, nativeAudioPreload, nativeAudioPause, nativeAudioResume,
     nativeAudioStop, nativeAudioSetVolume, nativeAudioSeek, nativeAudioSetRepeatOne,
@@ -44,7 +45,7 @@ import {
 } from '$lib/services/ios-audio';
 import {
     activeBackend, currentTrack, currentTime, duration, bufferedProgress, isPlaying, isTrackLoading,
-    queue, queueIndex, userQueueCount, volume, shuffle, repeat,
+    queue, queueIndex, userQueueCount, volume, localVolume, shuffle, repeat,
     shuffledIndices, shuffledIndex, playbackContext, pluginEvents,
     classifyAudioPath, isStreaming, sliderToAudioVolume,
     nativeAudioUsed, NATIVE_ERROR_FALLBACK_THRESHOLD,
@@ -61,12 +62,13 @@ import {
     updateSmtcMetadata, updateSmtcPlaybackState,
 } from './media-session';
 import { _advanceQueueIndex, shuffleArray, registerReorderCallback } from './queue';
-import { sendRemoteCommand, throttledRemoteCommand } from './remote';
+import { sendRemoteCommand, throttledRemoteCommand, exitRemoteSession } from './remote';
 import { wsStore } from '$lib/stores/websocket';
 import { globalProviders } from '$lib/plugins/providers';
 import {
     registerPlayerDirectiveHandler, playerSyncQueue, playerAdvance,
     playerNativeStarted, playerHtml5CrossfadeCommitted, playerHtml5Ended,
+    playerSetRepeatMode, playerSetShuffleMode, playerSetShuffleIndices, playerSetCurrent,
     type PlayerDirective, type PlayerTrackRef,
 } from './player';
 
@@ -743,7 +745,9 @@ export async function playTrack(
     duration.set(track.duration || 0);
     // Clear activeBackend before stopping HTML5 so html5Stop()'s pause event does not flicker MediaSession/SMTC
     const prevBackend = get(activeBackend);
-    if (prevBackend === 'html5' || prevBackend === 'native') {
+    if (prevBackend === 'remote') {
+        exitRemoteSession();
+    } else if (prevBackend === 'html5' || prevBackend === 'native') {
         activeBackend.set('none');
     }
     if (prevBackend === 'html5') {
@@ -758,7 +762,8 @@ export async function playTrack(
         if (durationPlayed > 5) {
             recordTrackPlay(previousTrackObj.id, previousTrackObj.album_id ?? null, durationPlayed);
             const trackDuration = previousTrackObj.duration ?? 0;
-            if (get(appSettings).listenBrainzEnabled && trackDuration > 0) {
+            const offline = get(appSettings).offlineMode;
+            if (!offline && get(appSettings).listenBrainzEnabled && trackDuration > 0) {
                 const threshold = Math.min(Math.floor(trackDuration / 2), 240);
                 if (durationPlayed >= threshold) {
                     submitListenbrainzListen(
@@ -770,7 +775,7 @@ export async function playTrack(
                     ).catch(e => console.warn('[ListenBrainz] Scrobble failed:', e));
                 }
             }
-            if (get(appSettings).lastFmEnabled && trackDuration > 0) {
+            if (!offline && get(appSettings).lastFmEnabled && trackDuration > 0) {
                 const threshold = Math.min(Math.floor(trackDuration / 2), 240);
                 if (durationPlayed >= threshold) {
                     submitLastfmScrobble(
@@ -785,37 +790,31 @@ export async function playTrack(
     }
     _playStartTime = Date.now();
 
-    if (get(appSettings).listenBrainzEnabled) {
-        submitListenbrainzListen(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-            true,
-        ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
-    }
-    if (get(appSettings).lastFmEnabled) {
-        submitLastfmNowPlaying(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-        ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
-    }
-    if (get(appSettings).lastFmEnabled) {
-        submitLastfmNowPlaying(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-        ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
-    }
+    if (!get(appSettings).offlineMode) {
+        if (get(appSettings).listenBrainzEnabled) {
+            submitListenbrainzListen(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+                true,
+            ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
+        }
+        if (get(appSettings).lastFmEnabled) {
+            submitLastfmNowPlaying(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+            ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
+        }
 
-    // Scrobble to Subsonic on play start
-    if (track.source_type === 'subsonic' && track.external_id) {
-        import('$lib/stores/subsonic').then(({ subsonicScrobble }) => {
-            subsonicScrobble(track.external_id!, false).catch(() => { });
-        });
+        // Scrobble to Subsonic on play start
+        if (track.source_type === 'subsonic' && track.external_id) {
+            import('$lib/stores/subsonic').then(({ subsonicScrobble }) => {
+                subsonicScrobble(track.external_id!, false).catch(() => { });
+            });
+        }
     }
 
     const fullTrack = await getFullTrack(track.id, true);
@@ -833,6 +832,7 @@ export async function playTrack(
     updateSmtcPlaybackState('paused');
 
     if (
+        !get(appSettings).offlineMode &&
         get(appSettings).coverAutoFetch &&
         !track.track_cover_path &&
         !track.cover_url &&
@@ -840,7 +840,7 @@ export async function playTrack(
     ) {
         fetchTrackCover(track).then(async (newCoverUrl) => {
             // artwork may have been set (or fetching turned off) while the lookup was in flight
-            if (newCoverUrl && !hasCustomArtworkForTrack(track) && get(appSettings).coverAutoFetch) {
+            if (newCoverUrl && !hasCustomArtworkForTrack(track) && !get(appSettings).offlineMode && get(appSettings).coverAutoFetch) {
                 console.log(`[Player] Auto-fetched cover for "${track.title}": ${newCoverUrl}`);
 
                 try {
@@ -1114,7 +1114,6 @@ export async function playTrack(
 
                     _schedulePreload();
                     _nativeErrCount = 0;
-                    _awaitingNativeStreamReady = true;
                     return true;
                 };
 
@@ -1125,46 +1124,67 @@ export async function playTrack(
                 let playedViaNative = false;
                 let recordedNativeThrowFallback = false;
                 if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
+                    // Use StreamFallbackManager for unified retry/fallback with exponential backoff
                     try {
-                        html5Stop();
-                        await _registerTrackStreamHeaders(audioPath, initialHeaders);
-                        await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                        if (!(await configureNativePlaybackAfterStart())) return;
-                        playedViaNative = true;
-                        console.log('[Player] Unified native stream playback started:', track.title);
-                    } catch (nativeStreamErr) {
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        console.warn('[Player] Native stream playback failed on first attempt, refreshing stream once:', nativeStreamErr);
-                        const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-
-                        if (refreshed?.url) {
-                            audioPath = refreshed.url;
-                            (track as any).stream_url = refreshed.url;
-                            if (refreshed.headers) {
-                                (track as any).stream_headers = refreshed.headers;
-                            }
-                            isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
-                            isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
-                            isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
-                        }
-
-                        if (refreshed?.url && isHttpStream && !isManifestOrBlob && !isNativeUnsupported) {
-                            try {
+                        await streamFallbackManager.tryWithFallback(
+                            track.id,
+                            audioPath,
+                            async () => {
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted');
+                                }
+                                html5Stop();
+                                await _registerTrackStreamHeaders(audioPath, initialHeaders);
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted');
+                                }
+                                await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+                                if (!(await configureNativePlaybackAfterStart())) {
+                                    throw new Error('configureNativePlaybackAfterStart returned false');
+                                }
+                                playedViaNative = true;
+                                console.log('[Player] Unified native stream playback started:', track.title);
+                            },
+                            async () => {
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted during fallback');
+                                }
+                                // Fallback: refresh stream and try native once more
+                                console.warn('[Player] Native stream playback failed, refreshing stream for fallback');
+                                const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted during fallback');
+                                }
+                                if (!refreshed?.url) {
+                                    throw new Error('Stream refresh returned no URL');
+                                }
+                                audioPath = refreshed.url;
+                                (track as any).stream_url = refreshed.url;
+                                if (refreshed.headers) {
+                                    (track as any).stream_headers = refreshed.headers;
+                                }
+                                isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+                                isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
+                                isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
+                                
+                                if (!isHttpStream || isManifestOrBlob || isNativeUnsupported) {
+                                    throw new Error('Refreshed stream not suitable for native playback');
+                                }
                                 await _registerTrackStreamHeaders(audioPath, refreshed.headers);
                                 await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                                if (!(await configureNativePlaybackAfterStart())) return;
+                                if (!(await configureNativePlaybackAfterStart())) {
+                                    throw new Error('configureNativePlaybackAfterStart returned false on fallback');
+                                }
                                 playedViaNative = true;
-                                console.log('[Player] Unified native stream playback recovered on retry:', track.title);
-                            } catch (retryErr) {
-                                console.warn('[Player] Native stream retry also failed, falling back to HTML5:', retryErr);
-                                recordStreamFallback('native-throw', trackForPlugins, audioPath, String(retryErr));
-                                recordedNativeThrowFallback = true;
-                            }
-                        } else {
-                            recordStreamFallback('native-throw', trackForPlugins, audioPath, String(nativeStreamErr));
-                            recordedNativeThrowFallback = true;
-                        }
+                                console.log('[Player] Unified native stream playback recovered on fallback:', track.title);
+                            },
+                            loadAbort.signal
+                        );
+                    } catch (err) {
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                        console.warn('[Player] Native stream playback failed after all fallbacks, falling back to HTML5:', err);
+                        recordStreamFallback('native-throw', trackForPlugins, audioPath, String(err));
+                        recordedNativeThrowFallback = true;
                     }
                     if (playedViaNative && get(activeBackend) !== 'native') return;
                 }
@@ -1353,8 +1373,21 @@ export async function playTrackById(trackId: number): Promise<void> {
 export function playTracks(
     tracks: Track[],
     startIndex: number = 0,
-    context?: PlaybackContext
+    context?: PlaybackContext,
+    options?: { shuffle?: boolean }
 ): void {
+    if (options?.shuffle !== undefined && get(shuffle) !== options.shuffle) {
+        shuffle.set(options.shuffle);
+        if (isTauri()) {
+            invoke('player_set_shuffle_mode', { enabled: options.shuffle }).catch(console.error);
+        }
+        updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { shuffle: options.shuffle });
+        broadcastState(true);
+    }
+
+    const safeStart = tracks.length === 0
+        ? 0
+        : Math.max(0, Math.min(startIndex, tracks.length - 1));
     const currentQueue = get(queue);
 
     let isSameQueue = false;
@@ -1374,7 +1407,7 @@ export function playTracks(
         queue.set(tracks);
     }
 
-    queueIndex.set(startIndex);
+    queueIndex.set(safeStart);
     userQueueCount.set(0);
 
     playbackContext.set(context ?? null);
@@ -1382,25 +1415,29 @@ export function playTracks(
         recordRecentPlayContext(context);
     }
 
-    if (get(shuffle)) {
+    if (tracks.length === 0) {
+        shuffledIndices.set([]);
+        shuffledIndex.set(0);
+        smartShuffleGeneration++;
+    } else if (get(shuffle)) {
         const allIndices = tracks.map((_, i) => i);
-        const otherIndices = allIndices.filter(i => i !== startIndex);
+        const otherIndices = allIndices.filter(i => i !== safeStart);
         const shuffledOthers = shuffleArray(otherIndices);
-        const newShuffledIndices = [startIndex, ...shuffledOthers];
+        const newShuffledIndices = [safeStart, ...shuffledOthers];
 
-        console.log(`Regenerating shuffle with forced start: ${startIndex}`);
+        console.log(`Regenerating shuffle with forced start: ${safeStart}`);
         shuffledIndices.set(newShuffledIndices);
         shuffledIndex.set(0);
-        void scheduleSmartShuffleUpgrade(tracks, startIndex);
+        void scheduleSmartShuffleUpgrade(tracks, safeStart);
     } else {
         smartShuffleGeneration++;
     }
 
-    pluginEvents.emit('queueChange', { queue: tracks, index: startIndex });
+    pluginEvents.emit('queueChange', { queue: tracks, index: safeStart });
     syncPlayerQueue();
 
-    if (tracks.length > 0 && startIndex < tracks.length) {
-        playTrack(tracks[startIndex]);
+    if (tracks.length > 0 && safeStart < tracks.length) {
+        playTrack(tracks[safeStart]);
     }
 }
 
@@ -1502,13 +1539,16 @@ export async function resume(): Promise<void> {
         if (!track) return;
 
         if (get(currentTime) >= get(duration) && get(duration) > 0) {
+            syncPlayerQueue();
             await playTrack(track);
         } else if (get(activeBackend) === 'none') {
+            syncPlayerQueue();
             await playTrack(track, false, get(currentTime));
         } else if (get(activeBackend) === 'html5') {
             await html5Resume();
             isPlaying.set(true);
             updateMediaSessionPlaybackState('playing');
+            _scheduleHtml5Preload();
         } else if (get(activeBackend) === 'native') {
             await nativeAudioResume();
             isPlaying.set(true);
@@ -1553,12 +1593,10 @@ export function nextTrack(): void {
         return;
     }
 
-    // the actual queue index decision happens in player.rs
-    // see registerPlayerDirectiveHandler below
-    // it owns the current generation and is the only thing allowed to move queueIndex
-    // => so a stale in-flight native/HTML5 auto advance can never stomp a manual skip or vice versa
-    // falling through to still needs to happen locally since player.rs has no library access
-    // it reports QueueExhausted and the directive handler below falls back to it
+    // Tauri: ALWAYS delegate to Rust for queue navigation.
+    // Rust's player.rs owns the generation counter and is the single source of truth
+    // for queue position. JS must not manipulate queueIndex/shuffledIndex locally
+    // for Tauri paths - the directive handler will apply the authoritative state.
     playerAdvance('next').catch(console.error);
 }
 
@@ -1638,6 +1676,10 @@ export async function previousTrack(): Promise<void> {
         return;
     }
 
+    // Tauri: ALWAYS delegate to Rust for queue navigation.
+    // Rust's player.rs owns the generation counter and is the single source of truth
+    // for queue position. JS must not manipulate queueIndex/shuffledIndex locally
+    // for Tauri paths - the directive handler will apply the authoritative state.
     playerAdvance('previous').catch(console.error);
 }
 
@@ -1703,6 +1745,7 @@ export async function setVolume(sliderValue: number): Promise<void> {
         return;
     }
 
+    localVolume.set(clamped);
     volume.set(clamped);
     const vol = sliderToAudioVolume(clamped);
 
@@ -1714,7 +1757,7 @@ export async function setVolume(sliderValue: number): Promise<void> {
     } catch (err) {
         console.error('[Player] Volume set failed:', err);
     }
-    invoke('smtc_set_volume', { level: vol }).catch(() => { });
+    invoke('smtc_set_volume', { level: clamped }).catch(() => { });
     broadcastState(true);
 }
 
@@ -1723,7 +1766,7 @@ const SMART_SHUFFLE_TIMEOUT_MS = 300;
 
 async function scheduleSmartShuffleUpgrade(targetQueue: Track[], anchorIndex: number): Promise<void> {
     const gen = ++smartShuffleGeneration;
-    if (!get(appSettings).smartShuffle || !isTauri() || targetQueue.length < 5) {
+    if (!get(appSettings).smartShuffle || targetQueue.length < 5) {
         return;
     }
 
@@ -1735,15 +1778,22 @@ async function scheduleSmartShuffleUpgrade(targetQueue: Track[], anchorIndex: nu
     if (trackIds.length > 0) {
         let timeoutId: ReturnType<typeof setTimeout> | undefined;
         try {
-            affinities = await Promise.race([
-                invoke<TrackAffinity[]>('get_track_affinity', { trackIds }),
-                new Promise<TrackAffinity[]>((_, reject) => {
-                    timeoutId = setTimeout(
-                        () => reject(new Error('smart shuffle affinity timeout')),
-                        SMART_SHUFFLE_TIMEOUT_MS,
-                    );
-                }),
-            ]);
+            if (isTauri()) {
+                // Tauri: use native affinity database
+                affinities = await Promise.race([
+                    invoke<TrackAffinity[]>('get_track_affinity', { trackIds }),
+                    new Promise<TrackAffinity[]>((_, reject) => {
+                        timeoutId = setTimeout(
+                            () => reject(new Error('smart shuffle affinity timeout')),
+                            SMART_SHUFFLE_TIMEOUT_MS,
+                        );
+                    }),
+                ]);
+            } else {
+                // Non-Tauri (web, iOS, Android): use local heuristic or uniform
+                // For now, return empty affinities to fall back to weighted shuffle with default weights
+                affinities = [];
+            }
         } catch {
             return;
         } finally {
@@ -1786,20 +1836,47 @@ export function toggleShuffle(): void {
         if (newState) {
             const q = get(queue);
             const currentIdx = get(queueIndex);
-            const indices = q.map((_, i) => i);
-            const shuffled = shuffleArray(indices);
+            const uCount = get(userQueueCount);
 
-            console.log('Regenerating shuffle in toggleShuffle');
-            shuffledIndices.set(shuffled);
+            if (q.length === 0) {
+                shuffledIndices.set([]);
+                shuffledIndex.set(0);
+            } else {
+                const safeCurrent = currentIdx >= 0 && currentIdx < q.length ? currentIdx : 0;
+                const priorityIndices: number[] = [];
+                for (let offset = 1; offset <= uCount; offset++) {
+                    const pIdx = safeCurrent + offset;
+                    if (pIdx < q.length) priorityIndices.push(pIdx);
+                }
+                const prioritySet = new Set<number>([safeCurrent, ...priorityIndices]);
+                const remainingIndices = q
+                    .map((_, i) => i)
+                    .filter(i => !prioritySet.has(i));
+                const shuffled = [safeCurrent, ...priorityIndices, ...shuffleArray(remainingIndices)];
 
-            const ptr = shuffled.indexOf(currentIdx);
-            shuffledIndex.set(ptr !== -1 ? ptr : 0);
+                console.log('Regenerating shuffle in toggleShuffle');
+                shuffledIndices.set(shuffled);
+                shuffledIndex.set(0);
+            }
         }
 
         return newState;
     });
     broadcastState(true);
     updateSmtcPlaybackState(get(isPlaying) ? 'playing' : 'paused', { shuffle: get(shuffle) });
+    
+    // Tauri: delegate shuffle mode to Rust, including shuffle order
+    if (isTauri()) {
+        const newShuffle = get(shuffle);
+        invoke('player_set_shuffle_mode', { enabled: newShuffle }).catch(console.error);
+        if (newShuffle) {
+            invoke('player_set_shuffle_indices', { 
+                indices: get(shuffledIndices), 
+                current_index: get(shuffledIndex) 
+            }).catch(console.error);
+        }
+    }
+    
     syncPlayerQueue();
     if (enabledAfter) {
         void scheduleSmartShuffleUpgrade(get(queue), get(queueIndex));
@@ -1827,6 +1904,13 @@ export function cycleRepeat(): void {
         return next;
     });
     broadcastState(true);
+    
+    // Tauri: delegate repeat mode to Rust
+    if (isTauri()) {
+        const rustRepeat = get(repeat) === 'none' ? 'off' : get(repeat);
+        invoke('player_set_repeat_mode', { mode: rustRepeat }).catch(console.error);
+    }
+    
     syncPlayerQueue();
     const currentRepeat = get(repeat);
     const repeatMode = currentRepeat === 'none' ? 'off' : currentRepeat;
@@ -1846,31 +1930,56 @@ export function playFromQueue(index: number): void {
     const userCount = get(userQueueCount);
 
     if (index >= 0 && index < q.length) {
-        const userQueueEnd = currentIdx + 1 + userCount;
-        if (index > currentIdx && index <= userQueueEnd) {
-            const skipped = index - currentIdx;
-            userQueueCount.update(c => Math.max(0, c - skipped));
-        } else if (index > userQueueEnd) {
-            userQueueCount.set(0);
-        }
-
-        queueIndex.set(index);
-        playTrack(q[index]);
-
         if (get(shuffle)) {
-            const ptr = get(shuffledIndices).indexOf(index);
-            if (ptr !== -1) {
-                shuffledIndex.set(ptr);
+            const sIndices = get(shuffledIndices);
+            const curShufPos = get(shuffledIndex);
+            const targetShufPos = sIndices.indexOf(index);
+            if (targetShufPos !== -1) {
+                const userQueueEnd = curShufPos + 1 + userCount;
+                if (targetShufPos > curShufPos && targetShufPos <= userQueueEnd) {
+                    const skipped = targetShufPos - curShufPos;
+                    userQueueCount.update(c => Math.max(0, c - skipped));
+                } else if (targetShufPos > userQueueEnd || targetShufPos < curShufPos) {
+                    userQueueCount.set(0);
+                }
+            } else {
+                userQueueCount.set(0);
+            }
+        } else {
+            const userQueueEnd = currentIdx + 1 + userCount;
+            if (index > currentIdx && index <= userQueueEnd) {
+                const skipped = index - currentIdx;
+                userQueueCount.update(c => Math.max(0, c - skipped));
+            } else if (index > userQueueEnd || index < currentIdx) {
+                userQueueCount.set(0);
             }
         }
 
-        syncPlayerQueue();
+        if (!isTauri()) {
+            queueIndex.set(index);
+            playTrack(q[index]);
+
+            if (get(shuffle)) {
+                const ptr = get(shuffledIndices).indexOf(index);
+                if (ptr !== -1) {
+                    shuffledIndex.set(ptr);
+                }
+            }
+
+            syncPlayerQueue();
+        } else {
+            // Tauri: delegate to Rust for queue position change
+            // player.rs will emit an Advance directive with the new index
+            // The directive handler will update queueIndex/shuffledIndex and invoke playTrack authoritatively (FE-05)
+            playerSetCurrent(index).catch(console.error);
+        }
     }
 }
 
 // ─── Track-end handlers ───────────────────────────────────────────────────────
 
 function _scrobblePrev(track: Track, durationPlayed: number): void {
+    if (get(appSettings).offlineMode) return;
     const trackDuration = track.duration ?? 0;
     if (get(appSettings).listenBrainzEnabled && trackDuration > 0) {
         const threshold = Math.min(Math.floor(trackDuration / 2), 240);
@@ -1984,22 +2093,24 @@ async function _advanceUiToTrack(track: Track): Promise<void> {
     _schedulePreload();
     _scheduleHtml5Preload();
 
-    if (get(appSettings).listenBrainzEnabled) {
-        submitListenbrainzListen(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-            true,
-        ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
-    }
-    if (get(appSettings).lastFmEnabled) {
-        submitLastfmNowPlaying(
-            track.artist ?? 'Unknown Artist',
-            track.title ?? 'Unknown',
-            track.album,
-            track.duration,
-        ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
+    if (!get(appSettings).offlineMode) {
+        if (get(appSettings).listenBrainzEnabled) {
+            submitListenbrainzListen(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+                true,
+            ).catch(e => console.warn('[ListenBrainz] Now-playing failed:', e));
+        }
+        if (get(appSettings).lastFmEnabled) {
+            submitLastfmNowPlaying(
+                track.artist ?? 'Unknown Artist',
+                track.title ?? 'Unknown',
+                track.album,
+                track.duration,
+            ).catch(e => console.warn('[Last.fm] Now-playing failed:', e));
+        }
     }
 }
 
@@ -2609,11 +2720,15 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
 }
 
 export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {
+    const sessionId = _currentSessionId;
+    const isStale = () => sessionId !== _currentSessionId || get(currentTrack)?.id !== track.id;
+
     let rawPath = track.local_src || (track as any).stream_url || track.path;
     if (!rawPath) return false;
 
     if (!track.local_src && _looksLikePreviewUrl(rawPath, track)) {
         const fullStreamUrl = await _resolveCatalogStream(track, rawPath);
+        if (isStale()) return false;
         if (fullStreamUrl) {
             rawPath = fullStreamUrl;
             _syncCurrentTrackStream(track.id, fullStreamUrl, track);
@@ -2628,11 +2743,13 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
     const rgDb = resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null);
 
     try {
+        if (isStale()) return false;
         nativeAudioStop().catch(() => { });
         await _registerTrackStreamHeaders(playUrl, (track as any).stream_headers);
+        if (isStale()) return false;
         activeBackend.set('html5');
         await html5Play(playUrl, vol, 0, rgDb);
-        if (get(currentTrack)?.id !== track.id) {
+        if (isStale()) {
             html5Stop();
             return false;
         }
@@ -2666,7 +2783,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
                     );
                     const isAltHttp = !!altInfo?.url && (altInfo.url.startsWith('http://') || altInfo.url.startsWith('https://'));
                     const altUrl = (isIOS && isAltHttp) ? altInfo!.url! : (altInfo?.rawBlobUrl || altInfo?.url);
-                    if (altUrl && altUrl !== playUrl && get(currentTrack)?.id === track.id) {
+                    if (altUrl && altUrl !== playUrl && !isStale()) {
                         (track as any).stream_url = altUrl;
                         if (altInfo?.headers) {
                             (track as any).stream_headers = altInfo.headers;
@@ -2674,8 +2791,9 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
                         _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
                         _syncCurrentTrackStream(track.id, altUrl, track);
                         await _registerTrackStreamHeaders(altUrl, altInfo?.headers);
+                        if (isStale()) return false;
                         await html5Play(altUrl, vol, 0, rgDb);
-                        if (get(currentTrack)?.id !== track.id) {
+                        if (isStale()) {
                             html5Stop();
                             return false;
                         }
@@ -2697,8 +2815,10 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
             }
         }
         console.warn('[Player] Per-track HTML5/AVPlayer fallback failed:', err);
-        activeBackend.set('none');
-        isTrackLoading.set(false);
+        if (!isStale()) {
+            activeBackend.set('none');
+            isTrackLoading.set(false);
+        }
         return false;
     }
 }

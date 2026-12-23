@@ -46,16 +46,23 @@
   let exclusiveBusy = false;
   let exclusiveError: string | null = null;
   $: exclusiveUnsupported = exclusiveCapability !== null && !exclusiveCapability.supported;
+  $: isRateMatchMode = exclusiveCapability?.mode === 'rate_match';
+  $: isAndroidBitPerfect = exclusiveCapability?.backend === 'android-bit-perfect';
   $: exclusiveDisabled = outputDeviceDisabled || exclusiveUnsupported || exclusiveBusy;
   $: dspBypassedByExclusive =
     !outputDeviceDisabled &&
     $appSettings.exclusiveMode &&
     !exclusiveUnsupported &&
     !exclusiveError &&
-    !(telemetry && !telemetry.exclusive_active && !telemetry.exclusive_suspended);
+    !(telemetry && !telemetry.exclusive_active && !telemetry.rate_match_active && !telemetry.exclusive_suspended);
+  $: exclusiveLabel = isRateMatchMode ? 'USB DAC Sample-Rate Matching' : 'Exclusive DAC Mode';
   $: exclusiveDescription = exclusiveUnsupported
     ? (exclusiveCapability?.reason ?? 'Not supported on this platform.')
-    : 'Exclusive device access, no DSP, no resample. Disables EQ, limiter, ReplayGain, crossfade and automix while active; software volume still applies. Other apps cannot use the device.';
+    : isRateMatchMode
+      ? 'Non-exclusive (iOS system mixer remains active). Requests the track\'s native sample rate on connected USB DACs to avoid software resampling, and bypasses EQ, limiter, ReplayGain, crossfade and automix while active.'
+      : isAndroidBitPerfect
+        ? 'Bit-perfect USB DAC output on Android 14+. Bypasses Android\'s system mixer, DSP (EQ, limiter, ReplayGain, crossfade, automix), and system volume scaling while active; use in-app or DAC volume control.'
+        : 'Exclusive device access, no DSP, no resample. Disables EQ, limiter, ReplayGain, crossfade and automix while active; software volume still applies. Other apps cannot use the device.';
 
   async function refreshTelemetry() {
     if (outputDeviceDisabled) return;
@@ -271,7 +278,7 @@
                 <Icon name="speaker" size="xs" />
                 <span class="device-item-name">{$_('settings.systemDefault', { default: 'System default' })}</span>
               </div>
-              {#each deviceList.devices as device (device.id)}
+              {#each deviceList.devices as device, i (`${device.id}-${i}`)}
                 <div
                   class="device-dropdown-item"
                   class:selected={$appSettings.outputDevice === device.id}
@@ -315,18 +322,22 @@
       </div>
     </SettingRow>
 
-    <!-- 2b. Exclusive DAC Mode -->
+    <!-- 2b. Exclusive DAC Mode / iOS Rate-Match -->
     <SettingRow
       id="setting-exclusive-mode"
-      label="Exclusive DAC Mode"
+      label={exclusiveLabel}
       description={exclusiveDescription}
       disabled={exclusiveDisabled}
       disabledReason={outputDeviceDisabled ? 'Requires Native or Rodio driver' : exclusiveCapability?.reason ?? undefined}
+      controlLayout={isRateMatchMode || !!(exclusiveError || telemetry?.exclusive_error) ? 'stack' : 'inline'}
     >
       <div class="exclusive-control">
+        {#if isRateMatchMode}
+          <span class="device-dac-badge">Non-exclusive</span>
+        {/if}
         <SettingToggle
           checked={$appSettings.exclusiveMode}
-          label="Toggle Exclusive DAC Mode"
+          label={`Toggle ${exclusiveLabel}`}
           disabled={exclusiveDisabled}
           on:change={(e) => handleToggleExclusive(e.detail)}
         />
@@ -343,7 +354,13 @@
           <strong>{telemetry.output_device}</strong>
           <span class="real-output-meta">
             • {(telemetry.device_sample_rate / 1000).toFixed(1).replace(/\.0$/, '')} kHz / {telemetry.device_channels}ch
-            • {telemetry.exclusive_active ? 'Exclusive (Bit-Perfect)' : 'Shared'}
+            • {telemetry.exclusive_active
+              ? 'Exclusive (Bit-Perfect)'
+              : telemetry.rate_match_active
+                ? 'Rate-Matched (Shared iOS Mixer)'
+                : telemetry.exclusive_suspended
+                  ? 'Suspended (Shared)'
+                  : 'Shared'}
           </span>
           {#if telemetry.is_external_dac}
             <span class="device-dac-badge is-dac">External DAC</span>
@@ -579,7 +596,7 @@
     border: none;
     border-radius: 6px;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .segment-btn:hover {
@@ -621,13 +638,28 @@
   .exclusive-control {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 8px;
+    max-width: 100%;
   }
 
   .exclusive-error {
     color: var(--danger-text, #e5484d);
     font-size: 11px;
-    max-width: 220px;
+    max-width: min(260px, 100%);
+    overflow-wrap: break-word;
+    text-align: right;
+  }
+
+  :global(html.layout-mobile) .exclusive-control {
+    justify-content: flex-start;
+  }
+
+  :global(html.layout-mobile) .exclusive-error {
+    flex-basis: 100%;
+    max-width: 100%;
+    text-align: left;
   }
 
   .device-dropdown-trigger {

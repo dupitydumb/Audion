@@ -1,3 +1,6 @@
+import { get } from 'svelte/store';
+import { appSettings } from '$lib/stores/settings';
+
 export interface AudionApiTrack {
     id: string;
     title: string;
@@ -33,6 +36,7 @@ function getFingerprint(): string {
 }
 
 async function tryFetch(path: string) {
+    if (get(appSettings).offlineMode) return null;
     for (const baseUrl of BASE_URLS) {
         try {
             const controller = new AbortController();
@@ -60,6 +64,7 @@ export async function fetchChart(type: string): Promise<ChartData | null> {
 }
 
 export async function pingPluginInstall(pluginName: string): Promise<void> {
+    if (get(appSettings).offlineMode) return;
     // Fire and forget - don't wait for response or handle errors
     const fp = getFingerprint();
     const path = `/telemetry/plugin/install?name=${encodeURIComponent(pluginName)}&fp=${fp}`;

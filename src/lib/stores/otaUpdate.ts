@@ -4,6 +4,7 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 import { writable, get } from 'svelte/store';
+import { appSettings } from '$lib/stores/settings';
 
 const PENDING_KEY = 'audion_pending_update_notes'; // what's new popup shown once after relaunch
 const SKIP_KEY = 'audion_ota_skip_version';
@@ -97,7 +98,8 @@ function setSkippedVersion(version: string): void {
  * skipped, otaState moves to available so the popup can show
  */
 export async function checkForOtaUpdate(): Promise<void> {
-    if (!isOtaEnabled() || !supportsOta()) return;
+    const { offlineMode, checkUpdatesOnStartup } = get(appSettings);
+    if (offlineMode || !checkUpdatesOnStartup || !isOtaEnabled() || !supportsOta()) return;
 
     // already have a handle from this session (e.g. re-entrant call) => no-op
     if (activeUpdate) return;

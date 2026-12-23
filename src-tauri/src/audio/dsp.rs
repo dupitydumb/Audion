@@ -232,7 +232,11 @@ impl FilterBank {
         }
         for ch in 0..self.channels {
             for band in settings.bands.iter().take(MAX_EQ_BANDS) {
-                if !band.enabled {
+                if !band.enabled
+                    || !band.q.is_finite()
+                    || !band.frequency.is_finite()
+                    || !band.gain.is_finite()
+                {
                     continue;
                 }
                 let q = band.q.clamp(0.1, 10.0);
@@ -269,11 +273,17 @@ impl FilterBank {
 
     #[inline]
     pub fn process(&mut self, sample: f32, channel: usize) -> f32 {
-        let mut s = sample;
-        for f in &mut self.filters[channel] {
-            s = f.process(s);
+        if !sample.is_finite() {
+            return 0.0;
         }
-        s * self.preamp_linear
+        let mut s = sample;
+        if let Some(chain) = self.filters.get_mut(channel) {
+            for f in chain {
+                s = f.process(s);
+            }
+        }
+        let out = s * self.preamp_linear;
+        if out.is_finite() { out } else { 0.0 }
     }
 }
 
@@ -502,7 +512,10 @@ impl Limiter {
     pub fn push_frame(&mut self, frame: &[f32], out: &mut [f32]) -> bool {
         // level_in is applied before peak detection
         // it changes what counts as "loud" here, not just the final volume
-        let peak = frame.iter().fold(0.0f32, |m, &s| m.max((s * self.level_in).abs()));
+        let peak = frame.iter().fold(0.0f32, |m, &s| {
+            let clean = if s.is_finite() { s } else { 0.0 };
+            m.max((clean * self.level_in).abs())
+        });
         let required_gain = if peak > self.limit {
             (self.limit / peak).min(1.0)
         } else {
@@ -523,7 +536,7 @@ impl Limiter {
             self.asc_sum += required_gain;
         }
 
-        self.delay.extend(frame.iter().map(|&s| s * self.level_in));
+        self.delay.extend(frame.iter().map(|&s| if s.is_finite() { s * self.level_in } else { 0.0 }));
         self.frame_idx += 1;
 
         if self.delay.len() < self.lookahead_frames * self.channels {
@@ -539,7 +552,12 @@ impl Limiter {
             // final hard clip is only a backstop here
             // output_makeup multiply (level_out + auto_level's 1/limit makeup gain) happens after the clip
             // so it can never itself be the thing that causes clipping
-            *slot = (s * self.current_gain).clamp(-self.limit, self.limit) * self.output_makeup;
+            let out_s = if s.is_finite() {
+                (s * self.current_gain).clamp(-self.limit, self.limit) * self.output_makeup
+            } else {
+                0.0
+            };
+            *slot = if out_s.is_finite() { out_s } else { 0.0 };
         }
         self.out_idx += 1;
         true
@@ -557,7 +575,12 @@ impl Limiter {
 
         for slot in out.iter_mut().take(self.channels) {
             let s = self.delay.pop_front().unwrap_or(0.0);
-            *slot = (s * self.current_gain).clamp(-self.limit, self.limit) * self.output_makeup;
+            let out_s = if s.is_finite() {
+                (s * self.current_gain).clamp(-self.limit, self.limit) * self.output_makeup
+            } else {
+                0.0
+            };
+            *slot = if out_s.is_finite() { out_s } else { 0.0 };
         }
         self.out_idx += 1;
         true

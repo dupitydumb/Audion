@@ -1157,6 +1157,67 @@ export async function clearLibrary(): Promise<void> {
 export function startBlobUrlCleanup(): void { /* ponytail: stub kept for API compat */ }
 export function stopBlobUrlCleanup(): void { /* ponytail: stub kept for API compat */ }
 
+/**
+ * Patch a single updated track in-place across the reactive tracks store and caches
+ * for instant UI updates (e.g. rating changes, tag edits, single-track reload).
+ */
+export function patchTrackInStore(updatedTrack: Track): void {
+    trackMetadataCache.set(updatedTrack.id, {
+        ...trackMetadataCache.get(updatedTrack.id),
+        ...updatedTrack,
+    });
+    if (fullTrackCache.has(updatedTrack.id)) {
+        fullTrackCache.set(updatedTrack.id, {
+            ...fullTrackCache.get(updatedTrack.id)!,
+            ...updatedTrack,
+        });
+    }
+    tracks.update((list) => {
+        const idx = list.findIndex((t) => t.id === updatedTrack.id);
+        if (idx === -1) return list;
+        const next = list.slice();
+        next[idx] = { ...list[idx], ...updatedTrack };
+        return next;
+    });
+}
+
+/**
+ * Resolve an album's display artist, falling back from album.artist -> album.artists ->
+ * matching track artist (O(1) via albumToTracksMap when allTracks is omitted) -> fallback.
+ */
+export function resolveAlbumArtist(album: Album, allTracks?: Track[], fallback = ''): string {
+    if (album.artist && album.artist.trim()) return album.artist.trim();
+    if (album.artists && album.artists.length > 0) {
+        const joined = album.artists.map((s) => s.trim()).filter(Boolean).join(', ');
+        if (joined) return joined;
+    }
+    if (allTracks) {
+        const sampleTrack = allTracks.find(
+            (t) =>
+                t.album_id === album.id &&
+                ((t.artist && t.artist.trim()) || (t.artists && t.artists.length > 0)),
+        );
+        if (sampleTrack?.artist?.trim()) return sampleTrack.artist.trim();
+        if (sampleTrack?.artists && sampleTrack.artists.length > 0) {
+            const joined = sampleTrack.artists.map((s) => s.trim()).filter(Boolean).join(', ');
+            if (joined) return joined;
+        }
+    } else {
+        const trackIds = albumToTracksMap.get(album.id);
+        if (trackIds) {
+            for (const tid of trackIds) {
+                const t = trackMetadataCache.get(tid);
+                if (t?.artist?.trim()) return t.artist.trim();
+                if (t?.artists && t.artists.length > 0) {
+                    const joined = t.artists.map((s) => s.trim()).filter(Boolean).join(', ');
+                    if (joined) return joined;
+                }
+            }
+        }
+    }
+    return fallback;
+}
+
 // CACHE STATS
 export function getCacheStats() {
     return {

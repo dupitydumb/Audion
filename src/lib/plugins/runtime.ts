@@ -30,6 +30,7 @@ import { PluginStorage } from './plugin-storage';
 import { RateLimiter, RATE_LIMITS } from './rate-limiter';
 import type { EventListener } from './event-emitter';
 import { uiSlotManager, type UISlotName } from './ui-slots';
+import { pluginContextMenuManager, type PluginContextMenuItemOptions } from './context-menu';
 import { appSettings } from '$lib/stores/settings';
 import { theme } from '$lib/stores/theme';
 import { invoke } from '@tauri-apps/api/core';
@@ -338,29 +339,32 @@ export class PluginRuntime {
 
       // Wrap the plugin code to provide Audion.register in scope and CommonJS module/exports support
       // This creates a closure that doesn't require eval
+      const safeCallbackId = JSON.stringify(callbackId);
+      const safeHandledKey = JSON.stringify(`${callbackId}_handled`);
+      const safeErrorLabel = JSON.stringify(`[PluginRuntime] Script error in ${manifest.name}:`);
       const wrappedCode = `
 (function() {
   const module = { exports: {} };
   const exports = module.exports;
   const Audion = {
     register: function(instance) {
-      if (window["${callbackId}"]) {
-        window["${callbackId}_handled"] = true;
-        window["${callbackId}"](instance);
+      if (window[${safeCallbackId}]) {
+        window[${safeHandledKey}] = true;
+        window[${safeCallbackId}](instance);
       }
     }
   };
   try {
     ${code}
   } catch (err) {
-    console.error("[PluginRuntime] Script error in ${manifest.name}:", err);
+    console.error(${safeErrorLabel}, err);
     throw err;
   }
-  if (!window["${callbackId}_handled"]) {
+  if (!window[${safeHandledKey}]) {
     const exp = (module.exports && (module.exports.default || module.exports)) || exports;
     if (exp && typeof exp === 'object' && Object.keys(exp).length > 0) {
-      if (window["${callbackId}"]) {
-        window["${callbackId}"](exp);
+      if (window[${safeCallbackId}]) {
+        window[${safeCallbackId}](exp);
       }
     }
   }
@@ -626,11 +630,77 @@ export class PluginRuntime {
     };
   }
 
+  // Sanitize untrusted HTML strings (used by WASM ui.inject) before Shadow DOM insertion
+  private sanitizeInjectedHtml(html: string): string {
+    if (typeof DOMParser === 'undefined') {
+      return '';
+    }
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const blockedTags = 'script, style, iframe, object, embed, link, meta, base, form';
+    doc.body.querySelectorAll(blockedTags).forEach((el) => el.remove());
+
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
+    let node = walker.nextNode();
+    while (node) {
+      const el = node as Element;
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase();
+        const val = attr.value.trim().toLowerCase();
+        if (name.startsWith('on') || name === 'srcdoc') {
+          el.removeAttribute(attr.name);
+        } else if (
+          (name === 'href' || name === 'src' || name === 'xlink:href' || name === 'formaction' || name === 'action') &&
+          (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html'))
+        ) {
+          el.removeAttribute(attr.name);
+        }
+      }
+      node = walker.nextNode();
+    }
+    return doc.body.innerHTML;
+  }
+
+  // Defense-in-depth permission check for callHost methods
+  private checkHostMethodPermission(pluginName: string, method: string): boolean {
+    if (method === 'player.getCurrentTrack' || method === 'player.isPlaying' || method === 'player.getCurrentTime' || method === 'player.getDuration' || method === 'player.getQueue') {
+      return this.hasPermission(pluginName, 'player:read');
+    }
+    if (method.startsWith('player.')) {
+      return this.hasPermission(pluginName, 'player:control');
+    }
+    if (method === 'storage.get' || method === 'storage.set') {
+      return this.hasPermission(pluginName, 'storage:local');
+    }
+    if (method === 'settings.setDownloadLocation') {
+      return this.hasPermission(pluginName, 'settings:write') || this.hasPermission(pluginName, 'storage:local');
+    }
+    if (method === 'library.getTracks' || method === 'library.getPlaylists') {
+      return this.hasPermission(pluginName, 'library:read');
+    }
+    if (method.startsWith('library.')) {
+      return this.hasPermission(pluginName, 'library:write');
+    }
+    if (method === 'ui.inject') {
+      return this.hasPermission(pluginName, 'ui:inject');
+    }
+    return false;
+  }
+
+  hasCoverSources(): boolean {
+    return this.coverSources.size > 0;
+  }
+
   // Host function call dispatcher - connects plugins to Audion APIs
   private callHost(pluginName: string, method: string, ...args: any[]): any {
     const plugin = this.plugins.get(pluginName);
     if (!plugin) {
       console.error(`[PluginRuntime] Plugin not found: ${pluginName}`);
+      return null;
+    }
+
+    // Defense-in-depth: re-verify permission on every host call
+    if (!this.checkHostMethodPermission(pluginName, method)) {
+      console.warn(`[PluginRuntime:${pluginName}] Permission denied for host method '${method}'`);
       return null;
     }
 
@@ -745,10 +815,10 @@ export class PluginRuntime {
           const html = args[1];
           const priority = typeof args[2] === 'number' ? args[2] : 50;
 
-          // Create a container element for the HTML
+          // Create a container element for the sanitized HTML
           const element = document.createElement('div');
           element.className = 'menu-item';
-          element.innerHTML = html;
+          element.innerHTML = this.sanitizeInjectedHtml(html);
 
           uiSlotManager.addContent(slotName, {
             pluginName,
@@ -775,9 +845,20 @@ export class PluginRuntime {
       case 'library.downloadTrack':
         // args: [options: { url, filename, metadata, downloadPath? }]
         const options = args[0];
-        if (!options || !options.url || !options.filename) {
+        if (!options || !options.url || !options.filename || typeof options.filename !== 'string') {
           console.warn(`[PluginRuntime] Invalid download options`);
           return null;
+        }
+        const safeFilename = options.filename;
+        if (
+          safeFilename.includes('\0') ||
+          safeFilename.startsWith('/') ||
+          safeFilename.startsWith('\\') ||
+          /^[a-zA-Z]:/.test(safeFilename) ||
+          safeFilename.split(/[/\\]+/).some((seg: string) => seg === '..')
+        ) {
+          console.warn(`[PluginRuntime:${pluginName}] Rejected unsafe download filename:`, safeFilename);
+          throw new Error('Invalid download filename');
         }
 
         // Determine target directory: prefer plugin-provided path, fallback to global app setting
@@ -1005,6 +1086,34 @@ export class PluginRuntime {
           return updatedTrack;
         })();
 
+      case 'library.setTrackRating':
+        // args: [trackId, rating, options?]
+        if (typeof args[0] !== 'number') {
+          throw new Error('Invalid trackId');
+        }
+        return (async () => {
+          const trackId = args[0] as number;
+          const rating = typeof args[1] === 'number' ? args[1] : null;
+          const options = (args[2] && typeof args[2] === 'object' ? args[2] : {}) as {
+            writeToFile?: boolean;
+          };
+          const updatedTrack = await invoke<any>('set_track_rating', {
+            trackId,
+            rating,
+            writeToFile: Boolean(options.writeToFile),
+          });
+          const playing = get(currentTrack);
+          if (playing && playing.id === trackId && updatedTrack) {
+            currentTrack.set({ ...playing, ...updatedTrack });
+          }
+          try {
+            await refreshAll();
+          } catch (refreshErr) {
+            console.warn('[PluginRuntime] Failed to refresh library after rating update:', refreshErr);
+          }
+          return updatedTrack;
+        })();
+
       case 'settings.setDownloadLocation':
         // args: [path]
         try {
@@ -1141,6 +1250,11 @@ export class PluginRuntime {
         },
         options?: { writeToFile?: boolean; mergeMetadataJson?: boolean }
       ) => this.callHost(pluginName, 'library.updateTrackMetadata', trackId, metadata, options);
+      api.library.setTrackRating = (
+        trackId: number,
+        rating: number | null,
+        options?: { writeToFile?: boolean }
+      ) => this.callHost(pluginName, 'library.setTrackRating', trackId, rating, options);
     }
 
     if (this.hasPermission(pluginName, 'library:read')) {
@@ -1150,17 +1264,26 @@ export class PluginRuntime {
     }
 
     if (this.hasPermission(pluginName, 'ui:inject')) {
-      api.ui = {
-        registerSlot: (slotName: UISlotName, element: HTMLElement, priority: number = 50) => {
-          uiSlotManager.addContent(slotName, {
-            pluginName,
-            element,
-            priority
-          });
-        },
-        unregisterSlot: (slotName: UISlotName) => {
-          uiSlotManager.removeContent(slotName, pluginName);
-        }
+      if (!api.ui) api.ui = {};
+      api.ui.registerSlot = (slotName: UISlotName, element: HTMLElement, priority: number = 50) => {
+        uiSlotManager.addContent(slotName, {
+          pluginName,
+          element,
+          priority
+        });
+      };
+      api.ui.unregisterSlot = (slotName: UISlotName) => {
+        uiSlotManager.removeContent(slotName, pluginName);
+      };
+    }
+
+    if (this.hasPermission(pluginName, 'ui:contextmenu')) {
+      if (!api.ui) api.ui = {};
+      api.ui.registerContextMenuItem = (options: PluginContextMenuItemOptions) => {
+        return pluginContextMenuManager.registerItem(pluginName, options);
+      };
+      api.ui.unregisterContextMenuItem = (id: string) => {
+        pluginContextMenuManager.unregisterItem(pluginName, id);
       };
     }
 
@@ -1256,8 +1379,10 @@ export class PluginRuntime {
       // register this plugin as a searchable source.
       // handler(query, onResult) .must call onResult exactly once.
       registerSource: (sourceId: string, handler: SearchSourceHandler) => {
-        if (this.searchSources.has(sourceId)) {
-          console.warn(`[PluginRuntime] Search source '${sourceId}' is already registered ; overwriting (previous owner: '${this.searchSourceOwners.get(sourceId)}')`);
+        const currentOwner = this.searchSourceOwners.get(sourceId);
+        if (currentOwner && currentOwner !== pluginName) {
+          console.warn(`[PluginRuntime] Cannot overwrite search source '${sourceId}' owned by '${currentOwner}'`);
+          return;
         }
         this.searchSources.set(sourceId, handler);
         this.searchSourceOwners.set(sourceId, pluginName);
@@ -1322,8 +1447,10 @@ export class PluginRuntime {
       // register this plugin as a cover provider
       // handler(query, onResult) must call onResult exactly once
       registerSource: (sourceId: string, handler: CoverSourceHandler) => {
-        if (this.coverSources.has(sourceId)) {
-          console.warn(`[PluginRuntime] Cover source '${sourceId}' is already registered; overwriting (previous owner: '${this.coverSourceOwners.get(sourceId)}')`);
+        const currentOwner = this.coverSourceOwners.get(sourceId);
+        if (currentOwner && currentOwner !== pluginName) {
+          console.warn(`[PluginRuntime] Cannot overwrite cover source '${sourceId}' owned by '${currentOwner}'`);
+          return;
         }
         this.coverSources.set(sourceId, handler);
         this.coverSourceOwners.set(sourceId, pluginName);
@@ -1696,11 +1823,16 @@ export class PluginRuntime {
       // 2b. Remove request handlers
       pluginEvents.removePluginRequestHandlers(name);
 
-      // 3. Remove all UI slot content
+      // 3. Remove all UI slot content and context menu items
       try {
         uiSlotManager.removePluginContent(name);
       } catch (err) {
         console.error(`[PluginRuntime] Error removing UI content:`, err);
+      }
+      try {
+        pluginContextMenuManager.removePluginItems(name);
+      } catch (err) {
+        console.error(`[PluginRuntime] Error removing context menu items:`, err);
       }
 
       // 4. Clear all storage for this plugin (ASYNC)
@@ -1801,6 +1933,7 @@ export class PluginRuntime {
     if (!plugin) return false;
 
     plugin.enabled = true;
+    pluginContextMenuManager.setPluginEnabled(name, true);
 
     if (plugin.instance?.start) {
       plugin.instance.start();
@@ -1815,6 +1948,7 @@ export class PluginRuntime {
     if (!plugin) return false;
 
     plugin.enabled = false;
+    pluginContextMenuManager.setPluginEnabled(name, false);
 
     if (plugin.instance?.stop) {
       plugin.instance.stop();
@@ -1852,6 +1986,14 @@ export class PluginRuntime {
           cleaned++;
         }
       });
+    });
+
+    // Clean up orphaned context menu items
+    pluginContextMenuManager.getRegisteredPlugins().forEach(pluginName => {
+      if (!loadedPluginNames.has(pluginName)) {
+        pluginContextMenuManager.removePluginItems(pluginName);
+        cleaned++;
+      }
     });
 
     if (cleaned > 0) {

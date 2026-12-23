@@ -40,6 +40,10 @@
   import { resolveTrackCover } from "$lib/stores/library";
   import { customArtworks } from "$lib/stores/customArtwork";
   import Icon from "$lib/components/Icon.svelte";
+  import FeatureHint from "$lib/components/FeatureHint.svelte";
+  import { dismissHint } from "$lib/stores/onboarding";
+  import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
+  import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
   let albumArt: string | null = null;
   let imageLoadFailed = false;
@@ -87,12 +91,14 @@
   function handleLike(e: Event) {
     e.stopPropagation();
     if ($currentTrack) {
+      hapticSelection();
       toggleLike($currentTrack.id);
     }
   }
 
   function handlePlayPause(e: Event) {
     e.stopPropagation();
+    hapticSelection();
     togglePlay();
   }
 
@@ -262,6 +268,7 @@
   let springRafId: number | null = null;
   let pendingDragX = 0;
   let pendingDragY = 0;
+  let swipeReadyHapticSent = false;
 
   // Track transition state: -1 = next (slide left), +1 = prev (slide right), 0 = none
   let slideDir: -1 | 0 | 1 = 0;
@@ -467,6 +474,7 @@
     rawDx = 0;
     rawDy = 0;
     swipeAxis = null;
+    swipeReadyHapticSent = false;
     isDragging = true;
   }
 
@@ -539,6 +547,7 @@
     if (axis === "y") {
       const action = evaluateVerticalGesture(finalDy, vy, canDismissBySwipe);
       if (action === "expand") {
+        dismissHint("mobile-mini-gestures");
         dragX = 0;
         dragY = 0;
         swipeAxis = null;
@@ -546,6 +555,8 @@
         return;
       }
       if (action === "dismiss") {
+        dismissHint("mobile-mini-gestures");
+        hapticImpact("light");
         animateDismissDown(curDragY, vy);
         return;
       }
@@ -557,6 +568,9 @@
       const containerWidth = miniPlayerEl?.clientWidth || 320;
       const skip = evaluateHorizontalSwipe(finalDx, vx, containerWidth);
       if (skip === "next") {
+        dismissHint("mobile-mini-gestures");
+        if (!swipeReadyHapticSent) hapticImpact("light");
+        swipeReadyHapticSent = false;
         setPendingSlideDir(-1, curDragX);
         dragX = 0;
         dragY = 0;
@@ -565,6 +579,9 @@
         return;
       }
       if (skip === "prev") {
+        dismissHint("mobile-mini-gestures");
+        if (!swipeReadyHapticSent) hapticImpact("light");
+        swipeReadyHapticSent = false;
         setPendingSlideDir(1, curDragX);
         dragX = 0;
         dragY = 0;
@@ -572,6 +589,7 @@
         previousTrack();
         return;
       }
+      swipeReadyHapticSent = false;
       runSpringSnapBack(curDragX, 0, vx, 0);
       return;
     }
@@ -633,6 +651,13 @@
   $: horizontalSwipeReady =
     swipeAxis === "x" &&
     Math.abs(rawDx) >= Math.max(48, (miniPlayerEl?.clientWidth || 320) * 0.18);
+
+  $: if (isDragging && horizontalSwipeReady && !swipeReadyHapticSent) {
+    swipeReadyHapticSent = true;
+    hapticImpact("light");
+  } else if (!horizontalSwipeReady) {
+    swipeReadyHapticSent = false;
+  }
 </script>
 
 {#if $currentTrack}
@@ -659,6 +684,14 @@
     in:fly={{ y: 50, duration: isReducedMotion() ? 0 : 250 }}
     out:fly={{ y: dismissedByDrag ? 0 : 50, duration: (dismissedByDrag || isReducedMotion()) ? 0 : 200 }}
   >
+    <FeatureHint
+      id="mobile-mini-gestures"
+      icon="info"
+      text={$_("onboarding.miniPlayerGestures", {
+        default: "Swipe left/right to skip • Swipe up for fullscreen",
+      })}
+      show={Boolean($currentTrack) && !$isWideMobile}
+    />
     <!-- Display-only 2px hairline progress indicator at the top -->
     <div class="mini-progress-bar" class:loading={$isTrackLoading} aria-hidden="true">
       {#if isLive}
@@ -667,10 +700,10 @@
         {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
           <div
             class="mini-progress-buffered"
-            style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+            style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
           ></div>
         {/if}
-        <div class="mini-progress-fill" style="width: {$progress * 100}%"></div>
+        <div class="mini-progress-fill" style="transform: scaleX({Math.min(1, Math.max(0, $progress))})"></div>
       {/if}
     </div>
 
@@ -697,11 +730,11 @@
           >
             <div class="mini-cover">
               <div class="mini-cover-inner">
-                {#if albumArt && !imageLoadFailed}
+                {#if albumArt && !$failedImageUrls.has(albumArt)}
                   <img
                     src={albumArt}
                     alt="Cover art"
-                    on:error={() => (imageLoadFailed = true)}
+                    on:error={() => markImageFailed(albumArt)}
                   />
                 {:else}
                   <div class="cover-placeholder">
@@ -877,17 +910,17 @@
 <style>
   .mobile-mini-player {
     position: fixed;
-    bottom: calc(var(--mobile-nav-height, 64px) + var(--mobile-mini-player-gap, 8px) + var(--safe-area-bottom, 0px));
+    bottom: calc(var(--mobile-nav-height, 56px) + var(--mobile-mini-player-gap, 6px) + var(--safe-area-bottom, 0px));
     left: calc(var(--spacing-sm) + var(--tv-overscan-x, var(--safe-area-left, 0px)));
     right: calc(var(--spacing-sm) + var(--tv-overscan-x, var(--safe-area-right, 0px)));
-    height: var(--mobile-mini-player-height, 64px);
-    background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 88%, transparent);
+    height: var(--mobile-mini-player-height, 58px);
+    background: var(--chrome-surface, color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 88%, transparent));
     color: var(--player-text, var(--text-on-player, var(--text-primary)));
-    backdrop-filter: blur(28px) saturate(190%);
-    -webkit-backdrop-filter: blur(28px) saturate(190%);
-    border: 1px solid var(--border-subtle, color-mix(in srgb, var(--text-primary) 10%, transparent));
+    backdrop-filter: var(--chrome-blur, blur(28px) saturate(190%));
+    -webkit-backdrop-filter: var(--chrome-blur, blur(28px) saturate(190%));
+    border: 1px solid var(--chrome-border-top, var(--border-subtle, color-mix(in srgb, var(--text-primary) 10%, transparent)));
     border-radius: var(--radius-lg, 14px);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--chrome-shadow, var(--shadow-lg));
     z-index: var(--z-mini-player, 900);
     overflow: hidden;
     display: flex;
@@ -902,12 +935,6 @@
   .mobile-mini-player.dragging {
     transition: none;
     will-change: transform;
-  }
-
-  :global(html.platform-android) .mobile-mini-player {
-    background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 96%, transparent);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 
   .mobile-mini-player:focus-visible {
@@ -973,41 +1000,50 @@
     left: 0;
     top: 0;
     bottom: 0;
+    width: 100%;
+    transform-origin: left center;
     background: color-mix(in srgb, var(--text-primary) 26%, transparent);
-    transition: width 180ms linear;
+    transition: transform 180ms linear;
     border-radius: 0 2px 2px 0;
     pointer-events: none;
   }
 
   .mini-progress-fill {
     position: relative;
+    width: 100%;
     height: 100%;
+    transform-origin: left center;
     background: var(--accent-primary);
-    transition: width 100ms linear;
+    transition: transform 100ms linear;
     border-radius: 0 2px 2px 0;
   }
 
   .mini-progress-fill.live {
     width: 100%;
+    transform: none !important;
+    background: var(--error-color, #e53935);
+    overflow: hidden;
+  }
+
+  .mini-progress-fill.live::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--error-color, #e53935),
-      var(--accent-warning, #ff7043),
-      var(--error-color, #e53935)
+      transparent 0%,
+      var(--accent-warning, #ff7043) 50%,
+      transparent 100%
     );
-    background-size: 200% 100%;
-    animation: mini-live-shimmer 3s ease-in-out infinite;
+    animation: mini-live-shimmer 2.4s ease-in-out infinite;
   }
 
   @keyframes mini-live-shimmer {
     0% {
-      background-position: 0% 50%;
-    }
-    50% {
-      background-position: 100% 50%;
+      transform: translate3d(-100%, 0, 0);
     }
     100% {
-      background-position: 0% 50%;
+      transform: translate3d(100%, 0, 0);
     }
   }
 
@@ -1075,7 +1111,7 @@
     position: relative;
     width: 40px;
     height: 40px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--cover-radius, var(--radius-sm));
     overflow: hidden;
     flex-shrink: 0;
     background: var(--bg-surface);
@@ -1147,7 +1183,12 @@
   }
 
   :global(html.layout-wide-mobile .mobile-mini-player .artist-chip),
-  :global(html.layout-tv .mobile-mini-player .artist-chip),
+  :global(html.layout-tv .mobile-mini-player .artist-chip) {
+    min-height: 44px;
+    padding: 10px 0;
+    margin: -10px 0;
+  }
+
   :global(html.layout-wide-mobile .mobile-mini-player .artist-links-ellipsis.tappable),
   :global(html.layout-tv .mobile-mini-player .artist-links-ellipsis.tappable) {
     min-height: 44px;
@@ -1190,12 +1231,8 @@
   }
 
   .control-btn.like-btn.liked {
-    color: var(--accent-primary, #e53935);
-    animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
-  }
-
-  .control-btn.like-btn.liked {
     color: var(--accent-primary);
+    animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
   }
 
   .control-btn:focus-visible {
@@ -1351,15 +1388,23 @@
   }
 
   .wide-slider-fill.live {
+    position: relative;
     width: 100%;
+    overflow: hidden;
+    background: var(--error-color, #e53935);
+  }
+
+  .wide-slider-fill.live::after {
+    content: "";
+    position: absolute;
+    inset: 0;
     background: linear-gradient(
       90deg,
-      var(--error-color, #e53935),
-      var(--accent-warning, #ff7043),
-      var(--error-color, #e53935)
+      transparent 0%,
+      var(--accent-warning, #ff7043) 50%,
+      transparent 100%
     );
-    background-size: 200% 100%;
-    animation: mini-live-shimmer 3s ease-in-out infinite;
+    animation: mini-live-shimmer 2.4s ease-in-out infinite;
   }
 
   .wide-slider-thumb {

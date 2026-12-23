@@ -13,6 +13,7 @@ import {
 } from '../plugins/marketplace';
 import { PluginRuntime, setGlobalPermissionManager } from '../plugins/runtime';
 import { pingPluginInstall, fetchPluginStats } from '../api/audion-api';
+import { appSettings } from './settings';
 
 const COMMUNITY_URLS_KEY = 'audion_community_plugin_urls';
 function loadCommunityUrls(): string[] {
@@ -249,8 +250,11 @@ function createPluginStore() {
                     }
                 }
 
-                // Check for plugin updates in background
-                this.checkAndApplyUpdates();
+                // Check for plugin updates in background only when enabled and at least one plugin is active
+                const { offlineMode, checkUpdatesOnStartup } = get(appSettings);
+                if (!offlineMode && checkUpdatesOnStartup && installed.some(p => p.enabled)) {
+                    this.checkAndApplyUpdates();
+                }
 
                 // Listen to plugin deep-link install requests
                 const { listen } = await import('@tauri-apps/api/event');
@@ -297,6 +301,7 @@ function createPluginStore() {
 
         // Check for updates and update store state (does not auto-apply)
         async checkAndApplyUpdates() {
+            if (get(appSettings).offlineMode) return;
             try {
                 const updates = await invoke<PluginUpdateInfo[]>('check_plugin_updates', { pluginDir });
                 const dismissed = loadDismissedUpdates();
@@ -351,6 +356,7 @@ function createPluginStore() {
 
         // Check for available plugin updates
         async checkForUpdates(): Promise<PluginUpdateInfo[]> {
+            if (get(appSettings).offlineMode) return [];
             try {
                 return await invoke<PluginUpdateInfo[]>('check_plugin_updates', { pluginDir });
             } catch (err) {
@@ -409,6 +415,14 @@ function createPluginStore() {
 
         // Refresh marketplace plugins
         async refreshMarketplace() {
+            if (get(appSettings).offlineMode) {
+                update(s => ({
+                    ...s,
+                    loading: false,
+                    error: 'Offline Mode is enabled. Disable Offline Mode in Privacy & Data to browse the plugin marketplace.'
+                }));
+                return;
+            }
             update(s => ({ ...s, loading: true, error: null }));
             try {
                 // Clear cache to force latest fetch from GitHub / registries

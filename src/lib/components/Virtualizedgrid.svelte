@@ -1,7 +1,8 @@
 <script lang="ts" generics="T">
     import { onMount, onDestroy, tick } from 'svelte';
     import { longpress } from '$lib/actions/longpress';
-    import { isMobile } from '$lib/stores/mobile';
+    import { isMobile, screenTier } from '$lib/stores/mobile';
+    import { theme } from '$lib/stores/theme';
     import Icon from '$lib/components/Icon.svelte';
     import SkeletonCard from '$lib/components/common/SkeletonCard.svelte';
 
@@ -55,10 +56,22 @@
     let containerElement: HTMLDivElement;
     let scrollParent: HTMLElement | null = null;
 
-    $: isMobileView = $isMobile || (containerWidth > 0 && containerWidth < 600);
-    $: cardWidth = isMobileView ? cardWidthMobile : cardWidthDesktop;
-    $: gridGap = isMobileView ? gridGapMobile : gridGapDesktop;
-    $: cardHeight = isMobileView ? cardHeightMobile : cardHeightDesktop;
+    $: isMobileView = $isMobile || $screenTier === 'compact-phone' || $screenTier === 'phone' || (containerWidth > 0 && containerWidth < 600);
+    $: densityFactor =
+        $theme.surface?.gridDensity === 'compact'
+            ? 0.82
+            : $theme.surface?.gridDensity === 'large'
+              ? 1.24
+              : 1;
+    $: gapFactor =
+        $theme.surface?.gridDensity === 'compact'
+            ? 0.78
+            : $theme.surface?.gridDensity === 'large'
+              ? 1.15
+              : 1;
+    $: cardWidth = Math.max(96, Math.round((isMobileView ? cardWidthMobile : cardWidthDesktop) * densityFactor));
+    $: gridGap = Math.max(8, Math.round((isMobileView ? gridGapMobile : gridGapDesktop) * gapFactor));
+    $: cardHeight = Math.max(150, Math.round((isMobileView ? cardHeightMobile : cardHeightDesktop) * (densityFactor > 1 ? 1.12 : densityFactor < 1 ? 0.9 : 1)));
 
     // Validate dimensions
     $: {
@@ -68,10 +81,16 @@
             console.error('[VirtualizedGrid] Invalid container dimensions:', { containerWidth, containerHeight });
     }
 
-    // Calculate columns based on container width (compact phones in mobile layout always get 2 columns)
+    // Calculate columns based on container width & grid density preference
     $: autoColumns = Math.max(1, Math.floor((containerWidth + gridGap) / (cardWidth + gridGap)));
     $: effectiveBreakpoint = columnsBreakpoint > 0 ? columnsBreakpoint : ($isMobile ? 600 : 0);
-    $: effectiveColumnsBelow = columnsBreakpoint > 0 ? columnsBelow : 2;
+    $: mobileDensityCols =
+        $theme.surface?.gridDensity === 'compact'
+            ? ($screenTier === 'compact-phone' ? 2 : 3)
+            : $theme.surface?.gridDensity === 'large'
+              ? 2
+              : 2;
+    $: effectiveColumnsBelow = columnsBreakpoint > 0 ? columnsBelow : mobileDensityCols;
     $: columns = (effectiveBreakpoint > 0 && containerWidth < effectiveBreakpoint) ? effectiveColumnsBelow : autoColumns;
 
     // Dynamic width of cards to fit cleanly on whole pixels without subpixel blur
@@ -152,6 +171,13 @@
     function resolveItem(e: MouseEvent): Item | null {
         let el = e.target as HTMLElement | null;
         while (el && el !== containerElement) {
+            const idxAttr = el.getAttribute('data-item-index');
+            if (idxAttr !== null) {
+                const idx = Number(idxAttr);
+                if (Number.isInteger(idx) && idx >= 0 && idx < items.length) {
+                    return items[idx] ?? null;
+                }
+            }
             const key = el.getAttribute('data-item-key');
             if (key !== null) {
                 const idx = itemIndexMap.get(key);
@@ -367,7 +393,7 @@
             style="height: {virtualScrollState.totalHeight}px;"
         >
             <div class="virtual-content">
-                {#each visibleItems as {item, index, key} (key)}
+                {#each visibleItems as {item, index, key} (`${key}-${index}`)}
                     {@const row = Math.floor(index / columns)}
                     {@const col = index % columns}
                     {@const top = Math.round(row * ROW_HEIGHT)}
@@ -375,6 +401,7 @@
                     <div
                         class="grid-card"
                         data-item-key={key}
+                        data-item-index={index}
                         style="
                             position: absolute;
                             top: 0;

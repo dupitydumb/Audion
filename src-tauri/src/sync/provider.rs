@@ -100,6 +100,7 @@ impl AlbumResponse {
             artists: Vec::new(),
             art_data: resolved_art_url, // passed in art_data to bypass tauri local asset URL converter
             art_path: None,
+            last_modified: None,
         }
     }
 }
@@ -343,6 +344,7 @@ impl LibraryProvider for LocalProvider {
                     artists: Vec::new(),
                     art_data: row.get(3)?,
                     art_path: row.get(4)?,
+                    last_modified: None,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -861,6 +863,7 @@ impl LibraryProvider for ServerProvider {
                 name: a.name.clone(),
                 track_count: a.track_count,
                 album_count: a.album_count,
+                last_modified: None,
             }).collect(),
         })
     }

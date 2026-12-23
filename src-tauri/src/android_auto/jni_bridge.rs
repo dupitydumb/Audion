@@ -5,7 +5,8 @@
 //
 // only compiled on android
 use std::path::{Path, PathBuf};
-use std::sync::{Once, OnceLock};
+use std::sync::{Once, OnceLock, RwLock};
+use std::sync::Mutex;
 
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::jstring;
@@ -15,6 +16,94 @@ use crate::audio::player::{AdvanceDirection, PlayerCommand, PlayerStateSync, Rep
 use crate::audio::worker::{AudioCommand, PlaybackStateSync};
 use crate::db::Database;
 use super::{resolve_children, resolve_leaf, resolve_playback_context, search_scoped, SearchScope};
+
+/// Audio focus state tracking for Android
+static AUDIO_FOCUS_STATE: Mutex<Option<i32>> = Mutex::new(None);
+
+/// Request audio focus for playback
+fn request_audio_focus() -> bool {
+    let callback = NOTIFICATION_CALLBACK.read().ok().and_then(|g| g.clone());
+    let (Some(jvm), Some(callback)) = (JVM.get(), callback) else {
+        return false;
+    };
+
+    let mut env = match jvm.attach_current_thread() {
+        Ok(env) => env,
+        Err(e) => {
+            tracing::warn!("[android_audio_focus] failed to attach jvm thread: {e}");
+            return false;
+        }
+    };
+
+    let result = env.call_method(
+        &callback,
+        "requestAudioFocus",
+        "()Z",
+        &[],
+    );
+
+    match result {
+        Ok(v) => {
+            let focus_granted = v.z().unwrap_or(false);
+            if focus_granted {
+                let mut state = AUDIO_FOCUS_STATE.lock().unwrap();
+                *state = Some(1); // AUDIOFOCUS_REQUEST_GRANTED
+            }
+            focus_granted
+        }
+        Err(e) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            tracing::warn!("[android_audio_focus] requestAudioFocus call failed: {e}");
+            false
+        }
+    }
+}
+
+/// Abandon audio focus
+fn abandon_audio_focus() -> bool {
+    let callback = NOTIFICATION_CALLBACK.read().ok().and_then(|g| g.clone());
+    let (Some(jvm), Some(callback)) = (JVM.get(), callback) else {
+        return false;
+    };
+
+    let mut env = match jvm.attach_current_thread() {
+        Ok(env) => env,
+        Err(e) => {
+            tracing::warn!("[android_audio_focus] failed to attach jvm thread: {e}");
+            return false;
+        }
+    };
+
+    let result = env.call_method(
+        &callback,
+        "abandonAudioFocus",
+        "()Z",
+        &[],
+    );
+
+    match result {
+        Ok(v) => {
+            let result = v.z().unwrap_or(false);
+            let mut state = AUDIO_FOCUS_STATE.lock().unwrap();
+            *state = None;
+            result
+        }
+        Err(e) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            tracing::warn!("[android_audio_focus] abandonAudioFocus call failed: {e}");
+            false
+        }
+    }
+}
+
+/// Get current audio focus state
+fn get_audio_focus_state() -> Option<i32> {
+    AUDIO_FOCUS_STATE.lock().unwrap().clone()
+}
 
 /// set once from the tauri setup hook (see lib.rs), read from every jni call below
 /// a plain OnceLock rather than tauri's own state system because
@@ -73,7 +162,7 @@ pub fn get_playback_and_player() -> Option<(PlaybackStateSync, PlayerStateSync)>
 // ==================================================
 
 static JVM: OnceLock<JavaVM> = OnceLock::new();
-static NOTIFICATION_CALLBACK: OnceLock<GlobalRef> = OnceLock::new();
+static NOTIFICATION_CALLBACK: RwLock<Option<GlobalRef>> = RwLock::new(None);
 
 /// Java_com_audion_app_AudionLibraryBridge_registerNotificationCallbackNative
 /// called once from MediaNotificationService.onCreate with 'this'
@@ -121,10 +210,13 @@ fn register_notification_callback_impl<'local>(
     }
     match env.new_global_ref(callback) {
         Ok(global) => {
-            if NOTIFICATION_CALLBACK.set(global).is_err() {
-                tracing::info!("[android_auto] notification callback already registered, keeping the existing one");
-            } else {
-                tracing::info!("[android_auto] notification callback registered, native->kotlin sync is live");
+            if let Ok(mut slot) = NOTIFICATION_CALLBACK.write() {
+                let replaced = slot.replace(global).is_some();
+                if replaced {
+                    tracing::info!("[android_auto] notification callback refreshed after service restart");
+                } else {
+                    tracing::info!("[android_auto] notification callback registered, native->kotlin sync is live");
+                }
             }
         }
         Err(e) => {
@@ -137,7 +229,8 @@ fn register_notification_callback_impl<'local>(
 /// (this is called from worker.rs's audio thread and player.rs's actor thread)
 /// and invokes NativeNotificationCallback.onNativeAudioEvent(json) on the kotlin side
 fn notify_kotlin(json: &str) {
-    let (Some(jvm), Some(callback)) = (JVM.get(), NOTIFICATION_CALLBACK.get()) else {
+    let callback = NOTIFICATION_CALLBACK.read().ok().and_then(|g| g.clone());
+    let (Some(jvm), Some(callback)) = (JVM.get(), callback) else {
         // silent by design at debug level
         tracing::debug!("[android_auto] notify_kotlin: callback not registered yet, dropping: {json}");
         return;
@@ -157,7 +250,7 @@ fn notify_kotlin(json: &str) {
         }
     };
     if let Err(e) = env.call_method(
-        callback,
+        &callback,
         "onNativeAudioEvent",
         "(Ljava/lang/String;)V",
         &[JValue::Object(&jstr)],
@@ -210,7 +303,7 @@ fn notify_kotlin(json: &str) {
 // see MainActivity.SafDeleteInterface.deleteViaSaf for the kotlin side
 // ===================================================
 
-static SAF_DELETE_CALLBACK: OnceLock<GlobalRef> = OnceLock::new();
+static SAF_DELETE_CALLBACK: RwLock<Option<GlobalRef>> = RwLock::new(None);
 
 /// Java_com_audion_app_AudionLibraryBridge_registerSafDeleteCallbackNative
 /// called once from MainActivity.onCreate with 'this'
@@ -252,10 +345,13 @@ fn register_saf_delete_callback_impl<'local>(
     }
     match env.new_global_ref(callback) {
         Ok(global) => {
-            if SAF_DELETE_CALLBACK.set(global).is_err() {
-                tracing::info!("[android_auto] SAF delete callback already registered, keeping the existing one");
-            } else {
-                tracing::info!("[android_auto] SAF delete callback registered");
+            if let Ok(mut slot) = SAF_DELETE_CALLBACK.write() {
+                let replaced = slot.replace(global).is_some();
+                if replaced {
+                    tracing::info!("[android_auto] SAF delete callback refreshed after activity restart");
+                } else {
+                    tracing::info!("[android_auto] SAF delete callback registered");
+                }
             }
         }
         Err(e) => {
@@ -275,7 +371,8 @@ fn register_saf_delete_callback_impl<'local>(
 /// - None        => callback not registered (desktop build, or android but not wired up
 ///                  yet) so the caller is free to fall back to fs::remove_file
 pub fn delete_via_saf(path: &Path) -> Option<bool> {
-    let (jvm, callback) = (JVM.get()?, SAF_DELETE_CALLBACK.get()?);
+    let callback = SAF_DELETE_CALLBACK.read().ok().and_then(|g| g.clone())?;
+    let jvm = JVM.get()?;
     let mut env = match jvm.attach_current_thread() {
         Ok(env) => env,
         Err(e) => {
@@ -292,7 +389,7 @@ pub fn delete_via_saf(path: &Path) -> Option<bool> {
         }
     };
     let result = env.call_method(
-        callback,
+        &callback,
         "deleteViaSaf",
         "(Ljava/lang/String;)Z",
         &[JValue::Object(&jstr)],
@@ -730,6 +827,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_playTrac
     let path = resolve_local_path(&track);
 
     if let Some(pb) = playback() {
+        let _ = request_audio_focus();
         if let Err(e) = pb.send(AudioCommand::Play(path, None)) {
             tracing::error!("[android_auto] playTrackNative: AudioCommand::Play failed: {e}");
         } else {
@@ -790,6 +888,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_resumeNa
     _class: JClass<'local>,
 ) {
     if let Some(pb) = playback() {
+        let _ = request_audio_focus();
         if let Err(e) = pb.send(AudioCommand::Resume) {
             tracing::error!("[android_auto] failed to send AudioCommand::Resume: {e}");
         }
@@ -815,6 +914,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_pauseNat
         if let Err(e) = pb.send(AudioCommand::Pause) {
             tracing::error!("[android_auto] failed to send AudioCommand::Pause: {e}");
         }
+        let _ = abandon_audio_focus();
         notify_playing_state(false);
     }
 }
@@ -837,6 +937,7 @@ pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_stopNati
         if let Err(e) = pb.send(AudioCommand::Stop) {
             tracing::error!("[android_auto] failed to send AudioCommand::Stop: {e}");
         }
+        let _ = abandon_audio_focus();
         notify_playing_state(false);
     }
 }
@@ -976,4 +1077,131 @@ pub extern "system" fn Java_com_audion_app_AudionLibraryBridge_setRepeatNative<'
     mode: JString<'local>,
 ) {
     Java_com_audionplayer_audion_AudionLibraryBridge_setRepeatNative(env, class, mode);
+}
+
+// ===================================================
+// Android 14+ Bit-Perfect USB DAC JNI Bridge
+// ===================================================
+
+static EXCLUSIVE_AUDIO_BRIDGE: RwLock<Option<GlobalRef>> = RwLock::new(None);
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_registerExclusiveAudioBridgeNative<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    bridge: JObject<'local>,
+) {
+    if let Ok(vm) = env.get_java_vm() {
+        let _ = JVM.set(vm);
+    }
+    if let Ok(global) = env.new_global_ref(bridge) {
+        if let Ok(mut slot) = EXCLUSIVE_AUDIO_BRIDGE.write() {
+            *slot = Some(global);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_audionplayer_audion_AudionLibraryBridge_onAudioRouteChangedNative<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    has_usb_dac: jni::sys::jboolean,
+) {
+    if let Some(pb) = playback() {
+        let _ = pb.send(AudioCommand::RouteChanged {
+            is_usb_dac: has_usb_dac != 0,
+        });
+    }
+}
+
+pub fn get_jvm() -> Option<&'static JavaVM> {
+    JVM.get()
+}
+
+pub fn get_exclusive_audio_bridge() -> Option<GlobalRef> {
+    EXCLUSIVE_AUDIO_BRIDGE.read().ok().and_then(|g| g.clone())
+}
+
+pub fn is_android_bit_perfect_supported() -> bool {
+    let (Some(jvm), Some(bridge)) = (JVM.get(), get_exclusive_audio_bridge()) else {
+        return false;
+    };
+    let Ok(mut env) = jvm.attach_current_thread() else {
+        return false;
+    };
+    match env.call_method(&bridge, "isBitPerfectSupported", "()Z", &[]) {
+        Ok(val) => val.z().unwrap_or(false),
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            false
+        }
+    }
+}
+
+pub fn android_acquire_bit_perfect_session(
+    sample_rate: u32,
+    channels: u16,
+    preferred_bit_depth: u16,
+) -> Result<String, String> {
+    let jvm = JVM.get().ok_or("Android JVM not initialized")?;
+    let bridge = get_exclusive_audio_bridge()
+        .ok_or("AndroidExclusiveAudio bridge not registered")?;
+    let mut env = jvm
+        .attach_current_thread()
+        .map_err(|e| format!("Failed to attach JVM thread: {e}"))?;
+
+    let val = env
+        .call_method(
+            &bridge,
+            "acquireBitPerfectSession",
+            "(III)Ljava/lang/String;",
+            &[
+                JValue::Int(sample_rate as i32),
+                JValue::Int(channels as i32),
+                JValue::Int(preferred_bit_depth as i32),
+            ],
+        )
+        .map_err(|e| {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            format!("acquireBitPerfectSession JNI call failed: {e}")
+        })?;
+
+    let obj = val
+        .l()
+        .map_err(|e| format!("Invalid return type from acquireBitPerfectSession: {e}"))?;
+    let jstr: JString = obj.into();
+    let s = env
+        .get_string(&jstr)
+        .map_err(|e| format!("Failed to read acquireBitPerfectSession result: {e}"))?;
+    Ok(s.to_string_lossy().into_owned())
+}
+
+pub fn android_release_bit_perfect_session(handle: i64) {
+    let (Some(jvm), Some(bridge)) = (JVM.get(), get_exclusive_audio_bridge()) else {
+        return;
+    };
+    let Ok(mut env) = jvm.attach_current_thread() else {
+        return;
+    };
+    if env
+        .call_method(
+            &bridge,
+            "releaseBitPerfectSession",
+            "(J)V",
+            &[JValue::Long(handle)],
+        )
+        .is_err()
+    {
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+    }
 }

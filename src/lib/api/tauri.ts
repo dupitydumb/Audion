@@ -10,6 +10,15 @@ export function isAndroid(): boolean {
     return typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 }
 
+// Check if running on iOS / iPadOS
+export function isIOS(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent;
+    if (/iphone|ipad|ipod/i.test(ua)) return true;
+    // iPadOS 13+ reports Macintosh in UA with multi-touch support
+    return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+}
+
 // =============================================================================
 // LINUX PLATFORM DETECTION
 // =============================================================================
@@ -191,12 +200,14 @@ export interface Album {
     artists?: string[];
     art_data?: string | null; // old - base64 album art
     art_path?: string | null; // File path to album art
+    last_modified?: number | null;
 }
 
 export interface Artist {
     name: string;
     track_count: number;
     album_count: number;
+    last_modified?: number | null;
 }
 
 export interface UserInfo {
@@ -968,6 +979,27 @@ export async function pickFolder(): Promise<string | null> {
     return _pickFolderDesktop();
 }
 
+export function hasAndroidAllFilesAccess(): boolean {
+    if (!isAndroid()) return true;
+    const picker = (window as any).AndroidFolderPicker;
+    if (typeof picker?.hasAllFilesAccess === 'function') {
+        try {
+            return Boolean(picker.hasAllFilesAccess());
+        } catch {
+            return false;
+        }
+    }
+    return false;
+}
+
+export function requestAndroidAllFilesAccess(): void {
+    if (!isAndroid()) return;
+    const picker = (window as any).AndroidFolderPicker;
+    if (typeof picker?.requestAllFilesAccess === 'function') {
+        picker.requestAllFilesAccess();
+    }
+}
+
 // save file dialog
 
 /**
@@ -1493,12 +1525,35 @@ export interface AudioTelemetry {
     exclusive_requested: boolean;
     /** verified: the negotiated stream is genuinely exclusive */
     exclusive_active: boolean;
+    exclusive_mode_kind?: 'exclusive' | 'rate_match' | string | null;
+    rate_match_active?: boolean;
     exclusive_supported: boolean;
     /** was exclusive, DAC handed back after pause */
     exclusive_suspended: boolean;
     exclusive_backend: string | null;
     exclusive_format: string | null;
     exclusive_error: string | null;
+    shared_backend?: string | null;
+    shared_format?: string | null;
+    eq_enabled?: boolean;
+    eq_active?: boolean;
+    replay_gain_enabled?: boolean;
+    skip_silence_enabled?: boolean;
+    automix_enabled?: boolean;
+    automix_intensity?: number;
+    crossfade_seconds?: number;
+    crossfade_active?: boolean;
+    volume?: number;
+    source_kind?: 'local' | 'stream' | string;
+    container_format?: string | null;
+    bitrate_kbps?: number | null;
+    file_size_bytes?: number | null;
+    stream_host?: string | null;
+    buffer_ratio?: number | null;
+    dac_badge?: string | null;
+    eq_active_band_count?: number;
+    eq_preamp_db?: number;
+    channel_layout?: string | null;
 }
 
 /** Get live audio engine telemetry. */
@@ -1509,6 +1564,8 @@ export async function getAudioTelemetry(): Promise<AudioTelemetry> {
 export interface ExclusiveStatus {
     requested: boolean;
     active: boolean;
+    mode_kind?: 'exclusive' | 'rate_match' | string | null;
+    rate_match_active?: boolean;
     supported: boolean;
     suspended: boolean;
     backend: string | null;
@@ -1520,6 +1577,7 @@ export interface ExclusiveStatus {
 
 export interface ExclusiveCapability {
     supported: boolean;
+    mode: 'exclusive' | 'rate_match' | 'unsupported' | string;
     backend: string | null;
     reason: string | null;
 }
@@ -1644,6 +1702,137 @@ export interface MbDiscographyItem {
     release_type: string;
     /** Cover Art Archive URL (250px front cover). May 404 if no art exists. */
     cover_url: string;
+}
+
+export interface MbRichEnrichment {
+    found: boolean;
+    title: string | null;
+    artist: string | null;
+    album: string | null;
+    album_artist: string | null;
+    year: string | null;
+    release_date: string | null;
+    genre: string | null;
+    label: string | null;
+    catalog_number: string | null;
+    country: string | null;
+    track_number: number | null;
+    track_total: number | null;
+    disc_number: number | null;
+    isrc: string | null;
+    mb_recording_id: string | null;
+    mb_release_id: string | null;
+    mb_artist_id: string | null;
+}
+
+export interface TrackMetadataUpdatePayload {
+    title?: string;
+    artist?: string;
+    album?: string | null;
+    track_number?: number | null;
+    disc_number?: number | null;
+    duration?: number | null;
+    cover_url?: string | null;
+    metadata_json?: string | null;
+    removed_keys?: string[];
+}
+
+export interface MetadataRefreshProgress {
+    current: number;
+    total: number;
+    updated: number;
+    failed: number;
+}
+
+export interface MetadataRefreshResult {
+    total: number;
+    updated: number;
+    failed: number;
+}
+
+/**
+ * Update a track's metadata in SQLite and optionally write all standard/custom tags
+ * and ratings back to the local audio file.
+ */
+export async function updateTrackMetadata(
+    trackId: number,
+    metadata: TrackMetadataUpdatePayload,
+    writeToFile = false,
+): Promise<Track> {
+    return await invoke('update_track_metadata', { trackId, metadata, writeToFile });
+}
+
+/**
+ * Set or clear a track's 1-5 star rating in SQLite (and optionally write to local audio file
+ * or sync to Subsonic).
+ */
+export async function setTrackRating(
+    trackId: number,
+    rating: number | null,
+    writeToFile = false,
+): Promise<Track> {
+    return await invoke('set_track_rating', { trackId, rating, writeToFile });
+}
+
+/**
+ * Re-extract full embedded tags, custom fields, ratings, and technical audio properties
+ * from disk for a single local track.
+ */
+export async function reextractTrackMetadata(trackId: number): Promise<Track> {
+    return await invoke('reextract_track_metadata', { trackId });
+}
+
+/**
+ * Background re-extraction of full metadata for all local tracks without touching
+ * likes, playlists, play history, or artwork.
+ */
+export async function refreshLibraryMetadata(): Promise<MetadataRefreshResult> {
+    return await invoke('refresh_library_metadata');
+}
+
+export interface EnrichedField {
+    value: string;
+    source: string;
+}
+
+export interface MultiProviderEnrichment {
+    found: boolean;
+    providers_matched: string[];
+    fields: Record<string, EnrichedField>;
+    cover_url: string | null;
+}
+
+/**
+ * Non-destructive multi-provider metadata lookup across MusicBrainz, Deezer, iTunes, and Discogs
+ * (all free, no API keys required).
+ */
+export async function lookupTrackMetadataAll(
+    artist: string,
+    title: string,
+    album?: string | null,
+    enabledProviders?: string[],
+): Promise<MultiProviderEnrichment> {
+    return await invoke('lookup_track_metadata_all', {
+        artist,
+        title,
+        album: album ?? null,
+        enabledProviders: enabledProviders ?? null,
+    });
+}
+
+/**
+ * Non-destructive MusicBrainz lookup returning rich recording + release tags for preview.
+ */
+export async function lookupTrackMetadataMb(
+    artist: string,
+    title: string,
+    album?: string | null,
+): Promise<MbRichEnrichment> {
+    return await invoke('lookup_track_metadata_mb', {
+        artist,
+        title,
+        album: album ?? null,
+    });
 }
 
 /**

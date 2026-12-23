@@ -95,7 +95,7 @@ export function addToQueue(tracks: Track[]): void {
 
     const currentIdx = get(queueIndex);
     const userCount = get(userQueueCount);
-    const insertPosition = currentIdx + 1 + userCount;
+    const insertPosition = Math.min(get(queue).length, currentIdx + 1 + userCount);
     const addedCount = tracks.length;
 
     queue.update(q => {
@@ -109,10 +109,19 @@ export function addToQueue(tracks: Track[]): void {
 
     if (get(shuffle)) {
         console.log('Updating shuffle in addToQueue');
+        const preInsertLength = get(queue).length - addedCount;
         shuffledIndices.update(indices => {
-            const shifted = indices.map(i => i >= insertPosition ? i + addedCount : i);
+            const baseIndices = indices.length === preInsertLength
+                ? indices
+                : Array.from({ length: preInsertLength }, (_, i) => i);
+            const shifted = baseIndices.map(i => i >= insertPosition ? i + addedCount : i);
             const newIndices = Array.from({ length: addedCount }, (_, i) => insertPosition + i);
-            const curShufIdx = get(shuffledIndex);
+            const curShufIdx = baseIndices.length === indices.length
+                ? get(shuffledIndex)
+                : Math.max(0, shifted.indexOf(currentIdx));
+            if (baseIndices.length !== indices.length) {
+                shuffledIndex.set(curShufIdx);
+            }
             const insertShufPos = Math.min(curShufIdx + 1 + userCount, shifted.length);
             const copy = [...shifted];
             copy.splice(insertShufPos, 0, ...newIndices);
@@ -127,6 +136,49 @@ export function addToQueue(tracks: Track[]): void {
     _onReorderComplete?.();
 }
 
+/**
+ * Append tracks to the end of the queue without incrementing `userQueueCount`.
+ * Used for auto-populated recommendations/radio tracks so manually queued
+ * songs (`addToQueue`) still play ahead of them.
+ */
+export function appendToQueue(tracks: Track[]): void {
+    if (tracks.length === 0) return;
+
+    tracks.forEach(t => {
+        if (typeof t.id !== 'number' || isNaN(t.id)) {
+            const key = t.external_id || t.path || (t as any)?.stream_url || t.title || String(Date.now() + Math.random());
+            let hash = 0;
+            for (let i = 0; i < key.length; i++) {
+                hash = ((hash << 5) - hash) + key.charCodeAt(i);
+                hash |= 0;
+            }
+            t.id = Math.abs(hash) || Date.now();
+        }
+    });
+
+    const currentIdx = get(queueIndex);
+    const addedCount = tracks.length;
+    const preInsertLength = get(queue).length;
+
+    queue.update(q => {
+        const newQueue = [...q, ...tracks];
+        pluginEvents.emit('queueChange', { queue: newQueue, index: currentIdx });
+        return newQueue;
+    });
+
+    if (get(shuffle)) {
+        shuffledIndices.update(indices => {
+            const baseIndices = indices.length === preInsertLength
+                ? indices
+                : Array.from({ length: preInsertLength }, (_, i) => i);
+            const newIndices = Array.from({ length: addedCount }, (_, i) => preInsertLength + i);
+            return [...baseIndices, ...newIndices];
+        });
+    }
+
+    _onReorderComplete?.();
+}
+
 export function removeFromQueue(index: number): void {
     const currentIdx = get(queueIndex);
 
@@ -136,8 +188,25 @@ export function removeFromQueue(index: number): void {
         return newQueue;
     });
 
+    const updatedLen = get(queue).length;
     if (index < currentIdx) {
-        queueIndex.update(i => i - 1);
+        queueIndex.update(i => Math.max(0, i - 1));
+    } else if (currentIdx >= updatedLen) {
+        queueIndex.set(Math.max(0, updatedLen - 1));
+    }
+
+    const uCount = get(userQueueCount);
+    if (uCount > 0) {
+        if (get(shuffle)) {
+            const sIndices = get(shuffledIndices);
+            const curShufPos = get(shuffledIndex);
+            const removedShufPos = sIndices.indexOf(index);
+            if (removedShufPos > curShufPos && removedShufPos <= curShufPos + uCount) {
+                userQueueCount.update(c => Math.max(0, c - 1));
+            }
+        } else if (index > currentIdx && index <= currentIdx + uCount) {
+            userQueueCount.update(c => Math.max(0, c - 1));
+        }
     }
 
     if (get(shuffle)) {
@@ -154,6 +223,8 @@ export function removeFromQueue(index: number): void {
         const ptr = sIndices.indexOf(actualCurrentQIdx);
         if (ptr !== -1) {
             shuffledIndex.set(ptr);
+        } else {
+            shuffledIndex.set(Math.max(0, Math.min(get(shuffledIndex), sIndices.length - 1)));
         }
     }
 

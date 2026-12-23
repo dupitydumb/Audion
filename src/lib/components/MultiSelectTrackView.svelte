@@ -381,7 +381,7 @@
         font-size: 0.9375rem;
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         white-space: nowrap;
     }
 
@@ -590,7 +590,7 @@
         box-shadow: 0 4px 20px color-mix(in srgb, var(--accent-primary), transparent 60%), 0 2px 8px rgba(0, 0, 0, 0.3);
         pointer-events: auto;
         -webkit-tap-highlight-color: transparent;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .mobile-fab:active:not(:disabled) {

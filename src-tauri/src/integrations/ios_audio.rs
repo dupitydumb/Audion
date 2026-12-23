@@ -52,6 +52,15 @@ pub struct IosAvPlayerState {
 unsafe extern "C" {
     fn audion_ios_audio_init();
     fn audion_ios_audio_activate();
+    fn audion_ios_audio_deactivate();
+    fn audion_ios_configure_rate_match(
+        target_rate: f64,
+        out_actual_rate: *mut f64,
+        out_port_name: *mut c_char,
+        port_name_cap: i32,
+        out_matched: *mut i32,
+    ) -> i32;
+    fn audion_ios_clear_rate_match();
     fn audion_ios_begin_bg_task();
     fn audion_ios_end_bg_task();
     fn audion_ios_now_playing_set_metadata(
@@ -95,6 +104,74 @@ pub fn init(app: AppHandle) {
         audion_ios_audio_init();
     }
     tracing::info!("[iOS Audio] AVAudioSession (.playback) and MPRemoteCommandCenter initialized");
+}
+
+#[derive(Debug, Clone)]
+pub struct IosRateMatchResult {
+    pub actual_sample_rate: u32,
+    pub port_name: String,
+    pub matched: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum IosRateMatchError {
+    NotUsbDac,
+    Failed(String),
+}
+
+/// Request `target_rate` on `AVAudioSession` when a USB DAC (`AVAudioSessionPortUSBAudio`) is active.
+pub fn configure_rate_match(target_rate: u32) -> Result<IosRateMatchResult, IosRateMatchError> {
+    let mut actual_rate: f64 = 0.0;
+    let mut matched: i32 = 0;
+    let mut port_buf = [0u8; 256];
+    let rc = unsafe {
+        audion_ios_configure_rate_match(
+            target_rate as f64,
+            &mut actual_rate,
+            port_buf.as_mut_ptr() as *mut c_char,
+            port_buf.len() as i32,
+            &mut matched,
+        )
+    };
+    match rc {
+        0 => {
+            let port_name = unsafe { CStr::from_ptr(port_buf.as_ptr() as *const c_char) }
+                .to_string_lossy()
+                .into_owned();
+            Ok(IosRateMatchResult {
+                actual_sample_rate: actual_rate.round().max(1.0) as u32,
+                port_name: if port_name.is_empty() {
+                    "USB DAC".to_string()
+                } else {
+                    port_name
+                },
+                matched: matched != 0,
+            })
+        }
+        1 => Err(IosRateMatchError::NotUsbDac),
+        _ => Err(IosRateMatchError::Failed(
+            "Failed to configure AVAudioSession sample rate".to_string(),
+        )),
+    }
+}
+
+/// Reset `AVAudioSession.preferredSampleRate` back to system default (`0.0`).
+pub fn clear_rate_match() {
+    unsafe {
+        audion_ios_clear_rate_match();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn audion_ios_route_changed_event(has_usb_dac: i32) {
+    let Some(app) = APP_HANDLE.get() else {
+        return;
+    };
+    if let Some(pb) = app.try_state::<PlaybackStateSync>() {
+        let _ = pb.send(AudioCommand::RouteChanged {
+            is_usb_dac: has_usb_dac != 0,
+        });
+    }
 }
 
 /// Ensure AVAudioSession is configured for playback and active before opening CoreAudio.
@@ -151,25 +228,22 @@ pub extern "C" fn audion_ios_interruption_event(kind: i32) {
 
     // Apply directly to the native audio engine so interruptions work even if
     // WKWebView JS execution is throttled while backgrounded, and also notify frontend.
-    if let Some(pb) = app.try_state::<PlaybackStateSync>() {
-        match kind {
-            1 => {
-                let _ = pb.send(AudioCommand::Pause);
-            }
-            2 => {
-                ensure_session_active();
-                let _ = pb.send(AudioCommand::Resume);
-            }
-            _ => {}
-        }
-    }
-
     match kind {
         1 => {
+            if let Some(pb) = app.try_state::<PlaybackStateSync>() {
+                let _ = pb.send(AudioCommand::Pause);
+            }
             avplayer_pause();
             emit_remote(RemoteEvent::Pause);
         }
         2 => {
+            ensure_session_active();
+            if let Some(pb) = app.try_state::<PlaybackStateSync>() {
+                let _ = pb.send(AudioCommand::Resume);
+            }
+            emit_remote(RemoteEvent::Play);
+        }
+        3 => {
             ensure_session_active();
             avplayer_resume();
             emit_remote(RemoteEvent::Play);
@@ -485,6 +559,12 @@ async fn download_remote_cover(url: &str) -> Option<String> {
     }
     std::fs::write(&dest, &bytes).ok()?;
     Some(dest.to_string_lossy().into_owned())
+}
+
+pub fn deactivate_session() {
+    unsafe {
+        audion_ios_audio_deactivate();
+    }
 }
 
 pub fn set_playback(status: &str, position_secs: Option<f64>) {

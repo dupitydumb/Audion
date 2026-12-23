@@ -25,6 +25,8 @@
   import { formatDuration } from "$lib/api/tauri";
   import { appSettings } from "$lib/stores/settings";
 
+  export let part: "all" | "scrubber" | "controls" = "all";
+
   let isSeeking = false;
   let seekPos = 0;
   let seekStartSecs = 0;
@@ -157,7 +159,8 @@
   }
 </script>
 
-<div class="desktop-playback-area">
+<div class="desktop-playback-area" class:part-only={part !== "all"}>
+  {#if part === "all" || part === "scrubber"}
   <div class="desktop-progress-container">
     <div
       class="desktop-progress-bar"
@@ -188,12 +191,12 @@
         {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
           <div
             class="progress-buffered"
-            style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+            style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
           ></div>
         {/if}
         <div
           class="progress-fill"
-          style="width: {displayProgress * 100}%"
+          style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
         >
           <div class="progress-shimmer"></div>
         </div>
@@ -216,7 +219,9 @@
       <span>{formatDuration($duration)}</span>
     </div>
   </div>
+  {/if}
 
+  {#if part === "all" || part === "controls"}
   <div class="desktop-controls">
     <button
       class="control-btn"
@@ -304,6 +309,7 @@
       <div class="volume-thumb" style="left: {$volume * 100}%"></div>
     </div>
   </div>
+  {/if}
 </div>
 
 <style>
@@ -378,10 +384,12 @@
     left: 0;
     top: 0;
     bottom: 0;
+    width: 100%;
+    transform-origin: left center;
     background: color-mix(in srgb, var(--fs-text, var(--text-primary, #ffffff)) 28%, transparent);
     border-radius: 9999px;
     pointer-events: none;
-    transition: width 180ms linear;
+    transition: transform 180ms linear;
   }
 
   .progress-track.loading::after {
@@ -398,17 +406,19 @@
   }
 
   .progress-fill {
+    width: 100%;
     height: 100%;
+    transform-origin: left center;
     background: linear-gradient(
       90deg,
       var(--accent-primary) 0%,
       color-mix(in srgb, var(--accent-primary) 70%, var(--fs-text, #ffffff)) 50%,
       var(--accent-primary) 100%
     );
-    background-size: 200% 100%;
     border-radius: 9999px;
     position: relative;
-    transition: width 100ms linear;
+    overflow: hidden;
+    transition: transform 100ms linear;
   }
 
   .desktop-progress-bar.active-seeking .progress-fill {
@@ -424,16 +434,15 @@
       rgba(255, 255, 255, 0.28) 50%,
       transparent 100%
     );
-    background-size: 200% 100%;
     animation: fs-desktop-shimmer-sheen 3.2s infinite linear;
   }
 
   @keyframes fs-desktop-shimmer-sheen {
     0% {
-      background-position: 200% 0;
+      transform: translate3d(-100%, 0, 0);
     }
     100% {
-      background-position: -200% 0;
+      transform: translate3d(100%, 0, 0);
     }
   }
 

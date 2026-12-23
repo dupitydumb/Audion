@@ -8,6 +8,7 @@
     isReducedMotion,
   } from "$lib/motion";
   import { isMobile } from "$lib/stores/mobile";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import {
     wsStore,
@@ -25,12 +26,17 @@
     activeBackend,
     resolveRemoteTrackObject,
     syncRemoteTicker,
+    exitRemoteSession,
+    volume,
   } from "$lib/stores/player";
   import { isLoggedIn } from "$lib/stores/sync";
   import { appSettings } from "$lib/stores/settings";
   import { resolveTrackCover } from "$lib/stores/library";
   import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
+  import FeatureHint from "$lib/components/FeatureHint.svelte";
+  import { dismissHint } from "$lib/stores/onboarding";
+  import { openLanTransferModal } from "$lib/stores/transfer";
 
   const dispatch = createEventDispatcher();
 
@@ -84,12 +90,14 @@
       $activeBackend === "remote" &&
       $activeRemoteDevice === device.deviceId
     ) {
-      activeBackend.set("none");
-      activeRemoteDevice.set(null);
-      syncRemoteTicker();
+      exitRemoteSession();
     } else {
       activeBackend.set("remote");
       activeRemoteDevice.set(device.deviceId);
+
+      if (device.playerState?.volume !== undefined) {
+        volume.set(device.playerState.volume);
+      }
 
       if (device.playerState && device.playerState.track) {
         const nextTrack = resolveRemoteTrackObject(device.playerState.track);
@@ -187,6 +195,37 @@
       {/if}
     </div>
 
+    {#if $appSettings.remoteControlEnabled}
+      <div class="device-section">
+        <div class="transfer-hint-wrap">
+          <FeatureHint
+            id="lan-transfer"
+            icon="wifi"
+            placement="inline"
+            text={$_('onboarding.lanTransferHint', {
+              default: 'Tip: Send tracks over local Wi-Fi or pair quickly with QR.',
+            })}
+          />
+        </div>
+        <button
+          class="wifi-transfer-banner"
+          type="button"
+          on:click={() => {
+            dismissHint("lan-transfer");
+            close();
+            openLanTransferModal("receive");
+          }}
+        >
+          <Icon name="wifi" size={18} />
+          <div class="wifi-banner-text">
+            <strong>{$_('transfer.title')}</strong>
+            <span>{$_('transfer.bannerDesc')}</span>
+          </div>
+          <Icon name="chevron-right" size={16} />
+        </button>
+      </div>
+    {/if}
+
     <div class="device-section">
       <div class="section-header">
         <span>{$_('connect.availableToConnect')}</span>
@@ -226,9 +265,14 @@
               in:fly={{ y: 12, duration: isReducedMotion() ? 0 : 220 }}
             >
               <div class="card-main">
-                <div class="device-thumb" class:has-cover={Boolean(coverSrc)}>
-                  {#if coverSrc}
-                    <img src={coverSrc} alt={state?.track?.title ?? device.deviceName} />
+                <div class="device-thumb" class:has-cover={Boolean(coverSrc && !$failedImageUrls.has(coverSrc))}>
+                  {#if coverSrc && !$failedImageUrls.has(coverSrc)}
+                    <img
+                      src={coverSrc}
+                      alt={state?.track?.title ?? device.deviceName}
+                      on:load={() => clearImageFailed(coverSrc)}
+                      on:error={() => markImageFailed(coverSrc)}
+                    />
                   {:else}
                     <Icon name="disc" size={20} />
                   {/if}
@@ -360,6 +404,38 @@
     max-height: 85dvh;
     overflow: hidden;
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  }
+
+  .wifi-transfer-banner {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    margin-bottom: 12px;
+  }
+
+  .wifi-transfer-banner:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  .wifi-banner-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    font-size: 0.85rem;
+  }
+
+  .wifi-banner-text span {
+    font-size: 0.76rem;
+    opacity: 0.7;
   }
 
   .connect-header {
@@ -533,6 +609,19 @@
   .device-count {
     font-variant-numeric: tabular-nums;
     color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 9999px;
+    background: var(--bg-highlight, rgba(255, 255, 255, 0.1));
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1;
+    flex-shrink: 0;
+    aspect-ratio: 1 / 1;
   }
 
   .device-list {
@@ -871,5 +960,9 @@
 
   :global(html.layout-mobile) .text-btn {
     padding: 0 8px;
+  }
+
+  .transfer-hint-wrap {
+    margin-bottom: 8px;
   }
 </style>

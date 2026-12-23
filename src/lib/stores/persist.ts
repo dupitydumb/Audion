@@ -1,10 +1,11 @@
 // Simple JSON state persistence for player settings
 import { get } from 'svelte/store';
 import {
-    volume, currentTrack, queue, queueIndex, userQueueCount,
+    volume, localVolume, shouldFollowDeviceMediaVolume, currentTrack, queue, queueIndex, userQueueCount,
     shuffle, repeat, shuffledIndices, shuffledIndex,
-    playbackContext, currentTime, duration, type PlaybackContext
+    playbackContext, currentTime, duration, isPlaying, syncPlayerQueue, type PlaybackContext
 } from './player';
+import { isWindowHidden } from './offstage';
 import { lyricsVisible } from './lyrics';
 import { updateSmtcMetadata, updateSmtcPlaybackState } from './player';
 import type { Track } from '$lib/api/tauri';
@@ -74,7 +75,7 @@ export function savePersistedState(): void {
     try {
         const track = get(currentTrack);
         const state: PersistedState = {
-            volume: get(volume),
+            volume: get(localVolume),
             lyricsVisible: get(lyricsVisible),
             queue: get(queue),
             queueIndex: get(queueIndex),
@@ -111,13 +112,16 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
 
     console.log('[Persist] Restoring state:', state);
 
-    volume.set(state.volume);
+    const initialLocalVolume = shouldFollowDeviceMediaVolume() ? 1.0 : state.volume;
+    localVolume.set(initialLocalVolume);
+    volume.set(initialLocalVolume);
     lyricsVisible.set(state.lyricsVisible);
 
     // Restore queue and playback state
     if (state.queue && state.queue.length > 0) {
+        const safeQueueIndex = Math.max(0, Math.min(state.queueIndex || 0, state.queue.length - 1));
         queue.set(state.queue);
-        queueIndex.set(state.queueIndex || 0);
+        queueIndex.set(safeQueueIndex);
         userQueueCount.set(state.userQueueCount || 0);
 
         // Restore shuffle state
@@ -135,6 +139,11 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
             playbackContext.set(state.playbackContext);
         }
 
+        // Keep Rust's player.rs queue mirror in sync with the restored queue so
+        // resuming a restored track advances through the full queue instead of
+        // hitting QueueExhausted after one song.
+        syncPlayerQueue();
+
         if (pendingJumpListTrackId !== null) {
             // jump list track is about to take over. don't display anything
             return;
@@ -147,16 +156,16 @@ export function initializeFromPersistedState(pendingJumpListTrackId: number | nu
 
         // If we have a valid queue index, use that track
         const idx = state.shuffle ?
-            (state.shuffledIndices[state.shuffledIndex] ?? state.queueIndex) :
-            state.queueIndex;
+            (state.shuffledIndices[state.shuffledIndex] ?? safeQueueIndex) :
+            safeQueueIndex;
 
         // Actually, queueIndex is the canonical source of truth for "current track" in normal mode
         // In shuffle mode, shuffledIndices[shuffledIndex] -> queue index -> queue[index]
         // But player.ts updates queueIndex even in shuffle mode to match the playing track.
         // So queue[queueIndex] should be the current track.
 
-        if (state.queue[state.queueIndex]) {
-            trackToRestore = state.queue[state.queueIndex];
+        if (state.queue[safeQueueIndex]) {
+            trackToRestore = state.queue[safeQueueIndex];
         }
 
         if (trackToRestore) {
@@ -197,7 +206,7 @@ export function scheduleStateSave(): void {
 
 // Subscribe to store changes for auto-save
 export function setupAutoSave(): void {
-    volume.subscribe(() => scheduleStateSave());
+    localVolume.subscribe(() => scheduleStateSave());
     lyricsVisible.subscribe(() => scheduleStateSave());
     // Trigger save on track change
     currentTrack.subscribe(() => scheduleStateSave());
@@ -215,12 +224,18 @@ export function setupAutoSave(): void {
     // If user just closes app while playing, we might lose last X seconds of progress.
     // We can add a periodic save if playing?
 
-    // Optional: Periodic save while playing
+    // Save immediately when pausing or when the window/app is hidden/backgrounded
+    isPlaying.subscribe((playing) => {
+        if (!playing) scheduleStateSave();
+    });
+    isWindowHidden.subscribe((hidden) => {
+        if (hidden) savePersistedState();
+    });
+
+    // Periodic progress save only while actively playing and visible
     setInterval(() => {
-        // Only save if playing (we can check simple flag or just save)
-        // We can't easily check 'isPlaying' store here without importing it,
-        // imports are fine.
-        // But let's keep it simple. Schedule save every 10s?
-        scheduleStateSave();
+        if (get(isPlaying) && !get(isWindowHidden)) {
+            scheduleStateSave();
+        }
     }, 5000);
 }

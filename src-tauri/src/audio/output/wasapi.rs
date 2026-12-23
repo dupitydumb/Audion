@@ -338,6 +338,9 @@ impl WasapiExclusiveSink {
 
     /// hands the producer thread its source, once the engine chain is built
     pub fn attach(&self, source: Box<dyn Source<Item = f32> + Send>) -> Result<(), String> {
+        if !self.health.is_active() {
+            return Err("Exclusive output stream is no longer active".to_string());
+        }
         if source.sample_rate().get() != self.format.sample_rate {
             return Err(format!(
                 "Source rate {} Hz does not match negotiated exclusive rate {} Hz",
@@ -814,7 +817,7 @@ unsafe fn initialize_exclusive_client(
         *client = device
             .Activate(CLSCTX_ALL, None)
             .map_err(|e| format!("Failed to re-activate IAudioClient: {}", e))?;
-        initialize_exclusive_with_flags(
+        let mut timer_init = initialize_exclusive_with_flags(
             device,
             client,
             sample_rate,
@@ -822,8 +825,25 @@ unsafe fn initialize_exclusive_client(
             0,
             0,
             wf,
-        )
-        .map_err(|e| format!("Exclusive Initialize failed (event and timer modes): {}", e))?;
+        );
+        if let Err(ref e) = timer_init {
+            if e.code() == AUDCLNT_E_INVALID_DEVICE_PERIOD && buffer_duration != fallback_period {
+                if let Ok(new_client) = device.Activate::<IAudioClient>(CLSCTX_ALL, None) {
+                    *client = new_client;
+                    timer_init = initialize_exclusive_with_flags(
+                        device,
+                        client,
+                        sample_rate,
+                        fallback_period,
+                        0,
+                        0,
+                        wf,
+                    );
+                }
+            }
+        }
+        timer_init
+            .map_err(|e| format!("Exclusive Initialize failed (event and timer modes): {}", e))?;
 
         let size = client
             .GetBufferSize()

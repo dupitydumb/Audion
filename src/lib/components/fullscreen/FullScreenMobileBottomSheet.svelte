@@ -11,7 +11,7 @@
   import { sheetDragDismiss } from "$lib/actions/sheetDrag";
   import { get } from "svelte/store";
   import { currentTrack, addToQueue } from "$lib/stores/player";
-  import { toggleFullScreen, isStatsForNerdsOpen } from "$lib/stores/ui";
+  import { toggleFullScreen, isStatsForNerdsOpen, openShareSongModal } from "$lib/stores/ui";
   import { lyricsData } from "$lib/stores/lyrics";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
   import { playlists, albums, adjustPlaylistTrackCount } from "$lib/stores/library";
@@ -19,6 +19,7 @@
   import { wsStore } from "$lib/stores/websocket";
   import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
   import { registerBackHandler } from "$lib/stores/mobile";
+  import { hapticSelection } from "$lib/utils/haptics";
   import { formatArtists } from "$lib/utils/artists";
   import Icon from "$lib/components/Icon.svelte";
   import AudioQualityBadge from "$lib/components/AudioQualityBadge.svelte";
@@ -35,23 +36,36 @@
     toggleSleepTimerFade,
   } from "$lib/stores/sleepTimer";
   import { addTrackToPlaylist } from "$lib/api/tauri";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
 
   export let showMobileMenu = false;
   export let showConnectPanel = false;
   export let albumArt: string | null = null;
 
-  const dispatch = createEventDispatcher<{ trackInfo: void; equalizer: void; lyricCard: void }>();
+  const dispatch = createEventDispatcher<{ trackInfo: void; equalizer: void; lyricCard: void; customizeLayout: void }>();
 
-  let showPlaylistPicker = false;
+  type SheetSection = 'playlist' | 'share' | 'artist' | 'timer';
+  let openSection: SheetSection | null = null;
+
+  function toggleSection(section: SheetSection) {
+    openSection = openSection === section ? null : section;
+  }
 
   $: connectedDevices = $wsStore.devices.length;
   $: isCurrentLiked = $currentTrack ? $likedTrackIds.has($currentTrack.id) : false;
+  $: artistNames =
+    $currentTrack?.artists && $currentTrack.artists.length > 0
+      ? $currentTrack.artists
+      : $currentTrack?.artist
+        ? [$currentTrack.artist]
+        : [];
+  $: hasLyrics = Boolean($lyricsData?.lines?.length);
 
   let unregisterBack: (() => void) | null = null;
   $: if (showMobileMenu && !unregisterBack) {
     unregisterBack = registerBackHandler(() => {
-      if (showPlaylistPicker) {
-        showPlaylistPicker = false;
+      if (openSection !== null) {
+        openSection = null;
         return true;
       }
       showMobileMenu = false;
@@ -129,8 +143,15 @@
     {#if $currentTrack}
       <div class="sheet-track-info">
         {#key $currentTrack.id}
-          {#if albumArt}
-            <img class="sheet-art" in:fly={{ x: 20, duration: 250 }} src={albumArt} alt="Cover" />
+          {#if albumArt && !$failedImageUrls.has(albumArt)}
+            <img
+              class="sheet-art"
+              in:fly={{ x: 20, duration: 250 }}
+              src={albumArt}
+              alt="Cover"
+              on:load={() => clearImageFailed(albumArt)}
+              on:error={() => markImageFailed(albumArt)}
+            />
           {:else}
             <div class="sheet-art sheet-art-placeholder" in:fly={{ x: 20, duration: 250 }}>
               <Icon name="music" size={20} />
@@ -155,7 +176,12 @@
         type="button"
         class="sheet-item"
         class:liked={isCurrentLiked}
-        on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+        on:click={() => {
+          if ($currentTrack) {
+            hapticSelection();
+            toggleLike($currentTrack.id);
+          }
+        }}
       >
         <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={22} />
         <span>{isCurrentLiked ? $_('contextMenu.unlike') : $_('contextMenu.like')}</span>
@@ -184,25 +210,25 @@
     <button
       type="button"
       class="sheet-item"
-      aria-expanded={showPlaylistPicker}
-      on:click={() => (showPlaylistPicker = !showPlaylistPicker)}
+      aria-expanded={openSection === 'playlist'}
+      on:click={() => toggleSection('playlist')}
     >
       <Icon name="list-music" size={22} />
       <span>{$_('contextMenu.addToPlaylist')}</span>
-      <span class="sheet-chevron" class:expanded={showPlaylistPicker}>
+      <span class="sheet-chevron" class:expanded={openSection === 'playlist'}>
         <Icon name="chevron-right" size={18} />
       </span>
     </button>
 
-    {#if showPlaylistPicker}
-      <div class="sheet-playlist-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
+    {#if openSection === 'playlist'}
+      <div class="sheet-accordion-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
         {#if $playlists.length === 0}
-          <div class="sheet-playlist-empty">{$_('contextMenu.noPlaylists')}</div>
+          <div class="sheet-accordion-empty">{$_('contextMenu.noPlaylists')}</div>
         {:else}
           {#each $playlists as playlist (playlist.id)}
             <button
               type="button"
-              class="sheet-playlist-item"
+              class="sheet-accordion-item"
               on:click={() => handleAddToPlaylist(playlist.id, playlist.name)}
             >
               <Icon name="plus" size={16} />
@@ -213,30 +239,97 @@
       </div>
     {/if}
 
-    <!-- Go to Artist -->
-    {#if $currentTrack?.artists && $currentTrack.artists.length > 1}
-      {#each $currentTrack.artists as artistName (artistName)}
+    <div class="sheet-divider"></div>
+
+    <!-- Share (dropdown when both Song Card and Lyric Card are available) -->
+    {#if $currentTrack}
+      {#if hasLyrics}
         <button
           type="button"
           class="sheet-item"
-          on:click={() => {
-            showMobileMenu = false;
-            toggleFullScreen();
-            goToArtistDetail(artistName);
-          }}
+          aria-expanded={openSection === 'share'}
+          on:click={() => toggleSection('share')}
         >
-          <Icon name="user" size={22} />
-          <span>{$_('contextMenu.goToArtist')} · {artistName}</span>
+          <Icon name="share" size={22} />
+          <span>{$_('common.share', { default: 'Share' })}</span>
+          <span class="sheet-chevron" class:expanded={openSection === 'share'}>
+            <Icon name="chevron-right" size={18} />
+          </span>
         </button>
-      {/each}
-    {:else if $currentTrack?.artist}
+
+        {#if openSection === 'share'}
+          <div class="sheet-accordion-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
+            <button
+              type="button"
+              class="sheet-accordion-item"
+              on:click={() => { showMobileMenu = false; if ($currentTrack) openShareSongModal($currentTrack); }}
+            >
+              <Icon name="share" size={16} />
+              <span>{$_('player.shareSongCard', { default: 'Share Song Card' })}</span>
+            </button>
+            <button
+              type="button"
+              class="sheet-accordion-item"
+              on:click={() => { showMobileMenu = false; dispatch('lyricCard'); }}
+            >
+              <Icon name="lyrics" size={16} />
+              <span>{$_('lyrics.shareCard', { default: 'Share Lyric Card' })}</span>
+            </button>
+          </div>
+        {/if}
+      {:else}
+        <button
+          type="button"
+          class="sheet-item"
+          on:click={() => { showMobileMenu = false; if ($currentTrack) openShareSongModal($currentTrack); }}
+        >
+          <Icon name="share" size={22} />
+          <span>{$_('player.shareSongCard', { default: 'Share Song Card' })}</span>
+        </button>
+      {/if}
+    {/if}
+
+    <!-- Go to Artist (dropdown for multi-artist tracks) -->
+    {#if artistNames.length > 1}
+      <button
+        type="button"
+        class="sheet-item"
+        aria-expanded={openSection === 'artist'}
+        on:click={() => toggleSection('artist')}
+      >
+        <Icon name="user" size={22} />
+        <span>{$_('contextMenu.goToArtist')}</span>
+        <span class="sheet-chevron" class:expanded={openSection === 'artist'}>
+          <Icon name="chevron-right" size={18} />
+        </span>
+      </button>
+
+      {#if openSection === 'artist'}
+        <div class="sheet-accordion-list" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
+          {#each artistNames as artistName, i (`${artistName}-${i}`)}
+            <button
+              type="button"
+              class="sheet-accordion-item"
+              on:click={() => {
+                showMobileMenu = false;
+                toggleFullScreen();
+                goToArtistDetail(artistName);
+              }}
+            >
+              <Icon name="user" size={16} />
+              <span>{artistName}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    {:else if artistNames.length === 1}
       <button
         type="button"
         class="sheet-item"
         on:click={() => {
           showMobileMenu = false;
           toggleFullScreen();
-          if ($currentTrack?.artist) goToArtistDetail($currentTrack.artist);
+          goToArtistDetail(artistNames[0]);
         }}
       >
         <Icon name="user" size={22} />
@@ -260,90 +353,69 @@
       </button>
     {/if}
 
-    <!-- Track Info -->
-    {#if $currentTrack}
-      <button
-        type="button"
-        class="sheet-item"
-        on:click={() => dispatch('trackInfo')}
-      >
-        <Icon name="file-text" size={22} />
-        <span>{$_('contextMenu.showMoreInfo')}</span>
-      </button>
-    {/if}
+    <div class="sheet-divider"></div>
 
-    <!-- Sleep Timer -->
-    <div class="sheet-item-group">
-      <div class="sheet-item-header">
-        <Icon name="moon" size={22} />
-        <span>{$_('player.sleepTimer')}</span>
-        {#if $sleepTimerActive}
-          <span class="sheet-timer-badge">
-            {$_('player.minutesLeft', { values: { minutes: Math.ceil($sleepTimerRemainingMs / 60000) } })}
-          </span>
-        {/if}
-      </div>
-      <div class="sheet-timer-presets">
-        {#each SLEEP_TIMER_PRESETS as minutes}
-          <button
-            type="button"
-            class="sheet-timer-btn"
-            class:active={$sleepTimerMode === 'duration' && $sleepTimerLastDurationMinutes === minutes}
-            on:click={() => { startSleepTimer(minutes); showMobileMenu = false; }}
-          >
-            {minutes}m
-          </button>
-        {/each}
-        <button
-          type="button"
-          class="sheet-timer-btn end-track-btn"
-          class:active={$sleepTimerMode === 'end_of_track'}
-          on:click={() => { startSleepTimerEndOfTrack(); showMobileMenu = false; }}
-        >
-          {$_('player.endOfTrack')}
-        </button>
-        {#if $sleepTimerActive}
-          <button
-            type="button"
-            class="sheet-timer-btn cancel"
-            on:click={() => { stopSleepTimer(); showMobileMenu = false; }}
-          >
-            {$_('common.cancel')}
-          </button>
-        {/if}
-      </div>
-      <button
-        type="button"
-        class="sheet-timer-fade-toggle"
-        class:active={$sleepTimerFadeEnabled}
-        on:click={() => toggleSleepTimerFade()}
-      >
-        <Icon name="volume-2" size={14} />
-        <span class="sheet-timer-fade-label">{$_('player.sleepTimerFade')}</span>
-        <span class="sheet-timer-fade-pill">{$sleepTimerFadeEnabled ? 'ON' : 'OFF'}</span>
-      </button>
-    </div>
-
-    <!-- Equalizer -->
+    <!-- Sleep Timer (collapsible dropdown matching Add to Playlist) -->
     <button
       type="button"
       class="sheet-item"
-      on:click={() => { showMobileMenu = false; dispatch('equalizer'); }}
+      aria-expanded={openSection === 'timer'}
+      on:click={() => toggleSection('timer')}
     >
-      <Icon name="sliders" size={22} />
-      <span>{$_('settings.equalizer')}</span>
+      <Icon name="moon" size={22} />
+      <span>{$_('player.sleepTimer')}</span>
+      {#if $sleepTimerActive}
+        <span class="sheet-timer-badge">
+          {$_('player.minutesLeft', { values: { minutes: Math.ceil($sleepTimerRemainingMs / 60000) } })}
+        </span>
+      {/if}
+      <span class="sheet-chevron" class:expanded={openSection === 'timer'}>
+        <Icon name="chevron-right" size={18} />
+      </span>
     </button>
 
-    <!-- Share Lyric Card -->
-    {#if $lyricsData?.lines?.length}
-      <button
-        type="button"
-        class="sheet-item"
-        on:click={() => { showMobileMenu = false; dispatch('lyricCard'); }}
-      >
-        <Icon name="share" size={22} />
-        <span>Share Lyric Card</span>
-      </button>
+    {#if openSection === 'timer'}
+      <div class="sheet-accordion-panel" transition:slide={{ duration: isReducedMotion() ? 0 : 180 }}>
+        <div class="sheet-timer-presets">
+          {#each SLEEP_TIMER_PRESETS as minutes}
+            <button
+              type="button"
+              class="sheet-timer-btn"
+              class:active={$sleepTimerMode === 'duration' && $sleepTimerLastDurationMinutes === minutes}
+              on:click={() => { hapticSelection(); startSleepTimer(minutes); showMobileMenu = false; }}
+            >
+              {minutes}m
+            </button>
+          {/each}
+          <button
+            type="button"
+            class="sheet-timer-btn end-track-btn"
+            class:active={$sleepTimerMode === 'end_of_track'}
+            on:click={() => { hapticSelection(); startSleepTimerEndOfTrack(); showMobileMenu = false; }}
+          >
+            {$_('player.endOfTrack')}
+          </button>
+          {#if $sleepTimerActive}
+            <button
+              type="button"
+              class="sheet-timer-btn cancel"
+              on:click={() => { hapticSelection(); stopSleepTimer(); showMobileMenu = false; }}
+            >
+              {$_('common.cancel')}
+            </button>
+          {/if}
+        </div>
+        <button
+          type="button"
+          class="sheet-timer-fade-toggle"
+          class:active={$sleepTimerFadeEnabled}
+          on:click={() => { hapticSelection(); toggleSleepTimerFade(); }}
+        >
+          <Icon name="volume-2" size={14} />
+          <span class="sheet-timer-fade-label">{$_('player.sleepTimerFade')}</span>
+          <span class="sheet-timer-fade-pill">{$sleepTimerFadeEnabled ? 'ON' : 'OFF'}</span>
+        </button>
+      </div>
     {/if}
 
     <!-- Connect to Device -->
@@ -358,6 +430,40 @@
         <span class="sheet-connected-badge">{connectedDevices}</span>
       {/if}
     </button>
+
+    <!-- Equalizer -->
+    <button
+      type="button"
+      class="sheet-item"
+      on:click={() => { showMobileMenu = false; dispatch('equalizer'); }}
+    >
+      <Icon name="sliders" size={22} />
+      <span>{$_('settings.equalizer')}</span>
+    </button>
+
+    <!-- Customize Fullscreen Layout -->
+    <button
+      type="button"
+      class="sheet-item"
+      on:click={() => { showMobileMenu = false; dispatch('customizeLayout'); }}
+    >
+      <Icon name="grid" size={22} />
+      <span>{$_('settings.customizeFullscreenLayout', { default: 'Customize Layout' })}</span>
+    </button>
+
+    <div class="sheet-divider"></div>
+
+    <!-- Track Info -->
+    {#if $currentTrack}
+      <button
+        type="button"
+        class="sheet-item"
+        on:click={() => dispatch('trackInfo')}
+      >
+        <Icon name="file-text" size={22} />
+        <span>{$_('contextMenu.showMoreInfo')}</span>
+      </button>
+    {/if}
 
     <!-- Stats for Nerds (Audio Telemetry HUD) -->
     <button
@@ -456,6 +562,14 @@
     background: var(--surface-subtle-hover, var(--bg-surface));
   }
 
+  .sheet-item[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--surface-subtle, var(--bg-surface)) 72%, transparent);
+  }
+
+  .sheet-item[aria-expanded="true"] .sheet-chevron {
+    color: var(--accent-primary);
+  }
+
   .sheet-item :global(svg) {
     color: var(--text-secondary);
     flex-shrink: 0;
@@ -488,17 +602,19 @@
     }
   }
 
-  .sheet-playlist-list {
+  .sheet-accordion-list {
     display: flex;
     flex-direction: column;
-    margin: 0 20px 8px 56px;
-    padding: 4px 0;
-    border-left: 2px solid var(--border-subtle, var(--border-color));
+    margin: 2px 20px 8px 34px;
+    padding: 4px 6px;
+    border-left: 2px solid color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    background: color-mix(in srgb, var(--surface-subtle, var(--bg-surface)) 65%, transparent);
     max-height: 220px;
     overflow-y: auto;
   }
 
-  .sheet-playlist-item {
+  .sheet-accordion-item {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -514,25 +630,38 @@
     border-radius: var(--radius-md);
   }
 
-  .sheet-playlist-item:active {
+  .sheet-accordion-item:active {
     background: var(--surface-subtle-hover, var(--bg-surface));
   }
 
-  .sheet-playlist-item span {
+  .sheet-accordion-item :global(svg) {
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .sheet-accordion-item span {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .sheet-playlist-empty {
+  .sheet-accordion-empty {
     padding: 10px 14px;
     font-size: 0.85rem;
     color: var(--text-subdued);
   }
 
+  .sheet-accordion-panel {
+    margin: 2px 20px 8px 34px;
+    padding: 10px 12px;
+    border-left: 2px solid color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    background: color-mix(in srgb, var(--surface-subtle, var(--bg-surface)) 65%, transparent);
+  }
+
   .sheet-connected-badge {
     background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
     font-size: 0.7rem;
     font-weight: 700;
     width: 20px;
@@ -544,50 +673,32 @@
     flex-shrink: 0;
   }
 
-  .sheet-item-group {
-    padding: 8px 20px 12px;
-  }
-
-  .sheet-item-header {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    color: var(--text-primary);
-    font-size: 0.95rem;
-    margin-bottom: 10px;
-  }
-
-  .sheet-item-header :global(svg) {
-    color: var(--text-secondary);
-    flex-shrink: 0;
-  }
-
-  .sheet-timer-badge {
-    margin-left: auto;
+  .sheet-item .sheet-timer-badge {
+    flex: 0 0 auto;
     font-size: 0.75rem;
     font-weight: 600;
     color: var(--accent-primary);
+    white-space: nowrap;
   }
 
   .sheet-timer-presets {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    padding-left: 36px;
   }
 
   .sheet-timer-btn {
-    min-height: 40px;
-    padding: 6px 16px;
-    border-radius: 20px;
+    min-height: 44px;
+    padding: 8px 16px;
+    border-radius: 22px;
     border: 1px solid var(--border-subtle, var(--border-color));
     background: var(--surface-subtle, var(--bg-surface));
     color: var(--text-secondary);
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     font-weight: 500;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     outline: none;
   }
 
@@ -598,7 +709,7 @@
   .sheet-timer-btn.active {
     background: var(--accent-primary);
     border-color: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
     font-weight: 600;
   }
 
@@ -611,19 +722,19 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0 0 36px;
+    margin: 10px 0 0;
     padding: 8px 12px;
-    min-height: 40px;
-    width: calc(100% - 36px);
+    min-height: 44px;
+    width: 100%;
     border-radius: var(--radius-md);
     border: 1px solid var(--border-subtle, var(--border-color));
     background: var(--surface-subtle, var(--bg-surface));
     color: var(--text-secondary);
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     font-weight: 500;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
 
   .sheet-timer-fade-toggle.active {
@@ -637,7 +748,7 @@
   }
 
   .sheet-timer-fade-pill {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     font-weight: 700;
     padding: 2px 8px;
     border-radius: var(--radius-full);
@@ -647,6 +758,39 @@
 
   .sheet-timer-fade-toggle.active .sheet-timer-fade-pill {
     background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
+  }
+
+  @media (orientation: landscape) and (max-height: 540px) {
+    .sheet-track-info {
+      padding: 2px 16px 8px;
+    }
+
+    .sheet-art,
+    .sheet-art-placeholder {
+      width: 38px;
+      height: 38px;
+    }
+
+    .sheet-item {
+      min-height: 42px;
+      padding: 8px 16px;
+      font-size: 0.9rem;
+    }
+
+    .sheet-accordion-list {
+      margin: 2px 16px 6px 28px;
+      max-height: 160px;
+    }
+
+    .sheet-accordion-panel {
+      margin: 2px 16px 6px 28px;
+      padding: 8px 10px;
+    }
+
+    .sheet-timer-btn,
+    .sheet-timer-fade-toggle {
+      min-height: 40px;
+    }
   }
 </style>

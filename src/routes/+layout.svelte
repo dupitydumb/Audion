@@ -11,6 +11,7 @@
   } from "$lib/stores/theme";
   import { applyEffect } from "$lib/services/effect-overlay";
   import { applySkinCss } from "$lib/services/skin-css";
+  import { hydrateCustomFonts } from "$lib/services/custom-fonts";
   import { cleanupPlayer, initAudioBackend, currentTrack } from "$lib/stores/player";
   import {
     migrateCoversToFiles,
@@ -25,10 +26,12 @@
   import {
     initMobileDetection,
     isMobile,
+    isIOSPlatform,
     useDesktopTitleBar,
     mobileSearchOpen,
     dispatchBackHandlers,
   } from "$lib/stores/mobile";
+  import { edgeSwipeBack } from "$lib/actions/edgeSwipeBack";
   import { initDpadNavigation } from "$lib/utils/dpadNavigation";
   import { initAndroidNotification } from "$lib/services/android-notification";
   import { initConsoleCapture } from "$lib/services/console-capture";
@@ -50,6 +53,12 @@
     setMiniPlayer,
     isStatsForNerdsOpen,
     isStatsWrappedOpen,
+    shareSongTrack,
+    closeShareSongModal,
+    shareCollectionTarget,
+    closeShareCollectionModal,
+    entityInfoTarget,
+    closeEntityInfoModal,
   } from "$lib/stores/ui";
   import {
     confirmDialogStore,
@@ -63,10 +72,15 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import PromptDialog from "$lib/components/PromptDialog.svelte";
   import StatsForNerdsModal from "$lib/components/StatsForNerdsModal.svelte";
+  import SongCardModal from "$lib/components/SongCardModal.svelte";
+  import CollectionCardModal from "$lib/components/CollectionCardModal.svelte";
+  import EntityInfoModal from "$lib/components/EntityInfoModal.svelte";
+  import ErrorBoundary from "$lib/components/ErrorBoundary.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import LinuxResizeHandles from "$lib/components/LinuxResizeHandles.svelte";
   import ProgressiveScanStatus from "$lib/components/ProgressiveScanStatus.svelte";
   import SyncProgressOverlay from "$lib/components/SyncProgressOverlay.svelte";
+  import TrialStatusStrip from "$lib/components/TrialStatusStrip.svelte";
   import LoginModal from "$lib/components/LoginModal.svelte";
   import SkinStudioModal from "$lib/components/settings/SkinStudioModal.svelte";
   import { initSync, destroySync } from "$lib/stores/sync";
@@ -75,6 +89,7 @@
   import { onNavigate } from "$app/navigation";
   import { setupI18n } from "$lib/i18n";
   import { _, isLoading, locale } from "svelte-i18n";
+  import "@fontsource-variable/inter";
   import "../app.css";
   import MobileMiniPlayer from "$lib/components/MobileMiniPlayer.svelte";
 
@@ -247,6 +262,7 @@
     window.addEventListener("error", ignoreResizeObserverLoop, true);
 
     theme.initialize();
+    void hydrateCustomFonts();
     appSettings.initialize();
 
     // Detect platform early for Linux-specific fixes (asset:// -> file://)
@@ -538,6 +554,7 @@
 <PromptDialog />
 <ProgressiveScanStatus />
 <SyncProgressOverlay />
+<TrialStatusStrip />
 <LoginModal />
 <SkinStudioModal />
 
@@ -578,15 +595,49 @@
 
 <a href="#main-content" class="skip-link">{$_("app.skipToMainContent")}</a>
 
-<div class="app-content" class:mobile={$isMobile} class:has-titlebar={$useDesktopTitleBar} class:pip={$isMiniPlayer} class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen} id="main-content">
+<div
+  class="app-content"
+  class:mobile={$isMobile}
+  class:has-titlebar={$useDesktopTitleBar}
+  class:pip={$isMiniPlayer}
+  class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen}
+  id="main-content"
+  use:edgeSwipeBack={{
+    enabled:
+      $isMobile &&
+      $isIOSPlatform &&
+      $navigationHistory.canGoBack &&
+      !$isFullScreen &&
+      !$isQueueVisible &&
+      !$contextMenu.visible &&
+      !$pluginDrawerOpen &&
+      !$mobileSearchOpen,
+    onBack: () => {
+      if (!dispatchBackHandlers()) goBack();
+    },
+  }}
+>
   <slot />
 </div>
 
 {#if $isMobile && $currentTrack && !$isFullScreen}
-  <MobileMiniPlayer />
+  <ErrorBoundary compact label="mini player">
+    <MobileMiniPlayer />
+  </ErrorBoundary>
 {/if}
 
-<StatsForNerdsModal open={$isStatsForNerdsOpen} onClose={() => isStatsForNerdsOpen.set(false)} />
+<ErrorBoundary modal label="stats modal" onClose={() => isStatsForNerdsOpen.set(false)}>
+  <StatsForNerdsModal open={$isStatsForNerdsOpen} onClose={() => isStatsForNerdsOpen.set(false)} />
+</ErrorBoundary>
+<ErrorBoundary modal label="share song modal" onClose={closeShareSongModal}>
+  <SongCardModal open={$shareSongTrack !== null} track={$shareSongTrack} onClose={closeShareSongModal} />
+</ErrorBoundary>
+<ErrorBoundary modal label="share collection modal" onClose={closeShareCollectionModal}>
+  <CollectionCardModal target={$shareCollectionTarget} onClose={closeShareCollectionModal} />
+</ErrorBoundary>
+<ErrorBoundary modal label="entity info modal" onClose={closeEntityInfoModal}>
+  <EntityInfoModal target={$entityInfoTarget} onClose={closeEntityInfoModal} />
+</ErrorBoundary>
 {/if}
 
 <style>
@@ -686,7 +737,7 @@
     padding-top: var(--safe-area-top, 0px);
     padding-right: var(--safe-area-right, 0px);
     /* single bottom clearance driven by --bottom-chrome-inset (updates when .has-mini-player is active) */
-    padding-bottom: var(--bottom-chrome-inset, calc(var(--mobile-nav-height, 64px) + var(--safe-area-bottom, 0px)));
+    padding-bottom: var(--bottom-chrome-inset, calc(var(--mobile-nav-height, 56px) + var(--safe-area-bottom, 0px)));
     padding-left: var(--safe-area-left, 0px);
   }
 

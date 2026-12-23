@@ -25,6 +25,7 @@
     import LyricsView from "./LyricsView.svelte";
     import LyricCardModal from "./LyricCardModal.svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { seenHints, dismissHint } from "$lib/stores/onboarding";
 
     let showLyricCardModal = false;
 
@@ -382,12 +383,18 @@
                 <!-- Share Lyric Card -->
                 {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
                     <button
-                        class="icon-btn"
+                        class="icon-btn share-card-hint-btn"
                         title={$_('lyrics.shareCard') || 'Share Lyric Card'}
                         aria-label="Share Lyric Card"
-                        on:click={() => showLyricCardModal = true}
+                        on:click={() => {
+                            dismissHint("lyric-card-share");
+                            showLyricCardModal = true;
+                        }}
                     >
                         <Icon name="share" size={19} />
+                        {#if !$seenHints.includes("lyric-card-share")}
+                            <span class="hint-dot" aria-hidden="true"></span>
+                        {/if}
                     </button>
                 {/if}
 
@@ -639,7 +646,7 @@
         letter-spacing: 0.3px;
         text-transform: uppercase;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         white-space: nowrap;
     }
 
@@ -686,7 +693,7 @@
         font-weight: var(--font-weight-medium);
         color: var(--text-secondary);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .source-menu-item:hover { background: var(--bg-highlight); color: var(--text-primary); }
     .source-menu-item.active { color: var(--text-primary); font-weight: var(--font-weight-semibold); }
@@ -724,7 +731,7 @@
         border-radius: var(--radius-full);
         color: #e05555;
         background: transparent;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         margin-left: 2px;
     }
     .source-menu-delete:hover:not(:disabled) {
@@ -749,7 +756,7 @@
         height: 36px;
         border-radius: var(--radius-full);
         color: var(--text-secondary);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .icon-btn:hover,
     .close-btn:hover {
@@ -849,7 +856,7 @@
         color: var(--text-primary);
         font-size: 0.8rem;
         text-align: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .custom-query-input::placeholder { color: var(--text-subdued); }
     .custom-query-input:focus {
@@ -871,7 +878,7 @@
         font-size: 0.78rem;
         font-weight: 600;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         animation: menuIn 0.15s ease;
     }
     .custom-query-retry:hover { filter: brightness(1.1); }
@@ -911,7 +918,7 @@
         font-size: var(--font-size-xs);
         font-weight: var(--font-weight-semibold);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
     .source-try-btn:hover { background: var(--accent-primary); color: #fff; border-color: var(--accent-primary); }
 
@@ -1024,6 +1031,22 @@
         right: 0;
         left: auto;
         max-width: calc(100vw - 32px);
+    }
+
+    .share-card-hint-btn {
+        position: relative;
+    }
+
+    .hint-dot {
+        position: absolute;
+        top: 4px;
+        right: 4px;
+        width: 7px;
+        height: 7px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--accent-primary);
+        box-shadow: 0 0 0 2px var(--bg-base);
+        pointer-events: none;
     }
 
 </style>

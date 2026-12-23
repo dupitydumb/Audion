@@ -3,10 +3,14 @@
         syncStatus,
         syncProgress,
         isLoggedIn,
+        isSupporter,
         isSyncing,
         triggerSync,
         showLoginModal,
+        openSubscribePortal,
+        customServerStatus,
     } from "$lib/stores/sync";
+    import { confirm } from "$lib/stores/dialogs";
     import { isOnline } from "$lib/stores/network";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
@@ -29,7 +33,7 @@
 
     $: offline = $isLoggedIn && !$isOnline;
 
-    function handleClick() {
+    async function handleClick() {
         if (!$isLoggedIn) {
             showLoginModal.set(true);
             return;
@@ -44,6 +48,27 @@
             return;
         }
         if ($syncStatus.last_error) {
+            const isLimitError = /limit exceeded/i.test($syncStatus.last_error);
+            if (isLimitError && !$isSupporter && !$customServerStatus.connected) {
+                const shouldUpgrade = await confirm(
+                    $_("settings.limitExceededDesc", {
+                        default: "Your free cloud sync plan is limited to 100 tracks and 3 playlists. Upgrade on the web to keep syncing across devices.",
+                    }),
+                    {
+                        title: $_("settings.limitExceeded", { default: "Sync Limit Reached" }),
+                        confirmLabel: $_("settings.upgradeOnWeb", { default: "Upgrade on Web" }),
+                        cancelLabel: $_("common.close", { default: "Close" }),
+                    },
+                );
+                if (shouldUpgrade) {
+                    try {
+                        await openSubscribePortal();
+                    } catch (err) {
+                        addToast(String(err), "error");
+                    }
+                }
+                return;
+            }
             addToast(
                 formatSyncError($syncStatus.last_error) ||
                     $_("syncStatus.syncError", { default: "Sync failed" }),
@@ -199,7 +224,7 @@
         background: transparent;
         color: inherit;
         font: inherit;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         -webkit-tap-highlight-color: transparent;
     }
 
@@ -223,7 +248,7 @@
         width: 15px; /* Slightly smaller for elegance */
         height: 15px;
         color: var(--text-subdued);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .sync-status.mobile :global(.icon) {

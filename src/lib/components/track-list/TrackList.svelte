@@ -4,6 +4,8 @@
 
 <script lang="ts">
   import type { Track } from "$lib/api/tauri";
+  import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+  import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
   import { longpress } from "$lib/actions/longpress";
   import {
     formatDuration,
@@ -16,7 +18,6 @@
     currentTrack,
     isPlaying,
     addToQueue,
-    shuffle,
     type PlaybackContext,
   } from "$lib/stores/player";
   import { contextMenu, isFullScreen } from "$lib/stores/ui";
@@ -53,9 +54,12 @@
   import Icon from "$lib/components/Icon.svelte";
   import { _, locale } from "svelte-i18n";
   import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
+  import type { PluginMenuSurface } from "$lib/plugins/context-menu";
   import { providersStore } from "$lib/plugins/providers";
   import TrackListHeader from "./TrackListHeader.svelte";
   import TrackListRow from "./TrackListRow.svelte";
+  import { hapticImpact } from "$lib/utils/haptics";
+  import { getTrackRating, getTrackYear, getTrackGenre } from "$lib/utils/metadata";
 
   // MetadataModal state
   let metadataModalTrack: Track | null = null;
@@ -81,6 +85,10 @@
   export let onPlayTrack: ((track: Track, index: number, sortedTracks: Track[]) => void) | undefined = undefined;
   export let onGoToAlbum: ((track: Track) => void) | undefined = undefined;
   export let onGoToArtist: ((artistName: string, track: Track) => void) | undefined = undefined;
+  export let onSaveTrack: ((track: Track) => void) | undefined = undefined;
+  export let isTrackSaved: ((track: Track) => boolean) | undefined = undefined;
+  export let savingTrackKey: string | null = null;
+  export let menuSurface: PluginMenuSurface = 'library';
 
   let localSelectMode = false;
   $: effectiveMultiSelectMode = multiSelectMode || localSelectMode;
@@ -108,8 +116,6 @@
   let unregisterBack: (() => void) | null = null;
 
   // Cache structures
-  let failedImages = new Set<string>();
-  const MAX_FAILED_IMAGES = 200;
   const trackAlbumArtCache = new Map<number, string | null>();
   let albumMap = new Map<number, any>();
 
@@ -165,7 +171,31 @@
     }
   }
 
-  $: filteredTracks = tracks;
+  function isLocalTrack(track: Track): boolean {
+    return !track.source_type || track.source_type === "local";
+  }
+
+  let localOnly = false;
+  let hasLocalTracks = false;
+  let hasRemoteTracks = false;
+  $: {
+    hasLocalTracks = false;
+    hasRemoteTracks = false;
+    for (const t of tracks) {
+      if (isLocalTrack(t)) hasLocalTracks = true;
+      else hasRemoteTracks = true;
+      if (hasLocalTracks && hasRemoteTracks) break;
+    }
+  }
+  $: hasMixedSources = hasLocalTracks && hasRemoteTracks;
+  $: localOnlyActive = hasMixedSources && localOnly;
+  $: filteredTracks = localOnlyActive ? tracks.filter(isLocalTrack) : tracks;
+
+  function setLocalOnly(value: boolean) {
+    if (localOnly === value) return;
+    localOnly = value;
+    trackSelectionStore.resetAnchor();
+  }
 
   // When tracks prop changes, evict cache entries whose cover_url changed
   // (Subsonic loads covers async — track objects are replaced with updated cover_url)
@@ -237,8 +267,14 @@
       }
     } else {
       sortField = field;
-      // For date_added, default to descending (Recently added)
-      sortDirection = field === "date_added" ? "desc" : "asc";
+      // Default to descending for date_added, rating, year, and bitrate
+      sortDirection =
+        field === "date_added" ||
+        field === "rating" ||
+        field === "year" ||
+        field === "bitrate"
+          ? "desc"
+          : "asc";
     }
     trackSelectionStore.resetAnchor();
     persistSortState();
@@ -291,6 +327,22 @@
             case "date_added":
               valA = a.date_added || "";
               valB = b.date_added || "";
+              break;
+            case "rating":
+              valA = getTrackRating(a) ?? 0;
+              valB = getTrackRating(b) ?? 0;
+              break;
+            case "year":
+              valA = Number(getTrackYear(a) ?? 0);
+              valB = Number(getTrackYear(b) ?? 0);
+              break;
+            case "genre":
+              valA = (getTrackGenre(a) || "").toLowerCase();
+              valB = (getTrackGenre(b) || "").toLowerCase();
+              break;
+            case "bitrate":
+              valA = a.bitrate || 0;
+              valB = b.bitrate || 0;
               break;
           }
 
@@ -511,7 +563,6 @@
     }
     scrollParent?.removeEventListener("scroll", updateExternalMetrics);
     scrollParent = null;
-    failedImages.clear();
     trackAlbumArtCache.clear();
     albumMap.clear();
     availabilityCache.clear();
@@ -519,10 +570,6 @@
 
     resizeObserver?.disconnect();
     resizeObserver = undefined;
-
-    if (cleanupInterval) {
-      clearInterval(cleanupInterval);
-    }
 
     // Clean up drag listeners if component unmounts during drag
     if (cleanupDragListeners) {
@@ -537,28 +584,6 @@
       clearTimeout(justSwipedTimer);
     }
   });
-
-  // 6: cleanup interval
-  let cleanupInterval: number | undefined;
-
-  function startCleanupInterval() {
-    if (cleanupInterval || typeof window === "undefined") return;
-
-    cleanupInterval = window.setInterval(() => {
-      if (failedImages.size > MAX_FAILED_IMAGES) {
-        const toKeep = Array.from(failedImages).slice(-MAX_FAILED_IMAGES / 2);
-        failedImages.clear();
-        toKeep.forEach((src) => failedImages.add(src));
-        failedImages = failedImages;
-      }
-
-      // Stop interval if no failed images
-      if (failedImages.size === 0 && cleanupInterval) {
-        clearInterval(cleanupInterval);
-        cleanupInterval = undefined;
-      }
-    }, 300000);
-  }
 
   // Cached cover lookup - resolution itself lives in the shared resolver
   function getTrackAlbumArt(track: Track): string | null {
@@ -622,6 +647,7 @@
         sortedTracks,
         isUnavailable: getCachedUnavailable(track),
         variant: 'full',
+        surface: menuSurface,
         playlistId,
         queueTracks,
         playbackContext,
@@ -649,14 +675,27 @@
     openTrackContextMenu(rect.left, rect.bottom, track, index);
   }
 
-  function handleMobileShuffleAll() {
-    const list = queueTracks && queueTracks.length > 0 ? queueTracks : sortedTracks;
+  function handleMobilePlayAll() {
+    const list =
+      !localOnlyActive && queueTracks && queueTracks.length > 0
+        ? queueTracks
+        : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
-    shuffle.set(true);
+    const startIdx = list.findIndex((t) => t.id === playable[0].id);
+    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext, { shuffle: false });
+  }
+
+  function handleMobileShuffleAll() {
+    const list =
+      !localOnlyActive && queueTracks && queueTracks.length > 0
+        ? queueTracks
+        : sortedTracks;
+    const playable = list.filter((t) => !getCachedUnavailable(t));
+    if (playable.length === 0) return;
     const randomTrack = playable[Math.floor(Math.random() * playable.length)];
     const startIdx = list.findIndex((t) => t.id === randomTrack.id);
-    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext);
+    playTracks(list, startIdx >= 0 ? startIdx : 0, playbackContext, { shuffle: true });
   }
 
   function sortFieldLabel(field: SortField): string {
@@ -673,6 +712,14 @@
         return $_("trackList.duration");
       case "date_added":
         return $_("trackList.dateAdded");
+      case "rating":
+        return $_("metadata.field.Rating", { default: "Rating" });
+      case "year":
+        return $_("metadata.field.Year", { default: "Year" });
+      case "genre":
+        return $_("metadata.field.Genre", { default: "Genre" });
+      case "bitrate":
+        return $_("metadata.bitrate", { default: "Bitrate" });
       default:
         return $_("trackList.sort", { default: "Sort" });
     }
@@ -685,8 +732,12 @@
       { field: "title", label: $_("trackList.title") },
       { field: "artist", label: $_("sidebar.artists") },
       ...(showAlbum ? [{ field: "album" as SortField, label: $_("trackList.album") }] : []),
+      { field: "rating", label: $_("metadata.field.Rating", { default: "Rating" }) },
+      { field: "year", label: $_("metadata.field.Year", { default: "Year" }) },
+      { field: "genre", label: $_("metadata.field.Genre", { default: "Genre" }) },
+      { field: "bitrate", label: $_("metadata.bitrate", { default: "Bitrate" }) },
       { field: "duration", label: $_("trackList.duration") },
-      { field: "date_added", label: $_("trackList.dateAdded") },
+      ...(!onSaveTrack ? [{ field: "date_added" as SortField, label: $_("trackList.dateAdded") }] : []),
     ];
     contextMenu.set({
       visible: true,
@@ -714,6 +765,16 @@
               : undefined,
           action: () => toggleSort(field),
         })),
+        ...(hasMixedSources
+          ? [
+              { type: "separator" as const },
+              {
+                label: $_("trackList.localOnly", { default: "Local only" }),
+                icon: localOnlyActive ? "check" : "folder",
+                action: () => setLocalOnly(!localOnlyActive),
+              },
+            ]
+          : []),
       ],
     });
   }
@@ -749,7 +810,7 @@
   function handleBodyClick(e: MouseEvent) {
     if (justSwiped) return;
     const targetEl = e.target as HTMLElement;
-    if (targetEl.closest(".drag-handle, .row-more-btn, .track-artist, .col-album-cell")) {
+    if (targetEl.closest(".drag-handle, .row-more-btn, .row-save-btn, .track-artist, .col-album-cell")) {
       return;
     }
 
@@ -797,7 +858,11 @@
 
   function handleBodyDoubleClick(e: MouseEvent) {
     if ($isMobile || effectiveMultiSelectMode) return;
-    const row = (e.target as HTMLElement).closest(".track-row");
+    const targetEl = e.target as HTMLElement;
+    if (targetEl.closest(".drag-handle, .row-more-btn, .row-save-btn, .track-artist, .col-album-cell")) {
+      return;
+    }
+    const row = targetEl.closest(".track-row");
     if (!row) return;
 
     const trackId = parseInt(row.getAttribute("data-track-id") || "0");
@@ -835,7 +900,7 @@
   }) {
     if (effectiveMultiSelectMode || isDragging) return;
     const el = target instanceof HTMLElement ? target : null;
-    if (!el || el.closest(".drag-handle") || el.closest(".track-overflow-btn")) return;
+    if (!el || el.closest(".drag-handle, .track-overflow-btn, .row-more-btn, .row-save-btn")) return;
 
     const row = el.closest(".track-row");
     if (!row) return;
@@ -860,18 +925,14 @@
     openTrackContextMenu(clientX, clientY, track, trackIndex);
   }
 
-  function handleImageError(albumArt: string) {
-    if (failedImages.size >= MAX_FAILED_IMAGES) {
-      const toKeep = Array.from(failedImages).slice(-MAX_FAILED_IMAGES / 2);
-      failedImages.clear();
-      toKeep.forEach((src) => failedImages.add(src));
-    }
-
-    failedImages.add(albumArt);
-    failedImages = failedImages;
-
-    // Start cleanup interval if needed
-    startCleanupInterval();
+  function handleImageError(albumArt: string, track: Track) {
+    markImageFailed(albumArt);
+    void requestCoverFallback(albumArt, {
+      type: "track",
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+    });
   }
 
   // ── Drag and drop for playlist reordering ──
@@ -880,6 +941,8 @@
   let isDragging = false;
   let dragGhost: HTMLElement | null = null;
   let dragGrabOffsetY = 0;
+  let dragGhostBaseTop = 0;
+  let dragGhostOffsetY = 0;
   let dragRowHeight = 48;
 
   /** Per-row translateY in px, keyed by actual track index. */
@@ -902,6 +965,8 @@
     const rect = sourceRow.getBoundingClientRect();
     dragRowHeight = rect.height;
     dragGrabOffsetY = clientY - rect.top;
+    dragGhostBaseTop = rect.top;
+    dragGhostOffsetY = 0;
 
     const ghost = sourceRow.cloneNode(true) as HTMLElement;
     ghost.classList.remove("dragging", "drag-over", "playing", "selected");
@@ -916,11 +981,11 @@
       `opacity: 0.95`,
       `border-radius: var(--radius-md, 8px)`,
       `box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.25)`,
-      `transform: rotate(1.5deg) scale(1.02)`,
+      `transform: translate3d(0, 0, 0) rotate(1.5deg) scale(1.02)`,
       `transform-origin: center center`,
       `background: var(--bg-highlight)`,
       `transition: none`,
-      `will-change: top`,
+      `will-change: transform`,
     ].join('; ');
     document.body.appendChild(ghost);
     return ghost;
@@ -959,7 +1024,8 @@
 
     // Move ghost
     if (dragGhost) {
-      dragGhost.style.top = `${e.clientY - dragGrabOffsetY}px`;
+      dragGhostOffsetY = e.clientY - dragGrabOffsetY - dragGhostBaseTop;
+      dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) rotate(1.5deg) scale(1.02)`;
     }
 
     // Compute target index from pointer position relative to the scroll container.
@@ -985,7 +1051,7 @@
     if (dragGhost) {
       dragGhost.style.transition = 'opacity 120ms ease, transform 120ms ease';
       dragGhost.style.opacity = '0';
-      dragGhost.style.transform = 'scale(0.96)';
+      dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) scale(0.96)`;
       const g = dragGhost;
       setTimeout(() => g.remove(), 130);
       dragGhost = null;
@@ -1032,6 +1098,7 @@
   let swipingInner: HTMLElement | null = null;
   let swipeTrackId: number | null = null;
   let swipeCommitted = false;
+  let swipeReadyHapticSent = false;
   let justSwiped = false;
   let justSwipedTimer: ReturnType<typeof setTimeout> | null = null;
   const SWIPE_THRESHOLD = 80; // px to trigger add-to-queue
@@ -1041,13 +1108,14 @@
   function handleSwipeTouchStart(e: TouchEvent) {
     if (!$isMobile || effectiveMultiSelectMode) return;
     // Don't swipe on drag handles or overflow button
-    if ((e.target as HTMLElement).closest(".drag-handle, .row-more-btn")) return;
+    if ((e.target as HTMLElement).closest(".drag-handle, .row-more-btn, .row-save-btn")) return;
 
     const touch = e.touches[0];
     swipeStartX = touch.clientX;
     swipeStartY = touch.clientY;
     swipeDeltaX = 0;
     swipeCommitted = false;
+    swipeReadyHapticSent = false;
 
     const row = (e.target as HTMLElement).closest(".track-row") as HTMLElement | null;
     if (row) {
@@ -1090,6 +1158,7 @@
     // Only right-swipe
     if (dx < 0) {
       swipeDeltaX = 0;
+      swipeReadyHapticSent = false;
       if (swipingInner) swipingInner.style.transform = "";
       swipingRow.classList.remove("swipe-queue-ready");
       return;
@@ -1105,10 +1174,15 @@
       swipeRafId = requestAnimationFrame(flushSwipeTransform);
     }
 
-    // Visual feedback: change bg when past threshold
+    // Visual & haptic feedback when crossing threshold
     if (swipeDeltaX >= SWIPE_THRESHOLD) {
+      if (!swipeReadyHapticSent) {
+        swipeReadyHapticSent = true;
+        hapticImpact("light");
+      }
       swipingRow.classList.add("swipe-queue-ready");
     } else {
+      swipeReadyHapticSent = false;
       swipingRow.classList.remove("swipe-queue-ready");
     }
   }
@@ -1426,19 +1500,36 @@
         ? currentState.focusedIndex
         : (activeRowIndex !== null && !Number.isNaN(activeRowIndex) ? activeRowIndex : null);
 
-    // D-Pad Left/Right between track row and its overflow menu button on mobile/TV
-    if (($isMobile || $isTV) && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
-      if (e.key === "ArrowRight" && activeRow && !activeEl?.closest(".row-more-btn")) {
-        const moreBtn = activeRow.querySelector<HTMLButtonElement>(".row-more-btn");
-        if (moreBtn) {
+    // D-Pad Left/Right between track row, save button (if enabled), and overflow menu button on mobile/TV
+    if (($isMobile || $isTV) && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && activeRow) {
+      const saveBtn = activeRow.querySelector<HTMLButtonElement>(".row-save-btn:not(:disabled)");
+      const moreBtn = activeRow.querySelector<HTMLButtonElement>(".row-more-btn");
+      const inSave = !!activeEl?.closest(".row-save-btn");
+      const inMore = !!activeEl?.closest(".row-more-btn");
+
+      if (e.key === "ArrowRight") {
+        if (!inSave && !inMore) {
+          const target = saveBtn || moreBtn;
+          if (target) {
+            e.preventDefault();
+            target.focus();
+            return;
+          }
+        } else if (inSave && moreBtn) {
           e.preventDefault();
           moreBtn.focus();
           return;
         }
-      } else if (e.key === "ArrowLeft" && activeEl?.closest(".row-more-btn") && activeRow) {
-        e.preventDefault();
-        activeRow.focus();
-        return;
+      } else if (e.key === "ArrowLeft") {
+        if (inMore) {
+          e.preventDefault();
+          (saveBtn || activeRow).focus();
+          return;
+        } else if (inSave) {
+          e.preventDefault();
+          activeRow.focus();
+          return;
+        }
       }
     }
 
@@ -1453,6 +1544,10 @@
             if ($currentTrack?.id === focusedTrack.id) {
               togglePlay();
             } else {
+              if (onPlayTrack) {
+                onPlayTrack(focusedTrack, currentFocused, sortedTracks);
+                return;
+              }
               if (queueTracks) {
                 const globalIndex = queueTracks.findIndex((t) => t.id === focusedTrack.id);
                 if (globalIndex !== -1) {
@@ -1476,6 +1571,10 @@
         const focusedTrack = sortedTracks[currentFocused];
         if (focusedTrack && !getCachedUnavailable(focusedTrack)) {
           e.preventDefault();
+          if (onPlayTrack) {
+            onPlayTrack(focusedTrack, currentFocused, sortedTracks);
+            return;
+          }
           if (queueTracks) {
             const globalIndex = queueTracks.findIndex((t) => t.id === focusedTrack.id);
             if (globalIndex !== -1) {
@@ -1559,22 +1658,61 @@
 {/if}
 
 <div class="track-list" class:external-scroll={externalScroll} bind:this={rootElement}>
-  {#if !$isMobile && showToolbar}
-    <div class="list-toolbar">
-      <span class="toolbar-hint"
-        >{showAdvancedMetadata
-          ? $_('trackList.detailsShown')
-          : $_('trackList.minimalView')}</span
-      >
-      <button
-        class="advanced-toggle"
-        title={$_('trackList.toggleMetadataTitle')}
-        on:click={() => {
-          showAdvancedMetadata = !showAdvancedMetadata;
-        }}
-      >
-        {showAdvancedMetadata ? $_('trackList.hideDetails') : $_('trackList.showDetails')}
-      </button>
+  {#if !$isMobile && (showToolbar || hasMixedSources)}
+    <div class="list-toolbar" class:has-source-filter={hasMixedSources}>
+      {#if hasMixedSources}
+        <div
+          class="source-filter"
+          role="group"
+          aria-label={$_('trackList.sourceFilter', { default: 'Track source filter' })}
+        >
+          <button
+            type="button"
+            class="source-filter-btn"
+            class:active={!localOnlyActive}
+            aria-pressed={!localOnlyActive}
+            on:click={() => setLocalOnly(false)}
+          >
+            {$_('common.all', { default: 'All' })}
+          </button>
+          <button
+            type="button"
+            class="source-filter-btn"
+            class:active={localOnlyActive}
+            aria-pressed={localOnlyActive}
+            on:click={() => setLocalOnly(true)}
+          >
+            <Icon name="folder" size={12} />
+            <span>{$_('trackList.localOnly', { default: 'Local' })}</span>
+          </button>
+        </div>
+      {/if}
+      {#if showToolbar}
+        <div class="toolbar-right">
+          <span class="toolbar-hint"
+            >{showAdvancedMetadata
+              ? $_('trackList.detailsShown')
+              : $_('trackList.minimalView')}</span
+          >
+          <button
+            type="button"
+            class="advanced-toggle"
+            title={$_('trackList.sort', { default: 'Sort' })}
+            on:click|stopPropagation={openMobileSortMenu}
+          >
+            {sortField ? `${sortFieldLabel(sortField)} ${sortDirection === 'asc' ? '▲' : '▼'}` : $_('trackList.sort', { default: 'Sort' })}
+          </button>
+          <button
+            class="advanced-toggle"
+            title={$_('trackList.toggleMetadataTitle')}
+            on:click={() => {
+              showAdvancedMetadata = !showAdvancedMetadata;
+            }}
+          >
+            {showAdvancedMetadata ? $_('trackList.hideDetails') : $_('trackList.showDetails')}
+          </button>
+        </div>
+      {/if}
     </div>
   {:else if showMobileActionBar && sortedTracks.length > 0}
     <div class="mobile-track-bar">
@@ -1614,23 +1752,43 @@
           </button>
         </div>
       {:else}
-        <button
-          type="button"
-          class="mobile-bar-btn primary-pill"
-          on:click={handleMobileShuffleAll}
-        >
-          <Icon name="shuffle" size={16} />
-          <span>{$_("liked.shuffle")}</span>
-        </button>
+        <div class="mobile-bar-actions">
+          <button
+            type="button"
+            class="mobile-bar-btn primary-pill"
+            on:click={handleMobilePlayAll}
+          >
+            <Icon name="play" size={16} />
+            <span>{$_("artist.playAll")}</span>
+          </button>
+          <button
+            type="button"
+            class="mobile-bar-btn"
+            on:click={handleMobileShuffleAll}
+          >
+            <Icon name="shuffle" size={16} />
+            <span>{$_("liked.shuffle")}</span>
+          </button>
+        </div>
         <div class="mobile-bar-actions">
           <button
             type="button"
             class="mobile-bar-btn"
-            class:active={sortField !== null}
+            class:active={sortField !== null || localOnlyActive}
             on:click|stopPropagation={openMobileSortMenu}
           >
             <Icon name="arrow-up-down" size={16} />
-            <span>{sortField ? sortFieldLabel(sortField) : $_("trackList.sort", { default: "Sort" })}</span>
+            <span>
+              {#if localOnlyActive && sortField}
+                {sortFieldLabel(sortField)} · {$_("trackList.localOnlyShort", { default: "Local" })}
+              {:else if localOnlyActive}
+                {$_("trackList.localOnlyShort", { default: "Local" })}
+              {:else if sortField}
+                {sortFieldLabel(sortField)}
+              {:else}
+                {$_("trackList.sort", { default: "Sort" })}
+              {/if}
+            </span>
           </button>
           <button
             type="button"
@@ -1657,6 +1815,7 @@
     {toggleSort}
     {allowMultiSelectEntry}
     {onEnterMultiSelect}
+    hasSaveAction={!!onSaveTrack}
   />
 
   <!-- Virtualized scrolling container -->
@@ -1670,6 +1829,7 @@
       class:mobile-album={mobileViewMode === "album"}
       class:mobile-playlist={mobileViewMode === "playlist"}
       class:mobile-library={mobileViewMode === "library"}
+      class:has-save-action={!!onSaveTrack}
       class:is-dragging={isDragging}
       on:scroll={handleScroll}
       on:click={handleBodyClick}
@@ -1690,13 +1850,14 @@
           class="virtual-content"
           style="top: {Math.round(virtualScrollState.offsetY)}px;"
         >
-          {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (track.id)}
+          {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (`${track.id}-${virtualScrollState.startIndex + index}`)}
             {@const actualIndex = virtualScrollState.startIndex + index}
+            {@const effectiveAlbumArt = albumArt ? ($coverFallbackUrls[albumArt] || albumArt) : null}
             {@const isSelected = effectiveMultiSelectMode ? $multiSelect.selectedTrackIds.has(track.id) : $trackSelectionStore.selectedTrackIds.has(track.id)}
             {@const isFocused = $trackSelectionStore.focusedIndex === actualIndex}
             <TrackListRow
               {track}
-              {albumArt}
+              albumArt={effectiveAlbumArt}
               {unavailable}
               {formattedDate}
               {actualIndex}
@@ -1707,7 +1868,7 @@
               multiSelectMode={effectiveMultiSelectMode}
               {playingTrackId}
               isPlaying={$isPlaying}
-              {failedImages}
+              failedImages={$failedImageUrls}
               {showAdvancedMetadata}
               isDragging={draggedIndex === actualIndex}
               isDragOver={dragOverIndex === actualIndex}
@@ -1715,6 +1876,9 @@
               onPointerDown={handlePointerDown}
               onImageError={handleImageError}
               onMoreClick={handleRowMoreClick}
+              {onSaveTrack}
+              isSaved={isTrackSaved ? isTrackSaved(track) : false}
+              isSaving={savingTrackKey !== null && (track.external_id === savingTrackKey || String(track.id) === savingTrackKey)}
             />
           {/each}
         </div>
@@ -1805,6 +1969,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: var(--spacing-sm);
     padding: var(--spacing-xs) var(--spacing-md);
     min-height: 48px;
@@ -1950,6 +2115,52 @@
     padding: 6px var(--spacing-md) 0;
   }
 
+  .list-toolbar.has-source-filter {
+    justify-content: space-between;
+  }
+
+  .toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  .source-filter {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--bg-highlight, rgba(255, 255, 255, 0.06));
+    border: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .source-filter-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: var(--radius-full, 9999px);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-medium);
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+  }
+
+  .source-filter-btn:hover:not(.active) {
+    color: var(--text-primary);
+  }
+
+  .source-filter-btn.active {
+    background: var(--bg-elevated, var(--bg-base));
+    color: var(--text-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+
   .toolbar-hint {
     font-size: 0.72rem;
     color: var(--text-subdued);
@@ -1963,7 +2174,7 @@
     padding: 2px 8px;
     font-size: var(--font-size-xs);
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .advanced-toggle:hover {
@@ -1995,6 +2206,12 @@
   :global(.list-header.no-album.with-drag) { grid-template-columns: 32px 40px 1fr 80px 140px; }
   :global(.list-header.multiselect) { grid-template-columns: 40px 40px 1fr 1fr 80px 140px; }
   :global(.list-header.multiselect.no-album) { grid-template-columns: 40px 40px 1fr 80px 140px; }
+  :global(.list-header.has-save-action) { grid-template-columns: 40px 1fr 1fr 80px 64px; }
+  :global(.list-header.has-save-action.with-drag) { grid-template-columns: 32px 40px 1fr 1fr 80px 64px; }
+  :global(.list-header.has-save-action.no-album) { grid-template-columns: 40px 1fr 80px 64px; }
+  :global(.list-header.has-save-action.no-album.with-drag) { grid-template-columns: 32px 40px 1fr 80px 64px; }
+  :global(.list-header.has-save-action.multiselect) { grid-template-columns: 40px 40px 1fr 1fr 80px 64px; }
+  :global(.list-header.has-save-action.multiselect.no-album) { grid-template-columns: 40px 40px 1fr 80px 64px; }
 
   :global(.col-header) {
     background: none; border: none; padding: 0; font: inherit; color: inherit;
@@ -2046,6 +2263,12 @@
   .list-body.no-album.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 80px 140px; }
   .list-body.multiselect :global(.track-row) { grid-template-columns: 40px 40px 1fr 1fr 80px 140px; }
   .list-body.multiselect.no-album :global(.track-row) { grid-template-columns: 40px 40px 1fr 80px 140px; }
+  .list-body.has-save-action :global(.track-row) { grid-template-columns: 40px 1fr 1fr 80px 64px; }
+  .list-body.has-save-action.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 1fr 80px 64px; }
+  .list-body.has-save-action.no-album :global(.track-row) { grid-template-columns: 40px 1fr 80px 64px; }
+  .list-body.has-save-action.no-album.with-drag :global(.track-row) { grid-template-columns: 32px 40px 1fr 80px 64px; }
+  .list-body.has-save-action.multiselect :global(.track-row) { grid-template-columns: 40px 40px 1fr 1fr 80px 64px; }
+  .list-body.has-save-action.multiselect.no-album :global(.track-row) { grid-template-columns: 40px 40px 1fr 80px 64px; }
 
   :global(.track-row.selected) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.16); }
   :global(.track-row.selected:hover) { background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.22); }
@@ -2070,7 +2293,7 @@
   :global(.drag-handle) {
     display: flex; align-items: center; justify-content: center;
     width: 24px; height: 24px; color: var(--text-subdued); cursor: grab; opacity: 0;
-    transition: all var(--transition-fast); flex-shrink: 0;
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast); flex-shrink: 0;
     user-select: none; -webkit-user-select: none; touch-action: none;
   }
   :global(.track-row:hover .drag-handle) { opacity: 1; }
@@ -2135,6 +2358,69 @@
   :global(.col-album-cell:hover:not(:disabled)) { color: var(--text-primary); text-decoration: underline; cursor: pointer; }
   :global(.col-duration) { text-align: right; font-size: var(--font-size-base); color: var(--text-subdued); display: flex; align-items: center; justify-content: flex-end; }
   :global(.col-date-added) { text-align: right; font-size: var(--font-size-sm); color: var(--text-subdued); display: flex; align-items: center; justify-content: flex-end; }
+  :global(.row-save-btn) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: var(--radius-full);
+    border: none;
+    background: transparent;
+    color: var(--text-subdued);
+    cursor: pointer;
+    transition: color var(--transition-fast), background-color var(--transition-fast);
+  }
+  :global(.row-save-btn:hover:not(:disabled)) {
+    color: var(--text-primary);
+    background-color: var(--bg-highlight, rgba(255, 255, 255, 0.08));
+  }
+  :global(.row-save-btn.saved) {
+    color: var(--accent-primary);
+    cursor: default;
+  }
+  :global(.row-save-btn:disabled:not(.saved)) {
+    cursor: wait;
+    opacity: 0.7;
+  }
+  :global(.row-save-btn:focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+  :global(.row-save-spinner) {
+    width: 14px;
+    height: 14px;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    border-top-color: var(--accent-primary);
+    border-radius: 50%;
+    animation: row-save-spin 0.7s linear infinite;
+  }
+  @keyframes row-save-spin {
+    to { transform: rotate(360deg); }
+  }
+  :global(html.layout-mobile .mobile-row-actions) {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0;
+    margin-right: -4px;
+  }
+  :global(html.layout-mobile .row-save-btn) {
+    width: 36px;
+    height: 44px;
+    min-width: 36px;
+    min-height: 44px;
+  }
+  :global(html.layout-mobile .mobile-row-actions .row-more-btn) {
+    width: 40px;
+    min-width: 40px;
+  }
+  :global(html.layout-mobile .row-save-btn:active:not(:disabled)) {
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
+  }
 
   .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--spacing-xl); color: var(--text-subdued); text-align: center; gap: var(--spacing-sm); height: 100%; }
   .empty-state h3 { font-size: 1.25rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); }
@@ -2156,7 +2442,7 @@
     opacity: 1;
     pointer-events: auto;
   }
-  :global(.custom-checkbox) { width: 20px; height: 20px; border: 2px solid var(--border-color); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; transition: all var(--transition-fast); background-color: transparent; position: relative; }
+  :global(.custom-checkbox) { width: 20px; height: 20px; border: 2px solid var(--border-color); border-radius: var(--radius-sm); display: flex; align-items: center; justify-content: center; transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast); background-color: transparent; position: relative; }
   :global(.custom-checkbox:hover) { border-color: var(--accent-primary); background-color: rgba(var(--accent-primary-rgb, 29, 185, 84), 0.1); }
   :global(.custom-checkbox.checked) { background-color: var(--accent-primary); border-color: var(--accent-primary); }
   :global(.custom-checkbox.indeterminate) { background-color: var(--accent-primary); border-color: var(--accent-primary); }
@@ -2462,6 +2748,48 @@
   :global(html.layout-wide-mobile) .list-body.mobile-library.multiselect:not(.no-album) :global(.track-row-inner),
   :global(html.layout-tv) .list-body.mobile-library.multiselect:not(.no-album) :global(.track-row-inner) {
     grid-template-columns: 44px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto 44px;
+  }
+
+  /* Save-action column overrides (placed last so they win over base mobile/wide/TV grids) */
+  :global(html.layout-mobile) .list-body.mobile-album.has-save-action :global(.track-row-inner) {
+    grid-template-columns: 32px 1fr auto auto;
+  }
+  :global(html.layout-mobile) .list-body.mobile-album.has-save-action.with-drag :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-album.has-save-action.multiselect :global(.track-row-inner) {
+    grid-template-columns: 44px 32px 1fr auto auto;
+  }
+  :global(html.layout-mobile) .list-body.mobile-playlist.has-save-action :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action :global(.track-row-inner) {
+    grid-template-columns: 48px 1fr auto auto;
+  }
+  :global(html.layout-mobile) .list-body.mobile-playlist.has-save-action.with-drag :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-playlist.has-save-action.multiselect :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action.with-drag :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action.multiselect :global(.track-row-inner),
+  :global(html.layout-mobile) .list-body.mobile-library.has-save-action.multiselect.no-album :global(.track-row-inner) {
+    grid-template-columns: 44px 48px 1fr auto auto;
+  }
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.has-save-action:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.has-save-action:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.has-save-action:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.has-save-action:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 48px minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+  }
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.has-save-action.with-drag:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-playlist.has-save-action.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-playlist.has-save-action.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-wide-mobile) .list-body.mobile-library.has-save-action.multiselect:not(.no-album) :global(.track-row-inner),
+  :global(html.layout-tv) .list-body.mobile-library.has-save-action.multiselect:not(.no-album) :global(.track-row-inner) {
+    grid-template-columns: 44px 48px minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+  }
+  :global(html.layout-mobile .row-save-btn:focus-visible) {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+    background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));
+    color: var(--text-primary);
   }
 
   :global(html.layout-mobile .track-row.swipe-queue-added .swipe-bg .swipe-icon-check) { display: inline-flex; }

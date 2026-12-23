@@ -13,12 +13,13 @@
     import { pinnedItems } from "$lib/stores/pinned";
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
-    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, addToQueue, currentPlaylistId, isPlaying, togglePlay } from "$lib/stores/player";
     import EmptyState from "./EmptyState.svelte";
     import { goToPlaylists, goToTracksMultiSelect, activeHeroKey } from "$lib/stores/view";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import { longpress } from "$lib/actions/longpress";
     import { loadPlaylists, playlists, playlistPendingTracks, drainPendingTracks } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { multiSelect } from "$lib/stores/multiselect";
     import TrackList from "./track-list/TrackList.svelte";
     import {
@@ -274,13 +275,12 @@
 
     function handleShufflePlay() {
         if (tracks.length === 0 || !playlist) return;
-        shuffle.set(true);
         const randomIndex = Math.floor(Math.random() * tracks.length);
         playTracks(tracks, randomIndex, {
             type: "playlist",
             playlistId,
             displayName: playlist.name,
-        });
+        }, { shuffle: true });
     }
 
     function handlePlayAll() {
@@ -289,7 +289,7 @@
                 type: "playlist",
                 playlistId: playlistId,
                 displayName: playlist?.name ?? "Playlist",
-            });
+            }, { shuffle: false });
         }
     }
 
@@ -571,11 +571,21 @@
                 aria-label={hasCustomCover ? $_("playlist.changeCoverTooltip") : $_("playlist.addCoverTooltip")}
                 on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); coverInput?.click(); } }}
             >
-                <img
-                    src={coverSrc}
-                    alt={$_("playlist.coverAlt")}
-                    class="cover-image"
-                />
+                {#if coverSrc && !$failedImageUrls.has(coverSrc)}
+                    <img
+                        src={coverSrc}
+                        alt={$_("playlist.coverAlt")}
+                        class="cover-image"
+                        on:load={() => clearImageFailed(coverSrc)}
+                        on:error={() => markImageFailed(coverSrc)}
+                    />
+                {:else}
+                    <img
+                        src={generateSvgCover(playlist?.name || "Playlist")}
+                        alt={$_("playlist.coverAlt")}
+                        class="cover-image"
+                    />
+                {/if}
                 <input
                     type="file"
                     accept="image/*"
@@ -1107,7 +1117,7 @@
         align-items: center;
         justify-content: center;
         color: white;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         border: 1px solid rgba(255, 255, 255, 0.15);
     }
 
@@ -1264,16 +1274,11 @@
         -webkit-touch-callout: none;
     }
 
-    :global(html.layout-mobile) .sticky-top-bar {
-        padding-top: var(--safe-area-top, 0px);
-        height: calc(56px + var(--safe-area-top, 0px));
-    }
-
     :global(html.layout-mobile) .playlist-header {
         flex-direction: column;
         align-items: stretch;
         text-align: left;
-        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        padding: calc(56px + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
     }
 

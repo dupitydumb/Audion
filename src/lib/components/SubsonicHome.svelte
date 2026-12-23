@@ -4,6 +4,7 @@
     import Icon from "$lib/components/Icon.svelte";
     import MediaCard from "$lib/components/MediaCard.svelte";
     import TrackList from "$lib/components/track-list/TrackList.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import {
         subsonicConfig,
         subsonicConnected,
@@ -367,7 +368,7 @@
                         </button>
                     </div>
                     <div class="shelf-row">
-                        {#each serverPlaylists as pl (pl.id)}
+                        {#each serverPlaylists as pl, i (`${pl.id}-${i}`)}
                             {@const thumb = getPlaylistThumb(pl.cover_url, $subsonicCoverCache)}
                             {@const count = $playlistTrackCounts[pl.id] ?? 0}
                             <div class="shelf-card">
@@ -378,8 +379,15 @@
                                     on:play={() => goToPlaylistDetail(pl.id, pl.name)}
                                 >
                                     <svelte:fragment slot="cover">
-                                        {#if thumb}
-                                            <img src={thumb} alt={pl.name} loading="lazy" decoding="async" />
+                                        {#if thumb && !$failedImageUrls.has(thumb)}
+                                            <img
+                                                src={thumb}
+                                                alt={pl.name}
+                                                loading="lazy"
+                                                decoding="async"
+                                                on:load={() => clearImageFailed(thumb)}
+                                                on:error={() => markImageFailed(thumb)}
+                                            />
                                         {:else}
                                             <div class="card-placeholder">
                                                 <Icon name="list-music" size={38} />
@@ -411,7 +419,7 @@
                             <h2>{shelf.title}</h2>
                         </div>
                         <div class="shelf-row">
-                            {#each shelf.items as alb (alb.id)}
+                            {#each shelf.items as alb, i (`${alb.id}-${i}`)}
                                 {@const cover = getSummaryCover(alb, $subsonicCoverCache)}
                                 {@const matchesCurrent = !!$currentTrack?.album && $currentTrack.album.trim().toLowerCase() === alb.name.trim().toLowerCase()}
                                 <div class="shelf-card">
@@ -425,8 +433,15 @@
                                         on:pause={togglePlay}
                                     >
                                         <svelte:fragment slot="cover">
-                                            {#if cover}
-                                                <img src={cover} alt={alb.name} loading="lazy" decoding="async" />
+                                            {#if cover && !$failedImageUrls.has(cover)}
+                                                <img
+                                                    src={cover}
+                                                    alt={alb.name}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    on:load={() => clearImageFailed(cover)}
+                                                    on:error={() => markImageFailed(cover)}
+                                                />
                                             {:else}
                                                 <div class="card-placeholder">
                                                     <Icon name="disc" size={38} />
@@ -495,7 +510,7 @@
                             <h2>Artists</h2>
                         </div>
                         <div class="artist-chip-row">
-                            {#each searchArtists as art (art.id)}
+                            {#each searchArtists as art, i (`${art.id}-${i}`)}
                                 <button
                                     type="button"
                                     class="artist-chip"

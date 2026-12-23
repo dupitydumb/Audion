@@ -17,6 +17,7 @@
   // via a hover reveal checkbox in the leading corner
   export let allowMultiSelectEntry = false;
   export let onEnterMultiSelect: (() => void) | undefined = undefined;
+  export let hasSaveAction = false;
 </script>
 
 <header
@@ -24,6 +25,7 @@
   class:no-album={!showAlbum}
   class:with-drag={playlistId !== null}
   class:multiselect={multiSelectMode}
+  class:has-save-action={hasSaveAction}
   style={`--scrollbar-width: ${scrollbarWidth}px`}
 >
   {#if multiSelectMode}
@@ -134,13 +136,19 @@
       <span class="sort-icon">{sortDirection === "asc" ? "▲" : "▼"}</span>
     {/if}
   </button>
-  <button
-    class="col-header col-date-added sortable"
-    on:click={() => toggleSort("date_added")}
-  >
-    {$_('trackList.dateAdded')}
-    {#if sortField === "date_added"}
-      <span class="sort-icon">{sortDirection === "asc" ? "▲" : "▼"}</span>
-    {/if}
-  </button>
+  {#if hasSaveAction}
+    <span class="col-header col-date-added">
+      {$_('common.save', { default: 'Save' })}
+    </span>
+  {:else}
+    <button
+      class="col-header col-date-added sortable"
+      on:click={() => toggleSort("date_added")}
+    >
+      {$_('trackList.dateAdded')}
+      {#if sortField === "date_added"}
+        <span class="sort-icon">{sortDirection === "asc" ? "▲" : "▼"}</span>
+      {/if}
+    </button>
+  {/if}
 </header>

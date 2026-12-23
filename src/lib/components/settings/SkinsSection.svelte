@@ -309,7 +309,7 @@
             </div>
           {:else}
             <div class="skins-grid">
-              {#each $localSkins as skin (skin.path || skin.id)}
+              {#each $localSkins as skin, i (`${skin.path || skin.id}-${i}`)}
                 {@const isActive = $theme.skinName === skin.name}
                 <div
                   class="skin-card"

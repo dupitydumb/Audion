@@ -70,6 +70,9 @@
     MoreHorizontal,
     Shield,
     Radio,
+    Wifi,
+    QrCode,
+    Camera,
     Flame,
     Compass,
     Library,
@@ -205,6 +208,9 @@
     | 'more-horizontal'
     | 'shield'
     | 'radio'
+    | 'wifi'
+    | 'qr-code'
+    | 'camera'
     | 'flame'
     | 'compass'
     | 'library'
@@ -326,6 +332,9 @@
     'more-horizontal': MoreHorizontal,
     shield: Shield,
     radio: Radio,
+    wifi: Wifi,
+    'qr-code': QrCode,
+    camera: Camera,
     flame: Flame,
     compass: Compass,
     library: Library,

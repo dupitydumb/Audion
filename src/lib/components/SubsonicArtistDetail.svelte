@@ -4,6 +4,7 @@
   import Icon from '$lib/components/Icon.svelte';
   import { subsonicGetArtist, subsonicGetCoverUrl } from '$lib/stores/subsonic';
   import { goBack, goToSubsonicAlbum } from '$lib/stores/view';
+  import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
   import type { SubsonicAlbumSummary } from '$lib/stores/subsonic';
 
   export let id: string | undefined;
@@ -79,19 +80,22 @@
     {:else}
       <h2 class="section-heading">{$_('subsonic.albums', { default: 'Albums' })}</h2>
       <div class="album-grid">
-        {#each albums as album (album.id)}
+        {#each albums as album, i (`${album.id}-${i}`)}
+          {@const albumCover = albumCovers.get(album.id)}
           <button
             class="album-card"
             on:click={() => goToSubsonicAlbum(album.id, album.name)}
           >
             <div class="card-cover">
-              {#if albumCovers.get(album.id)}
+              {#if albumCover && !$failedImageUrls.has(albumCover)}
                 <img
-                  src={albumCovers.get(album.id)}
+                  src={albumCover}
                   alt={album.name}
                   class="cover-img"
                   loading="lazy"
                   decoding="async"
+                  on:load={() => clearImageFailed(albumCover)}
+                  on:error={() => markImageFailed(albumCover)}
                 />
               {:else}
                 <div class="cover-placeholder">

@@ -76,6 +76,12 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
         // note: the very first notification tap after a cold play could pick the wrong direction
         @Volatile
         var lastKnownIsPlaying = false
+
+        // Only keep the WebView resumed during background playback when HTML5 <audio>
+        // or JS-resolved streaming track transitions are active; local native Rust
+        // playback handles auto-advance natively without WebView.
+        @Volatile
+        var requiresWebViewInBackground = false
     }
 
     private var mediaSession: MediaSessionCompat? = null
@@ -329,7 +335,7 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     }
                     "position" -> {
                         currentPositionSecs = obj.optDouble("positionSecs", currentPositionSecs)
-                        applyNotificationState(null)
+                        updatePlaybackStateOnly()
                     }
                     "playbackState" -> {
                         lastKnownIsPlaying = obj.optBoolean("isPlaying", lastKnownIsPlaying)
@@ -347,6 +353,26 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 Log.e(TAG, "onNativeAudioEvent: failed to parse $json", e)
             }
         }
+    }
+
+    private fun updatePlaybackStateOnly() {
+        val positionMs = (currentPositionSecs * 1000.0).toLong().coerceAtLeast(0L)
+        val stateBuilder = PlaybackStateCompat.Builder()
+            .setActions(
+                PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                PlaybackStateCompat.ACTION_STOP or
+                PlaybackStateCompat.ACTION_SEEK_TO or
+                PlaybackStateCompat.ACTION_SET_SHUFFLE_MODE or
+                PlaybackStateCompat.ACTION_SET_REPEAT_MODE
+            )
+            .setState(
+                if (lastKnownIsPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED,
+                positionMs,
+                1f
+            )
+        mediaSession?.setPlaybackState(stateBuilder.build())
     }
 
     private fun applyNotificationState(artUrlOverride: String?) {

@@ -17,8 +17,20 @@
   import { onDestroy } from "svelte";
   import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
   import { pinnedItems, isPinned } from "$lib/stores/pinned";
+  import {
+    getArtistGridSort,
+    setArtistGridSort,
+    type ArtistSortMode,
+  } from "$lib/stores/gridSort";
   import { buildArtistContextMenu } from "$lib/menus/contextMenus";
-  import { resolveArtistPicture } from "$lib/plugins/artist-picture";
+  import {
+    artistPictureCache,
+    getCachedArtistPicture,
+    resolveArtistPicture,
+    resolveArtistPictureFallback,
+  } from "$lib/plugins/artist-picture";
+  import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
+  import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
   let currentScrollTop = getScroll("artists");
 
@@ -36,15 +48,20 @@
   $: playing = $isPlaying;
   $: pausedArtistName = !playing ? playingArtistName : null;
 
-  // Mobile sort state
-  type ArtistSortMode = "default" | "name-asc" | "name-desc" | "tracks-desc";
-  let artistSortMode: ArtistSortMode = "default";
+  // Sort state (persisted across page navigation)
+  let artistSortMode: ArtistSortMode = getArtistGridSort();
+
+  function updateArtistSortMode(mode: ArtistSortMode) {
+    artistSortMode = mode;
+    setArtistGridSort(mode);
+  }
 
   function artistSortLabel(mode: ArtistSortMode): string {
     switch (mode) {
       case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
       case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
       case "tracks-desc": return $_("artist.mostSongs", { default: "Most Songs" });
+      case "recent-modified": return $_("sort.recentlyModified", { default: "Recently Modified" });
       default: return $_("trackList.sort", { default: "Sort" });
     }
   }
@@ -53,13 +70,14 @@
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     contextMenu.set({
       visible: true,
-      x: rect.right - 160,
+      x: rect.right - 170,
       y: rect.bottom + 6,
       items: [
-        { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => { artistSortMode = "default"; } },
-        { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => { artistSortMode = "name-asc"; } },
-        { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => { artistSortMode = "name-desc"; } },
-        { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: "music", action: () => { artistSortMode = "tracks-desc"; } },
+        { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => updateArtistSortMode("default") },
+        { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => updateArtistSortMode("name-asc") },
+        { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => updateArtistSortMode("name-desc") },
+        { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: "music", action: () => updateArtistSortMode("tracks-desc") },
+        { label: $_("sort.recentlyModified", { default: "Recently Modified" }), icon: "clock", action: () => updateArtistSortMode("recent-modified") },
       ],
     });
   }
@@ -73,6 +91,8 @@
       list.sort((a, b) => b.name.localeCompare(a.name));
     } else if (artistSortMode === "tracks-desc") {
       list.sort((a, b) => (b.track_count ?? 0) - (a.track_count ?? 0) || a.name.localeCompare(b.name));
+    } else if (artistSortMode === "recent-modified") {
+      list.sort((a, b) => (b.last_modified ?? 0) - (a.last_modified ?? 0) || a.name.localeCompare(b.name));
     }
     if (disablePinSorting) return list;
     return list.sort((a, b) => {
@@ -84,54 +104,41 @@
     });
   })();
 
-  // Picture
-  let resolvedPictures = new Map<string, string | null>();
-  let failedImages = new Set<string>();
-  const MAX_FAILED_IMAGES = 200;
+  // Picture resolution backed by the shared reactive cache
+  let requestedArtists = new Set<string>();
   const CONCURRENCY = 5;
 
   let currentRunId = 0;
 
   async function resolveArtistPictures(artistList: Artist[]) {
     const runId = ++currentRunId;
-    const unresolved = artistList.filter((a) => !resolvedPictures.has(a.name));
+    const unresolved = artistList.filter(
+      (a) => !requestedArtists.has(a.name) && !getCachedArtistPicture(a.name),
+    );
     if (unresolved.length === 0) return;
+
+    for (const a of unresolved) requestedArtists.add(a.name);
 
     try {
       for (let i = 0; i < unresolved.length; i += CONCURRENCY) {
         if (runId !== currentRunId) return;
         const chunk = unresolved.slice(i, i + CONCURRENCY);
-        await Promise.all(
-          chunk.map(async (artist) => {
-            const url = await fetchArtistPicture(artist.name);
-            if (runId !== currentRunId) return;
-            resolvedPictures.set(artist.name, url);
-          }),
-        );
-        resolvedPictures = resolvedPictures;
+        await Promise.all(chunk.map((artist) => resolveArtistPicture(artist.name)));
       }
     } catch (err) {
       console.error("Failed to resolve artist pictures:", err);
     }
   }
 
-  async function fetchArtistPicture(
-    artistName: string,
-  ): Promise<string | null> {
-    return resolveArtistPicture(artistName);
-  }
-
   $: if (!getPictureUrl) resolveArtistPictures(artists);
 
-  function handleImageError(e: Event) {
-    const img = e.target as HTMLImageElement;
-    if (failedImages.size >= MAX_FAILED_IMAGES) {
-      const toKeep = Array.from(failedImages).slice(-MAX_FAILED_IMAGES / 2);
-      failedImages.clear();
-      toKeep.forEach((s) => failedImages.add(s));
+  function handleImageError(artistName: string, failedUrl: string) {
+    markImageFailed(failedUrl);
+    if (getPictureUrl) {
+      void requestCoverFallback(failedUrl, { type: "artist", artist: artistName });
+    } else {
+      void resolveArtistPictureFallback(artistName, failedUrl);
     }
-    failedImages.add(img.src);
-    failedImages = failedImages;
   }
 
   // Playback
@@ -203,8 +210,7 @@
   onDestroy(() => {
     saveScroll("artists", currentScrollTop);
     currentRunId++;
-    resolvedPictures.clear();
-    failedImages.clear();
+    requestedArtists.clear();
   });
 </script>
 
@@ -236,7 +242,8 @@
   cardHeightDesktop={240}
   let:item={artist}
 >
-  {@const pictureUrl = getPictureUrl ? getPictureUrl(artist) : (resolvedPictures.get(artist.name) ?? null)}
+  {@const rawPictureUrl = getPictureUrl ? getPictureUrl(artist) : getCachedArtistPicture(artist.name, $artistPictureCache)}
+  {@const pictureUrl = rawPictureUrl ? ($coverFallbackUrls[rawPictureUrl] || rawPictureUrl) : null}
   {@const isNowPlaying = playingArtistName === artist.name && playing}
   {@const isPaused = pausedArtistName === artist.name}
 
@@ -257,13 +264,13 @@
     on:pause={togglePlay}
   >
     <svelte:fragment slot="cover">
-      {#if pictureUrl && !failedImages.has(pictureUrl)}
+      {#if pictureUrl && !$failedImageUrls.has(pictureUrl)}
         <img
           src={pictureUrl}
           alt={artist.name}
           loading="lazy"
           decoding="async"
-          on:error={handleImageError}
+          on:error={() => handleImageError(artist.name, pictureUrl)}
         />
       {:else}
         <span class="artist-initial" aria-hidden="true">

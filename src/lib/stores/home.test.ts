@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Album, AlbumWithCount } from "$lib/api/tauri";
+import type { Album, AlbumWithCount, Track } from "$lib/api/tauri";
 import type { ChartData } from "$lib/api/audion-api";
 
 vi.mock("$lib/api/audion-api", () => ({
@@ -14,7 +14,24 @@ import {
     formatListeningTime,
     selectQuickPlayAlbums,
     dedupeRecentlyAddedAlbums,
+    selectSpotlightAlbum,
+    selectPickUpNextTracks,
+    getPrimaryFormatLabel,
+    formatAlbumMeta,
 } from "./home";
+
+const makeTrack = (id: number, albumId: number | null = 1, format: string | null = "flac"): Track => ({
+    id,
+    path: `/music/${id}.${format || "mp3"}`,
+    title: `Track ${id}`,
+    artist: `Artist ${id}`,
+    album: albumId ? `Album ${albumId}` : null,
+    track_number: id,
+    duration: 180,
+    album_id: albumId,
+    format,
+    bitrate: null,
+});
 
 const makeAlbum = (id: number, name = `Album ${id}`): Album => ({
     id,
@@ -79,5 +96,45 @@ describe("home helpers", () => {
 
         await getCachedCharts(true);
         expect(fetchAllLatestCharts).toHaveBeenCalledTimes(2);
+    });
+
+    it("selects spotlight album in priority order", () => {
+        const library = [makeAlbum(1), makeAlbum(2), makeAlbum(3)];
+        const top: AlbumWithCount[] = [{ album: makeAlbum(2), play_count: 10 }];
+        const contexts = [{ type: "album" as const, id: 3, name: "Album 3", playedAt: 100 }];
+
+        expect(
+            selectSpotlightAlbum({ currentAlbumId: 1, recentPlayContexts: contexts, topAlbums: top, libraryAlbums: library })
+        ).toEqual({ album: library[0], reason: "nowPlaying" });
+
+        expect(
+            selectSpotlightAlbum({ currentAlbumId: null, recentPlayContexts: contexts, topAlbums: top, libraryAlbums: library })
+        ).toEqual({ album: library[2], reason: "recentlyPlayed" });
+
+        expect(
+            selectSpotlightAlbum({ currentAlbumId: null, recentPlayContexts: [], topAlbums: top, libraryAlbums: library })
+        ).toEqual({ album: top[0].album, reason: "featured" });
+
+        expect(
+            selectSpotlightAlbum({ currentAlbumId: null, recentPlayContexts: [], topAlbums: [], libraryAlbums: library })
+        ).toEqual({ album: library[0], reason: "featured" });
+
+        expect(
+            selectSpotlightAlbum({ currentAlbumId: null, recentPlayContexts: [], topAlbums: [], libraryAlbums: [] })
+        ).toBeNull();
+    });
+
+    it("deduplicates pick-up-next tracks and excludes spotlight album", () => {
+        const recent = [makeTrack(1, 9), makeTrack(2, 1), makeTrack(3, 2)];
+        const cont = [makeTrack(3, 2), makeTrack(4, 3), makeTrack(5, 4), makeTrack(6, 5)];
+        const result = selectPickUpNextTracks(recent, cont, 9, 4);
+        expect(result.map((t) => t.id)).toEqual([2, 3, 4, 5]);
+    });
+
+    it("extracts dominant format label and omits missing album metadata", () => {
+        expect(getPrimaryFormatLabel([makeTrack(1, 1, ".flac"), makeTrack(2, 1, "flac"), makeTrack(3, 1, "mp3")])).toBe("FLAC");
+        expect(getPrimaryFormatLabel([makeTrack(1, 1, null)])).toBeNull();
+        expect(formatAlbumMeta({ trackCount: 12, totalDurationSec: 2640, format: "flac" })).toBe("12 tracks · 44m · FLAC");
+        expect(formatAlbumMeta({ trackCount: 0, totalDurationSec: null, format: null })).toBe("");
     });
 });

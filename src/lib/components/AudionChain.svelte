@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { slide } from "svelte/transition";
     import { _ } from "svelte-i18n";
     import {
         audioChain,
@@ -8,8 +9,19 @@
         type ChainStage,
     } from "$lib/stores/audioChain";
 
+    export let compact: boolean = false;
+    export let expandAll: boolean = false;
+
     let expandedStages = new Set<string>();
     let showReasons = false;
+    let prevExpandAll = expandAll;
+
+    $: if (expandAll !== prevExpandAll) {
+        prevExpandAll = expandAll;
+        expandedStages = expandAll
+            ? new Set($audioChain.stages.filter((s) => s.details.length > 0).map((s) => s.id))
+            : new Set();
+    }
 
     onMount(() => {
         initAudioChainListener();
@@ -39,48 +51,78 @@
     function isModified(stage: ChainStage): boolean {
         return stage.status === "modified" || stage.status === "active";
     }
+
+    function stageShortTitle(stage: ChainStage): string {
+        if (stage.id === "volume") {
+            return $_("audionChain.stageVolume", { default: "Volume" });
+        }
+        return stage.title;
+    }
+
+    function formatStageSubtitle(stage: ChainStage): string {
+        return stage.subtitle
+            .split("•")
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .join(" · ");
+    }
+
+    function statusLabel(stage: ChainStage): string {
+        if (stage.status === "bypassed") {
+            return $_("audionChain.statusBypassed", { default: "Bypassed" });
+        }
+        if (stage.status === "untouched") {
+            return $_("audionChain.statusUntouched", { default: "Pass-through" });
+        }
+        if (stage.status === "modified" || stage.status === "active") {
+            return $_("audionChain.statusActive", { default: "Active" });
+        }
+        return $_("audionChain.statusUnknown", { default: "Unknown" });
+    }
 </script>
 
-<div class="audion-chain" role="region" aria-label={$_("audionChain.title", { default: "Audion Chain" })}>
-    <div class="chain-header">
-        <div class="chain-title-group">
-            <svg class="chain-header-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3 12h3l2-6 4 12 3-8 2 2h4" />
-            </svg>
-            <div>
+<div
+    class="audion-chain"
+    class:compact
+    role="region"
+    aria-label={$_("audionChain.title", { default: "Audion Chain" })}
+>
+    {#if !compact}
+        <div class="chain-header">
+            <div class="chain-title-group">
                 <h3 class="chain-title">{$_("audionChain.title", { default: "Audion Chain" })}</h3>
                 <p class="chain-subtitle">{$_("audionChain.subtitle", { default: "Live audio signal path" })}</p>
             </div>
+
+            {#if $audioChain.active}
+                <button
+                    type="button"
+                    class="verdict-toggle"
+                    class:bit-perfect={$audioChain.verdict === "bit_perfect"}
+                    class:lossless={$audioChain.verdict === "lossless"}
+                    class:processed={$audioChain.verdict === "processed"}
+                    on:click={() => (showReasons = !showReasons)}
+                    aria-expanded={showReasons}
+                    title={$audioChain.reasons.length > 0 ? $audioChain.reasons.join(" · ") : verdictLabel($audioChain.verdict)}
+                >
+                    <span class="verdict-dot" aria-hidden="true"></span>
+                    <span>{verdictLabel($audioChain.verdict)}</span>
+                    {#if $audioChain.reasons.length > 0}
+                        <svg class="verdict-chevron" class:open={showReasons} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                            <path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    {/if}
+                </button>
+            {/if}
         </div>
 
-        {#if $audioChain.active}
-            <button
-                type="button"
-                class="verdict-badge"
-                class:bit-perfect={$audioChain.verdict === "bit_perfect"}
-                class:lossless={$audioChain.verdict === "lossless"}
-                class:processed={$audioChain.verdict === "processed"}
-                on:click={() => (showReasons = !showReasons)}
-                aria-expanded={showReasons}
-                title={$audioChain.reasons.length > 0 ? $audioChain.reasons.join(" • ") : verdictLabel($audioChain.verdict)}
-            >
-                <span class="verdict-dot" aria-hidden="true"></span>
-                <span>{verdictLabel($audioChain.verdict)}</span>
-                {#if $audioChain.reasons.length > 0}
-                    <svg class="verdict-chevron" class:open={showReasons} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                        <path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                {/if}
-            </button>
+        {#if showReasons && $audioChain.active && $audioChain.reasons.length > 0}
+            <ul class="verdict-reasons" aria-label={$_("audionChain.reasonsLabel", { default: "Signal path notes" })}>
+                {#each $audioChain.reasons as reason}
+                    <li>{reason}</li>
+                {/each}
+            </ul>
         {/if}
-    </div>
-
-    {#if showReasons && $audioChain.active && $audioChain.reasons.length > 0}
-        <ul class="verdict-reasons" aria-label={$_("audionChain.reasonsLabel", { default: "Signal path notes" })}>
-            {#each $audioChain.reasons as reason}
-                <li>{reason}</li>
-            {/each}
-        </ul>
     {/if}
 
     {#if !$audioChain.active || $audioChain.stages.length === 0}
@@ -90,78 +132,68 @@
     {:else}
         <ol class="chain-stages">
             {#each $audioChain.stages as stage, index (stage.id)}
+                {@const isFirst = index === 0}
                 {@const isLast = index === $audioChain.stages.length - 1}
                 {@const modified = isModified(stage)}
+                {@const untouched = stage.status === "untouched"}
+                {@const bypassed = stage.status === "bypassed"}
                 {@const expanded = expandedStages.has(stage.id)}
-                <li class="chain-stage" class:modified class:bypassed={stage.status === "bypassed"}>
-                    <div class="stage-rail">
-                        <div class="stage-icon-wrap" class:modified aria-hidden="true">
-                            {#if stage.id === "source"}
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="8.5" />
-                                    <circle cx="12" cy="12" r="2.5" />
-                                </svg>
-                            {:else if stage.id === "decoder"}
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                    <rect x="4" y="6" width="16" height="12" rx="2.5" />
-                                    <path d="M8 12h2l1.5-3 2 6 1.5-3h1" />
-                                </svg>
-                            {:else if stage.id === "processing"}
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M5 7h14M5 12h14M5 17h14" />
-                                    <circle cx="9" cy="7" r="1.8" fill="currentColor" />
-                                    <circle cx="15" cy="12" r="1.8" fill="currentColor" />
-                                    <circle cx="11" cy="17" r="1.8" fill="currentColor" />
-                                </svg>
-                            {:else if stage.id === "volume"}
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M5 10v4h4l5 4V6l-5 4H5z" />
-                                    <path d="M17.5 9.5a4 4 0 0 1 0 5" />
-                                </svg>
-                            {:else}
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                    <rect x="4" y="8" width="16" height="8" rx="2" />
-                                    <circle cx="9" cy="12" r="1.3" fill="currentColor" />
-                                    <path d="M14 12h3" />
-                                </svg>
+                {@const subtitle = formatStageSubtitle(stage)}
+                <li
+                    class="chain-stage"
+                    class:first={isFirst}
+                    class:last={isLast}
+                    class:modified
+                    class:untouched
+                    class:bypassed
+                    class:expanded
+                >
+                    {#if stage.details.length > 0}
+                        <button
+                            type="button"
+                            class="stage-row stage-btn"
+                            on:click={() => toggleStage(stage.id)}
+                            aria-expanded={expanded}
+                        >
+                            <span class="signal-rail" aria-hidden="true">
+                                <span class="signal-node"></span>
+                            </span>
+                            <span class="stage-label-col">
+                                <span class="stage-title">{stageShortTitle(stage)}</span>
+                                <span class="stage-status">{statusLabel(stage)}</span>
+                            </span>
+                            {#if subtitle}
+                                <span class="stage-spec">{subtitle}</span>
+                            {/if}
+                            <svg class="stage-chevron" class:open={expanded} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                                <path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </button>
+                    {:else}
+                        <div class="stage-row">
+                            <span class="signal-rail" aria-hidden="true">
+                                <span class="signal-node"></span>
+                            </span>
+                            <span class="stage-label-col">
+                                <span class="stage-title">{stageShortTitle(stage)}</span>
+                                <span class="stage-status">{statusLabel(stage)}</span>
+                            </span>
+                            {#if subtitle}
+                                <span class="stage-spec">{subtitle}</span>
                             {/if}
                         </div>
-                        {#if !isLast}
-                            <div class="stage-connector" aria-hidden="true">
-                                <span class="connector-line"></span>
-                                <svg class="connector-arrow" viewBox="0 0 10 8" fill="none">
-                                    <path d="M1.5 2L5 6L8.5 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                                </svg>
-                            </div>
-                        {/if}
-                    </div>
+                    {/if}
 
-                    <div class="stage-body">
-                        {#if stage.details.length > 0}
-                            <button
-                                type="button"
-                                class="stage-title-btn"
-                                on:click={() => toggleStage(stage.id)}
-                                aria-expanded={expanded}
-                            >
-                                <span class="stage-title">{stage.title}</span>
-                            </button>
-                        {:else}
-                            <div class="stage-title">{stage.title}</div>
-                        {/if}
-                        <div class="stage-subtitle">{stage.subtitle}</div>
-
-                        {#if expanded && stage.details.length > 0}
-                            <dl class="stage-details">
-                                {#each stage.details as item}
-                                    <div class="stage-detail-row">
-                                        <dt>{item.label}</dt>
-                                        <dd>{item.value}</dd>
-                                    </div>
-                                {/each}
-                            </dl>
-                        {/if}
-                    </div>
+                    {#if expanded && stage.details.length > 0}
+                        <dl class="stage-details" transition:slide={{ duration: 150 }}>
+                            {#each stage.details as item}
+                                <div class="stage-detail-row">
+                                    <dt>{item.label}</dt>
+                                    <dd>{item.value}</dd>
+                                </div>
+                            {/each}
+                        </dl>
+                    {/if}
                 </li>
             {/each}
         </ol>
@@ -172,7 +204,7 @@
     .audion-chain {
         display: flex;
         flex-direction: column;
-        gap: 14px;
+        gap: 12px;
         color: var(--text-primary);
     }
 
@@ -186,15 +218,8 @@
 
     .chain-title-group {
         display: flex;
-        align-items: center;
-        gap: 10px;
-    }
-
-    .chain-header-icon {
-        width: 20px;
-        height: 20px;
-        color: var(--accent-primary);
-        flex-shrink: 0;
+        flex-direction: column;
+        gap: 2px;
     }
 
     .chain-title {
@@ -206,42 +231,43 @@
     }
 
     .chain-subtitle {
-        margin: 2px 0 0;
+        margin: 0;
         font-size: var(--font-size-xs, 0.75rem);
         color: var(--text-subdued);
     }
 
-    .verdict-badge {
+    .verdict-toggle {
         display: inline-flex;
         align-items: center;
         gap: 6px;
         padding: 5px 10px;
         border-radius: var(--radius-full, 9999px);
-        border: 1px solid var(--border-subtle, var(--border-color));
-        background: var(--surface-subtle, var(--bg-surface));
+        border: none;
+        background: var(--bg-surface);
         color: var(--text-secondary);
         font-size: var(--font-size-xs, 0.75rem);
         font-weight: var(--font-weight-semibold, 600);
         cursor: pointer;
-        transition: background-color var(--transition-fast), border-color var(--transition-fast);
+        transition: background-color var(--transition-fast);
     }
 
-    .verdict-badge:focus-visible,
-    .stage-title-btn:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 2px;
-        border-radius: var(--radius-sm, 4px);
-    }
-
-    .verdict-badge:hover {
+    .verdict-toggle:hover {
         background: var(--surface-subtle-hover, var(--bg-highlight));
     }
 
-    .verdict-badge.bit-perfect,
-    .verdict-badge.lossless {
+    .verdict-toggle:focus-visible,
+    .stage-btn:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: -2px;
+    }
+
+    .verdict-toggle.bit-perfect {
+        color: var(--accent-success, var(--accent-primary));
+    }
+
+    .verdict-toggle.lossless,
+    .verdict-toggle.processed {
         color: var(--accent-primary);
-        border-color: color-mix(in srgb, var(--accent-primary) 40%, transparent);
-        background: var(--accent-subtle, color-mix(in srgb, var(--accent-primary) 14%, transparent));
     }
 
     .verdict-dot {
@@ -263,10 +289,9 @@
 
     .verdict-reasons {
         margin: 0;
-        padding: 10px 12px 10px 26px;
-        border-radius: var(--radius-md, 8px);
-        background: var(--surface-subtle, var(--bg-surface));
-        border: 1px solid var(--border-subtle, var(--border-color));
+        padding: 10px 14px 10px 28px;
+        border-radius: var(--radius-md, 10px);
+        background: var(--bg-surface);
         font-size: var(--font-size-xs, 0.75rem);
         color: var(--text-secondary);
         display: flex;
@@ -275,11 +300,10 @@
     }
 
     .chain-empty {
-        padding: 28px 16px;
+        padding: 20px 14px;
         text-align: center;
-        border-radius: var(--radius-md, 8px);
-        background: var(--surface-subtle, var(--bg-surface));
-        border: 1px solid var(--border-subtle, var(--border-color));
+        border-radius: var(--radius-md, 10px);
+        background: var(--bg-surface);
         color: var(--text-subdued);
         font-size: var(--font-size-sm, 0.8125rem);
     }
@@ -288,138 +312,176 @@
         margin: 0;
     }
 
+    /* Single flat routing panel — no nested bordered cards */
     .chain-stages {
         list-style: none;
         margin: 0;
         padding: 0;
-        display: flex;
-        flex-direction: column;
+        background: var(--bg-surface);
+        border-radius: var(--radius-md, 10px);
+        overflow: hidden;
     }
 
     .chain-stage {
-        display: flex;
-        align-items: stretch;
-        gap: 12px;
-        min-height: 52px;
+        position: relative;
+        --stage-node-center-y: 24px;
     }
 
-    .stage-rail {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        width: 32px;
-        flex-shrink: 0;
-    }
-
-    .stage-icon-wrap {
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--surface-subtle, var(--bg-surface));
-        border: 1px solid var(--border-subtle, var(--border-color));
-        color: var(--text-secondary);
-        flex-shrink: 0;
-        transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
-    }
-
-    .stage-icon-wrap.modified {
-        color: var(--accent-primary);
-        border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent);
-        background: var(--accent-subtle, color-mix(in srgb, var(--accent-primary) 14%, transparent));
-    }
-
-    .stage-icon-wrap svg {
-        width: 16px;
-        height: 16px;
-    }
-
-    .stage-connector {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        min-height: 18px;
-        padding: 2px 0;
-        color: var(--text-subdued);
-    }
-
-    .connector-line {
-        flex: 1;
+    /* Continuous rail line spans the full <li> height, including expanded details */
+    .chain-stage::before {
+        content: "";
+        position: absolute;
+        left: 17.25px;
+        top: 0;
+        bottom: 0;
         width: 1.5px;
-        background: var(--border-subtle, var(--border-color));
-        min-height: 8px;
+        background: color-mix(in srgb, var(--text-subdued) 28%, transparent);
+        pointer-events: none;
     }
 
-    .connector-arrow {
-        width: 10px;
-        height: 8px;
-        flex-shrink: 0;
-        margin-top: -2px;
+    .chain-stage.first::before {
+        top: var(--stage-node-center-y);
     }
 
-    .stage-body {
-        flex: 1;
-        min-width: 0;
-        padding: 4px 0 14px;
+    .chain-stage.last::before {
+        bottom: auto;
+        height: var(--stage-node-center-y);
     }
 
-    .chain-stage:last-child .stage-body {
-        padding-bottom: 2px;
+    .chain-stage.first.last::before {
+        display: none;
     }
 
-    .stage-title-btn {
-        background: none;
-        border: none;
-        padding: 0;
-        margin: 0;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
+    .chain-stage:not(.last) {
+        border-bottom: 1px solid color-mix(in srgb, var(--border-subtle, var(--border-color)) 50%, transparent);
+    }
+
+    .stage-row {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 12px;
+        min-height: 48px;
         text-align: left;
     }
 
-    .stage-title-btn .stage-title {
-        text-decoration: underline;
-        text-decoration-color: var(--border-subtle, var(--border-color));
-        text-underline-offset: 3px;
+    .stage-btn {
+        background: transparent;
+        border: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        transition: background-color var(--transition-fast);
     }
 
-    .stage-title-btn:hover .stage-title,
-    .stage-title-btn:focus-visible .stage-title {
-        text-decoration-color: var(--accent-primary);
+    .stage-btn:hover {
+        background: var(--surface-subtle-hover, var(--bg-highlight));
+    }
+
+    /* Minimal vertical signal rail: 7px node dot centered on ::before stem */
+    .signal-rail {
+        position: relative;
+        width: 12px;
+        align-self: stretch;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .signal-node {
+        position: relative;
+        z-index: 1;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        background: var(--text-subdued);
+    }
+
+    .chain-stage.untouched .signal-node {
+        background: var(--accent-success, var(--accent-primary));
+    }
+
+    .chain-stage.modified .signal-node {
+        background: var(--accent-primary);
+    }
+
+    .chain-stage.bypassed .signal-node {
+        background: var(--bg-surface);
+        border: 1.5px solid color-mix(in srgb, var(--text-subdued) 65%, transparent);
+    }
+
+    .stage-label-col {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 82px;
+        flex-shrink: 0;
+        padding: 9px 0;
     }
 
     .stage-title {
-        font-size: var(--font-size-base, 0.875rem);
-        font-weight: var(--font-weight-semibold, 600);
+        font-size: 0.8rem;
+        font-weight: 600;
         color: var(--text-primary);
-        line-height: 1.3;
+        line-height: 1.25;
     }
 
-    .chain-stage.modified .stage-title {
+    .chain-stage.bypassed .stage-title {
+        color: var(--text-secondary);
+        font-weight: 500;
+    }
+
+    .stage-status {
+        font-size: 0.68rem;
+        color: var(--text-subdued);
+        line-height: 1.2;
+    }
+
+    .chain-stage.modified .stage-status {
+        color: var(--accent-primary);
+        font-weight: 600;
+    }
+
+    .stage-spec {
+        flex: 1;
+        min-width: 0;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        line-height: 1.3;
+        padding: 9px 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .chain-stage.bypassed .stage-spec {
+        color: var(--text-subdued);
+    }
+
+    .stage-chevron {
+        width: 13px;
+        height: 13px;
+        color: var(--text-subdued);
+        transition: transform 0.16s ease, color var(--transition-fast);
+        flex-shrink: 0;
+    }
+
+    .stage-chevron.open {
+        transform: rotate(90deg);
         color: var(--accent-primary);
     }
 
-    .stage-subtitle {
-        margin-top: 2px;
-        font-size: var(--font-size-xs, 0.75rem);
-        color: var(--text-subdued);
-        line-height: 1.4;
-        word-break: break-word;
-    }
-
+    /* Aligned inline detail drawer — same surface, no nested card */
     .stage-details {
-        margin: 8px 0 0;
-        padding: 8px 10px;
-        border-radius: var(--radius-sm, 6px);
-        background: var(--surface-subtle, var(--bg-surface));
-        border: 1px solid var(--border-subtle, var(--border-color));
+        margin: 0;
+        padding: 2px 14px 10px 34px;
         display: flex;
         flex-direction: column;
-        gap: 5px;
     }
 
     .stage-detail-row {
@@ -427,7 +489,8 @@
         justify-content: space-between;
         align-items: baseline;
         gap: 12px;
-        font-size: var(--font-size-xs, 0.75rem);
+        font-size: 0.73rem;
+        padding: 4px 0;
     }
 
     .stage-detail-row dt {
@@ -438,8 +501,17 @@
     .stage-detail-row dd {
         margin: 0;
         color: var(--text-primary);
-        font-family: var(--font-mono, monospace);
+        font-family: inherit;
+        font-variant-numeric: tabular-nums;
         text-align: right;
         word-break: break-word;
+    }
+
+    :global(html.layout-mobile) .chain-stage {
+        --stage-node-center-y: 25px;
+    }
+
+    :global(html.layout-mobile) .stage-btn {
+        min-height: 50px;
     }
 </style>

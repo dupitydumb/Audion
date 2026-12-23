@@ -147,7 +147,7 @@
             </div>
         {:else if state === "done"}
             <div class="rec-grid">
-                {#each recs as rec, i (rec.recording_mbid ?? `${rec.artist_name}-${rec.track_name}-${i}`)}
+                {#each recs as rec, i (`${rec.recording_mbid || `${rec.artist_name}-${rec.track_name}`}-${i}`)}
                     <div
                         class="rec-card"
                         class:matched={rec.local_track_id !== null}
@@ -256,7 +256,7 @@
         border-radius: var(--radius-md);
         font-size: var(--font-size-base);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .refresh-btn:hover {

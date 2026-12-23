@@ -9,6 +9,7 @@
     import { getAlbumCoverFromTracks } from "$lib/stores/library";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
 
     export let statsSummary: StatsSummary;
 
@@ -217,8 +218,8 @@
                 on:click={() => topArtistName && goToArtistDetail(topArtistName)}
             >
                 <span class="stat-bg-mesh artist-mesh" aria-hidden="true"></span>
-                {#if topArtistCover}
-                    <img src={topArtistCover} alt="" class="stat-bg-art" aria-hidden="true" />
+                {#if topArtistCover && !$failedImageUrls.has(topArtistCover)}
+                    <img src={topArtistCover} alt="" class="stat-bg-art" aria-hidden="true" on:error={() => markImageFailed(topArtistCover)} />
                 {/if}
                 <div class="stat-card-top">
                     <span class="stat-label">{$_('home.stats.topArtist')}</span>

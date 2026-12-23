@@ -1,6 +1,6 @@
 [package]
 name = "audion"
-version = "1.6.3-9"
+version = "1.6.4-10"
 description = "A local Spotify-style music player"
 authors = ["AvKov"]
 edition = "2024"
@@ -92,6 +92,9 @@ tauri-plugin-deep-link = "2"
 # UUID for device ID generation
 uuid = { version = "1", features = ["v4"] }
 
+# Random for jitter in retry logic
+rand = "0.8"
+
 # URL parsing for deep link handler
 url = "2"
 
@@ -104,6 +107,13 @@ rayon = "1.12"
 
  # Thread-safe channels
 crossbeam = "0.8"
+
+# LAN Music Transfer (pure-Rust HTTP server, streaming IO, LAN IP, mDNS, QR SVG)
+axum = "0.7"
+tokio-util = { version = "0.7", features = ["io"] }
+local-ip-address = "0.6"
+mdns-sd = "0.11"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 # Move files to trash instead of permanent deletion (security, desktop only)
 # trash is in [target.'cfg(desktop)'.dependencies]

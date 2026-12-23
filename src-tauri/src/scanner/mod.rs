@@ -1,6 +1,7 @@
 // Scanner module for file walking, metadata extraction, and cover storage
 pub mod walker;
 pub mod metadata;
+pub mod tags;
 pub mod cover_storage;
 pub mod artist_parser;
 pub mod watcher;

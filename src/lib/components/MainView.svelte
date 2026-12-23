@@ -2,6 +2,7 @@
     import { _ } from "svelte-i18n";
     import {
         currentView,
+        goToHome,
         goToLibraryAll,
         goToTracks,
         goToAlbums,
@@ -25,13 +26,16 @@
     import {
         searchQuery,
         searchResults,
+        SEARCH_LIMIT,
         clearSearch,
+        restoreSuspendedSearch,
+        clearSuspendedSearch,
         addQueryToHistory,
         searchHistory,
     } from "$lib/stores/search";
     import SearchHistoryDropdown from "./SearchHistoryDropdown.svelte";
+    import ErrorBoundary from "./ErrorBoundary.svelte";
     import { isMobile, useDesktopTitleBar, mobileSearchOpen } from "$lib/stores/mobile";
-    import { nativeTransitionActive } from "$lib/stores/ui";
     import MobileHome from "./MobileHome.svelte";
     import MobileLibraryAll from "./MobileLibraryAll.svelte";
     import DesktopHome from "./DesktopHome.svelte";
@@ -80,9 +84,39 @@
     $: filteredArtists = filterArtistsBySource($artists, $tracks, effectiveSourceFilter);
 
     import { tick, onMount } from "svelte";
-    import { fade, fly } from "svelte/transition";
+    import { fade, fly, slide } from "svelte/transition";
     import { isReducedMotion } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
+    import { hapticSelection } from "$lib/utils/haptics";
+
+    const PEER_TAB_VIEWS = ["home", "library-all", "discover", "plugins"] as const;
+    type PeerTabView = (typeof PEER_TAB_VIEWS)[number];
+    const LIBRARY_SUBTABS = ["library-all", "tracks", "albums", "artists", "playlists"] as const;
+    type LibrarySubtab = (typeof LIBRARY_SUBTABS)[number];
+
+    let lastViewType: string = $currentView.type;
+    let mobileTransitionMode: "peer" | "subtab" | "push" = "peer";
+    let peerDelta = 1;
+    let subtabDelta = 1;
+
+    $: if ($currentView.type !== lastViewType) {
+        const prev = lastViewType;
+        const next = $currentView.type;
+        const prevLibIdx = LIBRARY_SUBTABS.indexOf(prev as LibrarySubtab);
+        const nextLibIdx = LIBRARY_SUBTABS.indexOf(next as LibrarySubtab);
+        const prevPeerIdx = PEER_TAB_VIEWS.indexOf(prev as PeerTabView);
+        const nextPeerIdx = PEER_TAB_VIEWS.indexOf(next as PeerTabView);
+        if (prevLibIdx !== -1 && nextLibIdx !== -1) {
+            mobileTransitionMode = "subtab";
+            subtabDelta = nextLibIdx >= prevLibIdx ? 1 : -1;
+        } else if (prevPeerIdx !== -1 && nextPeerIdx !== -1) {
+            mobileTransitionMode = "peer";
+            peerDelta = nextPeerIdx >= prevPeerIdx ? 1 : -1;
+        } else {
+            mobileTransitionMode = "push";
+        }
+        lastViewType = next;
+    }
 
     function desktopDepth(
         _node: Element,
@@ -121,9 +155,15 @@
         if (!$isMobile) {
             return desktopDepth(node, { duration: 220, isOut: false, back: $navDirection === "back" });
         }
+        if (mobileTransitionMode === "peer") {
+            return mobileSlide(node, { x: peerDelta > 0 ? 28 : -28, duration: 220 });
+        }
+        if (mobileTransitionMode === "subtab") {
+            return mobileSlide(node, { x: subtabDelta > 0 ? 40 : -40, duration: 210 });
+        }
         return mobileSlide(node, {
-            x: $navDirection === "back" ? -36 : 64,
-            duration: 280,
+            x: $navDirection === "back" ? -32 : 48,
+            duration: 240,
         });
     }
 
@@ -132,9 +172,15 @@
         if (!$isMobile) {
             return desktopDepth(node, { duration: 140, isOut: true, back: $navDirection === "back" });
         }
+        if (mobileTransitionMode === "peer") {
+            return mobileSlide(node, { x: peerDelta > 0 ? -18 : 18, duration: 170 });
+        }
+        if (mobileTransitionMode === "subtab") {
+            return mobileSlide(node, { x: subtabDelta > 0 ? -24 : 24, duration: 160 });
+        }
         return mobileSlide(node, {
-            x: $navDirection === "back" ? 64 : -36,
-            duration: 220,
+            x: $navDirection === "back" ? 48 : -32,
+            duration: 190,
         });
     }
     import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -153,17 +199,97 @@
 
     import type { SectionKey } from "./SearchResults.svelte";
 
-    $: isSearching = $searchQuery.length > 0;
+    $: isSearching = $searchQuery.trim().length > 0;
     $: isLibraryView = ["library-all", "tracks", "albums", "artists", "playlists"].includes(
         $currentView.type,
     );
 
-    // clear search on navigation (only when the view actually changes)
+    // clear or restore search on navigation (only when the view actually changes)
     let _prevView = $currentView;
+
     $: if ($currentView !== _prevView) {
-        _prevView = $currentView;
-        if (isSearching) clearSearch();
-        if ($mobileSearchOpen) mobileSearchOpen.set(false);
+        const nextView = $currentView;
+        _prevView = nextView;
+        if ($navDirection === "back") {
+            const restored = restoreSuspendedSearch(nextView);
+            if (restored !== null) {
+                mobileSearchInput = restored;
+                if ($isMobile) mobileSearchOpen.set(true);
+            } else {
+                if (isSearching) clearSearch();
+                if ($mobileSearchOpen) mobileSearchOpen.set(false);
+            }
+        } else {
+            const isDetail = ["album-detail", "artist-detail", "playlist-detail"].includes(nextView.type);
+            if (!isDetail) {
+                clearSuspendedSearch();
+            }
+            if (isSearching) clearSearch();
+            if ($mobileSearchOpen) mobileSearchOpen.set(false);
+        }
+    }
+
+    $: if ($mobileSearchOpen || isSearching) {
+        tick().then(() => mobileSearchInputEl?.focus());
+    }
+
+    // Horizontal swipe navigation between Library sub-tabs
+    let libSwipeStartX = 0;
+    let libSwipeStartY = 0;
+    let libSwipeStartTime = 0;
+    let libSwipeActive = false;
+
+    function navigateLibrarySubtab(tab: LibrarySubtab) {
+        switch (tab) {
+            case "library-all":
+                goToLibraryAll();
+                break;
+            case "tracks":
+                goToTracks();
+                break;
+            case "albums":
+                goToAlbums();
+                break;
+            case "artists":
+                goToArtists();
+                break;
+            case "playlists":
+                goToPlaylists();
+                break;
+        }
+    }
+
+    function handleLibrarySwipeStart(e: TouchEvent) {
+        if (!$isMobile || !isLibraryView || isSearching || $mobileSearchOpen || e.touches.length !== 1) return;
+        const target = e.target as HTMLElement | null;
+        // Yield to iOS left-edge back zone, TrackList swipe-to-queue rows, sliders, and horizontal carousels
+        if (e.touches[0].clientX <= 24) return;
+        if (target?.closest('.track-row, .carousel-container, .mobile-library-tabs, [role="slider"]')) return;
+        libSwipeStartX = e.touches[0].clientX;
+        libSwipeStartY = e.touches[0].clientY;
+        libSwipeStartTime = performance.now();
+        libSwipeActive = true;
+    }
+
+    function handleLibrarySwipeEnd(e: TouchEvent) {
+        if (!libSwipeActive || e.changedTouches.length === 0) return;
+        libSwipeActive = false;
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - libSwipeStartX;
+        const dy = touch.clientY - libSwipeStartY;
+        const dt = Math.max(1, performance.now() - libSwipeStartTime);
+        const velocity = Math.abs(dx) / dt;
+
+        if (Math.abs(dx) < Math.abs(dy) * 1.45) return;
+        if (Math.abs(dx) < 56 && !(Math.abs(dx) > 28 && velocity > 0.45)) return;
+
+        const currentIdx = LIBRARY_SUBTABS.indexOf($currentView.type as LibrarySubtab);
+        if (currentIdx === -1) return;
+        const nextIdx = dx < 0 ? currentIdx + 1 : currentIdx - 1;
+        if (nextIdx >= 0 && nextIdx < LIBRARY_SUBTABS.length) {
+            hapticSelection();
+            navigateLibrarySubtab(LIBRARY_SUBTABS[nextIdx]);
+        }
     }
 
     $: showMobileBack =
@@ -227,26 +353,30 @@
         "artists",
         "playlists",
     ];
-    let hiddenSections = new Set<SectionKey>();
+    let activeSearchFilter: "all" | SectionKey = "all";
+    let lastSearchQueryForFilter = "";
 
-    function toggleSection(key: SectionKey) {
-        const next = new Set(hiddenSections);
-        next.has(key) ? next.delete(key) : next.add(key);
-        hiddenSections = next;
+    $: {
+        const trimmed = $searchQuery.trim();
+        if (trimmed !== lastSearchQueryForFilter) {
+            lastSearchQueryForFilter = trimmed;
+            if (activeSearchFilter !== "all") activeSearchFilter = "all";
+        }
+    }
+
+    function selectSearchFilter(filter: "all" | SectionKey) {
+        activeSearchFilter = activeSearchFilter === filter && filter !== "all" ? "all" : filter;
     }
 
     // Mobile search bar state
     let mobileSearchInput = "";
     let mobileSearchInputEl: HTMLInputElement;
-    let mobileSearchTimer: ReturnType<typeof setTimeout>;
+    let mobileHistoryRef: SearchHistoryDropdown | null = null;
     let mobileSearchFocused = false;
-    $: showMobileHistory = mobileSearchFocused && mobileSearchInput === "" && $searchHistory.length > 0;
+    $: showMobileHistory = mobileSearchFocused && mobileSearchInput.trim() === "" && $searchHistory.length > 0;
 
     function handleMobileSearchInput() {
-        clearTimeout(mobileSearchTimer);
-        mobileSearchTimer = setTimeout(() => {
-            searchQuery.set(mobileSearchInput);
-        }, 200);
+        searchQuery.set(mobileSearchInput);
     }
 
     function openMobileSearch() {
@@ -256,6 +386,7 @@
 
     function clearMobileSearchInput() {
         mobileSearchInput = "";
+        clearSuspendedSearch();
         clearSearch();
         tick().then(() => mobileSearchInputEl?.focus());
     }
@@ -263,6 +394,7 @@
     function closeMobileSearch() {
         mobileSearchOpen.set(false);
         mobileSearchInput = "";
+        clearSuspendedSearch();
         clearSearch();
     }
 
@@ -821,8 +953,12 @@
     {/if}
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
-    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
-        <header class="mobile-top-bar">
+    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "liked-songs", "playlist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
+        <header
+            class="mobile-top-bar"
+            class:search-active={$mobileSearchOpen || isSearching}
+            transition:slide={{ duration: isReducedMotion() ? 0 : 180, easing: cubicOut }}
+        >
             {#if $mobileSearchOpen || isSearching}
                 <div
                     class="mobile-search-wrapper"
@@ -846,12 +982,15 @@
                             <Icon name="search" size={18} className="search-icon" />
                             <input
                                 type="text"
+                                inputmode="search"
+                                enterkeyhint="search"
                                 class="search-input"
                                 placeholder={$_("main.searchPlaceholder")}
                                 bind:value={mobileSearchInput}
                                 bind:this={mobileSearchInputEl}
                                 on:input={handleMobileSearchInput}
                                 on:keydown={(e) => {
+                                    if (showMobileHistory && mobileHistoryRef?.handleInputKeydown(e)) return;
                                     if (e.key === "Escape") closeMobileSearch();
                                     if (e.key === "Enter" && mobileSearchInput.trim()) addQueryToHistory(mobileSearchInput.trim());
                                 }}
@@ -870,6 +1009,7 @@
                     </div>
                     {#if showMobileHistory}
                         <SearchHistoryDropdown
+                            bind:this={mobileHistoryRef}
                             onSelectQuery={(q) => {
                                 mobileSearchInput = q;
                                 searchQuery.set(q);
@@ -924,7 +1064,10 @@
 
     <!-- Mobile: Sticky library sub-tabs -->
     {#if $isMobile && isLibraryView && !isSearching}
-        <div class="mobile-library-tabs-wrapper">
+        <div
+            class="mobile-library-tabs-wrapper"
+            transition:slide={{ duration: isReducedMotion() ? 0 : 180, easing: cubicOut }}
+        >
             <div class="mobile-library-tabs">
                 <button
                     class="lib-tab"
@@ -961,24 +1104,28 @@
                 >
                     {$_("sidebar.playlists")}
                 </button>
-                <button
-                    class="lib-tab"
-                    class:active={$currentView.type === "liked-songs"}
-                    on:click={goToLikedSongs}
-                >
-                    {$_("library.likedShort", { default: "Liked" })}
-                </button>
             </div>
         </div>
     {/if}
 
-    <div class="view-transition-container">
+    <div
+        class="view-transition-container"
+        on:touchstart|passive={handleLibrarySwipeStart}
+        on:touchend|passive={handleLibrarySwipeEnd}
+    >
         {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
                 in:pageIn
                 out:pageOut
             >
+                <ErrorBoundary
+                    label={isSearching ? "search results" : $currentView.type}
+                    onHome={() => {
+                        if (isSearching) clearSearch();
+                        goToHome();
+                    }}
+                >
                 {#if isSearching}
                     <div class="view-container">
                         <header class="view-header search-view-header">
@@ -986,55 +1133,53 @@
                                 {$_("main.searchResults")}
                             </h1>
                             {#if $searchResults.hasResults}
-                                <div class="results-pills">
+                                {@const totalCount =
+                                    $searchResults.tracks.length +
+                                    $searchResults.albums.length +
+                                    $searchResults.artists.length +
+                                    ($searchResults.playlists?.length ?? 0)}
+                                {@const totalCapped =
+                                    $searchResults.tracks.length >= SEARCH_LIMIT ||
+                                    $searchResults.albums.length >= SEARCH_LIMIT ||
+                                    $searchResults.artists.length >= SEARCH_LIMIT ||
+                                    ($searchResults.playlists?.length ?? 0) >= SEARCH_LIMIT}
+                                <div class="results-pills" role="tablist" aria-label={$_("main.searchResults")}>
+                                    <div class="pill-wrapper">
+                                        <button
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={activeSearchFilter === "all"}
+                                            class="section-pill"
+                                            class:pill-active={activeSearchFilter === "all"}
+                                            class:pill-inactive={activeSearchFilter !== "all"}
+                                            on:click={() => selectSearchFilter("all")}
+                                        >
+                                            <span class="pill-label">{$_("common.all", { default: "All" })}</span>
+                                            <span class="pill-count">{totalCapped ? `${totalCount}+` : totalCount}</span>
+                                        </button>
+                                    </div>
                                     {#each sectionOrder as key (key)}
-                                        {@const hasResults =
-                                            (key === "tracks" &&
-                                                $searchResults.tracks.length >
-                                                    0) ||
-                                            (key === "albums" &&
-                                                $searchResults.albums.length >
-                                                    0) ||
-                                            (key === "artists" &&
-                                                $searchResults.artists.length >
-                                                    0) ||
-                                            (key === "playlists" &&
-                                                ($searchResults.playlists
-                                                    ?.length ?? 0) > 0)}
-                                        {#if hasResults}
-                                            {@const count =
-                                                key === "tracks"
-                                                    ? $searchResults.tracks
-                                                          .length
-                                                    : key === "albums"
-                                                      ? $searchResults.albums
-                                                            .length
-                                                      : key === "artists"
-                                                        ? $searchResults.artists
-                                                              .length
-                                                        : ($searchResults
-                                                              .playlists
-                                                              ?.length ?? 0)}
+                                        {@const count =
+                                            key === "tracks"
+                                                ? $searchResults.tracks.length
+                                                : key === "albums"
+                                                  ? $searchResults.albums.length
+                                                  : key === "artists"
+                                                    ? $searchResults.artists.length
+                                                    : ($searchResults.playlists?.length ?? 0)}
+                                        {#if count > 0}
                                             <div class="pill-wrapper">
                                                 <button
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={activeSearchFilter === key}
                                                     class="section-pill"
-                                                    class:pill-active={!hiddenSections.has(
-                                                        key,
-                                                    )}
-                                                    class:pill-inactive={hiddenSections.has(
-                                                        key,
-                                                    )}
-                                                    on:click={() =>
-                                                        toggleSection(key)}
+                                                    class:pill-active={activeSearchFilter === key}
+                                                    class:pill-inactive={activeSearchFilter !== key}
+                                                    on:click={() => selectSearchFilter(key)}
                                                 >
-                                                    <span class="pill-label"
-                                                        >{sectionLabels[
-                                                            key
-                                                        ]}</span
-                                                    >
-                                                    <span class="pill-count"
-                                                        >{count}</span
-                                                    >
+                                                    <span class="pill-label">{sectionLabels[key]}</span>
+                                                    <span class="pill-count">{count >= SEARCH_LIMIT ? `${count}+` : count}</span>
                                                 </button>
                                             </div>
                                         {/if}
@@ -1043,7 +1188,7 @@
                             {/if}
                         </header>
                         <div class="view-content">
-                            <SearchResults {sectionOrder} {hiddenSections} />
+                            <SearchResults {sectionOrder} activeFilter={activeSearchFilter} />
                         </div>
                     </div>
                 {:else if $currentView.type === "library-all"}
@@ -1201,6 +1346,7 @@
                         <EmptyState icon="music" title={$_("main.selectView")} />
                     </div>
                 {/if}
+                </ErrorBoundary>
             </div>
         {/key}
     </div>
@@ -1221,6 +1367,12 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
+        backface-visibility: hidden;
+        -webkit-backface-visibility: hidden;
+    }
+
+    :global(html.layout-mobile) .transition-wrapper {
+        will-change: transform, opacity;
     }
 
     .main-view {
@@ -1353,7 +1505,7 @@
         color: var(--text-subdued);
         padding: 4px;
         border-radius: 4px;
-        transition: all var(--transition-fast);
+        transition: color var(--transition-fast), background-color var(--transition-fast);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1378,7 +1530,6 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        transition: flex 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
     }
 
     :global(.view-container.no-padding .view-content) {
@@ -1492,7 +1643,7 @@
 
     .pill-active {
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
+        color: var(--text-on-accent, #ffffff);
         border-color: var(--accent-primary);
     }
 
@@ -1524,9 +1675,11 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--spacing-sm);
-        min-height: 52px;
-        padding: 4px calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 4px calc(var(--spacing-md) + var(--safe-area-left, 0px));
-        background-color: var(--bg-base);
+        height: 48px;
+        padding: 2px calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 2px calc(var(--spacing-md) + var(--safe-area-left, 0px));
+        background: var(--chrome-surface, var(--bg-base));
+        backdrop-filter: var(--chrome-blur, none);
+        -webkit-backdrop-filter: var(--chrome-blur, none);
         border-bottom: 1px solid var(--border-subtle);
     }
 
@@ -1659,11 +1812,13 @@
         position: sticky;
         top: 0;
         z-index: var(--z-sticky, 100);
-        min-height: 44px;
+        height: 44px;
         display: flex;
         align-items: stretch;
         padding: 0 calc(var(--spacing-sm) + var(--safe-area-right, 0px)) 0 calc(var(--spacing-sm) + var(--safe-area-left, 0px));
-        background-color: var(--bg-base);
+        background: var(--chrome-surface, var(--bg-base));
+        backdrop-filter: var(--chrome-blur, none);
+        -webkit-backdrop-filter: var(--chrome-blur, none);
         border-bottom: 1px solid var(--border-subtle);
     }
 
@@ -1752,7 +1907,31 @@
         padding: var(--spacing-sm) var(--spacing-md) 0;
     }
 
+    .mobile-top-bar.search-active {
+        height: 56px;
+        padding-top: 6px;
+        padding-bottom: 6px;
+    }
+
+    :global(html.layout-mobile) .results-pills {
+        width: 100%;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 2px;
+    }
+
+    :global(html.layout-mobile) .results-pills::-webkit-scrollbar {
+        display: none;
+    }
+
+    :global(html.layout-mobile) .pill-wrapper {
+        flex-shrink: 0;
+    }
+
     :global(html.layout-mobile) .section-pill {
         min-height: 44px;
+        white-space: nowrap;
     }
 </style>

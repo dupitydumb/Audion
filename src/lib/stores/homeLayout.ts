@@ -1,6 +1,9 @@
 import { writable } from 'svelte/store';
 
 const STORAGE_KEY = 'audion_home_layout_v1';
+const PRESET_STORAGE_KEY = 'audion_home_preset_v1';
+
+export type HomePreset = 'editorial' | 'classic';
 
 export interface HomeSection {
     id: string;
@@ -14,10 +17,36 @@ const defaultLayout: HomeSection[] = [
     { id: 'recent', visible: true },
     { id: 'continue', visible: true },
     { id: 'added', visible: true },
+    { id: 'topArtists', visible: true },
     { id: 'topTracks', visible: true },
     { id: 'topAlbums', visible: true },
     { id: 'charts', visible: true }
 ];
+
+function loadPresetFromStorage(): HomePreset {
+    if (typeof window === 'undefined') return 'editorial';
+    try {
+        const raw = localStorage.getItem(PRESET_STORAGE_KEY);
+        return raw === 'classic' ? 'classic' : 'editorial';
+    } catch {
+        return 'editorial';
+    }
+}
+
+export const homePreset = writable<HomePreset>(loadPresetFromStorage());
+
+homePreset.subscribe((value) => {
+    if (typeof window === 'undefined') return;
+    try {
+        localStorage.setItem(PRESET_STORAGE_KEY, value);
+    } catch (e) {
+        console.error('[homeLayout] failed to save preset:', e);
+    }
+});
+
+export function setHomePreset(preset: HomePreset) {
+    homePreset.set(preset);
+}
 
 function loadFromStorage(): HomeSection[] {
     if (typeof window === 'undefined') return defaultLayout;

@@ -4,6 +4,7 @@
 import { writable, derived, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri, listen, type Track } from '$lib/api/tauri';
+import { appSettings } from '$lib/stores/settings';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -205,7 +206,7 @@ export async function initSubsonic(): Promise<void> {
             });
         }
 
-        if (config.enabled && config.url && config.auto_sync !== false) {
+        if (config.enabled && config.url && config.auto_sync !== false && !get(appSettings).offlineMode) {
             void syncSubsonicLibrary({ silent: true });
         }
     } catch (err) {

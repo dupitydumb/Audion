@@ -11,6 +11,8 @@
     type Track,
   } from "$lib/api/tauri";
   import Icon from "$lib/components/Icon.svelte";
+  import { seenHints, dismissHint } from "$lib/stores/onboarding";
+  import { parseTrackMetadata } from "$lib/utils/metadata";
 
   export let track: Track | null = null;
   export let variant: "compact" | "pill" | "full" = "pill";
@@ -172,8 +174,9 @@
 
   $: hasCodec = !!codec && !EMPTY_CODECS.has(codec);
 
-  $: bitDepth = effectiveTelemetry?.bit_depth ?? null;
-  $: sampleRate = effectiveTelemetry?.sample_rate ?? null;
+  $: parsedTech = parseTrackMetadata(activeTrack).tech;
+  $: bitDepth = effectiveTelemetry?.bit_depth ?? parsedTech?.bit_depth ?? null;
+  $: sampleRate = effectiveTelemetry?.sample_rate ?? parsedTech?.sample_rate ?? null;
 
   $: isHiRes =
     (sampleRate !== null && sampleRate > 48000) ||
@@ -206,6 +209,7 @@
   function handleClick(e: MouseEvent) {
     if (!clickable) return;
     e.stopPropagation();
+    dismissHint("audio-chain-badge");
     isStatsForNerdsOpen.update((v) => !v);
   }
 </script>
@@ -215,6 +219,7 @@
     type="button"
     class="audio-quality-badge tier-{badgeTier} variant-{variant} {className}"
     class:clickable
+    class:has-chain-hint={clickable && isLossless && !$seenHints.includes("audio-chain-badge")}
     on:click={handleClick}
     title={clickable
       ? "Audio Quality (Click for Audion Chain)"
@@ -249,7 +254,7 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     background: rgba(255, 255, 255, 0.06);
     color: var(--text-secondary, rgba(255, 255, 255, 0.75));
-    transition: all var(--transition-fast, 150ms ease);
+    transition: background-color var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease), color var(--transition-fast, 150ms ease), opacity var(--transition-fast, 150ms ease), transform var(--transition-fast, 150ms ease);
     cursor: default;
     user-select: none;
     -webkit-tap-highlight-color: transparent;
@@ -285,23 +290,37 @@
     padding: 3px 9px;
     font-size: 11px;
     border-radius: var(--radius-full, 9999px);
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.86);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
   }
 
-  /* Tier-specific styling — consistent and unified across all tiers */
-  .tier-hires,
-  .tier-lossless {
+  .variant-full.clickable:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+
+  /* Tier-specific styling — keep full variant translucent over fullscreen art */
+  .tier-hires:not(.variant-full),
+  .tier-lossless:not(.variant-full) {
     background: var(--bg-elevated);
     border-color: color-mix(in srgb, var(--text-primary) 18%, transparent);
     color: var(--text-primary);
   }
 
-  .tier-standard {
+  .tier-standard:not(.variant-full) {
     background: var(--bg-elevated);
     border-color: var(--border-color);
     color: var(--text-subdued);
+  }
+
+  .variant-full.tier-hires,
+  .variant-full.tier-lossless {
+    border-color: rgba(255, 255, 255, 0.24);
+    color: rgba(255, 255, 255, 0.95);
   }
 
   .badge-separator {
@@ -323,5 +342,22 @@
 
   .audio-quality-badge:hover :global(.badge-info-icon) {
     opacity: 1;
+  }
+
+  .audio-quality-badge.has-chain-hint {
+    position: relative;
+  }
+
+  .audio-quality-badge.has-chain-hint::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--radius-full, 9999px);
+    background: var(--accent-primary);
+    box-shadow: 0 0 0 1.5px var(--bg-base);
+    pointer-events: none;
   }
 </style>

@@ -5,6 +5,7 @@
     import { cubicOut } from "svelte/easing";
     import { artCrossfadeOut, iconPopTransition } from "$lib/motion";
     import { get } from "svelte/store";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import {
         currentTrack,
         isPlaying,
@@ -45,6 +46,7 @@
     import { customArtworks } from "$lib/stores/customArtwork";
     import { uiSlotManager } from "$lib/plugins/ui-slots";
     import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
+    import { seenHints, dismissHint } from "$lib/stores/onboarding";
     import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
     import { isMobile } from "$lib/stores/mobile";
     import { albums } from "$lib/stores/library";
@@ -490,12 +492,12 @@
                 >
                     {#key $currentTrack.id}
                         <div class="album-art-inner" in:fly={{ y: 6, duration: 220, easing: cubicOut }} out:artCrossfadeOut>
-                            {#if albumArt && !imageLoadFailed}
+                            {#if albumArt && !$failedImageUrls.has(albumArt)}
                                 <img
                                     src={albumArt}
                                     alt={$currentTrack.album || "Album art"}
                                     decoding="async"
-                                    on:error={() => (imageLoadFailed = true)}
+                                    on:error={() => markImageFailed(albumArt)}
                                 />
                             {:else}
                                 <div class="album-art-placeholder">
@@ -675,12 +677,12 @@
                             {#if $bufferedProgress > 0 && (($currentTrack && isStreaming($currentTrack)) || $bufferedProgress < 1)}
                                 <div
                                     class="progress-buffered"
-                                    style="width: {Math.min(100, Math.max(0, $bufferedProgress * 100))}%"
+                                    style="transform: scaleX({Math.min(1, Math.max(0, $bufferedProgress))})"
                                 ></div>
                             {/if}
                             <div
                                 class="progress-fill"
-                                style="width: {displayProgress * 100}%"
+                                style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                             >
                                 <div class="progress-shimmer"></div>
                             </div>
@@ -835,13 +837,16 @@
                     <Icon name="lyrics" size={18} />
                 </button>
                 <button
-                    class="icon-btn"
+                    class="icon-btn plugin-drawer-trigger"
                     class:active={$pluginDrawerOpen}
-                    on:click={() => pluginDrawerOpen.set(true)}
+                    on:click={() => { dismissHint("plugin-drawer"); pluginDrawerOpen.set(true); }}
                     title={$_('player.pluginActions')}
                     aria-label={$_('player.pluginActions')}
                 >
                     <Icon name="plugin" size={18} />
+                    {#if uiSlotManager.getSlotContent("playerbar:menu").length > 0 && !$seenHints.includes("plugin-drawer")}
+                        <span class="plugin-hint-dot" aria-hidden="true"></span>
+                    {/if}
                 </button>
             </div>
 
@@ -1040,10 +1045,13 @@
                         <button
                             class="overflow-menu-item"
                             class:active={$pluginDrawerOpen}
-                            on:click={() => { pluginDrawerOpen.set(true); showOverflowMenu = false; }}
+                            on:click={() => { dismissHint("plugin-drawer"); pluginDrawerOpen.set(true); showOverflowMenu = false; }}
                         >
                             <Icon name="plugin" size={16} />
                             <span>{$_('player.pluginActions')}</span>
+                            {#if uiSlotManager.getSlotContent("playerbar:menu").length > 0 && !$seenHints.includes("plugin-drawer")}
+                                <span class="overflow-hint-dot" aria-hidden="true"></span>
+                            {/if}
                         </button>
 
                         <button
@@ -1121,8 +1129,9 @@
         box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.25);
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.7fr) minmax(0, 1.15fr);
+        grid-template-rows: minmax(0, 1fr);
         align-items: center;
-        padding: 12px;
+        padding: 0 12px;
         gap: 16px;
         container-type: inline-size;
         color: var(--text-on-player, var(--text-primary));
@@ -1184,7 +1193,7 @@
         position: relative;
         width: 54px;
         height: 54px;
-        border-radius: 6px;
+        border-radius: var(--cover-radius, 6px);
         overflow: hidden;
         flex-shrink: 0;
         background-color: var(--bg-surface);
@@ -1292,7 +1301,7 @@
         align-items: center;
         justify-content: center;
         border-radius: 50%;
-        transition: all 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
         flex-shrink: 0;
         margin-left: 8px;
     }
@@ -1339,7 +1348,6 @@
         gap: var(--spacing-xs);
         min-width: 0;
         overflow: visible;
-        padding-top: 6px;
     }
 
     .visualizer-container {
@@ -1402,7 +1410,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
         z-index: 10;
     }
@@ -1548,10 +1556,12 @@
         left: 0;
         top: 0;
         bottom: 0;
+        width: 100%;
+        transform-origin: left center;
         background-color: color-mix(in srgb, var(--text-primary) 26%, transparent);
         border-radius: var(--radius-full);
         pointer-events: none;
-        transition: width 180ms linear;
+        transition: transform 180ms linear;
     }
 
     .automix-cue-zone {
@@ -1582,14 +1592,16 @@
     }
 
     .progress-bar:not(.live-bar) .progress-fill {
+        width: 100%;
+        transform-origin: left center;
         background: linear-gradient(
             90deg,
             var(--accent-primary) 0%,
             color-mix(in srgb, var(--accent-primary) 70%, var(--text-primary)) 50%,
             var(--accent-primary) 100%
         );
-        background-size: 200% 100%;
         position: relative;
+        overflow: hidden;
     }
 
     .progress-shimmer {
@@ -1601,21 +1613,20 @@
             rgba(255, 255, 255, 0.28) 50%,
             transparent 100%
         );
-        background-size: 200% 100%;
         animation: playerbar-shimmer-sheen 3.2s infinite linear;
     }
 
     @keyframes playerbar-shimmer-sheen {
         0% {
-            background-position: 200% 0;
+            transform: translate3d(-100%, 0, 0);
         }
         100% {
-            background-position: -200% 0;
+            transform: translate3d(100%, 0, 0);
         }
     }
 
     .progress-bar:not(.seeking) .progress-fill {
-        transition: background-color var(--transition-fast), width 100ms linear;
+        transition: background-color var(--transition-fast), transform 100ms linear;
     }
 
     .progress-bar.seeking .progress-fill,
@@ -1756,21 +1767,26 @@
     }
 
     .live-fill {
+        position: relative;
         width: 100% !important;
-        background: linear-gradient(90deg, var(--error-color, #e53935), var(--accent-warning, #ff7043), var(--error-color, #e53935));
-        background-size: 200% 100%;
-        animation: live-bar-shimmer 3s ease-in-out infinite;
+        overflow: hidden;
+        background: var(--error-color, #e53935);
+    }
+
+    .live-fill::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(90deg, transparent 0%, var(--accent-warning, #ff7043) 50%, transparent 100%);
+        animation: live-bar-shimmer 2.4s ease-in-out infinite;
     }
 
     @keyframes live-bar-shimmer {
         0% {
-            background-position: 0% 50%;
-        }
-        50% {
-            background-position: 100% 50%;
+            transform: translate3d(-100%, 0, 0);
         }
         100% {
-            background-position: 0% 50%;
+            transform: translate3d(100%, 0, 0);
         }
     }
 
@@ -1783,9 +1799,8 @@
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        gap: 10px;
+        gap: 6px;
         min-width: 0;
-        padding-left: var(--spacing-sm);
         /* overflow: hidden; - Removed to allow nested menus */
     }
 
@@ -1854,7 +1869,7 @@
         font-size: var(--font-size-xs);
         height: 30px;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .sleep-preset-btn:hover,
@@ -1890,7 +1905,7 @@
         color: var(--text-subdued);
         font-size: 0.7rem;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .sleep-fade-toggle-row:hover {
@@ -1930,6 +1945,8 @@
         display: flex;
         align-items: center;
         gap: 4px;
+        min-width: 0;
+        flex-shrink: 1;
     }
 
     .view-controls {
@@ -2002,7 +2019,7 @@
         color: var(--text-secondary);
         font-size: var(--font-size-xs);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         text-align: left;
         width: 100%;
         gap: 8px;
@@ -2046,18 +2063,20 @@
         gap: var(--spacing-sm);
     }
 
+    .plugin-slot:empty {
+        display: none;
+    }
+
     /* Overflow "⋯" menu when compressed */
     .overflow-more-wrapper {
         position: relative;
-        display: flex;
+        display: none;
         align-items: center;
-        max-width: 0;
         opacity: 0;
         transform: scale(0.85);
         pointer-events: none;
         overflow: hidden;
         transition:
-            max-width 0.24s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1)),
             opacity 0.18s ease,
             transform 0.22s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
     }
@@ -2100,7 +2119,7 @@
         color: var(--text-secondary);
         font-size: var(--font-size-xs);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         text-align: left;
         width: 100%;
     }
@@ -2169,18 +2188,12 @@
         max-width: 480px;
     }
 
-    @container (max-width: 1524px) {
+    @container (max-width: 1720px) {
         .desktop-view-controls {
-            max-width: 0 !important;
-            opacity: 0 !important;
-            transform: scale(0.85) !important;
-            pointer-events: none !important;
-            overflow: hidden !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            display: none !important;
         }
         .overflow-more-wrapper {
-            max-width: 48px !important;
+            display: flex !important;
             opacity: 1 !important;
             transform: scale(1) !important;
             pointer-events: auto !important;
@@ -2188,29 +2201,16 @@
         }
     }
 
-    @container (max-width: 1400px) {
+    @container (max-width: 1560px) {
         .utility-controls-desktop,
         .desktop-device-picker {
-            max-width: 0 !important;
-            opacity: 0 !important;
-            transform: scale(0.85) !important;
-            pointer-events: none !important;
-            overflow: hidden !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            display: none !important;
         }
     }
 
     @container (max-width: 860px) {
         .volume-bar {
-            max-width: 0 !important;
-            min-width: 0 !important;
-            opacity: 0 !important;
-            transform: scale(0.85) !important;
-            pointer-events: none !important;
-            overflow: hidden !important;
-            margin: 0 !important;
-            padding: 0 !important;
+            display: none !important;
         }
     }
 
@@ -2242,5 +2242,30 @@
             margin: 0 !important;
             padding: 0 !important;
         }
+    }
+
+    .plugin-drawer-trigger {
+        position: relative;
+    }
+
+    .plugin-hint-dot {
+        position: absolute;
+        top: 5px;
+        right: 5px;
+        width: 7px;
+        height: 7px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--accent-primary);
+        box-shadow: 0 0 0 2px var(--bg-base);
+        pointer-events: none;
+    }
+
+    .overflow-hint-dot {
+        margin-left: auto;
+        width: 7px;
+        height: 7px;
+        border-radius: var(--radius-full, 9999px);
+        background: var(--accent-primary);
+        flex-shrink: 0;
     }
 </style>

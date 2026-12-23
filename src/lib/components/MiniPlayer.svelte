@@ -6,7 +6,6 @@
         toggleMiniPlayer,
         setMiniPlayer,
         resizeIslandWindow,
-        isStatsForNerdsOpen,
     } from "$lib/stores/ui";
     import {
         currentTrack,
@@ -23,6 +22,7 @@
     } from "$lib/stores/player";
     import { getAlbum, formatDuration, isTauri } from "$lib/api/tauri";
     import { resolveTrackCover } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { isBackgroundFrozen } from "$lib/stores/offstage";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { albumPalette } from "$lib/stores/palette";
@@ -30,9 +30,17 @@
     import { getHtml5Analyser } from "$lib/services/html5-audio";
     import Icon from "$lib/components/Icon.svelte";
     import { getCurrentWindow } from "@tauri-apps/api/window";
+    import {
+        lyricsData,
+        lyricsLoading,
+        lyricsError,
+        activeLine,
+        initLyricsSync,
+        destroyLyricsSync,
+    } from "$lib/stores/lyrics";
 
     // ── Design Tokens & States (miniplayer.md §2 & §3) ────────
-    type IslandState = "idle" | "compact" | "peek" | "expanded" | "hud";
+    type IslandState = "idle" | "compact" | "peek" | "expanded" | "lyrics" | "hud";
     type DisplayMode = "floating" | "notch";
 
     const SIZES: Record<IslandState, { w: number; h: number; r: number }> = {
@@ -40,19 +48,80 @@
         compact: { w: 220, h: 40, r: 20 },
         peek: { w: 300, h: 44, r: 22 },
         expanded: { w: 380, h: 160, r: 36 },
+        lyrics: { w: 380, h: 276, r: 32 },
         hud: { w: 260, h: 44, r: 22 },
     };
 
     let state: IslandState = "compact";
     let previousState: IslandState = "compact";
     let displayMode: DisplayMode = "floating";
+    let showMiniLyrics = false;
+    let lyricsSyncActive = false;
 
     try {
         const savedMode = localStorage.getItem("island_display_mode");
         if (savedMode === "floating" || savedMode === "notch") {
             displayMode = savedMode;
         }
+        showMiniLyrics = localStorage.getItem("island_show_lyrics") === "true";
     } catch {}
+
+    function enableLyricsSync() {
+        if (!lyricsSyncActive) {
+            lyricsSyncActive = true;
+            initLyricsSync();
+        }
+    }
+
+    function disableLyricsSync() {
+        if (lyricsSyncActive) {
+            lyricsSyncActive = false;
+            destroyLyricsSync();
+        }
+    }
+
+    function toggleMiniLyrics(e?: MouseEvent) {
+        if (e) e.stopPropagation();
+        showMiniLyrics = !showMiniLyrics;
+        try {
+            localStorage.setItem("island_show_lyrics", String(showMiniLyrics));
+        } catch {}
+        if (showMiniLyrics) {
+            enableLyricsSync();
+            if (state === "expanded") {
+                state = "lyrics";
+                resizeIslandWindow("lyrics", displayMode);
+            }
+        } else {
+            disableLyricsSync();
+            if (state === "lyrics") {
+                state = "expanded";
+                setTimeout(() => {
+                    if (state === "expanded") {
+                        resizeIslandWindow("expanded", displayMode);
+                    }
+                }, 480);
+            }
+        }
+    }
+
+    $: isExpandedView = state === "expanded" || state === "lyrics";
+    $: lyricLines = $lyricsData?.lines ?? [];
+    $: isSyncedLyrics =
+        lyricLines.length > 0 &&
+        ($lyricsData?.synced === false
+            ? false
+            : lyricLines.some((l) => l.time > 0) || $lyricsData?.synced === true);
+    $: syncedCenterIdx = $activeLine >= 0 ? $activeLine : 0;
+    $: syncedPrevLine = syncedCenterIdx > 0 ? lyricLines[syncedCenterIdx - 1] : null;
+    $: syncedCurrLine = lyricLines[syncedCenterIdx] ?? null;
+    $: syncedNextLine = lyricLines[syncedCenterIdx + 1] ?? null;
+
+    function seekToLyric(time: number, e?: MouseEvent) {
+        if (e) e.stopPropagation();
+        if (!$duration || $duration <= 0 || time < 0) return;
+        seek(Math.max(0, Math.min(1, time / $duration)));
+    }
 
     function toggleDisplayMode(e?: MouseEvent) {
         if (e) e.stopPropagation();
@@ -109,7 +178,7 @@
     }
 
     function triggerPeek() {
-        if (state === "expanded") return;
+        if (state === "expanded" || state === "lyrics") return;
         state = "peek";
         resizeIslandWindow("peek", displayMode);
         if (peekTimer) clearTimeout(peekTimer);
@@ -149,6 +218,9 @@
     }
 
     function onWheel(e: WheelEvent) {
+        if (!$isMiniPlayer) return;
+        if ((e.target as HTMLElement | null)?.closest?.(".exp-lyrics.scrollable")) return;
+        if (e.deltaY === 0 || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
         e.preventDefault();
         const delta = e.deltaY < 0 ? 0.05 : -0.05;
         const newVol = Math.max(0, Math.min(1, $volume + delta));
@@ -255,15 +327,21 @@
     }
 
     function handleExpand() {
-        if (state === "expanded") return;
+        if (state === "expanded" || state === "lyrics") return;
         previousState = state;
-        state = "expanded";
-        resizeIslandWindow("expanded", displayMode);
+        if (showMiniLyrics) {
+            enableLyricsSync();
+            state = "lyrics";
+        } else {
+            state = "expanded";
+        }
+        resizeIslandWindow(state, displayMode);
     }
 
     function handleCollapse(e?: Event) {
         if (e) e.stopPropagation();
-        if (state !== "expanded") return;
+        if (state !== "expanded" && state !== "lyrics") return;
+        disableLyricsSync();
         const targetState = $currentTrack ? "compact" : "idle";
         state = targetState;
         setTimeout(() => {
@@ -274,7 +352,7 @@
     }
 
     function onWindowBlur() {
-        if (state === "expanded") {
+        if (state === "expanded" || state === "lyrics") {
             handleCollapse();
         }
     }
@@ -294,7 +372,7 @@
 
         if (e.key === "Escape") {
             e.preventDefault();
-            if (state === "expanded") {
+            if (state === "expanded" || state === "lyrics") {
                 handleCollapse();
             } else {
                 handleClose();
@@ -302,11 +380,11 @@
         } else if (e.key === " ") {
             e.preventDefault();
             togglePlay();
-        } else if (e.key === "ArrowLeft" && state === "expanded") {
+        } else if (e.key === "ArrowLeft" && (state === "expanded" || state === "lyrics")) {
             if (!$duration) return;
             e.preventDefault();
             seek(Math.max(0, $progress - (5 / $duration)));
-        } else if (e.key === "ArrowRight" && state === "expanded") {
+        } else if (e.key === "ArrowRight" && (state === "expanded" || state === "lyrics")) {
             if (!$duration) return;
             e.preventDefault();
             seek(Math.min(1, $progress + (5 / $duration)));
@@ -345,6 +423,7 @@
             document.documentElement.classList.remove('pip');
             document.body.classList.remove('pip');
         }
+        disableLyricsSync();
         if (animFrame) cancelAnimationFrame(animFrame);
         if (peekTimer) clearTimeout(peekTimer);
         if (hudTimer) clearTimeout(hudTimer);
@@ -356,6 +435,7 @@
     on:mouseup={onSeekUp}
     on:keydown={onWindowKeydown}
     on:blur={onWindowBlur}
+    on:wheel|nonpassive={onWheel}
 />
 
 {#if $isMiniPlayer}
@@ -364,14 +444,15 @@
     <!-- svelte-ignore a11y-no-static-element-interactions -->
     <div
         class="stage"
-        class:expanded={state === "expanded"}
+        class:expanded={isExpandedView}
         on:click={handleCollapse}
     >
         <!-- Island Pill: single pure-black morphing shape (miniplayer.md §1) -->
         <div
             class="pill"
             class:notch={displayMode === "notch"}
-            class:expanded={state === "expanded"}
+            class:expanded={isExpandedView}
+            class:lyrics={state === "lyrics"}
             class:compact={state === "compact"}
             class:peek={state === "peek"}
             class:hud={state === "hud"}
@@ -383,7 +464,6 @@
                 : `${SIZES[state].r}px`}"
             style:--accent="{islandAccent}"
             on:click|stopPropagation={handlePillClick}
-            on:wheel={onWheel}
             on:mousedown={onWinDown}
             on:mousemove={onWinMove}
             on:mouseup={onWinUp}
@@ -402,8 +482,8 @@
                 <div class="content-layer layer-compact">
                     <!-- Art 26px left (inside curve) -->
                     <div class="art-compact" class:paused={!$isPlaying}>
-                        {#if albumArt && !imageLoadFailed}
-                            <img src={albumArt} alt="Art" decoding="async" on:error={() => (imageLoadFailed = true)} />
+                        {#if albumArt && !$failedImageUrls.has(albumArt)}
+                            <img src={albumArt} alt="Art" decoding="async" on:error={() => markImageFailed(albumArt)} />
                         {:else}
                             <div class="art-ph"><Icon name="music" size={13} /></div>
                         {/if}
@@ -433,8 +513,8 @@
             {:else if state === "peek"}
                 <div class="content-layer layer-peek">
                     <div class="art-compact peek-art" class:paused={!$isPlaying}>
-                        {#if albumArt && !imageLoadFailed}
-                            <img src={albumArt} alt="Art" decoding="async" on:error={() => (imageLoadFailed = true)} />
+                        {#if albumArt && !$failedImageUrls.has(albumArt)}
+                            <img src={albumArt} alt="Art" decoding="async" on:error={() => markImageFailed(albumArt)} />
                         {:else}
                             <div class="art-ph"><Icon name="music" size={12} /></div>
                         {/if}
@@ -461,9 +541,9 @@
                     <span class="hud-value">{Math.round($volume * 100)}%</span>
                 </div>
 
-            <!-- ══ STATE 5: EXPANDED (380 × 156) ═════════════════ -->
-            {:else if state === "expanded"}
-                <div class="content-layer layer-expanded">
+            <!-- ══ STATE 5: EXPANDED (380 × 160) / LYRICS (380 × 276) ═ -->
+            {:else if isExpandedView}
+                <div class="content-layer layer-expanded" class:with-lyrics={state === "lyrics"}>
                     <!-- Top section: Art + Track info + Visualizer & Actions -->
                     <div class="exp-top">
                         <!-- Art 48px -->
@@ -474,8 +554,8 @@
                             data-tip={$_('player.openFullPlayer')}
                             aria-label={$_('player.openFullPlayer')}
                         >
-                            {#if albumArt && !imageLoadFailed}
-                                <img src={albumArt} alt="Art" decoding="async" on:error={() => (imageLoadFailed = true)} />
+                            {#if albumArt && !$failedImageUrls.has(albumArt)}
+                                <img src={albumArt} alt="Art" decoding="async" on:error={() => markImageFailed(albumArt)} />
                             {:else}
                                 <div class="art-ph"><Icon name="music" size={22} /></div>
                             {/if}
@@ -505,11 +585,13 @@
 
                             <button
                                 class="action-btn"
-                                on:click={(e) => { e.stopPropagation(); isStatsForNerdsOpen.update(v => !v); }}
-                                data-tip="Stats for Nerds (Ctrl+I)"
-                                aria-label="Stats for Nerds"
+                                class:active={state === "lyrics"}
+                                on:click={toggleMiniLyrics}
+                                data-tip={$_('player.lyrics') || 'Lyrics'}
+                                aria-label={$_('player.lyrics') || 'Lyrics'}
+                                aria-pressed={state === "lyrics"}
                             >
-                                <Icon name="info" size={12} />
+                                <Icon name="lyrics" size={12} />
                             </button>
 
                             <button
@@ -540,6 +622,65 @@
                             </button>
                         </div>
                     </div>
+
+                    {#if state === "lyrics"}
+                        <div
+                            class="exp-lyrics"
+                            class:scrollable={!$lyricsLoading && lyricLines.length > 0 && !isSyncedLyrics}
+                            aria-live="polite"
+                        >
+                            {#if $lyricsLoading}
+                                <span class="lyric-status">{$_('lyrics.loading') || 'Loading lyrics…'}</span>
+                            {:else if lyricLines.length === 0}
+                                <span class="lyric-status">
+                                    {$lyricsError || $_('lyrics.noLyrics') || 'No lyrics available'}
+                                </span>
+                            {:else if isSyncedLyrics}
+                                <div class="lyric-synced-stack">
+                                    {#if syncedPrevLine}
+                                        <button
+                                            type="button"
+                                            class="lyric-line lyric-adj"
+                                            on:click={(e) => seekToLyric(syncedPrevLine.time, e)}
+                                        >
+                                            {syncedPrevLine.text || "♪"}
+                                        </button>
+                                    {:else}
+                                        <span class="lyric-line lyric-adj lyric-spacer" aria-hidden="true"></span>
+                                    {/if}
+
+                                    {#if syncedCurrLine}
+                                        <button
+                                            type="button"
+                                            class="lyric-line lyric-curr"
+                                            class:started={$activeLine >= 0}
+                                            on:click={(e) => seekToLyric(syncedCurrLine.time, e)}
+                                        >
+                                            {syncedCurrLine.text || "♪"}
+                                        </button>
+                                    {/if}
+
+                                    {#if syncedNextLine}
+                                        <button
+                                            type="button"
+                                            class="lyric-line lyric-adj"
+                                            on:click={(e) => seekToLyric(syncedNextLine.time, e)}
+                                        >
+                                            {syncedNextLine.text || "♪"}
+                                        </button>
+                                    {:else}
+                                        <span class="lyric-line lyric-adj lyric-spacer" aria-hidden="true"></span>
+                                    {/if}
+                                </div>
+                            {:else}
+                                <div class="lyric-plain-list">
+                                    {#each lyricLines as line, idx (idx)}
+                                        <p class="lyric-plain-line">{line.text || "\u00a0"}</p>
+                                    {/each}
+                                </div>
+                            {/if}
+                        </div>
+                    {/if}
 
                     <!-- Middle: Scrubber -->
                     <div class="exp-seek">
@@ -991,6 +1132,13 @@
         pointer-events: auto;
     }
 
+    .action-btn.active {
+        opacity: 0.95;
+        pointer-events: auto;
+        color: var(--accent, #ff375f);
+        background: rgba(255, 255, 255, 0.12);
+    }
+
     .action-btn:hover {
         opacity: 1;
         background: rgba(255, 255, 255, 0.12);
@@ -1001,6 +1149,115 @@
     .action-btn.close-btn:hover {
         background: rgba(255, 69, 58, 0.25);
         color: #ff453a;
+    }
+
+    /* Mini Lyrics Drawer (inside expanded island) */
+    .exp-lyrics {
+        width: 100%;
+        height: 102px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        margin: 4px 0 2px;
+        padding: 4px 6px;
+        box-sizing: border-box;
+        overflow: hidden;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .exp-lyrics.scrollable {
+        justify-content: flex-start;
+        overflow-y: auto;
+        mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+        -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+        scrollbar-width: none;
+    }
+
+    .exp-lyrics.scrollable::-webkit-scrollbar {
+        display: none;
+    }
+
+    .lyric-status {
+        font-size: 12px;
+        font-weight: 500;
+        color: rgba(255, 255, 255, 0.45);
+        text-align: center;
+        padding: 0 12px;
+    }
+
+    .lyric-synced-stack {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+    }
+
+    .lyric-line {
+        width: 100%;
+        border: none;
+        background: transparent;
+        padding: 1px 6px;
+        margin: 0;
+        font-family: inherit;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        cursor: pointer;
+        transition: color 220ms ease, opacity 220ms ease, transform 220ms ease;
+    }
+
+    .lyric-adj {
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.3;
+        min-height: 15px;
+        color: rgba(255, 255, 255, 0.36);
+    }
+
+    .lyric-adj:hover {
+        color: rgba(255, 255, 255, 0.7);
+    }
+
+    .lyric-spacer {
+        pointer-events: none;
+        cursor: default;
+    }
+
+    .lyric-curr {
+        font-size: 13.5px;
+        font-weight: 600;
+        line-height: 1.35;
+        color: rgba(255, 255, 255, 0.62);
+        letter-spacing: -0.01em;
+    }
+
+    .lyric-curr.started {
+        color: #ffffff;
+        text-shadow: 0 0 16px color-mix(in srgb, var(--accent, #ff375f) 45%, transparent);
+    }
+
+    .lyric-plain-list {
+        width: 100%;
+        padding: 10px 4px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .lyric-plain-line {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 1.45;
+        color: rgba(255, 255, 255, 0.8);
+        text-align: center;
+        word-break: break-word;
     }
 
     /* Middle: Scrubber */
@@ -1207,7 +1464,8 @@
             transform: none !important;
         }
         .art-compact,
-        .art-exp {
+        .art-exp,
+        .lyric-line {
             transition: none !important;
         }
     }

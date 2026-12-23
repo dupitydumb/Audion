@@ -86,8 +86,9 @@ class MainActivity : TauriActivity() {
   override fun onPause() {
     super.onPause()
     // WryActivity.onPause() calls mWebView.onPause(), which suspends HTML5 <audio>
-    // and JS track-advance timers when minimized. Keep WebView active while playing.
-    if (MediaNotificationService.lastKnownIsPlaying) {
+    // and JS track-advance timers when minimized. Only keep WebView active while playing
+    // if HTML5 audio or JS-resolved streaming requires it; local native playback advances natively.
+    if (MediaNotificationService.lastKnownIsPlaying && MediaNotificationService.requiresWebViewInBackground) {
       webViewRef?.onResume()
       webViewRef?.resumeTimers()
     }
@@ -351,6 +352,35 @@ class MainActivity : TauriActivity() {
         launchFolderPicker()
       }
     }
+
+    @JavascriptInterface
+    fun hasAllFilesAccess(): Boolean {
+      return if (Build.VERSION.SDK_INT >= 30) {
+        android.os.Environment.isExternalStorageManager()
+      } else {
+        true
+      }
+    }
+
+    @JavascriptInterface
+    fun requestAllFilesAccess() {
+      if (Build.VERSION.SDK_INT < 30) return
+      runOnUiThread {
+        try {
+          val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+            setData(Uri.parse("package:${packageName}"))
+          }
+          startActivity(intent)
+        } catch (e: Exception) {
+          try {
+            val fallback = Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            startActivity(fallback)
+          } catch (fallbackErr: Exception) {
+            android.util.Log.e("MainActivity", "Failed to open All Files Access settings", fallbackErr)
+          }
+        }
+      }
+    }
   }
 
   inner class FileSaverInterface(private val context: Context) {
@@ -487,6 +517,11 @@ class MainActivity : TauriActivity() {
     fun stopNotification() {
         val intent = Intent(context, MediaNotificationService::class.java)
         context.stopService(intent)
+    }
+
+    @JavascriptInterface
+    fun setRequiresWebViewInBackground(required: Boolean) {
+        MediaNotificationService.requiresWebViewInBackground = required
     }
   }
 }

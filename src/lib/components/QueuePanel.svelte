@@ -45,6 +45,8 @@
     import { goToArtistDetail } from "$lib/stores/view";
     import { onMount, onDestroy } from "svelte";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
+    import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
     
     export let hideheader: boolean = false;
     export let forceVisible: boolean = false;
@@ -103,14 +105,15 @@
         // In shuffle mode, "Previous" button goes back in shuffle history.
         // So we should show shuffle history?
 
-        if (isShuffle) {
+        if (isShuffle && sIndices.length === q.length && q.length > 0) {
+            const safeSIdx = Math.max(0, Math.min(sIdx, sIndices.length - 1));
             historyTracks = sIndices
-                .slice(0, sIdx)
+                .slice(0, safeSIdx)
                 .map((idx) => ({ track: q[idx], index: idx }))
                 .filter((item) => !!item.track);
 
             upcomingTracks = sIndices
-                .slice(sIdx + 1)
+                .slice(safeSIdx + 1)
                 .map((idx, i) => ({
                     track: q[idx],
                     index: idx,
@@ -118,15 +121,16 @@
                 }))
                 .filter((item) => !!item.track);
         } else {
+            const safeQIdx = Math.max(0, Math.min(qIdx, q.length - 1));
             historyTracks = q
-                .slice(0, qIdx)
+                .slice(0, safeQIdx)
                 .map((t, i) => ({ track: t, index: i }));
 
             upcomingTracks = q
-                .slice(qIdx + 1)
+                .slice(safeQIdx + 1)
                 .map((t, i) => ({
                     track: t,
-                    index: qIdx + 1 + i,
+                    index: safeQIdx + 1 + i,
                     isPriority: i < uCount,
                 }))
                 .filter((item) => !!item.track);
@@ -281,6 +285,7 @@
                 sortedTracks: list,
                 isUnavailable: isTrackUnavailable(track),
                 variant: "full",
+                surface: "queue",
                 t: $_,
             }),
         });
@@ -317,6 +322,8 @@
     let hoveredQueueKey: string | null = null;
     let dragGhost: HTMLElement | null = null;
     let dragGrabOffsetY = 0;
+    let dragGhostBaseTop = 0;
+    let dragGhostOffsetY = 0;
     let dragRowHeight = TRACK_ROW_HEIGHT;
     let dragShifts: Record<number, number> = {};
 
@@ -338,8 +345,10 @@
 
     function createGhost(sourceRow: HTMLElement, clientY: number): HTMLElement {
         const rect = sourceRow.getBoundingClientRect();
-        dragRowHeight = rect.height + 4; // include --spacing-xs gap
+        dragRowHeight = TRACK_ROW_HEIGHT;
         dragGrabOffsetY = clientY - rect.top;
+        dragGhostBaseTop = rect.top;
+        dragGhostOffsetY = 0;
 
         const ghost = sourceRow.cloneNode(true) as HTMLElement;
         ghost.classList.remove("dragging", "drag-over", "current");
@@ -354,11 +363,11 @@
             `opacity: 0.95`,
             `border-radius: var(--radius-md, 8px)`,
             `box-shadow: 0 8px 32px rgba(0,0,0,0.45), 0 2px 8px rgba(0,0,0,0.25)`,
-            `transform: rotate(1.5deg) scale(1.02)`,
+            `transform: translate3d(0, 0, 0) rotate(1.5deg) scale(1.02)`,
             `transform-origin: center center`,
             `background: var(--bg-highlight)`,
             `transition: none`,
-            `will-change: top`,
+            `will-change: transform`,
         ].join("; ");
         document.body.appendChild(ghost);
         return ghost;
@@ -368,7 +377,7 @@
         if (!dragGhost) return;
         dragGhost.style.transition = "opacity 120ms ease, transform 120ms ease";
         dragGhost.style.opacity = "0";
-        dragGhost.style.transform = "scale(0.96)";
+        dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) scale(0.96)`;
         const g = dragGhost;
         setTimeout(() => g.remove(), 130);
         dragGhost = null;
@@ -414,7 +423,8 @@
         if (!isDragging || draggedIndex === null) return;
 
         if (dragGhost) {
-            dragGhost.style.top = `${e.clientY - dragGrabOffsetY}px`;
+            dragGhostOffsetY = e.clientY - dragGrabOffsetY - dragGhostBaseTop;
+            dragGhost.style.transform = `translate3d(0, ${dragGhostOffsetY}px, 0) rotate(1.5deg) scale(1.02)`;
         }
 
         let newOver: number | null = null;
@@ -528,6 +538,8 @@
             use:observeHeight={(h) => (mobileContentHeight = h)}
         >
             {#if $currentTrack}
+                {@const rawCurrentArt = getTrackArt($currentTrack)}
+                {@const currentArt = rawCurrentArt ? ($coverFallbackUrls[rawCurrentArt] || rawCurrentArt) : null}
                 <section class="queue-section now-playing-section">
                     <h4 class="section-title">{$_('player.nowPlaying')}</h4>
                     <div class="now-playing">
@@ -542,12 +554,24 @@
                             }}
                         >
                             <div class="track-art">
-                                {#if getTrackArt($currentTrack)}
+                                {#if currentArt && !$failedImageUrls.has(currentArt)}
                                     <img
-                                        src={getTrackArt($currentTrack)}
+                                        src={currentArt}
                                         alt=""
                                         loading="lazy"
                                         decoding="async"
+                                        on:load={() => clearImageFailed(currentArt)}
+                                        on:error={() => {
+                                            markImageFailed(currentArt);
+                                            if ($currentTrack) {
+                                                void requestCoverFallback(currentArt, {
+                                                    type: "track",
+                                                    title: $currentTrack.title,
+                                                    artist: $currentTrack.artist,
+                                                    album: $currentTrack.album,
+                                                });
+                                            }
+                                        }}
                                     />
                                 {:else}
                                     <div class="art-placeholder">
@@ -604,6 +628,8 @@
                                 style="transform: translateY({upcomingVirtualState.offsetY}px);"
                             >
                                 {#each upcomingVirtualState.visibleTracks as item, i (item.track.id + "-next-" + item.index)}
+                                    {@const rawRowArt = getTrackArt(item.track)}
+                                    {@const rowArt = rawRowArt ? ($coverFallbackUrls[rawRowArt] || rawRowArt) : null}
                                     <div
                                         class="queue-track"
                                         class:dragging={draggedIndex === item.index}
@@ -649,12 +675,22 @@
                                             on:click={() => handlePlayTrack(item.index)}
                                         >
                                             <div class="track-art">
-                                                {#if getTrackArt(item.track)}
+                                                {#if rowArt && !$failedImageUrls.has(rowArt)}
                                                     <img
-                                                        src={getTrackArt(item.track)}
+                                                        src={rowArt}
                                                         alt=""
                                                         loading="lazy"
                                                         decoding="async"
+                                                        on:load={() => clearImageFailed(rowArt)}
+                                                        on:error={() => {
+                                                            markImageFailed(rowArt);
+                                                            void requestCoverFallback(rowArt, {
+                                                                type: "track",
+                                                                title: item.track.title,
+                                                                artist: item.track.artist,
+                                                                album: item.track.album,
+                                                            });
+                                                        }}
                                                     />
                                                 {:else}
                                                     <div class="art-placeholder">
@@ -715,6 +751,8 @@
                                 style="transform: translateY({historyVirtualState.offsetY}px);"
                             >
                                 {#each historyVirtualState.visibleTracks as item, i (item.track.id + "-history-" + item.index)}
+                                    {@const rawRowArt = getTrackArt(item.track)}
+                                    {@const rowArt = rawRowArt ? ($coverFallbackUrls[rawRowArt] || rawRowArt) : null}
                                     <div 
                                         class="queue-track past"
                                         style="height: {TRACK_ROW_HEIGHT}px;"
@@ -743,12 +781,22 @@
                                             on:click={() => handlePlayTrack(item.index)}
                                         >
                                             <div class="track-art">
-                                                {#if getTrackArt(item.track)}
+                                                {#if rowArt && !$failedImageUrls.has(rowArt)}
                                                     <img
-                                                        src={getTrackArt(item.track)}
+                                                        src={rowArt}
                                                         alt=""
                                                         loading="lazy"
                                                         decoding="async"
+                                                        on:load={() => clearImageFailed(rowArt)}
+                                                        on:error={() => {
+                                                            markImageFailed(rowArt);
+                                                            void requestCoverFallback(rowArt, {
+                                                                type: "track",
+                                                                title: item.track.title,
+                                                                artist: item.track.artist,
+                                                                album: item.track.album,
+                                                            });
+                                                        }}
                                                     />
                                                 {:else}
                                                     <div class="art-placeholder">
@@ -855,7 +903,7 @@
         color: var(--text-secondary);
         padding: var(--spacing-xs) var(--spacing-sm);
         border-radius: var(--radius-sm);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .clear-btn:hover {
@@ -871,7 +919,7 @@
         height: 36px;
         border-radius: var(--radius-full);
         color: var(--text-secondary);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .close-btn:hover {
@@ -971,7 +1019,7 @@
         will-change: transform;
         display: flex;
         flex-direction: column;
-        gap: var(--spacing-xs);
+        gap: 0;
     }
 
     .queue-track {
@@ -1019,7 +1067,7 @@
         color: var(--text-subdued);
         cursor: grab;
         opacity: 0;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
         user-select: none;
         -webkit-user-select: none;
@@ -1144,7 +1192,7 @@
         border-radius: var(--radius-full);
         color: var(--text-subdued);
         opacity: 0;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .queue-track:hover .remove-btn {
@@ -1210,6 +1258,20 @@
         border-left: none;
     }
 
+    @media (min-width: 768px) and (min-height: 541px) {
+        .queue-panel.mobile.mobile-menu-sheet {
+            height: min(82dvh, 720px);
+            max-height: min(84dvh, 720px);
+        }
+    }
+
+    @media (orientation: landscape) and (max-height: 540px) {
+        .queue-panel.mobile.mobile-menu-sheet {
+            height: 90dvh;
+            max-height: 92dvh;
+        }
+    }
+
     .queue-panel.mobile:not(.mobile-menu-sheet) {
         width: 100%;
         max-width: 100%;
@@ -1229,6 +1291,7 @@
     }
 
     .queue-panel.mobile .queue-content.unified-mobile {
+        position: relative;
         overflow-y: auto;
         overflow-x: hidden;
         padding-bottom: calc(var(--spacing-md) + var(--safe-area-bottom, 0px));
@@ -1244,7 +1307,7 @@
     }
 
     .queue-panel.mobile .queue-content.unified-mobile .queue-list.virtualized {
-        overflow: visible;
+        overflow: hidden;
         flex: none;
         height: auto;
         max-height: none;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { _ } from "svelte-i18n";
-  import { appSettings } from "$lib/stores/settings";
+  import { appSettings, type MetadataEnricherProviderId } from "$lib/stores/settings";
   import {
     pickFolder,
     addFolder,
@@ -11,7 +11,12 @@
     scanFolder,
     removeFolder,
     getMusicFolders,
+    refreshLibraryMetadata,
+    isAndroid,
+    hasAndroidAllFilesAccess,
+    requestAndroidAllFilesAccess,
     type MergeCoverResult,
+    type MetadataRefreshProgress,
   } from "$lib/api/tauri";
   import { loadLibrary, purgeFetchedCovers } from "$lib/stores/library";
   import { stripFetchedCoversFromPlayer } from "$lib/stores/player";
@@ -23,6 +28,7 @@
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SettingToggle from "./SettingToggle.svelte";
+  import { openLanTransferModal } from "$lib/stores/transfer";
 
   export let open: boolean = false;
   const dispatch = createEventDispatcher();
@@ -83,6 +89,14 @@
     }
   }
 
+  const onAndroid = isAndroid();
+  let allFilesAccessGranted = onAndroid ? hasAndroidAllFilesAccess() : true;
+
+  function refreshAllFilesAccess() {
+    if (!onAndroid) return;
+    allFilesAccessGranted = hasAndroidAllFilesAccess();
+  }
+
   function formatScanResultMessage(
     result: { tracks_added: number; tracks_updated: number; tracks_duplicates: number; tracks_failed: number; tracks_deleted: number },
     addedMessage: string,
@@ -121,11 +135,16 @@
       await refreshMusicFolders();
       await loadLibrary();
 
+      const noTracksHint =
+        onAndroid && !allFilesAccessGranted && result.tracks_added === 0 && result.tracks_updated === 0 && result.tracks_duplicates === 0
+          ? $_('settings.folderAddedNoTracksNomedia', { default: 'Folder added, but no tracks were found. If this folder has a .nomedia file, enable All Files Access below and rescan.' })
+          : $_('settings.folderAddedNoTracks', { default: "Folder added. No tracks found." });
+
       folderListSuccess = true;
       folderListMessage = formatScanResultMessage(
         result,
         $_('settings.folderAdded', { default: "Folder added" }),
-        $_('settings.folderAddedNoTracks', { default: "Folder added. No tracks found." }),
+        noTracksHint,
       );
     } catch (error) {
       folderListSuccess = false;
@@ -150,11 +169,16 @@
       const result = await scanFolder(path);
       await loadLibrary();
 
+      const noChangesHint =
+        onAndroid && !allFilesAccessGranted && result.tracks_added === 0 && result.tracks_updated === 0 && result.tracks_duplicates === 0
+          ? $_('settings.folderRescannedNoTracksNomedia', { default: 'No tracks found. If this folder has a .nomedia file, enable All Files Access below and rescan.' })
+          : $_('settings.folderRescannedNoChanges', { default: "Folder rescanned. No changes detected." });
+
       folderListSuccess = true;
       folderListMessage = formatScanResultMessage(
         result,
         $_('settings.folderRescanned', { default: "Folder rescanned" }),
-        $_('settings.folderRescannedNoChanges', { default: "Folder rescanned. No changes detected." }),
+        noChangesHint,
       );
     } catch (error) {
       folderListSuccess = false;
@@ -215,11 +239,16 @@
       const result = await rescanMusic();
       await loadLibrary();
 
+      const noChangesHint =
+        onAndroid && !allFilesAccessGranted && result.tracks_added === 0 && result.tracks_updated === 0 && result.tracks_duplicates === 0
+          ? $_('settings.folderRescannedNoTracksNomedia', { default: 'No tracks found. If this folder has a .nomedia file, enable All Files Access below and rescan.' })
+          : "Rescanned all folders. No changes detected.";
+
       folderListSuccess = true;
       folderListMessage = formatScanResultMessage(
         result,
         "Rescanned all folders",
-        "Rescanned all folders. No changes detected.",
+        noChangesHint,
       );
     } catch (error) {
       folderListSuccess = false;
@@ -253,12 +282,21 @@
   let mergeProgress: MergeProgressUpdate | null = null;
   let mergePercentage = 0;
 
+  let isRefreshingMetadata = false;
+  let metadataRefreshMessage = "";
+  let metadataRefreshSuccess = false;
+  let metadataRefreshProgress: MetadataRefreshProgress | null = null;
+
   let unlistenSync: UnlistenFn | null = null;
   let unlistenMerge: UnlistenFn | null = null;
+  let unlistenMetadataRefresh: UnlistenFn | null = null;
 
   onMount(async () => {
     // load registered music folders
     refreshMusicFolders();
+    refreshAllFilesAccess();
+    window.addEventListener("focus", refreshAllFilesAccess);
+    document.addEventListener("visibilitychange", refreshAllFilesAccess);
 
     unlistenSync = await listen("migration-batch-ready", (event) => {
       const data = event.payload as { progress: MigrationProgressUpdate };
@@ -274,12 +312,91 @@
         mergePercentage = Math.round((mergeProgress.current_album / mergeProgress.total_albums) * 100);
       }
     });
+    unlistenMetadataRefresh = await listen("metadata-refresh-progress", (event) => {
+      metadataRefreshProgress = event.payload as MetadataRefreshProgress;
+    });
   });
 
   onDestroy(() => {
+    window.removeEventListener("focus", refreshAllFilesAccess);
+    document.removeEventListener("visibilitychange", refreshAllFilesAccess);
     if (unlistenSync) unlistenSync();
     if (unlistenMerge) unlistenMerge();
+    if (unlistenMetadataRefresh) unlistenMetadataRefresh();
   });
+
+  const ENRICHER_PROVIDER_META: Array<{
+    id: MetadataEnricherProviderId;
+    name: string;
+    nameKey?: string;
+    descKey: string;
+    defaultDesc: string;
+  }> = [
+    {
+      id: "musicbrainz",
+      name: "MusicBrainz",
+      descKey: "settings.enricherProviderMusicBrainzDesc",
+      defaultDesc: "Canonical title, album artist, label, catalog #, country, ISRC, MBIDs",
+    },
+    {
+      id: "deezer",
+      name: "Deezer",
+      descKey: "settings.enricherProviderDeezerDesc",
+      defaultDesc: "BPM, ISRC, release date, explicit flag, track & disc position",
+    },
+    {
+      id: "itunes",
+      name: "iTunes",
+      descKey: "settings.enricherProviderItunesDesc",
+      defaultDesc: "Primary genre, year, track & disc totals, country, explicit flag",
+    },
+    {
+      id: "discogs",
+      name: "Discogs",
+      descKey: "settings.enricherProviderDiscogsDesc",
+      defaultDesc: "Subgenres/styles, barcode, media type, credits, optional community rating",
+    },
+    {
+      id: "plugins",
+      name: "Installed Metadata Plugins",
+      nameKey: "settings.enricherProviderPluginsName",
+      descKey: "settings.enricherProviderPluginsDesc",
+      defaultDesc: "Query enabled Metadata Catalog Provider plugins from Extensions (in priority order)",
+    },
+  ];
+
+  async function handleRefreshAllMetadata() {
+    if (isRefreshingMetadata) return;
+    isRefreshingMetadata = true;
+    metadataRefreshMessage = "";
+    metadataRefreshSuccess = false;
+    metadataRefreshProgress = null;
+    try {
+      const result = await refreshLibraryMetadata();
+      await loadLibrary();
+      metadataRefreshSuccess = result.failed === 0;
+      metadataRefreshMessage =
+        result.failed === 0
+          ? $_('settings.refreshMetadataDone', {
+              values: { updated: result.updated },
+              default: `Refreshed full metadata for ${result.updated} track(s).`,
+            })
+          : $_('settings.refreshMetadataDoneWithErrors', {
+              values: { updated: result.updated, failed: result.failed },
+              default: `Refreshed ${result.updated} track(s), ${result.failed} failed.`,
+            });
+    } catch (error) {
+      metadataRefreshSuccess = false;
+      metadataRefreshMessage = `Failed to refresh metadata: ${error}`;
+      console.error("[Settings] Refresh metadata failed:", error);
+    } finally {
+      isRefreshingMetadata = false;
+      metadataRefreshProgress = null;
+      setTimeout(() => {
+        metadataRefreshMessage = "";
+      }, 6000);
+    }
+  }
 
   function formatBytes(bytes: number): string {
     if (bytes === 0) return "0 B";
@@ -420,6 +537,21 @@
   </div>
   <div class="section-body">
     <div class="settings-card">
+        <div class="inner-section" id="setting-lan-transfer">
+          <div class="folder-section-header">
+            <div>
+              <span class="setting-title">{$_('transfer.title')}</span>
+              <div class="setting-description">{$_('transfer.settingsDesc')}</div>
+            </div>
+            <button class="selector-btn" on:click={() => openLanTransferModal("receive")}>
+              <Icon name="wifi" size={14} />
+              <span>{$_('transfer.openTransfer')}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
         <div class="inner-section" id="setting-download-location">
           <span class="setting-title">{$_('settings.downloadLocation')}</span>
           <div class="path-selector">
@@ -456,7 +588,7 @@
             <span class="setting-description" style="margin-top: 8px;">{$_('settings.noMusicFolders', { default: 'No folders added yet' })}</span>
           {:else}
             <ul class="folder-list">
-              {#each musicFolders as path (path)}
+              {#each musicFolders as path, i (`${path}-${i}`)}
                 <li class="folder-item">
                   <span class="folder-item-path" title={path}>{path}</span>
                   <div class="folder-item-actions">
@@ -488,7 +620,120 @@
           {#if folderListMessage}
             <div class="sync-message {folderListSuccess ? 'success' : 'error'}">{folderListMessage}</div>
           {/if}
+
+          {#if onAndroid}
+            <div class="toggle-container" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-subtle);" id="setting-android-all-files-access">
+              <div class="toggle-info">
+                <span class="setting-title">
+                  {$_('settings.allFilesAccessTitle', { default: 'All Files Access (.nomedia folders)' })}
+                </span>
+                <span class="setting-description">
+                  {allFilesAccessGranted
+                    ? $_('settings.allFilesAccessGrantedDesc', { default: 'Granted. Audion can scan folders containing .nomedia files and external storage.' })
+                    : $_('settings.allFilesAccessDesc', { default: 'Required on Android 11+ to discover audio inside folders with a .nomedia file.' })}
+                </span>
+              </div>
+              <button
+                class="btn-folder-action"
+                class:primary={!allFilesAccessGranted}
+                on:click={requestAndroidAllFilesAccess}
+              >
+                {allFilesAccessGranted
+                  ? $_('settings.allFilesAccessManage', { default: 'Manage' })
+                  : $_('settings.allFilesAccessGrant', { default: 'Grant Access' })}
+              </button>
+            </div>
+          {/if}
         </div>
+
+        <div class="divider"></div>
+
+        <!-- Metadata & Tags section -->
+        <div class="card-title-group compact" id="setting-metadata-management">
+          <h3 class="setting-title">{$_('settings.metadataManagement', { default: 'Tags & Metadata' })}</h3>
+          <span class="setting-description">{$_('settings.metadataManagementDesc', { default: 'Read full embedded tags, custom fields, ratings, and audio specs' })}</span>
+        </div>
+
+        <div class="toggle-container" id="setting-write-metadata-to-file">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.writeMetadataToFileTitle', { default: 'Write tag & rating edits to audio files' })}</span>
+            <span class="setting-description">
+              {$_('settings.writeMetadataToFileDesc', {
+                default: 'When enabled, edits and star ratings on local tracks are also saved into embedded file tags (POPM / RATING / Vorbis / TXXX / MP4).',
+              })}
+            </span>
+          </div>
+          <SettingToggle
+            checked={$appSettings.writeMetadataToFile}
+            label={$_('settings.writeMetadataToFileToggleLabel', { default: 'Toggle writing metadata to local audio files' })}
+            on:change={(e) => appSettings.setWriteMetadataToFile(e.detail)}
+          />
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Online metadata enricher master + per-provider gate -->
+        <div class="toggle-container" id="setting-metadata-enricher">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.metadataEnricherTitle', { default: 'Online metadata enrichment' })}</span>
+            <span class="setting-description">
+              {$_('settings.metadataEnricherDesc', {
+                default: 'Allow Track Properties to look up missing tags on demand from free public music databases (no API keys required).',
+              })}
+            </span>
+          </div>
+          <SettingToggle
+            checked={$appSettings.metadataEnricherEnabled}
+            label={$_('settings.metadataEnricherToggleLabel', { default: 'Toggle online metadata enrichment' })}
+            on:change={(e) => appSettings.setMetadataEnricherEnabled(e.detail)}
+          />
+        </div>
+
+        {#if $appSettings.metadataEnricherEnabled}
+          <div class="enricher-providers-list" transition:slide={{ duration: 160 }}>
+            {#each ENRICHER_PROVIDER_META as prov (prov.id)}
+              <div class="enricher-provider-row">
+                <div class="toggle-info">
+                  <span class="enricher-provider-name">
+                    {prov.nameKey ? $_(prov.nameKey, { default: prov.name }) : prov.name}
+                  </span>
+                  <span class="setting-description">{$_(prov.descKey, { default: prov.defaultDesc })}</span>
+                </div>
+                <SettingToggle
+                  checked={$appSettings.metadataEnricherProviders?.[prov.id] !== false}
+                  label={`${prov.name}`}
+                  on:change={(e) => appSettings.setMetadataEnricherProvider(prov.id, e.detail)}
+                />
+              </div>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="divider"></div>
+
+        <div class="toggle-container" id="setting-refresh-metadata">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.refreshMetadataTitle', { default: 'Refresh all track metadata' })}</span>
+            <span class="setting-description">
+              {$_('settings.refreshMetadataDesc', {
+                default: 'Re-read all standard tags, custom fields, ratings, and technical audio properties from local files without affecting likes, playlists, or play history.',
+              })}
+            </span>
+          </div>
+          <button class="btn-outline-compact" on:click={handleRefreshAllMetadata} disabled={isRefreshingMetadata}>
+            {#if isRefreshingMetadata && metadataRefreshProgress && metadataRefreshProgress.total > 0}
+              {metadataRefreshProgress.current} / {metadataRefreshProgress.total}
+            {:else if isRefreshingMetadata}
+              {$_('settings.refreshingMetadata', { default: 'Refreshing...' })}
+            {:else}
+              {$_('settings.refreshMetadataBtn', { default: 'Refresh Metadata' })}
+            {/if}
+          </button>
+        </div>
+
+        {#if metadataRefreshMessage}
+          <div class="sync-message {metadataRefreshSuccess ? 'success' : 'error'}">{metadataRefreshMessage}</div>
+        {/if}
 
         <div class="divider"></div>
 
@@ -581,5 +826,35 @@
 
   :global(html.layout-mobile) .button-group-row .btn-outline-compact {
     flex: 1 1 140px;
+  }
+
+  .enricher-providers-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle, var(--border-color));
+  }
+
+  .enricher-provider-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 4px 0;
+  }
+
+  .enricher-provider-row + .enricher-provider-row {
+    border-top: 1px solid var(--border-subtle, var(--border-color));
+    padding-top: 8px;
+  }
+
+  .enricher-provider-name {
+    font-size: 0.85rem;
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
   }
 </style>

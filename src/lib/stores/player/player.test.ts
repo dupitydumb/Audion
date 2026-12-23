@@ -38,6 +38,8 @@ vi.mock('$lib/api/tauri', () => ({
     convertFileSrc: (p: string) => `asset://${p}`,
     getTracksByAlbum: vi.fn().mockResolvedValue([]),
     isTauri: () => true,
+    isAndroid: () => false,
+    isIOS: () => false,
     submitListenbrainzListen: vi.fn().mockResolvedValue(undefined),
     submitLastfmNowPlaying: vi.fn().mockResolvedValue(undefined),
     submitLastfmScrobble: vi.fn().mockResolvedValue(undefined),
@@ -156,6 +158,9 @@ import {
 import { _advanceQueueIndex } from './queue';
 import {
     playTrack,
+    playTracks,
+    toggleShuffle,
+    playFromQueue,
     dismissPlayer,
     fallbackCurrentTrackToHtml5,
     setPlayerNativeAudioUsed,
@@ -251,9 +256,9 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
     });
 
     it('cancels slow stream track when user rapidly skips to a local track', async () => {
-        let resolveSlowStream: ((url: string) => void) | null = null;
+        const slowResolver: { fn: ((url: string) => void) | null } = { fn: null };
         mocks.audioGetStreamUrl.mockImplementationOnce(
-            () => new Promise<string>(res => { resolveSlowStream = res; }),
+            () => new Promise<string>(res => { slowResolver.fn = res; }),
         );
 
         const slowServerTrack = makeTrack({
@@ -268,7 +273,7 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
 
         const slowPromise = playTrack(slowServerTrack);
         // Let slowServerTrack reach audioGetStreamUrl before skipping to fastLocalTrack
-        while (!resolveSlowStream) {
+        while (!slowResolver.fn) {
             await new Promise(r => setTimeout(r, 0));
         }
 
@@ -276,7 +281,7 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         await fastPromise;
 
         // Now the slow stream URL resolves late — must NOT hijack playback
-        resolveSlowStream!('https://server.local/api/tracks/10/stream?token=abc');
+        slowResolver.fn('https://server.local/api/tracks/10/stream?token=abc');
         await slowPromise;
 
         expect(get(currentTrack)?.id).toBe(11);
@@ -1095,5 +1100,79 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         await playTrack(t4);
         onNativeStreamReady(0);
         expect(trySkipOnPlaybackError('HTTP 403 Forbidden')).toBe(true);
+    });
+});
+
+describe('queue & shuffle consistency', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        setPlayerNativeAudioUsed(false);
+        activeBackend.set('none');
+        isPlaying.set(false);
+        currentTrack.set(null);
+        queue.set([]);
+        queueIndex.set(0);
+        userQueueCount.set(0);
+        shuffle.set(false);
+        shuffledIndices.set([]);
+        shuffledIndex.set(0);
+        repeat.set('none');
+    });
+
+    it('playTracks with shuffle: true populates full shuffledIndices and anchors startIndex at 0', () => {
+        const tracks = [1, 2, 3, 4, 5].map(id => makeTrack({ id }));
+        // Simulate stale 1-track shuffle state from an earlier single-track queue
+        shuffledIndices.set([0]);
+        shuffledIndex.set(0);
+
+        playTracks(tracks, 2, undefined, { shuffle: true });
+
+        expect(get(shuffle)).toBe(true);
+        expect(get(queue)).toHaveLength(5);
+        expect(get(queueIndex)).toBe(2);
+        expect(get(shuffledIndex)).toBe(0);
+
+        const sIndices = get(shuffledIndices);
+        expect(sIndices).toHaveLength(5);
+        expect(sIndices[0]).toBe(2);
+        expect([...sIndices].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+        expect(playerBridge.playerSyncQueue).toHaveBeenCalledWith(
+            expect.objectContaining({
+                shuffle: true,
+                shuffledIndices: sIndices,
+                shuffledIndex: 0,
+            }),
+        );
+    });
+
+    it('toggleShuffle anchors current track at index 0 and preserves priority userQueueCount tracks', () => {
+        const tracks = [10, 20, 30, 40, 50].map(id => makeTrack({ id }));
+        queue.set(tracks);
+        queueIndex.set(2);
+        userQueueCount.set(1); // index 3 is priority next
+
+        toggleShuffle();
+
+        expect(get(shuffle)).toBe(true);
+        expect(get(shuffledIndex)).toBe(0);
+        const sIndices = get(shuffledIndices);
+        expect(sIndices).toHaveLength(5);
+        expect(sIndices[0]).toBe(2);
+        expect(sIndices[1]).toBe(3);
+        expect([...sIndices].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
+    });
+
+    it('playFromQueue updates userQueueCount using shuffledIndices positions in shuffle mode', () => {
+        const tracks = [1, 2, 3, 4].map(id => makeTrack({ id }));
+        queue.set(tracks);
+        shuffle.set(true);
+        shuffledIndices.set([3, 1, 0, 2]);
+        shuffledIndex.set(0);
+        queueIndex.set(3);
+        userQueueCount.set(2); // indices 1 and 0 are priority upcoming
+
+        playFromQueue(0); // 2nd priority track in shuffled order (shufPos 2)
+
+        expect(get(userQueueCount)).toBe(0);
     });
 });

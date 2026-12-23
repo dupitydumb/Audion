@@ -9,6 +9,7 @@
   import { isMobile, isMobilePlatform, useDesktopTitleBar, registerBackHandler } from "$lib/stores/mobile";
   import { popoverInTransition, popoverOutTransition } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
+  import { pendingSettingsTarget, type SettingsDeepLinkTarget } from "$lib/stores/settingsNavigation";
   import "./settings/styles.css";
 
   // Section components
@@ -877,6 +878,26 @@
     // Privacy & Data Tab
     {
       sectionId: "privacy",
+      targetElementId: "setting-offline-mode",
+      tab: "privacy",
+      tabLabel: "Privacy & Data",
+      title: "Offline Mode",
+      subtitle:
+        "Disable all automatic outbound internet connections across the app",
+      keywords: [
+        "offline",
+        "offline mode",
+        "internet",
+        "network",
+        "privacy",
+        "no internet",
+        "airplane",
+        "telemetry",
+        "connections",
+      ],
+    },
+    {
+      sectionId: "privacy",
       targetElementId: "setting-remote-control",
       tab: "privacy",
       tabLabel: "Privacy & Data",
@@ -949,6 +970,24 @@
     // About Tab
     {
       sectionId: "about",
+      targetElementId: "setting-check-updates",
+      tab: "about",
+      tabLabel: "About",
+      title: "Check for Updates on Startup",
+      subtitle: "Enable or disable checking for app and plugin updates at launch",
+      keywords: [
+        "updates",
+        "check updates",
+        "startup updates",
+        "github",
+        "plugin updates",
+        "auto update",
+        "ota",
+        "offline",
+      ],
+    },
+    {
+      sectionId: "about",
       targetElementId: "setting-about-app",
       tab: "about",
       tabLabel: "About",
@@ -992,6 +1031,7 @@
       sectionId: "logs",
       targetElementId: "logs-heading",
       tab: "logs",
+      tabLabel: "Logs",
       title: "Developer Logs",
       subtitle: "Console output, errors & backend diagnostics",
       keywords: [
@@ -1146,6 +1186,57 @@
     try {
       localStorage.setItem("audion_settings_tab", id);
     } catch {}
+  }
+
+  async function applyPendingNavigation(target: SettingsDeepLinkTarget) {
+    pendingSettingsTarget.set(null);
+    activeTab = target.tab;
+    mobileDetailTab = target.tab;
+    showEqEditor = Boolean(target.openEqEditor);
+    searchQuery = "";
+
+    try {
+      localStorage.setItem("audion_settings_tab", target.tab);
+    } catch {}
+
+    if (!target.targetElementId || target.openEqEditor) return;
+
+    await tick();
+    requestAnimationFrame(() => {
+      const targetEl = target.targetElementId
+        ? document.getElementById(target.targetElementId)
+        : null;
+      if (!targetEl) return;
+
+      const pane = targetEl.closest(".settings-pane") as HTMLElement | null;
+      if (pane) {
+        const paneRect = pane.getBoundingClientRect();
+        const targetRect = targetEl.getBoundingClientRect();
+        const targetTopRelativeToPane =
+          targetRect.top - paneRect.top + pane.scrollTop;
+        const centeredScrollTop =
+          targetTopRelativeToPane -
+          pane.clientHeight / 2 +
+          targetRect.height / 2;
+        pane.scrollTo({
+          top: Math.max(0, centeredScrollTop),
+          behavior: "smooth",
+        });
+      } else {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+
+      targetEl.classList.remove("setting-highlight-flash");
+      void targetEl.offsetWidth;
+      targetEl.classList.add("setting-highlight-flash");
+      setTimeout(() => {
+        targetEl.classList.remove("setting-highlight-flash");
+      }, 2200);
+    });
+  }
+
+  $: if ($pendingSettingsTarget) {
+    void applyPendingNavigation($pendingSettingsTarget);
   }
 
   function onTabKeydown(e: KeyboardEvent, index: number) {
@@ -1922,7 +2013,6 @@
   .content-column {
     grid-area: 1 / 1;
     width: 100%;
-    max-width: 760px;
     height: 100%;
     min-height: 0;
     overflow-y: auto;

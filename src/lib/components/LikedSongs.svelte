@@ -1,7 +1,7 @@
 <script lang="ts">
     import { getLikedTracks, exportLikedSongsZip, type Track } from "$lib/api/tauri";
     import { likedTrackIds } from "$lib/stores/liked";
-    import { playTracks, shuffle, addToQueue, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
+    import { playTracks, addToQueue, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import { contextMenu } from "$lib/stores/ui";
     import { addToast } from "$lib/stores/toast";
     import { isMobile } from "$lib/stores/mobile";
@@ -54,16 +54,14 @@
 
     function handlePlayAll() {
         if (tracks.length > 0) {
-            shuffle.set(false);
-            playTracks(tracks, 0);
+            playTracks(tracks, 0, undefined, { shuffle: false });
         }
     }
 
     function handleShufflePlay() {
         if (tracks.length > 0) {
-            shuffle.set(true);
             const randomIndex = Math.floor(Math.random() * tracks.length);
-            playTracks(tracks, randomIndex);
+            playTracks(tracks, randomIndex, undefined, { shuffle: true });
         }
     }
 
@@ -424,7 +422,7 @@
             var(--bg-base) 100%
         );
         flex-shrink: 0;
-        transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: background-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), color 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
         transform-origin: center top;
         z-index: 10;
         pointer-events: auto;
@@ -533,7 +531,7 @@
         border-radius: var(--radius-full);
         font-size: 1.05rem;
         cursor: pointer;
-        transition: all var(--transition-normal);
+        transition: background-color var(--transition-normal), border-color var(--transition-normal), color var(--transition-normal), opacity var(--transition-normal), transform var(--transition-normal);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
     }
 
@@ -574,7 +572,7 @@
         border-radius: var(--radius-full);
         font-size: var(--font-size-md);
         cursor: pointer;
-        transition: all var(--transition-normal);
+        transition: background-color var(--transition-normal), border-color var(--transition-normal), color var(--transition-normal), opacity var(--transition-normal), transform var(--transition-normal);
     }
 
     .shuffle-btn:hover:not(:disabled) {
@@ -619,16 +617,11 @@
         color: var(--text-secondary);
     }
 
-    :global(html.layout-mobile) .sticky-top-bar {
-        padding-top: var(--safe-area-top, 0px);
-        height: calc(56px + var(--safe-area-top, 0px));
-    }
-
     :global(html.layout-mobile) .liked-header {
         flex-direction: column;
         align-items: stretch;
         text-align: left;
-        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        padding: calc(56px + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
         -webkit-touch-callout: none;
     }

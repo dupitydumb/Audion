@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { tick } from 'svelte';
-import { isTauri, isAndroid, getIsLinux } from '$lib/api/tauri';
+import { isTauri, isAndroid, isIOS, getIsLinux, type Track, type Album, type Playlist } from '$lib/api/tauri';
 
 export const isFullScreen = writable(false);
 export const isMiniPlayer = writable(false);
@@ -8,6 +8,51 @@ export const isQueueVisible = writable(false);
 export const isSettingsOpen = writable(false);
 export const isStatsWrappedOpen = writable(false);
 export const isStatsForNerdsOpen = writable(false);
+export const shareSongTrack = writable<Track | null>(null);
+
+export function openShareSongModal(track: Track) {
+    shareSongTrack.set(track);
+}
+
+export function closeShareSongModal() {
+    shareSongTrack.set(null);
+}
+
+export type ShareCollectionTarget =
+    | { kind: 'album'; album: Album; tracks?: Track[] }
+    | { kind: 'playlist'; playlist: Playlist; tracks?: Track[] };
+
+export const shareCollectionTarget = writable<ShareCollectionTarget | null>(null);
+
+export function openShareAlbumModal(album: Album, tracks?: Track[]) {
+    shareCollectionTarget.set({ kind: 'album', album, tracks });
+}
+
+export function openSharePlaylistModal(playlist: Playlist, tracks?: Track[]) {
+    shareCollectionTarget.set({ kind: 'playlist', playlist, tracks });
+}
+
+export function closeShareCollectionModal() {
+    shareCollectionTarget.set(null);
+}
+
+export type EntityInfoTarget =
+    | { kind: 'album'; album: Album }
+    | { kind: 'artist'; artist: { name: string; track_count?: number; album_count?: number } };
+
+export const entityInfoTarget = writable<EntityInfoTarget | null>(null);
+
+export function openAlbumInfoModal(album: Album) {
+    entityInfoTarget.set({ kind: 'album', album });
+}
+
+export function openArtistInfoModal(artist: { name: string; track_count?: number; album_count?: number }) {
+    entityInfoTarget.set({ kind: 'artist', artist });
+}
+
+export function closeEntityInfoModal() {
+    entityInfoTarget.set(null);
+}
 
 // Prevent overlapping PiP transitions that can cause inconsistent window state.
 let miniPlayerTransitionInFlight = false;
@@ -22,7 +67,7 @@ let originalWindowState: {
 } | null = null;
 
 // PIP mode dimensions - Island Mini-Player floating stage (miniplayer.md §2 & §10)
-export type IslandWindowState = 'idle' | 'compact' | 'peek' | 'expanded' | 'hud';
+export type IslandWindowState = 'idle' | 'compact' | 'peek' | 'expanded' | 'lyrics' | 'hud';
 export type IslandDisplayMode = 'floating' | 'notch';
 
 export const ISLAND_WINDOW_WIDTH = 396;
@@ -32,6 +77,7 @@ export const ISLAND_WINDOW_SIZES: Record<IslandWindowState, { w: number; h: numb
     compact: { w: ISLAND_WINDOW_WIDTH, h: 56 },
     peek: { w: ISLAND_WINDOW_WIDTH, h: 60 },
     expanded: { w: ISLAND_WINDOW_WIDTH, h: 180 },
+    lyrics: { w: ISLAND_WINDOW_WIDTH, h: 296 },
     hud: { w: ISLAND_WINDOW_WIDTH, h: 60 },
 };
 
@@ -42,6 +88,7 @@ const ISLAND_PILL_SIZES: Record<IslandWindowState, { w: number; h: number }> = {
     compact: { w: 220, h: 40 },
     peek: { w: 300, h: 44 },
     expanded: { w: 380, h: 160 },
+    lyrics: { w: 380, h: 276 },
     hud: { w: 260, h: 44 },
 };
 
@@ -184,6 +231,11 @@ export function withViewTransition(mutate: () => void, label: string = 'unlabele
 }
 
 function mutateFullScreen(mutate: () => void) {
+    // iOS WKWebView snapshots the whole page (including backdrop blurs) for a native view transition, which drops frames. FullScreenPlayer falls back to its own compositor-only Svelte transition.
+    if (isIOS()) {
+        mutate();
+        return;
+    }
     const transition = withViewTransition(mutate, 'fullscreen');
     if (transition) {
         nativeTransitionActive.set(true);

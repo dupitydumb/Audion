@@ -11,6 +11,7 @@
   import { exportLogFile } from "$lib/api/tauri";
   import { formatAppVersionLabel } from "$lib/version";
   import { openSubscribePortal } from "$lib/stores/sync";
+  import { resetAllHints } from "$lib/stores/onboarding";
   import { addToast } from "$lib/stores/toast";
 
   export let open: boolean = true;
@@ -116,6 +117,20 @@
           </div>
         </div>
 
+        <div class="divider"></div>
+        <div class="toggle-container" id="setting-check-updates">
+          <div class="toggle-info">
+            <span class="setting-title">{$_('settings.checkUpdatesOnStartup', { default: 'Check for updates on startup' })}</span>
+            <span class="setting-description">{$_('settings.checkUpdatesOnStartupDesc', { default: 'Check for new Audion releases and enabled plugin updates when the app launches' })}</span>
+          </div>
+          <SettingToggle
+            checked={$appSettings.checkUpdatesOnStartup}
+            disabled={$appSettings.offlineMode}
+            label={$_('settings.checkUpdatesOnStartup', { default: 'Check for updates on startup' })}
+            on:change={(e) => appSettings.setCheckUpdatesOnStartup(e.detail)}
+          />
+        </div>
+
         {#if supportsOta()}
           <div class="divider"></div>
           <div class="toggle-container">
@@ -125,6 +140,7 @@
             </div>
             <SettingToggle
               checked={$otaEnabled}
+              disabled={!$appSettings.checkUpdatesOnStartup || $appSettings.offlineMode}
               label={$_('settings.otaEnabled', { default: 'Automatic updates' })}
               on:change={(e) => setOtaEnabled(e.detail)}
             />
@@ -310,6 +326,17 @@
             <Icon name="server" size={13} />
             <span>{$_('settings.dockerSetupGuide', { default: 'Docker Server' })}</span>
           </a>
+          <button
+            type="button"
+            class="btn-outline-compact"
+            on:click={() => {
+              resetAllHints();
+              addToast($_('onboarding.tipsReset', { default: 'Quick tips reset. They will appear as you explore.' }), 'info');
+            }}
+          >
+            <Icon name="refresh-cw" size={13} />
+            <span>{$_('onboarding.showTipsAgain', { default: 'Show Quick Tips Again' })}</span>
+          </button>
         </div>
       </div>
     </div>

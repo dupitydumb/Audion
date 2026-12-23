@@ -20,11 +20,24 @@ import {
 let _onPrevious: () => void = () => {};
 let _onTogglePlay: () => void = () => {};
 let _onNext: () => void = () => {};
+let _onResume: () => void = () => { _onTogglePlay(); };
+let _onPause: () => void = () => { _onTogglePlay(); };
+let _onSeek: ((fraction: number) => void) | null = null;
 
-export function registerMediaSessionActions(prev: () => void, toggle: () => void, next: () => void): void {
+export function registerMediaSessionActions(
+    prev: () => void,
+    toggle: () => void,
+    next: () => void,
+    resume?: () => void,
+    pause?: () => void,
+    seek?: (fraction: number) => void,
+): void {
     _onPrevious = prev;
     _onTogglePlay = toggle;
     _onNext = next;
+    _onResume = resume ?? toggle;
+    _onPause = pause ?? toggle;
+    _onSeek = seek ?? null;
 }
 
 let _onSmtcResume: () => Promise<void> = async () => {};
@@ -106,25 +119,34 @@ export function initMediaSessionHandlers(): void {
         }
     };
 
-    setHandler('play', () => { void _onTogglePlay(); });
-    setHandler('pause', () => { void _onTogglePlay(); });
-    setHandler('stop', () => { void _onTogglePlay(); });
+    const dispatchMediaSessionSeek = (fraction: number) => {
+        if (!Number.isFinite(fraction)) return;
+        const clamped = Math.max(0, Math.min(1, fraction));
+        if (_onSeek) {
+            void _onSeek(clamped);
+            return;
+        }
+        const backend = get(activeBackend);
+        if (backend === 'remote') {
+            const targetId = get(activeRemoteDevice);
+            if (targetId) throttledRemoteCommand(targetId, 'seek', { position: clamped }, 100);
+        } else if (backend === 'html5') {
+            html5Seek(clamped);
+        } else if (backend === 'native') {
+            nativeAudioSeek(clamped).catch(console.error);
+        }
+    };
+
+    setHandler('play', () => { void _onResume(); });
+    setHandler('pause', () => { void _onPause(); });
+    setHandler('stop', () => { void _onPause(); });
     setHandler('previoustrack', () => { void _onPrevious(); });
     setHandler('nexttrack', () => { void _onNext(); });
     setHandler('seekto', (details) => {
-        if (details.seekTime != null) {
+        if (details.seekTime != null && Number.isFinite(details.seekTime)) {
             const dur = get(duration);
-            if (dur > 0) {
-                const fraction = details.seekTime / dur;
-                const backend = get(activeBackend);
-                if (backend === 'remote') {
-                    const targetId = get(activeRemoteDevice);
-                    if (targetId) throttledRemoteCommand(targetId, 'seek', { position: fraction }, 100);
-                } else if (backend === 'html5') {
-                    html5Seek(fraction);
-                } else if (backend === 'native') {
-                    nativeAudioSeek(fraction).catch(console.error);
-                }
+            if (Number.isFinite(dur) && dur > 0) {
+                dispatchMediaSessionSeek(details.seekTime / dur);
             }
         }
     });
@@ -132,34 +154,16 @@ export function initMediaSessionHandlers(): void {
         const offset = details.seekOffset || 10;
         const cur = get(currentTime);
         const dur = get(duration);
-        if (dur > 0) {
-            const fraction = Math.max(0, cur - offset) / dur;
-            const backend = get(activeBackend);
-            if (backend === 'remote') {
-                const targetId = get(activeRemoteDevice);
-                if (targetId) throttledRemoteCommand(targetId, 'seek', { position: fraction }, 100);
-            } else if (backend === 'html5') {
-                html5Seek(fraction);
-            } else if (backend === 'native') {
-                nativeAudioSeek(fraction).catch(console.error);
-            }
+        if (Number.isFinite(dur) && dur > 0) {
+            dispatchMediaSessionSeek(Math.max(0, cur - offset) / dur);
         }
     });
     setHandler('seekforward', (details) => {
         const offset = details.seekOffset || 10;
         const cur = get(currentTime);
         const dur = get(duration);
-        if (dur > 0) {
-            const fraction = Math.min(dur, cur + offset) / dur;
-            const backend = get(activeBackend);
-            if (backend === 'remote') {
-                const targetId = get(activeRemoteDevice);
-                if (targetId) throttledRemoteCommand(targetId, 'seek', { position: fraction }, 100);
-            } else if (backend === 'html5') {
-                html5Seek(fraction);
-            } else if (backend === 'native') {
-                nativeAudioSeek(fraction).catch(console.error);
-            }
+        if (Number.isFinite(dur) && dur > 0) {
+            dispatchMediaSessionSeek(Math.min(dur, cur + offset) / dur);
         }
     });
 
@@ -351,13 +355,10 @@ function _smtcSeekRelative(deltaSecs: number): void {
 // (smtc_set_volume)
 // refer to SmtcEvent::SetVolume doc comment in smtc.rs for why the ack matters
 async function _smtcApplyVolume(level: number): Promise<void> {
+    if (!Number.isFinite(level)) return;
     const clamped = Math.max(0, Math.min(1, level));
-    await _onSmtcSetVolume(clamped); // updates the volume store the ui slider reads from
-    try {
-        await invoke('smtc_set_volume', { level: clamped });
-    } catch (err) {
-        console.debug('[SMTC] set_volume ack failed:', err);
-    }
+    // _onSmtcSetVolume (playback.ts:setVolume) updates the store and sends the single linear smtc_set_volume ack (FE-11)
+    await _onSmtcSetVolume(clamped);
 }
 
 export async function updateSmtcMetadata(track: Track, direction?: 'next' | 'previous'): Promise<void> {

@@ -1,5 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
+    import { appSettings } from "$lib/stores/settings";
+    import { globalProviders } from "$lib/plugins/providers";
     import type { Album, Track } from "$lib/api/tauri";
     import {
         getAlbum,
@@ -12,10 +15,12 @@
         convertFileSrc,
         type MbReleaseInfo,
     } from "$lib/api/tauri";
-    import { playTracks, currentTrack, isPlaying, togglePlay, shuffle } from "$lib/stores/player";
+    import { playTracks, currentTrack, isPlaying, togglePlay } from "$lib/stores/player";
     import { goToAlbums, goToArtistDetail, goBack, navigationHistory, activeHeroKey } from "$lib/stores/view";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
-    import { getAlbumCoverFromTracks } from "$lib/stores/library";
+    import { getAlbumCoverFromTracks, resolveAlbumArtist } from "$lib/stores/library";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
+    import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
     import { extractPalette } from "$lib/stores/palette";
     import { likedTrackIds, toggleLikeTrack } from "$lib/stores/liked";
     import TrackList from "./track-list/TrackList.svelte";
@@ -102,6 +107,9 @@
 
     async function fetchMbRelease(name: string, artist: string) {
         if (!name) return;
+        if (get(appSettings).offlineMode || !globalProviders.isProviderEnabled("metadata", "musicbrainz")) {
+            return;
+        }
         mbReleaseLoading = true;
         try {
             mbRelease = await getReleaseMbInfo(name, artist);
@@ -198,13 +206,12 @@
 
     function handleShufflePlay() {
         if (tracks.length === 0 || !album) return;
-        shuffle.set(true);
         const randomIndex = Math.floor(Math.random() * tracks.length);
         playTracks(tracks, randomIndex, {
             type: "album",
             albumId: album.id,
             displayName: album.name,
-        });
+        }, { shuffle: true });
     }
 
     function handlePlayAll() {
@@ -213,7 +220,7 @@
                 type: "album",
                 albumId: album.id,
                 displayName: album.name,
-            });
+            }, { shuffle: false });
         }
     }
 
@@ -272,7 +279,7 @@
 
     $: albumCoverUrl = album
         ? getAlbumCoverFromTracks(album.id) ||
-          (album.cover_art_path ? convertFileSrc(album.cover_art_path) : null)
+          (album.art_path ? convertFileSrc(album.art_path) : null)
         : null;
 
     async function updateHeroPalette(coverUrl: string | null) {
@@ -372,6 +379,8 @@
             </div>
         </div>
     {:else if album && shouldShowAlbum}
+        {@const rawAlbumCover = getAlbumCoverFromTracks(album.id)}
+        {@const albumCover = rawAlbumCover ? ($coverFallbackUrls[rawAlbumCover] || rawAlbumCover) : null}
         <!-- Sticky 56px Top Bar -->
         <div
             class="sticky-action-bar"
@@ -390,7 +399,7 @@
                 <div class="sticky-meta" class:revealed={isScrolledPastHero}>
                     <span class="sticky-title">{album.name}</span>
                     <span class="sticky-sep">•</span>
-                    <span class="sticky-artist">{album.artist || $_("common.unknownArtist")}</span>
+                    <span class="sticky-artist">{resolveAlbumArtist(album, tracks, $_("common.unknownArtist"))}</span>
                 </div>
             </div>
             <div class="sticky-right">
@@ -447,11 +456,22 @@
                 class="album-cover"
                 style:view-transition-name={$activeHeroKey === `album:${album.id}` ? "active-hero-art" : "none"}
             >
-                {#if getAlbumCoverFromTracks(album.id)}
+                {#if albumCover && !$failedImageUrls.has(albumCover)}
                     <img
-                        src={getAlbumCoverFromTracks(album.id)}
+                        src={albumCover}
                         alt={album.name}
                         decoding="async"
+                        on:load={() => clearImageFailed(albumCover)}
+                        on:error={() => {
+                            markImageFailed(albumCover);
+                            if (album) {
+                                void requestCoverFallback(albumCover, {
+                                    type: "album",
+                                    album: album.name,
+                                    artist: album.artist,
+                                });
+                            }
+                        }}
                     />
                 {:else}
                     <div class="album-cover-placeholder">
@@ -464,7 +484,7 @@
                 <h1 class="album-title">{album.name}</h1>
                 <div class="album-meta">
                     <ArtistLinks
-                        artist={album.artist || $_("common.unknownArtist")}
+                        artist={resolveAlbumArtist(album, tracks, $_("common.unknownArtist"))}
                         artists={album.artists}
                         chipClass="album-artist link"
                         wrapClass="album-artist-links"
@@ -1043,7 +1063,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .back-btn:hover {
@@ -1163,7 +1183,7 @@
         display: flex;
         align-items: center;
         gap: var(--spacing-sm);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         padding: var(--spacing-sm) var(--spacing-xl);
         border-radius: var(--radius-full);
         font-size: var(--font-size-md);
@@ -1298,16 +1318,11 @@
     }
 
     /* ── Mobile ── */
-    :global(html.layout-mobile) .sticky-action-bar {
-        padding-top: var(--safe-area-top, 0px);
-        height: calc(56px + var(--safe-area-top, 0px));
-    }
-
     :global(html.layout-mobile) .album-header {
         flex-direction: column;
         align-items: stretch;
         text-align: left;
-        padding: calc(56px + var(--safe-area-top, 0px) + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        padding: calc(56px + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
         gap: var(--spacing-md);
     }
 

@@ -13,6 +13,7 @@ import { addToast } from '$lib/stores/toast';
 import { isWindows } from '$lib/api/tauri';
 import { wsStore } from '$lib/stores/websocket';
 import { activeRemoteDevice } from '$lib/stores/websocket';
+import { isWindowHidden } from '$lib/stores/offstage';
 import {
     shouldUseNativeAudio, nativeAudioStop, nativeAudioSetVolume,
     nativeAudioSetEq, nativeAudioSetRepeatOne, nativeAudioSetReplayGainEnabled, nativeAudioSetLimiterEnabled,
@@ -46,7 +47,7 @@ import {
     retryCurrentStreamTrackOnNative, recordStreamFallback,
 } from './playback';
 import { initPlayerBridge } from './player';
-import { handleRemoteCommand, handleRemotePlayerState, transferPlayback } from './remote';
+import { handleRemoteCommand, handleRemotePlayerState, transferPlayback, exitRemoteSession } from './remote';
 import { registerRemoteCallbacks } from './remote';
 import { seek, setVolume, toggleShuffle, cycleRepeat, broadcastState } from './playback';
 import { playTrack, playFromQueue } from './playback';
@@ -67,11 +68,14 @@ export function destroyAudioBackend(): void {
     cleanupSmtcIntegration();
 }
 
-// Wire up media-session action delegates
+// Wire up media-session action delegates (explicit resume/pause/seek for FE-06 & FE-07)
 registerMediaSessionActions(
     () => void previousTrack(),
     () => void togglePlay(),
     () => nextTrack(),
+    () => void resume(),
+    () => void pause(),
+    (fraction: number) => void seek(fraction),
 );
 
 // SMTC action delegates
@@ -192,6 +196,7 @@ export async function initAudioBackend(): Promise<void> {
                     addToast(`USB DAC connected: ${name || 'External DAC'}`, 'info', 4000);
                 }
             } else if (eventType === 'removed' && get(appSettings).pauseOnDisconnect && get(isPlaying)) {
+                void pause();
                 addToast(`${name || kind} disconnected — playback paused`, 'info', 3500);
             }
         };
@@ -377,6 +382,7 @@ export async function initAudioBackend(): Promise<void> {
 
     // Subscribe to volume changes to keep backends in sync
     audioBackendUnsubscribers.push(volume.subscribe((val) => {
+        if (get(activeBackend) === 'remote') return;
         const audioVol = sliderToAudioVolume(val);
 
         html5SetVolume(audioVol);
@@ -467,9 +473,38 @@ export async function initAudioBackend(): Promise<void> {
     });
     audioBackendUnsubscribers.push(unsubWs);
 
-    // Periodically broadcast playback state (every 2s) while playing locally so remote controllers stay in sync
+    // Exit remote session and restore local volume if WebSocket disconnects
+    audioBackendUnsubscribers.push(
+        wsStore.subscribe(($ws) => {
+            if (!$ws.connected && get(activeBackend) === 'remote') {
+                exitRemoteSession();
+            }
+        })
+    );
+
+    // Tell Android's MainActivity whether WebView must stay awake in the background
+    // (only needed for HTML5 <audio> or JS-resolved streaming tracks; local native audio advances in Rust)
+    const syncAndroidBackgroundWebView = () => {
+        if (typeof window === 'undefined') return;
+        const bridge = (window as any).AndroidMediaNotification;
+        if (bridge?.setRequiresWebViewInBackground) {
+            const track = get(currentTrack);
+            const required = get(activeBackend) === 'html5' || (track ? isStreaming(track) : false);
+            bridge.setRequiresWebViewInBackground(required);
+        }
+    };
+    syncAndroidBackgroundWebView();
+    audioBackendUnsubscribers.push(activeBackend.subscribe(syncAndroidBackgroundWebView));
+    audioBackendUnsubscribers.push(currentTrack.subscribe(syncAndroidBackgroundWebView));
+
+    // Periodically broadcast playback state (every 2s) while playing locally, visible, and connected
     const broadcastInterval = setInterval(() => {
-        if (get(isPlaying) && get(activeBackend) !== 'remote') {
+        if (
+            get(isPlaying) &&
+            get(activeBackend) !== 'remote' &&
+            !get(isWindowHidden) &&
+            get(wsStore).connected
+        ) {
             broadcastState(false);
         }
     }, 2000);

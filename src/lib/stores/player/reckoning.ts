@@ -37,7 +37,8 @@ export function resetHasCrossfaded(): void {
 }
 
 export function _startReckoning(offsetSecs: number): void {
-    _reckoningOffset = offsetSecs;
+    const safeOffset = Number.isFinite(offsetSecs) && offsetSecs >= 0 ? offsetSecs : 0;
+    _reckoningOffset = safeOffset;
     _reckoningStartedAt = performance.now();
     _reckoningActive = true;
     _reckoningLastStoreUpdate = 0;
@@ -52,13 +53,16 @@ export function _stopReckoning(snapshotSecs?: number): void {
         cancelAnimationFrame(_reckoningRafId);
         _reckoningRafId = null;
     }
-    if (snapshotSecs !== undefined) {
+    if (snapshotSecs !== undefined && Number.isFinite(snapshotSecs) && snapshotSecs >= 0) {
         _reckoningOffset = snapshotSecs;
         currentTime.set(snapshotSecs);
     }
 }
 
 export function _correctReckoning(confirmedSecs: number): void {
+    if (!Number.isFinite(confirmedSecs) || confirmedSecs < 0) {
+        return;
+    }
     // snap the baseline to the backend-confirmed position if the drift exceeds 1 second
     const estimated = _reckoningOffset + (performance.now() - _reckoningStartedAt) / 1000;
     const drift = Math.abs(estimated - confirmedSecs);
@@ -231,7 +235,7 @@ function _html5Tick(): void {
     if (now - _html5LastStoreUpdate >= STORE_UPDATE_INTERVAL_MS) {
         _html5LastStoreUpdate = now;
         currentTime.set(state.position);
-        if (state.duration > 0 && !isNaN(state.duration)) duration.set(state.duration);
+        if (Number.isFinite(state.duration) && state.duration > 0) duration.set(state.duration);
         pluginEvents.emit('timeUpdate', { currentTime: state.position, duration: state.duration });
         if (get(isPlaying)) _onPositionUpdate?.();
     }

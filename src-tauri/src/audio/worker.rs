@@ -33,6 +33,7 @@ pub enum AudioCommand {
     SetLimiterEnabled(bool),
     SetSkipSilence(bool),
     SetAutomix(bool),
+    SetAutomixIntensity(u32),
     /// verified result goes back on the reply channel; a rejected enable
     /// leaves the engine on shared output
     SetExclusiveMode {
@@ -40,7 +41,10 @@ pub enum AudioCommand {
         reply: Option<Sender<Result<ExclusiveStatus, String>>>,
     },
     SetOutputDevice(Option<String>),
+    /// Mobile native route observer (USB DAC attached/detached or switched to speaker/BT)
+    RouteChanged { is_usb_dac: bool },
     SetCrossfadeSeconds(u32),
+    SetCrossfadeCurve(String),
     TriggerCrossfade,
 }
 
@@ -67,7 +71,8 @@ fn ensure_exclusive_format(
         return;
     };
     let (rate, channels) = (fmt.sample_rate.get(), fmt.channels.get());
-    let needs_switch = !engine.exclusive_active
+    let is_active = engine.exclusive_active || engine.rate_match_active;
+    let needs_switch = !is_active
         || engine.device_sample_rate.get() != rate
         || engine.device_channels.get() != channels;
     if !needs_switch {
@@ -123,15 +128,22 @@ impl PlaybackStateSync {
             // the is_play / is_preload cases
             let mut gated_open_result_rx: Receiver<GatedOpenResult> = crossbeam::channel::never();
 
+            #[cfg(target_os = "android")]
+            let last_notified_pos_sec = std::cell::Cell::new(u64::MAX);
+
             let emit = |evt: AudioEvent| {
                 use tauri::Emitter;
                 let _ = player_event_tx.send(evt.clone());
 
                 // keeps auto/the notification's seek bar moving without a webview
-                // see notify_position's doc comment
+                // see notify_position's doc comment; throttle to integer-second changes
                 #[cfg(target_os = "android")]
                 if let AudioEvent::StateChanged { position } = &evt {
-                    crate::android_auto::jni_bridge::notify_position(*position);
+                    let sec = (*position).max(0.0) as u64;
+                    if sec != last_notified_pos_sec.get() {
+                        last_notified_pos_sec.set(sec);
+                        crate::android_auto::jni_bridge::notify_position(*position);
+                    }
                 }
 
                 let Some(app_handle) = event_bridge::get_app_handle() else { return };
@@ -141,15 +153,26 @@ impl PlaybackStateSync {
             };
 
             // engine-owned fields win over whatever the per-track telemetry says
-            let publish_engine_telemetry = |engine: &AudioEngine| {
+            let publish_engine_telemetry = |engine: &AudioEngine,
+                                            buffer_ratios: &std::collections::HashMap<u64, f32>| {
                 let mut snapshot = if let Some(mut t) = engine.decision.current_telemetry() {
                     engine.apply_telemetry(&mut t);
+                    if t.source_kind == "stream" {
+                        if let Some(&ratio) = buffer_ratios.get(&engine.current_generation) {
+                            t.buffer_ratio = Some(ratio);
+                        }
+                    }
                     if let Ok(mut lock) = telemetry_clone.lock() {
                         *lock = t.clone();
                     }
                     Some(t)
                 } else if let Ok(mut lock) = telemetry_clone.lock() {
                     engine.apply_telemetry(&mut lock);
+                    if lock.source_kind == "stream" {
+                        if let Some(&ratio) = buffer_ratios.get(&engine.current_generation) {
+                            lock.buffer_ratio = Some(ratio);
+                        }
+                    }
                     Some(lock.clone())
                 } else {
                     None
@@ -163,15 +186,12 @@ impl PlaybackStateSync {
                 }
             };
 
-            // polls DecisionThread for a completed crossfade/skip transition
-            // and if one is found, reconciles AudioEngine's own current_generation/current_info
-            // with the newly promoted "current" slot before emitting the TrackAdvanced event
-            // directive::poll_completed_transition only owns the DecisionThread-internal
-            // promotion + event construction
-            // AudioEngine's own bookkeeping (used by seek(),
-            // the gated_open_result_rx generation matching arms, etc.) has to be kept in sync here
-            // at the one call site all three trigger paths (tick, manual, natural end gapless handoff) funnel through
-            let poll_and_apply = |engine: &mut AudioEngine, emit: &dyn Fn(AudioEvent)| {
+            let mut buffer_ratios: std::collections::HashMap<u64, f32> =
+                std::collections::HashMap::new();
+
+            let poll_and_apply = |engine: &mut AudioEngine,
+                                  emit: &dyn Fn(AudioEvent),
+                                  buffer_ratios: &mut std::collections::HashMap<u64, f32>| {
                 // _with_outgoing variant (see directive.rs)
                 // so the promoted away outgoing slot gets kept in engine.fading_out
                 // instead of dropped
@@ -179,6 +199,7 @@ impl PlaybackStateSync {
                 if let Some((evt, outgoing)) =
                     directive::poll_completed_transition_with_outgoing(&mut engine.decision)
                 {
+                    let mut promoted_gen: Option<u64> = None;
                     if let AudioEvent::TrackAdvanced { generation, ref new_path, duration } = evt {
                         engine.current_generation = generation;
                         engine.current_info = Some(TrackInfo {
@@ -187,23 +208,47 @@ impl PlaybackStateSync {
                             started: Instant::now(),
                             offset: Duration::ZERO,
                         });
+                        promoted_gen = Some(generation);
                     }
                     engine.fading_out = outgoing;
-                    publish_engine_telemetry(engine);
+                    publish_engine_telemetry(engine, buffer_ratios);
                     emit(evt);
+                    if let Some(generation) = promoted_gen {
+                        if let Some(&ratio) = buffer_ratios.get(&generation) {
+                            emit(AudioEvent::BufferProgress { generation, ratio });
+                        }
+                        buffer_ratios.retain(|&g, _| {
+                            g == engine.current_generation || g == engine.gated_preload_generation
+                        });
+                    }
                 }
             };
 
             // Offload periodic CPAL output device enumeration from the audio command thread
             // so slow OS driver queries never stall transport commands or auto-crossfades.
+            let device_watch_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let device_watch_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (device_watch_tx, device_watch_rx) = crossbeam::channel::bounded::<DeviceList>(1);
             {
                 let device_list_bg = Arc::clone(&device_list_clone);
+                let watch_active_bg = Arc::clone(&device_watch_active);
+                let watch_stop_bg = Arc::clone(&device_watch_stop);
                 let _ = std::thread::Builder::new()
                     .name("audion-device-watch".to_string())
                     .spawn(move || {
                         loop {
                             std::thread::sleep(std::time::Duration::from_millis(2500));
+                            if watch_stop_bg.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            // On mobile, OS route-change callbacks (AudioDeviceCallback / AVAudioSession)
+                            // already handle device changes; skip polling when idle/paused to save battery.
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            if !watch_active_bg.load(Ordering::Relaxed) {
+                                continue;
+                            }
+                            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                            let _ = &watch_active_bg;
                             if let Ok(new_list) = crate::audio::audio_list_output_devices() {
                                 let changed = {
                                     if let Ok(guard) = device_list_bg.lock() {
@@ -215,8 +260,10 @@ impl PlaybackStateSync {
                                     }
                                 };
                                 if changed {
-                                    if device_watch_tx.try_send(new_list).is_err() {
-                                        // audio command thread exited or channel full
+                                    if let Err(crossbeam::channel::TrySendError::Disconnected(_)) =
+                                        device_watch_tx.try_send(new_list)
+                                    {
+                                        break;
                                     }
                                 }
                             }
@@ -224,11 +271,25 @@ impl PlaybackStateSync {
                     });
             }
 
-            // drives AudioEngine::maybe_auto_crossfade
-            // 100ms is cheap enough to run unconditionally even when nothing is playing
+            // drives AudioEngine::maybe_auto_crossfade and idle output-stream parking;
+            // dynamically disabled via `never_tick` when the engine is idle/parked
             let crossfade_tick = crossbeam::channel::tick(std::time::Duration::from_millis(100));
+            let never_tick = crossbeam::channel::never::<std::time::Instant>();
 
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { loop {
+                let needs_tick = engine_opt.as_ref().is_some_and(|e| {
+                    let is_playing = e.current_info.is_some()
+                        && !e.paused_flag.load(Ordering::Relaxed);
+                    is_playing
+                        || e.exclusive_idle_deadline.is_some()
+                        || e.shared_idle_deadline.is_some()
+                });
+                let is_actively_playing = engine_opt.as_ref().is_some_and(|e| {
+                    e.current_info.is_some() && !e.paused_flag.load(Ordering::Relaxed)
+                });
+                device_watch_active.store(is_actively_playing, Ordering::Relaxed);
+                let tick_rx = if needs_tick { &crossfade_tick } else { &never_tick };
+
                 crossbeam::select! {
                     recv(device_watch_rx) -> msg => {
                         if let Ok(new_list) = msg {
@@ -261,7 +322,7 @@ impl PlaybackStateSync {
                                                 "Output '{}' disconnected; fell back to '{}'.",
                                                 old_name, engine.output_label
                                             ));
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ActiveDeviceChanged {
                                                 device_id: engine.selected_device_id.clone(),
                                                 device_name: engine.output_label.clone(),
@@ -273,7 +334,7 @@ impl PlaybackStateSync {
                         }
                     }
 
-                    recv(crossfade_tick) -> _ => {
+                    recv(tick_rx) -> _ => {
 
                         if let Some(engine) = engine_opt.as_mut() {
                             engine.maybe_auto_crossfade();
@@ -281,9 +342,13 @@ impl PlaybackStateSync {
                             // poll once to see if that fire has ALSO become live on the shared clock
                             // has_fired() alone isn't enough (see directive.rs's doc comment)
                             // if so, promote next=>current and emit TrackAdvanced
-                            poll_and_apply(engine, &emit);
+                            poll_and_apply(engine, &emit, &mut buffer_ratios);
 
-                            if engine.exclusive_active {
+                            if engine.shared_release_due() {
+                                engine.suspend_shared();
+                            }
+
+                            if engine.exclusive_active || engine.rate_match_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
                                     engine.exclusive_release_due()
                                         .then(|| "Released after pause".to_string())
@@ -295,7 +360,7 @@ impl PlaybackStateSync {
                                         &mut gated_open_result_rx,
                                     ) {
                                         Ok(()) => {
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ExclusiveStateChanged {
                                                 status: engine.exclusive_status(),
                                             });
@@ -350,6 +415,23 @@ impl PlaybackStateSync {
 
                         match cmd {
                             AudioCommand::Play(path, rg) => {
+                                // Reopen shared output stream if it was parked while idle
+                                if !engine.exclusive_requested
+                                    && matches!(engine.output, super::output::OutputSink::Closed)
+                                {
+                                    #[cfg(target_os = "ios")]
+                                    crate::integrations::ios_audio::ensure_session_active();
+                                    let device = engine.selected_device_id.clone();
+                                    if let Err(e) = engine.set_output_device(
+                                        device,
+                                        &mut event_rx,
+                                        &mut gated_open_result_rx,
+                                    ) {
+                                        tracing::error!("[AUDIO] Play: failed to reopen parked output: {}", e);
+                                    } else {
+                                        publish_engine_telemetry(engine, &buffer_ratios);
+                                    }
+                                }
                                 // exclusive streams at the track's own rate: rebuild first
                                 ensure_exclusive_format(
                                     engine,
@@ -359,9 +441,10 @@ impl PlaybackStateSync {
                                     &emit,
                                 );
                                 engine.play(&path, rg);
+                                buffer_ratios.retain(|&g, _| g == engine.current_generation);
                             }
                             AudioCommand::Preload(path, rg, crossfade_seconds) => {
-                                let skip = engine.exclusive_active
+                                let skip = (engine.exclusive_active || engine.rate_match_active)
                                     && probe_audio_format(&path).is_ok_and(|fmt| {
                                         fmt.sample_rate.get() != engine.device_sample_rate.get()
                                             || fmt.channels.get() != engine.device_channels.get()
@@ -393,7 +476,7 @@ impl PlaybackStateSync {
                                             // the rebuild re-dispatches the track with pending_paused
                                             // set from the old paused state; this resume must win
                                             engine.pending_paused = false;
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             emit(AudioEvent::ActiveDeviceChanged {
                                                 device_id: engine.selected_device_id.clone(),
                                                 device_name: engine.output_label.clone(),
@@ -434,29 +517,33 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::SetVolume(v) => {
                                 engine.set_volume(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetEq(s) => {
                                 eq_settings = s.clone();
                                 engine.set_eq(&s);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetRepeatOne(v) => engine.set_repeat_one(v),
                             AudioCommand::SetReplayGainEnabled(v) => {
                                 engine.set_replay_gain_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetLimiterEnabled(v) => {
                                 engine.set_limiter_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetSkipSilence(v) => {
                                 engine.set_skip_silence_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetAutomix(v) => {
                                 engine.set_automix_enabled(v);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
+                            }
+                            AudioCommand::SetAutomixIntensity(v) => {
+                                engine.set_automix_intensity(v);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetExclusiveMode { enabled, reply } => {
                                 let result = if enabled {
@@ -491,18 +578,62 @@ impl PlaybackStateSync {
                                         &mut gated_open_result_rx,
                                     )
                                 };
+                                // On Android/iOS, if no USB DAC is currently connected, keep
+                                // the preference enabled in suspended mode so hot-plugging
+                                // a USB DAC automatically acquires exclusive / rate-match mode.
+                                #[cfg(any(target_os = "android", target_os = "ios"))]
+                                let result = match result {
+                                    Err(ref e) if enabled && e.contains("No USB DAC") => {
+                                        engine.exclusive_requested = true;
+                                        engine.exclusive_suspended = true;
+                                        engine.rate_match_active = false;
+                                        engine.exclusive_error = Some(
+                                            "Exclusive mode suspended (no USB DAC connected)".to_string(),
+                                        );
+                                        Ok(())
+                                    }
+                                    other => other,
+                                };
                                 // the user's own attempt failed: the UI toggle reverts to off,
                                 // so the backend preference must not linger either
                                 if enabled && result.is_err() {
                                     engine.clear_exclusive_preference();
                                 }
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                                 emit(AudioEvent::ExclusiveStateChanged {
                                     status: engine.exclusive_status(),
                                 });
                                 if let Some(tx) = reply {
                                     let status = engine.exclusive_status();
                                     let _ = tx.send(result.map(|_| status));
+                                }
+                            }
+                            AudioCommand::RouteChanged { is_usb_dac } => {
+                                if !is_usb_dac && (engine.exclusive_active || engine.rate_match_active) {
+                                    match engine.suspend_exclusive(
+                                        Some("Exclusive mode suspended (Bluetooth / Speaker active)".to_string()),
+                                        &mut event_rx,
+                                        &mut gated_open_result_rx,
+                                    ) {
+                                        Ok(()) => {
+                                            publish_engine_telemetry(engine, &buffer_ratios);
+                                            emit(AudioEvent::ExclusiveStateChanged {
+                                                status: engine.exclusive_status(),
+                                            });
+                                        }
+                                        Err(e) => emit(AudioEvent::Error { message: e }),
+                                    }
+                                } else if is_usb_dac && engine.exclusive_requested && engine.exclusive_suspended {
+                                    if let Some(path) = engine.current_info.as_ref().map(|i| i.path.clone()) {
+                                        ensure_exclusive_format(
+                                            engine,
+                                            &path,
+                                            &mut event_rx,
+                                            &mut gated_open_result_rx,
+                                            &emit,
+                                        );
+                                        publish_engine_telemetry(engine, &buffer_ratios);
+                                    }
                                 }
                             }
                             AudioCommand::SetOutputDevice(name) => {
@@ -529,14 +660,18 @@ impl PlaybackStateSync {
                             }
                             AudioCommand::SetCrossfadeSeconds(secs) => {
                                 engine.set_crossfade_seconds(secs);
-                                publish_engine_telemetry(engine);
+                                publish_engine_telemetry(engine, &buffer_ratios);
+                            }
+                            AudioCommand::SetCrossfadeCurve(curve) => {
+                                engine.set_crossfade_curve(curve);
+                                publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::TriggerCrossfade => {
                                 engine.trigger_crossfade();
                                 // same reasoning as the crossfade_tick arm above
                                 // a manual trigger_manual() fire needs the same live-check-then-promote-
                                 // then-emit step
-                                poll_and_apply(engine, &emit);
+                                poll_and_apply(engine, &emit, &mut buffer_ratios);
                             }
                         }
                     }
@@ -630,14 +765,24 @@ impl PlaybackStateSync {
                                             }
 
                                             let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                            if engine.pending_paused {
-                                                engine.pending_paused = false;
+                                            if engine.repeat_one {
+                                                let _ = slot.handle.repeat_one_tx.send(true);
+                                            }
+                                            if engine.pending_paused || engine.paused_flag.load(Ordering::Relaxed) {
                                                 slot.handle.set_paused(true);
+                                                if let Some(ref out_slot) = engine.fading_out {
+                                                    out_slot.handle.set_paused(true);
+                                                }
                                                 engine.paused_flag.store(true, Ordering::Relaxed);
-                                                engine.paused_at = Some(engine.gated_clock.now());
+                                                if engine.paused_at.is_none() {
+                                                    engine.paused_at = Some(engine.gated_clock.now());
+                                                }
+                                                if engine.pending_fade_resume.is_none() {
+                                                    engine.pending_paused = false;
+                                                }
                                             }
                                             engine.decision.load_current(slot);
-                                            publish_engine_telemetry(engine);
+                                            publish_engine_telemetry(engine, &buffer_ratios);
                                             tracing::info!(
                                                 "[AUDIO] fade-resume incoming: decision.load_current done — \
                                                  decision.current().is_some()={}",
@@ -646,6 +791,16 @@ impl PlaybackStateSync {
                                         } else {
                                             handle.schedule_at(start);
                                             handle.schedule_fade_out(start, fade_total_frames);
+                                            if engine.pending_paused || engine.paused_flag.load(Ordering::Relaxed) {
+                                                handle.set_paused(true);
+                                                engine.paused_flag.store(true, Ordering::Relaxed);
+                                                if engine.paused_at.is_none() {
+                                                    engine.paused_at = Some(engine.gated_clock.now());
+                                                }
+                                                if engine.pending_fade_resume.is_none() {
+                                                    engine.pending_paused = false;
+                                                }
+                                            }
                                             engine.fading_out =
                                                 Some(TrackSlot::new(handle, engine.device_sample_rate.get()));
                                         }
@@ -703,14 +858,41 @@ impl PlaybackStateSync {
                                 );
 
                                 if is_play {
-                                    // nothing preceded this track through the gated pipeline yet
-                                    // so a freshly opened current track just starts playing immediately
-                                    // the same primitive schedule_now exists for
-                                    handle.schedule_now(&engine.gated_clock);
-
+                                    // Preserve an initial offset populated by switch_output() when
+                                    // reopening a parked stream after an idle pause (dispatch_gated_open
+                                    // already seeked the decoder to that offset).
                                     let duration = handle.duration;
+                                    let mut initial_pos_secs = engine
+                                        .current_info
+                                        .as_ref()
+                                        .map(|i| i.offset.as_secs_f64())
+                                        .unwrap_or(0.0);
+                                    if let Some(dur) = duration {
+                                        initial_pos_secs = initial_pos_secs.min(dur.as_secs_f64());
+                                    }
+
+                                    if initial_pos_secs > 0.0 {
+                                        let seek_frames = (initial_pos_secs
+                                            * engine.device_sample_rate.get() as f64)
+                                            .round() as u64;
+                                        let clock_now = engine.gated_clock.now();
+                                        handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                    } else {
+                                        // nothing preceded this track through the gated pipeline yet
+                                        // so a freshly opened current track just starts playing immediately
+                                        // the same primitive schedule_now exists for
+                                        handle.schedule_now(&engine.gated_clock);
+                                    }
+
                                     if let Some(ref mut info) = engine.current_info {
                                         info.duration = duration;
+                                    } else if engine.pending_track_advanced {
+                                        engine.current_info = Some(TrackInfo {
+                                            path: handle.path.clone(),
+                                            duration,
+                                            started: Instant::now(),
+                                            offset: Duration::ZERO,
+                                        });
                                     }
 
                                     if engine.pending_track_advanced {
@@ -725,20 +907,27 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    let mut initial_pos_secs = 0.0_f64;
+                                    if engine.repeat_one {
+                                        let _ = slot.handle.repeat_one_tx.send(true);
+                                    }
 
+                                    let mut applied_pending_seek = false;
                                     if let Some(frac) = engine.pending_seek_fraction.take() {
-                                        if let Some(dur) = duration {
-                                            let pos = std::time::Duration::from_secs_f64(
-                                                dur.as_secs_f64() * frac.clamp(0.0, 1.0),
-                                            );
-                                            initial_pos_secs = pos.as_secs_f64();
-                                            let _ = slot.handle.seek_tx.send(pos);
-                                            let seek_frames = (initial_pos_secs
-                                                * engine.device_sample_rate.get() as f64)
-                                                .round() as u64;
-                                            let clock_now = engine.gated_clock.now();
-                                            slot.handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                        if frac.is_finite() {
+                                            if let Some(dur) = duration {
+                                                let target_secs = dur.as_secs_f64() * frac.clamp(0.0, 1.0);
+                                                if target_secs.is_finite() && target_secs >= 0.0 {
+                                                    let pos = std::time::Duration::from_secs_f64(target_secs);
+                                                    initial_pos_secs = pos.as_secs_f64();
+                                                    let _ = slot.handle.seek_tx.send(pos);
+                                                    let seek_frames = (initial_pos_secs
+                                                        * engine.device_sample_rate.get() as f64)
+                                                        .round() as u64;
+                                                    let clock_now = engine.gated_clock.now();
+                                                    slot.handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                                    applied_pending_seek = true;
+                                                }
+                                            }
                                         }
                                     }
 
@@ -762,9 +951,9 @@ impl PlaybackStateSync {
                                     }
 
                                     engine.decision.load_current(slot);
-                                    publish_engine_telemetry(engine);
+                                    publish_engine_telemetry(engine, &buffer_ratios);
 
-                                    if !started_paused {
+                                    if !started_paused || applied_pending_seek {
                                         emit(AudioEvent::StateChanged {
                                             position: initial_pos_secs,
                                         });
@@ -781,7 +970,10 @@ impl PlaybackStateSync {
                                     // decision.next_slot is the state to check if something is preloaded
                                     let duration = handle.duration;
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                    engine.decision.load_next(slot);
+                                    if engine.repeat_one {
+                                        let _ = slot.handle.repeat_one_tx.send(true);
+                                    }
+                                    engine.decision.load_next(slot, result.generation);
 
                                     // defensive :
                                     // trigger_manual()/tick() both already bail when next.is_none()
@@ -789,7 +981,7 @@ impl PlaybackStateSync {
                                     // included anyway for polling after every state changing DecisionThread call
                                     // not just the two that are currently known to matter
                                     // so a future change to that bail out logic doesn't reopen a missed emission gap here
-                                    poll_and_apply(engine, &emit);
+                                    poll_and_apply(engine, &emit, &mut buffer_ratios);
 
                                     tracing::debug!(
                                         "[AUDIO] Gated preload ready and registered (gen {}), duration={:?}",
@@ -831,7 +1023,7 @@ impl PlaybackStateSync {
                                                 if !engine.decision.has_fired() {
                                                     engine.decision.trigger_manual();
                                                 }
-                                                poll_and_apply(engine, &emit);
+                                                poll_and_apply(engine, &emit, &mut buffer_ratios);
                                             }
                                             directive::NaturalEndAction::DeferToInFlightPreload => {
                                                 // a preload is in flight but hasn't finished decoding yet
@@ -867,6 +1059,23 @@ impl PlaybackStateSync {
                                         emit(AudioEvent::StateChanged { position });
                                     }
 
+                                    AudioEvent::BufferProgress { generation, ratio } => {
+                                        if generation == engine.current_generation
+                                            || generation == engine.gated_preload_generation
+                                        {
+                                            buffer_ratios.insert(generation, ratio);
+                                        }
+                                        if generation != engine.current_generation {
+                                            continue;
+                                        }
+                                        if let Ok(mut lock) = telemetry_clone.lock() {
+                                            if lock.source_kind == "stream" {
+                                                lock.buffer_ratio = Some(ratio);
+                                            }
+                                        }
+                                        emit(AudioEvent::BufferProgress { generation, ratio });
+                                    }
+
                                     other => emit(other),
                                 }
                             }
@@ -877,6 +1086,8 @@ impl PlaybackStateSync {
                     }
                 }
             }})); // closes: loop, AssertUnwindSafe closure, catch_unwind
+
+            device_watch_stop.store(true, Ordering::Relaxed);
 
             match result {
                 // rx disconnected (app shutting down) or an explicit break: exit for real.

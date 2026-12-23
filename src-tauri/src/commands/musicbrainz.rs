@@ -3,12 +3,15 @@
 //! Provides artist metadata enrichment (genres, biography, Wikipedia links)
 //! via the free, no-auth MusicBrainz API (musicbrainz.org/ws/2).
 //!
-//! Rate-limit: MusicBrainz enforces ≤ 1 req/sec. All calls that make more
-//! than one HTTP request insert a `tokio::time::sleep(1.1 s)` between them.
+//! Rate-limit: MusicBrainz enforces ≤ 1 req/sec. All MusicBrainz HTTP requests
+//! pass through a global rate-limit gate (`MB_MIN_INTERVAL` = 1.15 s) with
+//! automatic 503/429 backoff retries and an in-memory TTL response cache.
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashMap;
-use tokio::time::{sleep, Duration};
+use std::sync::OnceLock;
+use tokio::sync::{Mutex, RwLock};
+use tokio::time::{sleep, Duration, Instant};
 
 const MB_API_BASE: &str = "https://musicbrainz.org/ws/2";
 const MB_USER_AGENT: &str = "Audion/1.3.1 (https://audionplayer.com)";
@@ -80,11 +83,170 @@ pub struct MbArtistInfo {
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
-fn mb_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+const MB_MIN_INTERVAL: Duration = Duration::from_millis(1150);
+const MB_CACHE_MAX_ENTRIES: usize = 500;
+const MB_SEARCH_TTL: Duration = Duration::from_secs(15 * 60);
+const MB_DETAIL_TTL: Duration = Duration::from_secs(60 * 60);
+
+struct MbCacheEntry {
+    body: String,
+    expires_at: Instant,
+}
+
+static MB_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static MB_RATE_GATE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+static MB_CACHE: OnceLock<RwLock<HashMap<String, MbCacheEntry>>> = OnceLock::new();
+
+fn mb_client() -> Result<&'static reqwest::Client, String> {
+    if let Some(client) = MB_HTTP_CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::Client::builder()
         .user_agent(MB_USER_AGENT)
+        .timeout(Duration::from_secs(15))
         .build()
-        .map_err(|e| format!("HTTP client error: {}", e))
+        .map_err(|e| format!("HTTP client error: {}", e))?;
+    Ok(MB_HTTP_CLIENT.get_or_init(|| client))
+}
+
+fn mb_rate_gate() -> &'static Mutex<Option<Instant>> {
+    MB_RATE_GATE.get_or_init(|| Mutex::new(None))
+}
+
+fn mb_cache() -> &'static RwLock<HashMap<String, MbCacheEntry>> {
+    MB_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn build_cache_key(url: &str, query: &[(&str, &str)]) -> String {
+    let mut key = String::from(url);
+    if !query.is_empty() {
+        key.push('?');
+        for (i, (k, v)) in query.iter().enumerate() {
+            if i > 0 {
+                key.push('&');
+            }
+            key.push_str(k);
+            key.push('=');
+            key.push_str(v);
+        }
+    }
+    key
+}
+
+async fn get_cached_body(key: &str) -> Option<String> {
+    let now = Instant::now();
+    let cache = mb_cache().read().await;
+    cache.get(key).and_then(|entry| {
+        if entry.expires_at > now {
+            Some(entry.body.clone())
+        } else {
+            None
+        }
+    })
+}
+
+async fn put_cached_body(key: String, body: String, ttl: Duration) {
+    let now = Instant::now();
+    let mut cache = mb_cache().write().await;
+    if cache.len() >= MB_CACHE_MAX_ENTRIES {
+        cache.retain(|_, v| v.expires_at > now);
+        if cache.len() >= MB_CACHE_MAX_ENTRIES {
+            if let Some(oldest_key) = cache
+                .iter()
+                .min_by_key(|(_, v)| v.expires_at)
+                .map(|(k, _)| k.clone())
+            {
+                cache.remove(&oldest_key);
+            }
+        }
+    }
+    cache.insert(
+        key,
+        MbCacheEntry {
+            body,
+            expires_at: now + ttl,
+        },
+    );
+}
+
+fn parse_retry_after(resp: &reqwest::Response) -> Option<Duration> {
+    resp.headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|secs| Duration::from_secs(secs.clamp(1, 15)))
+}
+
+/// Rate-limited, cached MusicBrainz GET request with automatic 503/429 retry.
+async fn mb_get_json<T: DeserializeOwned>(
+    url: &str,
+    query: &[(&str, &str)],
+    ttl: Duration,
+    context: &str,
+) -> Result<T, String> {
+    let cache_key = build_cache_key(url, query);
+    if let Some(cached) = get_cached_body(&cache_key).await {
+        return serde_json::from_str(&cached)
+            .map_err(|e| format!("{} cache parse error: {}", context, e));
+    }
+
+    let client = mb_client()?;
+    let mut last_req = mb_rate_gate().lock().await;
+
+    // Re-check cache in case another caller populated it while we waited on the gate.
+    if let Some(cached) = get_cached_body(&cache_key).await {
+        return serde_json::from_str(&cached)
+            .map_err(|e| format!("{} cache parse error: {}", context, e));
+    }
+
+    const MAX_RETRIES: usize = 2;
+    let mut attempt = 0;
+
+    loop {
+        if let Some(prev) = *last_req {
+            let elapsed = prev.elapsed();
+            if elapsed < MB_MIN_INTERVAL {
+                sleep(MB_MIN_INTERVAL - elapsed).await;
+            }
+        }
+
+        let resp = client
+            .get(url)
+            .query(query)
+            .send()
+            .await
+            .map_err(|e| format!("{} error: {}", context, e))?;
+
+        *last_req = Some(Instant::now());
+        let status = resp.status();
+
+        if (status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+            || status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+            && attempt < MAX_RETRIES
+        {
+            attempt += 1;
+            let backoff = parse_retry_after(&resp)
+                .unwrap_or_else(|| Duration::from_millis(2000 * attempt as u64));
+            sleep(backoff).await;
+            *last_req = Some(Instant::now());
+            continue;
+        }
+
+        if !status.is_success() {
+            return Err(format!("{} returned {}", context, status));
+        }
+
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| format!("{} read error: {}", context, e))?;
+
+        let parsed: T = serde_json::from_str(&body)
+            .map_err(|e| format!("{} parse error: {}", context, e))?;
+
+        put_cached_body(cache_key, body, ttl).await;
+        return Ok(parsed);
+    }
 }
 
 /// Merge `genres` + `tags` arrays, deduplicate, sort by count, return top N.
@@ -148,16 +310,28 @@ fn wikipedia_from_relations(relations: &[MbRelation]) -> Option<String> {
         .find(|u| u.contains("en.wikipedia.org"))
 }
 
-/// Fetch the Wikipedia plain-text summary for a Wikipedia URL.
+/// Fetch the Wikipedia plain-text summary for a Wikipedia URL (cached).
 async fn fetch_wiki_bio(wiki_url: &str) -> Option<String> {
     // URL shape: https://en.wikipedia.org/wiki/Radiohead
     let title = wiki_url.split("/wiki/").last()?;
-    let client = mb_client().ok()?;
     let url = format!("{}/{}", WIKI_SUMMARY_BASE, title);
+    let cache_key = format!("wiki:{}", url);
 
-    let resp: WikiSummaryResponse = client.get(&url).send().await.ok()?.json().await.ok()?;
+    if let Some(cached) = get_cached_body(&cache_key).await {
+        if let Ok(parsed) = serde_json::from_str::<WikiSummaryResponse>(&cached) {
+            return parsed.extract;
+        }
+    }
 
-    resp.extract
+    let client = mb_client().ok()?;
+    let resp = client.get(&url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body = resp.text().await.ok()?;
+    let parsed: WikiSummaryResponse = serde_json::from_str(&body).ok()?;
+    put_cached_body(cache_key, body, MB_DETAIL_TTL).await;
+    parsed.extract
 }
 
 // ── Tauri commands ────────────────────────────────────────────────────────────
@@ -168,31 +342,15 @@ async fn fetch_wiki_bio(wiki_url: &str) -> Option<String> {
 /// each separated by a 1.1 s sleep to respect the MB rate limit.
 #[tauri::command]
 pub async fn get_artist_musicbrainz_info(artist_name: String) -> Result<MbArtistInfo, String> {
-    let client = mb_client()?;
-
-    // ── 1. Search for the artist ─────────────────────────────────────────────
-    let search_resp = client
-        .get(format!("{}/artist", MB_API_BASE))
-        .query(&[
-            ("query", format!("artist:\"{}\"", artist_name)),
-            ("limit", "1".into()),
-            ("fmt", "json".into()),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MusicBrainz search error: {}", e))?;
-
-    if !search_resp.status().is_success() {
-        return Err(format!(
-            "MusicBrainz search returned {}",
-            search_resp.status()
-        ));
-    }
-
-    let search_data: MbArtistSearchResponse = search_resp
-        .json()
-        .await
-        .map_err(|e| format!("MusicBrainz search parse error: {}", e))?;
+    let artist_query = format!("artist:\"{}\"", artist_name);
+    let search_url = format!("{}/artist", MB_API_BASE);
+    let search_data: MbArtistSearchResponse = mb_get_json(
+        &search_url,
+        &[("query", artist_query.as_str()), ("limit", "1"), ("fmt", "json")],
+        MB_SEARCH_TTL,
+        "MusicBrainz search",
+    )
+    .await?;
 
     let artist = match search_data.artists.and_then(|v| v.into_iter().next()) {
         Some(a) => a,
@@ -210,39 +368,32 @@ pub async fn get_artist_musicbrainz_info(artist_name: String) -> Result<MbArtist
 
     let mbid = artist.id.clone();
 
-    // Rate-limit gap before second request
-    sleep(Duration::from_millis(1100)).await;
-
     // ── 2. Fetch full artist detail with genres + url-rels ───────────────────
-    let detail_resp = client
-        .get(format!("{}/artist/{}", MB_API_BASE, mbid))
-        .query(&[("inc", "genres+tags+url-rels"), ("fmt", "json")])
-        .send()
-        .await
-        .map_err(|e| format!("MusicBrainz detail error: {}", e))?;
-
-    let (genres, wikipedia_url) = if detail_resp.status().is_success() {
-        let detail: MbArtistDetail = detail_resp
-            .json()
-            .await
-            .map_err(|e| format!("MusicBrainz detail parse error: {}", e))?;
-
-        let genres = collect_genres(detail.tags.as_ref(), detail.genres.as_ref(), 5);
-        let wiki_url = detail
-            .relations
-            .as_deref()
-            .and_then(wikipedia_from_relations);
-
-        (genres, wiki_url)
-    } else {
-        // Fall back to whatever tags came with the search result
-        let genres = collect_genres(artist.tags.as_ref(), artist.genres.as_ref(), 5);
-        (genres, None)
+    let detail_url = format!("{}/artist/{}", MB_API_BASE, mbid);
+    let (genres, wikipedia_url) = match mb_get_json::<MbArtistDetail>(
+        &detail_url,
+        &[("inc", "genres+tags+url-rels"), ("fmt", "json")],
+        MB_DETAIL_TTL,
+        "MusicBrainz detail",
+    )
+    .await
+    {
+        Ok(detail) => {
+            let genres = collect_genres(detail.tags.as_ref(), detail.genres.as_ref(), 5);
+            let wiki_url = detail
+                .relations
+                .as_deref()
+                .and_then(wikipedia_from_relations);
+            (genres, wiki_url)
+        }
+        Err(_) => {
+            let genres = collect_genres(artist.tags.as_ref(), artist.genres.as_ref(), 5);
+            (genres, None)
+        }
     };
 
     // ── 3. Fetch Wikipedia bio (best-effort) ─────────────────────────────────
     let bio = if let Some(ref url) = wikipedia_url {
-        sleep(Duration::from_millis(300)).await;
         fetch_wiki_bio(url).await
     } else {
         None
@@ -300,28 +451,19 @@ pub async fn get_top_genres_from_mb(
         return Ok(vec![]);
     }
 
-    let client = mb_client()?;
     let mut genre_counts: HashMap<String, u32> = HashMap::new();
+    let search_url = format!("{}/artist", MB_API_BASE);
 
-    for (i, name) in artist_names.iter().enumerate() {
-        if i > 0 {
-            sleep(Duration::from_millis(1100)).await;
-        }
-
-        let Ok(resp) = client
-            .get(format!("{}/artist", MB_API_BASE))
-            .query(&[
-                ("query", format!("artist:\"{}\"", name)),
-                ("limit", "1".into()),
-                ("fmt", "json".into()),
-            ])
-            .send()
-            .await
+    for name in &artist_names {
+        let artist_query = format!("artist:\"{}\"", name);
+        let Ok(data) = mb_get_json::<MbArtistSearchResponse>(
+            &search_url,
+            &[("query", artist_query.as_str()), ("limit", "1"), ("fmt", "json")],
+            MB_SEARCH_TTL,
+            "MusicBrainz genre search",
+        )
+        .await
         else {
-            continue;
-        };
-
-        let Ok(data) = resp.json::<MbArtistSearchResponse>().await else {
             continue;
         };
 
@@ -357,9 +499,83 @@ struct MbRecordingSearchResponse {
 #[derive(Debug, Deserialize)]
 struct MbRecordingResult {
     id: String,
+    title: Option<String>,
     tags: Option<Vec<MbTag>>,
     genres: Option<Vec<MbTag>>,
     isrcs: Option<Vec<String>>,
+    #[serde(rename = "artist-credit")]
+    artist_credit: Option<Vec<MbRecordingArtistCredit>>,
+    releases: Option<Vec<MbRecordingRelease>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingArtistCredit {
+    name: Option<String>,
+    joinphrase: Option<String>,
+    artist: Option<MbCreditArtist>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbCreditArtist {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingRelease {
+    id: String,
+    title: Option<String>,
+    date: Option<String>,
+    country: Option<String>,
+    #[serde(rename = "artist-credit")]
+    artist_credit: Option<Vec<MbRecordingArtistCredit>>,
+    #[serde(rename = "label-info")]
+    label_info: Option<Vec<MbRecordingLabelInfo>>,
+    media: Option<Vec<MbRecordingMedium>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingLabelInfo {
+    #[serde(rename = "catalog-number")]
+    catalog_number: Option<String>,
+    label: Option<MbLabel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingMedium {
+    position: Option<u32>,
+    #[serde(rename = "track-count")]
+    track_count: Option<u32>,
+    track: Option<Vec<MbRecordingTrack>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecordingTrack {
+    number: Option<String>,
+    position: Option<u32>,
+}
+
+/// Rich non-destructive preview of MusicBrainz metadata for Track Properties enrichment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MbRichEnrichment {
+    pub found: bool,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub year: Option<String>,
+    pub release_date: Option<String>,
+    pub genre: Option<String>,
+    pub label: Option<String>,
+    pub catalog_number: Option<String>,
+    pub country: Option<String>,
+    pub track_number: Option<i32>,
+    pub track_total: Option<i32>,
+    pub disc_number: Option<i32>,
+    pub isrc: Option<String>,
+    pub mb_recording_id: Option<String>,
+    pub mb_release_id: Option<String>,
+    pub mb_artist_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -513,31 +729,20 @@ pub async fn enrich_track_metadata_mb(
     title: String,
     db: tauri::State<'_, crate::db::Database>,
 ) -> Result<MbTrackEnrichment, String> {
-    let client = mb_client()?;
-
-    let resp = client
-        .get(format!("{}/recording", MB_API_BASE))
-        .query(&[
-            (
-                "query",
-                format!("artist:\"{}\" AND recording:\"{}\"", artist, title),
-            ),
-            ("limit", "1".into()),
-            ("inc", "isrcs+genres+tags".into()),
-            ("fmt", "json".into()),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MusicBrainz recording search error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("MusicBrainz returned {}", resp.status()));
-    }
-
-    let data: MbRecordingSearchResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let rec_query = format!("artist:\"{}\" AND recording:\"{}\"", artist, title);
+    let rec_url = format!("{}/recording", MB_API_BASE);
+    let data: MbRecordingSearchResponse = mb_get_json(
+        &rec_url,
+        &[
+            ("query", rec_query.as_str()),
+            ("limit", "1"),
+            ("inc", "isrcs+genres+tags"),
+            ("fmt", "json"),
+        ],
+        MB_SEARCH_TTL,
+        "MusicBrainz recording search",
+    )
+    .await?;
 
     let recording = match data.recordings.and_then(|v| v.into_iter().next()) {
         Some(r) => r,
@@ -565,6 +770,37 @@ pub async fn enrich_track_metadata_mb(
             top_genre.as_deref(),
         )
         .ok();
+
+        // Also merge fetched fields into metadata_json so Track Properties reflects them
+        if let Ok(Some(existing)) = crate::db::tracks::get_track_by_id(&conn, track_id) {
+            let mut map: serde_json::Map<String, serde_json::Value> = existing
+                .metadata_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_default();
+            map.insert(
+                "MusicBrainzRecordingId".to_string(),
+                serde_json::Value::String(mbid.clone()),
+            );
+            if let Some(ref g) = top_genre {
+                map.entry("Genre".to_string())
+                    .or_insert_with(|| serde_json::Value::String(g.clone()));
+            }
+            if let Some(first_isrc) = isrcs.first() {
+                map.entry("Isrc".to_string())
+                    .or_insert_with(|| serde_json::Value::String(first_isrc.clone()));
+            }
+            if let Ok(json_str) = serde_json::to_string(&map) {
+                let _ = crate::db::tracks::update_track_metadata(
+                    &conn,
+                    track_id,
+                    &crate::db::tracks::TrackMetadataPatch {
+                        metadata_json: Some(Some(json_str)),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
     }
 
     Ok(MbTrackEnrichment {
@@ -572,6 +808,179 @@ pub async fn enrich_track_metadata_mb(
         genre: top_genre,
         isrcs,
     })
+}
+
+fn format_artist_credits(credits: Option<&Vec<MbRecordingArtistCredit>>) -> (Option<String>, Option<String>) {
+    let Some(credits) = credits else {
+        return (None, None);
+    };
+    if credits.is_empty() {
+        return (None, None);
+    }
+    let mut joined = String::new();
+    let mut first_id = None;
+    for credit in credits {
+        let name = credit
+            .name
+            .as_deref()
+            .or_else(|| credit.artist.as_ref().map(|a| a.name.as_str()))
+            .unwrap_or("");
+        joined.push_str(name);
+        if let Some(ref jp) = credit.joinphrase {
+            joined.push_str(jp);
+        }
+        if first_id.is_none() {
+            first_id = credit.artist.as_ref().map(|a| a.id.clone());
+        }
+    }
+    let trimmed = joined.trim().to_string();
+    (if trimmed.is_empty() { None } else { Some(trimmed) }, first_id)
+}
+
+/// Non-destructive MusicBrainz lookup returning rich recording + release tags for user preview.
+#[tauri::command]
+pub async fn lookup_track_metadata_mb(
+    artist: String,
+    title: String,
+    album: Option<String>,
+) -> Result<MbRichEnrichment, String> {
+    let artist_clean = artist.replace('"', "");
+    let title_clean = title.replace('"', "");
+    let mut query = format!("artist:\"{}\" AND recording:\"{}\"", artist_clean, title_clean);
+    if let Some(ref alb) = album {
+        let alb_clean = alb.trim().replace('"', "");
+        if !alb_clean.is_empty() {
+            query.push_str(&format!(" AND release:\"{}\"", alb_clean));
+        }
+    }
+
+    let rec_url = format!("{}/recording", MB_API_BASE);
+    let data: MbRecordingSearchResponse = mb_get_json(
+        &rec_url,
+        &[
+            ("query", query.as_str()),
+            ("limit", "3"),
+            ("fmt", "json"),
+        ],
+        MB_SEARCH_TTL,
+        "MusicBrainz recording lookup",
+    )
+    .await?;
+
+    let mut recording = data.recordings.and_then(|v| v.into_iter().next());
+
+    // Fallback without album constraint if strict search returned nothing
+    if recording.is_none() && album.as_deref().map_or(false, |a| !a.trim().is_empty()) {
+        let fallback_query = format!("artist:\"{}\" AND recording:\"{}\"", artist_clean, title_clean);
+        let fallback_data: MbRecordingSearchResponse = mb_get_json(
+            &rec_url,
+            &[
+                ("query", fallback_query.as_str()),
+                ("limit", "3"),
+                ("fmt", "json"),
+            ],
+            MB_SEARCH_TTL,
+            "MusicBrainz recording fallback lookup",
+        )
+        .await?;
+        recording = fallback_data.recordings.and_then(|v| v.into_iter().next());
+    }
+
+    let Some(rec) = recording else {
+        return Ok(MbRichEnrichment::default());
+    };
+
+    // Fetch full recording detail with releases, ISRCs, genres, tags, artist-credits
+    let detail_url = format!("{}/recording/{}", MB_API_BASE, rec.id);
+    let detailed: MbRecordingResult = mb_get_json(
+        &detail_url,
+        &[
+            ("inc", "releases+isrcs+genres+tags+artist-credits+media+labels"),
+            ("fmt", "json"),
+        ],
+        MB_DETAIL_TTL,
+        "MusicBrainz recording detail",
+    )
+    .await
+    .unwrap_or(rec);
+
+    let (artist_name, mb_artist_id) = format_artist_credits(detailed.artist_credit.as_ref());
+    let genres = collect_genres(detailed.tags.as_ref(), detailed.genres.as_ref(), 3);
+    let genre = if genres.is_empty() {
+        None
+    } else {
+        Some(genres.join("; "))
+    };
+    let isrc = detailed.isrcs.as_ref().and_then(|v| v.first().cloned());
+
+    // Pick best matching release (prefer matching album title if supplied, else earliest dated release)
+    let chosen_release = detailed.releases.as_ref().and_then(|rels| {
+        if let Some(ref want_alb) = album {
+            let want_lower = want_alb.trim().to_lowercase();
+            if !want_lower.is_empty() {
+                if let Some(exact) = rels.iter().find(|r| {
+                    r.title
+                        .as_deref()
+                        .map_or(false, |t| t.to_lowercase() == want_lower)
+                }) {
+                    return Some(exact);
+                }
+            }
+        }
+        rels.iter()
+            .filter(|r| r.date.as_deref().map_or(false, |d| !d.is_empty()))
+            .min_by(|a, b| a.date.cmp(&b.date))
+            .or_else(|| rels.first())
+    });
+
+    let mut out = MbRichEnrichment {
+        found: true,
+        title: detailed.title.clone(),
+        artist: artist_name,
+        genre,
+        isrc,
+        mb_recording_id: Some(detailed.id.clone()),
+        mb_artist_id,
+        ..Default::default()
+    };
+
+    if let Some(rel) = chosen_release {
+        out.album = rel.title.clone();
+        out.mb_release_id = Some(rel.id.clone());
+        out.country = rel.country.clone().filter(|c| !c.is_empty());
+        if let Some(ref date) = rel.date {
+            if !date.trim().is_empty() {
+                out.release_date = Some(date.clone());
+                let y = year_from_date(date);
+                if y.len() == 4 && y.chars().all(|c| c.is_ascii_digit()) {
+                    out.year = Some(y);
+                }
+            }
+        }
+        let (alb_artist, _) = format_artist_credits(rel.artist_credit.as_ref());
+        out.album_artist = alb_artist;
+
+        if let Some(li) = rel.label_info.as_ref().and_then(|v| v.first()) {
+            out.label = li.label.as_ref().map(|l| l.name.clone());
+            out.catalog_number = li
+                .catalog_number
+                .clone()
+                .filter(|c| !c.trim().is_empty() && !c.eq_ignore_ascii_case("[none]"));
+        }
+
+        if let Some(med) = rel.media.as_ref().and_then(|v| v.first()) {
+            out.disc_number = med.position.map(|p| p as i32);
+            out.track_total = med.track_count.map(|c| c as i32);
+            if let Some(tr) = med.track.as_ref().and_then(|v| v.first()) {
+                out.track_number = tr
+                    .position
+                    .map(|p| p as i32)
+                    .or_else(|| tr.number.as_deref().and_then(|n| n.parse::<i32>().ok()));
+            }
+        }
+    }
+
+    Ok(out)
 }
 
 /// Search MusicBrainz for a release matching the given album + artist name.
@@ -583,31 +992,20 @@ pub async fn get_release_mb_info(
     album_name: String,
     artist_name: String,
 ) -> Result<MbReleaseInfo, String> {
-    let client = mb_client()?;
-
-    let resp = client
-        .get(format!("{}/release", MB_API_BASE))
-        .query(&[
-            (
-                "query",
-                format!("release:\"{}\" AND artist:\"{}\"", album_name, artist_name),
-            ),
-            ("limit", "1".into()),
-            ("inc", "labels+release-groups".into()),
-            ("fmt", "json".into()),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MusicBrainz release search error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("MusicBrainz returned {}", resp.status()));
-    }
-
-    let data: MbReleaseSearchResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let rel_query = format!("release:\"{}\" AND artist:\"{}\"", album_name, artist_name);
+    let rel_url = format!("{}/release", MB_API_BASE);
+    let data: MbReleaseSearchResponse = mb_get_json(
+        &rel_url,
+        &[
+            ("query", rel_query.as_str()),
+            ("limit", "1"),
+            ("inc", "labels+release-groups"),
+            ("fmt", "json"),
+        ],
+        MB_SEARCH_TTL,
+        "MusicBrainz release search",
+    )
+    .await?;
 
     let release = match data.releases.and_then(|v| v.into_iter().next()) {
         Some(r) => r,
@@ -654,48 +1052,34 @@ pub async fn get_similar_artists_mb(
     artist_name: String,
     db: tauri::State<'_, crate::db::Database>,
 ) -> Result<Vec<MbSimilarArtist>, String> {
-    let client = mb_client()?;
-
     // ── 1. Resolve artist MBID ────────────────────────────────────────────────
-    let search_resp = client
-        .get(format!("{}/artist", MB_API_BASE))
-        .query(&[
-            ("query", format!("artist:\"{}\"", artist_name)),
-            ("limit", "1".into()),
-            ("fmt", "json".into()),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MB artist search error: {}", e))?;
-
-    let search_data: MbArtistSearchResponse = search_resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let artist_query = format!("artist:\"{}\"", artist_name);
+    let search_url = format!("{}/artist", MB_API_BASE);
+    let search_data: MbArtistSearchResponse = mb_get_json(
+        &search_url,
+        &[("query", artist_query.as_str()), ("limit", "1"), ("fmt", "json")],
+        MB_SEARCH_TTL,
+        "MB artist search",
+    )
+    .await?;
 
     let mbid = match search_data.artists.and_then(|v| v.into_iter().next()) {
         Some(a) => a.id,
         None => return Ok(vec![]),
     };
 
-    sleep(Duration::from_millis(1100)).await;
-
     // ── 2. Fetch artist-to-artist relations ───────────────────────────────────
-    let detail_resp = client
-        .get(format!("{}/artist/{}", MB_API_BASE, mbid))
-        .query(&[("inc", "artist-rels"), ("fmt", "json")])
-        .send()
-        .await
-        .map_err(|e| format!("MB artist detail error: {}", e))?;
-
-    if !detail_resp.status().is_success() {
+    let detail_url = format!("{}/artist/{}", MB_API_BASE, mbid);
+    let Ok(detail) = mb_get_json::<MbArtistDetailWithRels>(
+        &detail_url,
+        &[("inc", "artist-rels"), ("fmt", "json")],
+        MB_DETAIL_TTL,
+        "MB artist detail",
+    )
+    .await
+    else {
         return Ok(vec![]);
-    }
-
-    let detail: MbArtistDetailWithRels = detail_resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    };
 
     let artist_rels: Vec<(String, String)> = detail
         .relations
@@ -746,48 +1130,34 @@ pub async fn get_similar_artists_mb(
 pub async fn get_artist_discography_mb(
     artist_name: String,
 ) -> Result<Vec<MbDiscographyItem>, String> {
-    let client = mb_client()?;
-
     // ── 1. Resolve MBID ───────────────────────────────────────────────────────
-    let search_resp = client
-        .get(format!("{}/artist", MB_API_BASE))
-        .query(&[
-            ("query", format!("artist:\"{}\"", artist_name)),
-            ("limit", "1".into()),
-            ("fmt", "json".into()),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MB search error: {}", e))?;
-
-    let search_data: MbArtistSearchResponse = search_resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let artist_query = format!("artist:\"{}\"", artist_name);
+    let search_url = format!("{}/artist", MB_API_BASE);
+    let search_data: MbArtistSearchResponse = mb_get_json(
+        &search_url,
+        &[("query", artist_query.as_str()), ("limit", "1"), ("fmt", "json")],
+        MB_SEARCH_TTL,
+        "MB search",
+    )
+    .await?;
 
     let mbid = match search_data.artists.and_then(|v| v.into_iter().next()) {
         Some(a) => a.id,
         None => return Ok(vec![]),
     };
 
-    sleep(Duration::from_millis(1100)).await;
-
     // ── 2. Browse release-groups by MBID ──────────────────────────────────────
-    let browse_resp = client
-        .get(format!("{}/release-group", MB_API_BASE))
-        .query(&[("artist", mbid.as_str()), ("limit", "100"), ("fmt", "json")])
-        .send()
-        .await
-        .map_err(|e| format!("MB browse error: {}", e))?;
-
-    if !browse_resp.status().is_success() {
+    let browse_url = format!("{}/release-group", MB_API_BASE);
+    let Ok(data) = mb_get_json::<MbReleaseGroupBrowseResponse>(
+        &browse_url,
+        &[("artist", mbid.as_str()), ("limit", "100"), ("fmt", "json")],
+        MB_DETAIL_TTL,
+        "MB browse",
+    )
+    .await
+    else {
         return Ok(vec![]);
-    }
-
-    let data: MbReleaseGroupBrowseResponse = browse_resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    };
 
     let mut items: Vec<MbDiscographyItem> = data
         .release_groups
@@ -922,28 +1292,15 @@ pub async fn search_artists_mb(
     query: String,
     limit: Option<u32>,
 ) -> Result<Vec<MbDiscoverArtist>, String> {
-    let client = mb_client()?;
-    let lim = limit.unwrap_or(15).min(25);
-
-    let resp = client
-        .get(format!("{}/artist", MB_API_BASE))
-        .query(&[
-            ("query", query.as_str()),
-            ("limit", &lim.to_string()),
-            ("fmt", "json"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MB search error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("MB returned {}", resp.status()));
-    }
-
-    let data: MbArtistSearchMultiResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let lim = limit.unwrap_or(15).min(25).to_string();
+    let search_url = format!("{}/artist", MB_API_BASE);
+    let data: MbArtistSearchMultiResponse = mb_get_json(
+        &search_url,
+        &[("query", query.as_str()), ("limit", lim.as_str()), ("fmt", "json")],
+        MB_SEARCH_TTL,
+        "MB search",
+    )
+    .await?;
 
     let results = data
         .artists
@@ -992,28 +1349,15 @@ pub async fn search_releases_mb(
     query: String,
     limit: Option<u32>,
 ) -> Result<Vec<MbDiscoverRelease>, String> {
-    let client = mb_client()?;
-    let lim = limit.unwrap_or(15).min(25);
-
-    let resp = client
-        .get(format!("{}/release-group", MB_API_BASE))
-        .query(&[
-            ("query", query.as_str()),
-            ("limit", &lim.to_string()),
-            ("fmt", "json"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MB search error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("MB returned {}", resp.status()));
-    }
-
-    let data: MbReleaseGroupSearchMultiResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let lim = limit.unwrap_or(15).min(25).to_string();
+    let search_url = format!("{}/release-group", MB_API_BASE);
+    let data: MbReleaseGroupSearchMultiResponse = mb_get_json(
+        &search_url,
+        &[("query", query.as_str()), ("limit", lim.as_str()), ("fmt", "json")],
+        MB_SEARCH_TTL,
+        "MB search",
+    )
+    .await?;
 
     let results = data
         .release_groups
@@ -1130,24 +1474,15 @@ struct MbRecordingPartial {
 /// Makes up to 2 HTTP requests (browse releases + release detail).
 #[tauri::command]
 pub async fn get_release_group_tracks_mb(rg_mbid: String) -> Result<Vec<MbTrack>, String> {
-    let client = mb_client()?;
-
     // 1. Get releases for this release group to find the "best" one
-    let rg_resp = client
-        .get(format!("{}/release-group/{}", MB_API_BASE, rg_mbid))
-        .query(&[("inc", "releases"), ("fmt", "json")])
-        .send()
-        .await
-        .map_err(|e| format!("MB release-group browse error: {}", e))?;
-
-    if !rg_resp.status().is_success() {
-        return Err(format!("MB returned {}", rg_resp.status()));
-    }
-
-    let rg_data: MbReleaseGroupDetail = rg_resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let rg_url = format!("{}/release-group/{}", MB_API_BASE, rg_mbid);
+    let rg_data: MbReleaseGroupDetail = mb_get_json(
+        &rg_url,
+        &[("inc", "releases"), ("fmt", "json")],
+        MB_DETAIL_TTL,
+        "MB release-group browse",
+    )
+    .await?;
 
     let releases = rg_data.releases.unwrap_or_default();
     if releases.is_empty() {
@@ -1170,25 +1505,15 @@ pub async fn get_release_group_tracks_mb(rg_mbid: String) -> Result<Vec<MbTrack>
 
     let release_mbid = &best_release.id;
 
-    // Rate-limit gap
-    sleep(Duration::from_millis(1100)).await;
-
     // 2. Fetch recordings for the selected release
-    let rel_resp = client
-        .get(format!("{}/release/{}", MB_API_BASE, release_mbid))
-        .query(&[("inc", "recordings+artist-credits"), ("fmt", "json")])
-        .send()
-        .await
-        .map_err(|e| format!("MB release detail error: {}", e))?;
-
-    if !rel_resp.status().is_success() {
-        return Err(format!("MB returned {}", rel_resp.status()));
-    }
-
-    let rel_data: MbReleaseDetail = rel_resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+    let rel_url = format!("{}/release/{}", MB_API_BASE, release_mbid);
+    let rel_data: MbReleaseDetail = mb_get_json(
+        &rel_url,
+        &[("inc", "recordings+artist-credits"), ("fmt", "json")],
+        MB_DETAIL_TTL,
+        "MB release detail",
+    )
+    .await?;
 
     let mut tracks = Vec::new();
 
@@ -1225,28 +1550,19 @@ pub async fn get_release_group_tracks_mb(rg_mbid: String) -> Result<Vec<MbTrack>
 /// Fetch a list of recordings (featured tracks) for an artist by MBID.
 #[tauri::command]
 pub async fn get_artist_top_tracks_mb(artist_mbid: String) -> Result<Vec<MbTrack>, String> {
-    let client = mb_client()?;
-
-    let resp = client
-        .get(format!("{}/recording", MB_API_BASE))
-        .query(&[
+    let rec_url = format!("{}/recording", MB_API_BASE);
+    let data: MbArtistRecordingsResponse = mb_get_json(
+        &rec_url,
+        &[
             ("artist", artist_mbid.as_str()),
             ("limit", "20"),
             ("inc", "artist-credits"),
             ("fmt", "json"),
-        ])
-        .send()
-        .await
-        .map_err(|e| format!("MB recordings error: {}", e))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("MB returned {}", resp.status()));
-    }
-
-    let data: MbArtistRecordingsResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Parse error: {}", e))?;
+        ],
+        MB_DETAIL_TTL,
+        "MB recordings",
+    )
+    .await?;
 
     let tracks = data
         .recordings

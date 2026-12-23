@@ -10,6 +10,7 @@
   import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
   import { playTracks } from '$lib/stores/player';
   import { goBack, activeHeroKey } from '$lib/stores/view';
+  import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
   import type { Track } from '$lib/api/tauri';
 
   export let id: string | undefined;
@@ -80,8 +81,14 @@
       class="header-art"
       style:view-transition-name={$activeHeroKey === `subsonic-album:${id}` ? 'active-hero-art' : 'none'}
     >
-      {#if coverUrl}
-        <img src={coverUrl} alt={albumName} class="cover-img" />
+      {#if coverUrl && !$failedImageUrls.has(coverUrl)}
+        <img
+          src={coverUrl}
+          alt={albumName}
+          class="cover-img"
+          on:load={() => clearImageFailed(coverUrl)}
+          on:error={() => markImageFailed(coverUrl)}
+        />
       {:else}
         <div class="cover-placeholder">
           <Icon name="disc" size={48} />

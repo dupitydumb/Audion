@@ -2,6 +2,7 @@
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import { theme, parseSkinPackage } from "$lib/stores/theme";
+  import { appSettings } from "$lib/stores/settings";
   import { browser } from "$app/environment";
   import { isTauri, saveLocalSkin } from "$lib/api/tauri";
   import { refreshLocalSkins } from "$lib/stores/skins";
@@ -47,6 +48,11 @@
   }
 
   async function loadThemes() {
+    if ($appSettings.offlineMode) {
+      error = 'Offline Mode is enabled. Disable Offline Mode in Privacy & Data to browse community themes.';
+      state = 'error';
+      return;
+    }
     state = 'loading';
     error = '';
     try {
@@ -149,7 +155,7 @@
         <div class="tb-empty">{$_('settings.noThemesFound', { default: 'No themes found.' })}</div>
       {:else}
         <div class="tb-list">
-          {#each themes as card (card.id)}
+          {#each themes as card, i (`${card.id}-${i}`)}
             {@const status = installing[card.id] ?? 'idle'}
             {@const isCurrent = $theme.skinName === card.name}
             {@const colors = card.previewColors ?? [card.accentColor, '#181818', card.accentColor, '#f0f0f0']}
@@ -263,7 +269,7 @@
             <div class="tb-empty">{$_('settings.noThemesFound', { default: 'No themes found.' })}</div>
           {:else}
             <div class="tb-list standalone">
-              {#each themes as card (card.id)}
+              {#each themes as card, i (`${card.id}-${i}`)}
                 {@const status = installing[card.id] ?? 'idle'}
                 {@const isCurrent = $theme.skinName === card.name}
                 {@const colors = card.previewColors ?? [card.accentColor, '#181818', card.accentColor, '#f0f0f0']}

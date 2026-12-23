@@ -58,6 +58,14 @@ impl WatcherState {
 pub fn start(app: &AppHandle, db: &Database) -> WatcherState {
     let state = WatcherState::new();
 
+    // On mobile (Android/iOS), startup reconciliation handles library sync without
+    // keeping a recursive OS filesystem watcher thread alive in the background.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = (app, db);
+        return state;
+    }
+
     let app_handle = app.clone();
     let db_for_handler = db.clone();
 

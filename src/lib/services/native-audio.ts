@@ -189,7 +189,7 @@ export type AudioEventType =
     | { type: 'DacDisconnected'; data: { device_id: string; name: string } }
     | { type: 'ActiveDeviceChanged'; data: { device_id: string | null; device_name: string } }
     | { type: 'ExclusiveStateChanged'; data: ExclusiveStatus }
-    | { type: 'BufferProgress'; data: { ratio: number } }
+    | { type: 'BufferProgress'; data: { generation: number; ratio: number } }
     | { type: 'Error'; data: { message: string } };
 
 /**
@@ -227,6 +227,10 @@ export async function nativeAudioSetLimiterEnabled(enabled: boolean): Promise<vo
 
 export async function nativeAudioSetCrossfadeSeconds(seconds: number): Promise<void> {
     await invoke('audio_set_crossfade_seconds', { seconds });
+}
+
+export async function nativeAudioSetCrossfadeCurve(curve: 'linear' | 'log' | 's-curve'): Promise<void> {
+    await invoke('audio_set_crossfade_curve', { curve });
 }
 
 export async function nativeAudioTriggerCrossfade(): Promise<void> {
@@ -288,6 +292,13 @@ export async function nativeAudioSetSkipSilence(enabled: boolean): Promise<void>
  */
 export async function nativeAudioSetAutomix(enabled: boolean): Promise<void> {
     await invoke('audio_set_automix', { enabled });
+}
+
+/**
+ * set automix intensity (0-100%)
+ */
+export async function nativeAudioSetAutomixIntensity(intensity: number): Promise<void> {
+    await invoke('audio_set_automix_intensity', { intensity });
 }
 
 /**

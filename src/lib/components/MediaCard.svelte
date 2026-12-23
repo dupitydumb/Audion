@@ -248,13 +248,39 @@
     position: relative;
     width: 100%;
     aspect-ratio: 1;
-    border-radius: var(--radius-sm);
+    border-radius: var(--cover-radius, var(--radius-sm));
     overflow: hidden;
     background: var(--card-cover-bg, var(--bg-surface));
     margin-bottom: var(--spacing-md);
     box-shadow: var(--shadow-md);
     flex-shrink: 0;
     isolation: isolate;
+    transition: border-radius var(--transition-fast);
+  }
+
+  /* Vinyl cover shape styling (album / playlist cards only, not round artist avatars) */
+  :global(html[data-cover-shape="vinyl"]) .cover:not(.round) {
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.10),
+      inset 0 0 0 8px rgba(0, 0, 0, 0.25),
+      var(--shadow-md);
+  }
+
+  :global(html[data-cover-shape="vinyl"]) .cover:not(.round)::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 18%;
+    height: 18%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: var(--bg-elevated, #18181b);
+    border: 2px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 0 4px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    z-index: 1;
   }
 
   .cover.round {

@@ -894,7 +894,7 @@
         </div>
 
         <div class="registries-list">
-          {#each ($pluginStore.registries || []) as reg (reg.id)}
+          {#each ($pluginStore.registries || []) as reg, i (`${reg.id}-${i}`)}
             <div class="registry-card">
               <div class="registry-header">
                 <div class="registry-title-row">
@@ -1331,7 +1331,7 @@
     color: var(--text-secondary);
     font-size: var(--font-size-base);
     font-weight: var(--font-weight-medium);
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .tab:hover {
@@ -1379,7 +1379,7 @@
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
     white-space: nowrap;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     border: 1px solid transparent;
   }
 
@@ -1496,7 +1496,7 @@
     align-items: center;
     justify-content: center;
     opacity: 0;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     z-index: 10;
   }
 
@@ -1721,7 +1721,7 @@
     font-weight: var(--font-weight-medium);
     height: 36px;
     box-sizing: border-box;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .btn-secondary:hover:not(:disabled) {
@@ -1837,7 +1837,7 @@
     font-weight: var(--font-weight-medium);
     height: 36px;
     cursor: pointer;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     white-space: nowrap;
   }
 

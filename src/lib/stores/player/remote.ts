@@ -1,6 +1,8 @@
 // Remote command sending, throttling, and receiving (WebSocket-based)
 import { get } from 'svelte/store';
-import { activeBackend, currentTrack, currentTime, duration, isPlaying, shuffle, repeat, volume, queue, queueIndex } from './stores';
+import { activeBackend, currentTrack, currentTime, duration, isPlaying, shuffle, repeat, volume, localVolume, queue, queueIndex, shouldFollowDeviceMediaVolume, sliderToAudioVolume } from './stores';
+import { html5SetVolume } from '$lib/services/html5-audio';
+import { nativeAudioSetVolume } from '$lib/services/native-audio';
 // NOTE: activeRemoteDevice re-exported from websocket store via stores.ts would be cleaner,
 // but it lives in $lib/stores/websocket — import directly to avoid adding it to stores.ts
 import { activeRemoteDevice as _activeRemoteDevice } from '$lib/stores/websocket';
@@ -9,6 +11,7 @@ import { getTrackCoverSrc } from '$lib/api/tauri';
 import { tracks as libraryTracks, getTrackByIdSync, resolveTrackCover } from '$lib/stores/library';
 import type { Track } from '$lib/api/tauri';
 import { addToast } from '$lib/stores/toast';
+import { isWindowHidden } from '$lib/stores/offstage';
 
 // Forward declarations — filled by backend.ts
 let _onResume: () => Promise<void> = async () => {};
@@ -149,8 +152,21 @@ function stopRemoteTicker() {
     }
 }
 
+let remoteVisibilityUnsub: (() => void) | null = null;
+let remoteVisibilityInit = false;
+
 export function syncRemoteTicker() {
-    const isRemoteActive = get(activeBackend) === 'remote' && get(isPlaying);
+    if (!remoteVisibilityInit) {
+        remoteVisibilityInit = true;
+        remoteVisibilityUnsub = isWindowHidden.subscribe((hidden) => {
+            if (hidden) {
+                stopRemoteTicker();
+            } else if (get(activeBackend) === 'remote' && get(isPlaying)) {
+                syncRemoteTicker();
+            }
+        });
+    }
+    const isRemoteActive = get(activeBackend) === 'remote' && get(isPlaying) && !get(isWindowHidden);
     if (!isRemoteActive) {
         stopRemoteTicker();
         return;
@@ -159,7 +175,7 @@ export function syncRemoteTicker() {
 
     lastRemoteTickAt = Date.now();
     remoteTickerTimer = setInterval(() => {
-        if (get(activeBackend) !== 'remote' || !get(isPlaying)) {
+        if (get(activeBackend) !== 'remote' || !get(isPlaying) || get(isWindowHidden)) {
             stopRemoteTicker();
             return;
         }
@@ -216,6 +232,28 @@ export function handleRemotePlayerState(payload: any) {
         if (payload.repeat !== undefined && get(repeat) !== payload.repeat) repeat.set(payload.repeat);
 
         syncRemoteTicker();
+    }
+}
+
+export function exitRemoteSession(): void {
+    if (get(activeBackend) === 'remote') {
+        activeBackend.set('none');
+    }
+    _activeRemoteDevice.set(null);
+    stopRemoteTicker();
+
+    const restored = shouldFollowDeviceMediaVolume() ? 1.0 : get(localVolume);
+    if (shouldFollowDeviceMediaVolume() && get(localVolume) !== 1.0) {
+        localVolume.set(1.0);
+    }
+    volume.set(restored);
+
+    const audioVol = sliderToAudioVolume(restored);
+    try {
+        html5SetVolume(audioVol);
+        nativeAudioSetVolume(audioVol).catch(() => {});
+    } catch (err) {
+        console.error('[Player] Failed to restore local volume on remote exit:', err);
     }
 }
 

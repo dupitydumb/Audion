@@ -132,7 +132,7 @@
         flex-shrink: 0;
         color: inherit;
         opacity: 0.72;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         background: transparent;
         border: none;
         cursor: pointer;

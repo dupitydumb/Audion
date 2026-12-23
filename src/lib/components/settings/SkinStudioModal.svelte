@@ -1058,7 +1058,7 @@ return () => cancelAnimationFrame(animId);`,
     position: relative;
     z-index: 1;
     pointer-events: auto;
-    transition: all 220ms ease;
+    transition: background-color 220ms ease, border-color 220ms ease, color 220ms ease, opacity 220ms ease, transform 220ms ease;
   }
 
   .studio-modal.docked {
@@ -1279,7 +1279,7 @@ return () => cancelAnimationFrame(animId);`,
     font-size: 0.85rem;
     font-weight: 500;
     cursor: pointer;
-    transition: all 160ms ease;
+    transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, opacity 160ms ease, transform 160ms ease;
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -1364,7 +1364,7 @@ return () => cancelAnimationFrame(animId);`,
     border: 1px solid var(--border-color, #383838);
     color: var(--text-secondary, #ccc);
     cursor: pointer;
-    transition: all 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, opacity 140ms ease, transform 140ms ease;
   }
 
   .snippet-chip:hover {
@@ -1664,7 +1664,7 @@ return () => cancelAnimationFrame(animId);`,
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 160ms ease;
+    transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, opacity 160ms ease, transform 160ms ease;
     border: none;
     pointer-events: auto;
     user-select: none;

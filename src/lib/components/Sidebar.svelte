@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onMount, createEventDispatcher } from "svelte";
+    import { get } from "svelte/store";
     import {
         playlists,
         loadPlaylists,
@@ -47,6 +48,7 @@
     } from "$lib/api/tauri";
     import { playlistCovers } from "$lib/stores/playlistCovers";
     import Icon from "$lib/components/Icon.svelte";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { progressiveScan } from "$lib/stores/progressiveScan";
     import { confirm } from "$lib/stores/dialogs";
     import {
@@ -608,18 +610,21 @@
 
     onMount(() => {
         const pending = consumePendingUpdateNotes();
+        const { checkUpdatesOnStartup, offlineMode } = get(appSettings);
         if (pending) {
             // just relaunched after an OTA update => show what changed
             // plain notes only, no ota action buttons
             popupMode = "github";
             popupRelease = otaNotesToRelease(pending);
             showUpdatePopup = true;
-        } else if (isOtaEnabled() && supportsOta()) {
-            checkForOtaUpdate();
-        } else {
-            // OTA disabled or unsupported platform => fall back to the
-            // normal gitHub release
-            updates.checkUpdate();
+        } else if (checkUpdatesOnStartup && !offlineMode) {
+            if (isOtaEnabled() && supportsOta()) {
+                checkForOtaUpdate();
+            } else {
+                // OTA disabled or unsupported platform => fall back to the
+                // normal gitHub release
+                updates.checkUpdate();
+            }
         }
         loadPlaylists();
 
@@ -924,21 +929,39 @@
                             {:else}
                                 <div class="playlist-icon-container">
                                     {#if $playlistCovers && $playlistCovers[playlist.id]}
-                                        <img
-                                            src={$playlistCovers[playlist.id]}
-                                            alt=""
-                                            class="sidebar-playlist-art"
-                                            on:error={(e) =>
-                                                handleImageError(e, playlist)}
-                                        />
+                                        {@const plCover = $playlistCovers[playlist.id]}
+                                        {#if !$failedImageUrls.has(plCover)}
+                                            <img
+                                                src={plCover}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                                on:load={() => clearImageFailed(plCover)}
+                                                on:error={() => markImageFailed(plCover)}
+                                            />
+                                        {:else}
+                                            <img
+                                                src={generateSvgCover(playlist.name || "Playlist", 512)}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                            />
+                                        {/if}
                                     {:else if playlist.cover_url}
-                                        <img
-                                            src={playlist.cover_url}
-                                            alt=""
-                                            class="sidebar-playlist-art"
-                                            on:error={(e) =>
-                                                handleImageError(e, playlist)}
-                                        />
+                                        {@const plCover = playlist.cover_url}
+                                        {#if !$failedImageUrls.has(plCover)}
+                                            <img
+                                                src={plCover}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                                on:load={() => clearImageFailed(plCover)}
+                                                on:error={() => markImageFailed(plCover)}
+                                            />
+                                        {:else}
+                                            <img
+                                                src={generateSvgCover(playlist.name || "Playlist", 512)}
+                                                alt=""
+                                                class="sidebar-playlist-art"
+                                            />
+                                        {/if}
                                     {:else}
                                         <Icon name="list-music" size={24} />
                                     {/if}
@@ -1292,7 +1315,7 @@
         border: none;
         color: var(--text-subdued);
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
         flex-shrink: 0;
         margin-left: auto;
     }
@@ -1344,7 +1367,7 @@
         text-transform: uppercase;
         letter-spacing: 0.05em;
         margin-top: 2px;
-        transition: all 0.2s ease;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
         animation: glow 3s infinite ease-in-out;
     }
 
@@ -1558,7 +1581,7 @@
         color: var(--text-primary);
         border-radius: var(--radius-md);
         font-weight: var(--font-weight-medium);
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .add-folder-btn:hover:not(:disabled) {

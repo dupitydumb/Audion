@@ -4,6 +4,8 @@
   import { fade, fly, scale } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { get } from "svelte/store";
+  import { appSettings } from "$lib/stores/settings";
+  import { globalProviders } from "$lib/plugins/providers";
   import {
     isInspectorOpen,
     activeInspectorTab,
@@ -22,6 +24,7 @@
     albums,
     resolveTrackCover,
   } from "$lib/stores/library";
+  import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
   import { customArtworks } from "$lib/stores/customArtwork";
   import {
     lyricsData,
@@ -180,6 +183,10 @@
 
   async function fetchArtistBio(artistName?: string | null) {
     if (!artistName || !isTauri()) {
+      mbInfo = null;
+      return;
+    }
+    if (get(appSettings).offlineMode || !globalProviders.isProviderEnabled("metadata", "musicbrainz")) {
       mbInfo = null;
       return;
     }
@@ -483,7 +490,7 @@
           <!-- Album Cover Art -->
           <div class="dock-cover-wrapper">
             {#key coverAnimKey}
-              {#if albumArt}
+              {#if albumArt && !$failedImageUrls.has(albumArt)}
                 <img
                   src={albumArt}
                   alt={$currentTrack.album || "Album artwork"}
@@ -491,7 +498,8 @@
                   loading="eager"
                   in:scale={{ duration: 380, start: 0.92, opacity: 0, easing: cubicOut }}
                   out:scale={{ duration: 260, start: 1.04, opacity: 0, easing: cubicOut }}
-                  on:error={() => (albumArt = null)}
+                  on:load={() => clearImageFailed(albumArt)}
+                  on:error={() => markImageFailed(albumArt)}
                 />
               {:else}
                 <div
@@ -620,6 +628,8 @@
                     {telemetry.output_device} ({formatSampleRate(telemetry.device_sample_rate)})
                     {#if telemetry.exclusive_active}
                       <span class="lossless-pill">Exclusive</span>
+                    {:else if telemetry.rate_match_active}
+                      <span class="lossless-pill">Rate-Matched</span>
                     {:else if telemetry.resampler_active}
                       <span class="resampled-pill">Resampled</span>
                     {/if}
@@ -1066,7 +1076,7 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    transition: all 0.18s ease;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, opacity 0.18s ease, transform 0.18s ease;
     white-space: nowrap;
   }
 
@@ -1102,7 +1112,7 @@
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .close-btn:hover {
@@ -1235,7 +1245,7 @@
     font-size: 0.76rem;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .quick-action-btn:hover {
@@ -1496,7 +1506,7 @@
     border: none;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .lyrics-action-btn:hover {
@@ -1522,7 +1532,7 @@
     font-size: 0.82rem;
     font-weight: 500;
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .empty-import-btn:hover {
@@ -1587,7 +1597,7 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .clear-queue-action:hover {
@@ -1727,7 +1737,7 @@
     font-size: 0.75rem;
     color: var(--text-secondary);
     cursor: pointer;
-    transition: all 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
   }
 
   .source-pill:hover,
@@ -1815,7 +1825,7 @@
     color: var(--error-color, #e05555);
     cursor: pointer;
     padding: 2px;
-    transition: all var(--transition-fast);
+    transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
   }
 
   .source-menu-delete:hover:not(:disabled) {

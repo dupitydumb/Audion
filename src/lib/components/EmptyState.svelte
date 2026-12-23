@@ -27,6 +27,7 @@
             {actionLabel}
         </button>
     {/if}
+    <slot name="secondary" />
 </div>
 
 <style>
@@ -83,7 +84,7 @@
         font-size: var(--font-size-base);
         border: none;
         cursor: pointer;
-        transition: all var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
     }
 
     .empty-action:hover {

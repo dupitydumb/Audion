@@ -8,12 +8,19 @@
         artists,
         playlists,
         getAlbumCoverFromTracks,
+        resolveAlbumArtist,
         resolveTrackCover,
     } from "$lib/stores/library";
     import { likedTrackIds } from "$lib/stores/liked";
     import { pinnedItems } from "$lib/stores/pinned";
     import { recentlyPlayed, recentPlayContexts } from "$lib/stores/activity";
     import { playlistCovers } from "$lib/stores/playlistCovers";
+    import {
+        artistPictureCache,
+        getCachedArtistPicture,
+        resolveArtistPicture,
+    } from "$lib/plugins/artist-picture";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { playTracks, currentTrack } from "$lib/stores/player";
     import {
         goToTracks,
@@ -41,6 +48,21 @@
         .map((name) => $artists.find((a) => a.name === name))
         .filter((a): a is NonNullable<typeof a> => !!a);
 
+    let requestedArtistPics = new Set<string>();
+
+    function ensureArtistPic(name: string) {
+        if (!requestedArtistPics.has(name) && !getCachedArtistPicture(name)) {
+            requestedArtistPics.add(name);
+            queueMicrotask(() => {
+                void resolveArtistPicture(name);
+            });
+        }
+    }
+
+    $: pinnedArtists.forEach((a) => ensureArtistPic(a.name));
+    $: recentCollections.forEach((item) => {
+        if (item.type === "artist") ensureArtistPic(item.title);
+    });
     $: hasPinned =
         pinnedPlaylists.length > 0 ||
         pinnedAlbums.length > 0 ||
@@ -69,7 +91,7 @@
                     key: `album:${alb.id}`,
                     type: "album" as const,
                     title: alb.name,
-                    subtitle: `${$_("album.type")} · ${alb.artist || $_("common.unknownArtist")}`,
+                    subtitle: `${$_("album.type")} · ${resolveAlbumArtist(alb, $tracks, $_("common.unknownArtist"))}`,
                     cover: getAlbumCoverFromTracks(alb.id),
                     round: false,
                     onClick: () => goToAlbumDetail(alb.id),
@@ -83,7 +105,7 @@
                     type: "artist" as const,
                     title: art.name,
                     subtitle: $_("artist.type"),
-                    cover: null,
+                    cover: getCachedArtistPicture(art.name, $artistPictureCache),
                     round: true,
                     onClick: () => goToArtistDetail(art.name),
                 };
@@ -154,8 +176,14 @@
                         on:click={() => goToPlaylistDetail(playlist.id, playlist.name)}
                     >
                         <span class="row-thumb">
-                            {#if cover}
-                                <img src={cover} alt={playlist.name} loading="lazy" />
+                            {#if cover && !$failedImageUrls.has(cover)}
+                                <img
+                                    src={cover}
+                                    alt={playlist.name}
+                                    loading="lazy"
+                                    on:load={() => clearImageFailed(cover)}
+                                    on:error={() => markImageFailed(cover)}
+                                />
                             {:else}
                                 <Icon name="list-music" size={20} />
                             {/if}
@@ -178,8 +206,14 @@
                         on:click={() => goToAlbumDetail(album.id)}
                     >
                         <span class="row-thumb">
-                            {#if cover}
-                                <img src={cover} alt={album.name} loading="lazy" />
+                            {#if cover && !$failedImageUrls.has(cover)}
+                                <img
+                                    src={cover}
+                                    alt={album.name}
+                                    loading="lazy"
+                                    on:load={() => clearImageFailed(cover)}
+                                    on:error={() => markImageFailed(cover)}
+                                />
                             {:else}
                                 <Icon name="disc" size={20} />
                             {/if}
@@ -187,21 +221,31 @@
                         <span class="row-meta">
                             <span class="row-title">{album.name}</span>
                             <span class="row-sub">
-                                <Icon name="pin" size={11} /> {album.artist || $_("common.unknownArtist")}
+                                <Icon name="pin" size={11} /> {resolveAlbumArtist(album, $tracks, $_("common.unknownArtist"))}
                             </span>
                         </span>
                         <Icon name="chevron-right" size={18} className="row-chevron" />
                     </button>
                 {/each}
 
-                {#each pinnedArtists as artist (artist.name)}
+                {#each pinnedArtists as artist, i (`${artist.name}-${i}`)}
+                    {@const artistPic = getCachedArtistPicture(artist.name, $artistPictureCache)}
                     <button
                         type="button"
                         class="collection-row"
                         on:click={() => goToArtistDetail(artist.name)}
                     >
                         <span class="row-thumb round">
-                            <span class="artist-initial">{artist.name.charAt(0).toUpperCase()}</span>
+                            {#if artistPic && !$failedImageUrls.has(artistPic)}
+                                <img
+                                    src={artistPic}
+                                    alt={artist.name}
+                                    loading="lazy"
+                                    on:error={() => markImageFailed(artistPic)}
+                                />
+                            {:else}
+                                <span class="artist-initial">{artist.name.charAt(0).toUpperCase()}</span>
+                            {/if}
                         </span>
                         <span class="row-meta">
                             <span class="row-title">{artist.name}</span>
@@ -231,8 +275,13 @@
                             on:click={item.onClick}
                         >
                             <span class="row-thumb" class:round={item.round}>
-                                {#if item.cover}
-                                    <img src={item.cover} alt={item.title} loading="lazy" />
+                                {#if item.cover && !$failedImageUrls.has(item.cover)}
+                                    <img
+                                        src={item.cover}
+                                        alt={item.title}
+                                        loading="lazy"
+                                        on:error={() => markImageFailed(item.cover)}
+                                    />
                                 {:else if item.type === "artist"}
                                     <span class="artist-initial">{item.title.charAt(0).toUpperCase()}</span>
                                 {:else if item.type === "playlist"}
@@ -248,7 +297,7 @@
                             <Icon name="chevron-right" size={18} className="row-chevron" />
                         </button>
                     {/each}
-                    {#each recentTracks as track, i (track.id)}
+                    {#each recentTracks as track, i (`${track.id}-${i}`)}
                         {@const cover = resolveTrackCover(track)}
                         <button
                             type="button"
@@ -257,8 +306,14 @@
                             on:click={() => playRecentAt(i)}
                         >
                             <span class="row-thumb">
-                                {#if cover}
-                                    <img src={cover} alt={track.title} loading="lazy" />
+                                {#if cover && !$failedImageUrls.has(cover)}
+                                    <img
+                                        src={cover}
+                                        alt={track.title}
+                                        loading="lazy"
+                                        on:load={() => clearImageFailed(cover)}
+                                        on:error={() => markImageFailed(cover)}
+                                    />
                                 {:else}
                                     <Icon name="music" size={20} />
                                 {/if}
@@ -319,7 +374,7 @@
         overflow-y: auto;
         overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
-        padding: var(--spacing-sm) var(--spacing-md) calc(var(--spacing-lg) + var(--bottom-chrome-inset, 0px));
+        padding: var(--spacing-sm) var(--spacing-md) var(--spacing-lg);
         display: flex;
         flex-direction: column;
         gap: var(--spacing-md);
@@ -412,7 +467,7 @@
 
     .liked-thumb {
         background: linear-gradient(135deg, var(--accent-primary) 0%, color-mix(in srgb, var(--accent-primary) 55%, #121212) 100%);
-        color: var(--text-on-accent, #000000);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .artist-initial {

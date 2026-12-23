@@ -10,12 +10,47 @@
     type VisualizationMode,
     type TransitionSpeed,
     type AnimationConfig,
+    type FontPresetId,
+    type LetterSpacingPreset,
+    type CornerStyle,
+    type UiDensity,
+    type CoverShape,
+    type GridDensity,
   } from "$lib/stores/theme";
   import { darkDefaults, lightDefaults, isDarkMode } from "$lib/stores/theme";
   import { get } from "svelte/store";
   import { createEventDispatcher, onMount } from "svelte";
-  import { layoutOverride, type LayoutOverride } from "$lib/stores/mobile";
-  import { isMobile } from "$lib/stores/mobile";
+  import {
+    layoutOverride,
+    isMobile,
+    screenTier,
+    viewportSize,
+    hasCoarsePointer,
+    type LayoutOverride,
+    type ScreenTier,
+  } from "$lib/stores/mobile";
+  import {
+    fullscreenLayout,
+    FULLSCREEN_BLOCK_META,
+    applyFullscreenPreset,
+    resetFullscreenLayout,
+    setDesktopPaneOrder,
+    setDesktopAlignment,
+    setMobileAlignment,
+    setArtworkSize,
+    setMobileDockPlacement,
+    setFullscreenBlocks,
+    type FullscreenBlockId,
+    type FullscreenPresetId,
+  } from "$lib/stores/fullscreenLayout";
+  import {
+    listCustomFonts,
+    importCustomFontFile,
+    deleteCustomFont,
+    type CustomFontMeta,
+  } from "$lib/services/custom-fonts";
+  import SettingReorderList, { type ReorderItem } from "./SettingReorderList.svelte";
+  import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
   import Icon from "$lib/components/Icon.svelte";
   import { isTauri, convertFileSrc } from "$lib/api/tauri";
@@ -169,6 +204,10 @@
     theme.resetColors();
   }
 
+  $: customizedCount = colorSlots.filter(
+    (s) => $theme.customColors[s.key] !== null && $theme.customColors[s.key] !== undefined
+  ).length;
+
   // ── Background ──────────────────────────────────────────────────────────────
 
   let bgType: BackgroundType = $theme.background.type;
@@ -281,12 +320,156 @@
     { value: 'fast',   label: 'Fast' },
   ];
 
-  // Detect OS reduced-motion preference
+  // Detect OS reduced-motion preference & load saved custom fonts
   let osReducedMotion = false;
+  let customFonts: CustomFontMeta[] = [];
+  let fontImportError = "";
+  let importingFont = false;
+  let fontFileInput: HTMLInputElement | null = null;
+
+  let fsTargetProfile: "desktop" | "mobile" = get(isMobile) ? "mobile" : "desktop";
+
+  const tierLabels: Record<ScreenTier, string> = {
+    "compact-phone": "Compact Phone",
+    phone: "Phone",
+    tablet: "Tablet",
+    desktop: "Desktop",
+    tv: "TV",
+  };
+
+  const fontPresets: { value: Exclude<FontPresetId, "custom">; label: string }[] = [
+    { value: "inter", label: "Inter" },
+    { value: "system", label: "System" },
+    { value: "rounded", label: "Rounded" },
+    { value: "serif", label: "Serif" },
+    { value: "mono", label: "Mono" },
+  ];
+
+  const letterSpacingOptions: { value: LetterSpacingPreset; label: string }[] = [
+    { value: "tight", label: "Tight" },
+    { value: "normal", label: "Normal" },
+    { value: "wide", label: "Wide" },
+  ];
+
+  const cornerOptions: { value: CornerStyle; label: string }[] = [
+    { value: "sharp", label: "Sharp" },
+    { value: "rounded", label: "Rounded" },
+    { value: "pill", label: "Pill" },
+  ];
+
+  const densityOptions: { value: UiDensity; label: string }[] = [
+    { value: "compact", label: "Compact" },
+    { value: "comfortable", label: "Comfortable" },
+    { value: "spacious", label: "Spacious" },
+  ];
+
+  const coverShapeOptions: { value: CoverShape; label: string }[] = [
+    { value: "square", label: "Square" },
+    { value: "rounded", label: "Rounded" },
+    { value: "circle", label: "Circle" },
+    { value: "vinyl", label: "Vinyl" },
+  ];
+
+  const gridDensityOptions: { value: GridDensity; label: string }[] = [
+    { value: "auto", label: "Auto" },
+    { value: "compact", label: "Compact" },
+    { value: "comfortable", label: "Default" },
+    { value: "large", label: "Large" },
+  ];
+
+  const fsPresetOptions: { id: Exclude<FullscreenPresetId, "custom">; label: string }[] = [
+    { id: "default", label: "Default" },
+    { id: "artwork-focus", label: "Artwork" },
+    { id: "lyrics-focus", label: "Lyrics" },
+    { id: "thumb-first", label: "Thumb-First" },
+  ];
+
+  $: fsReorderItems = (
+    fsTargetProfile === "mobile"
+      ? $fullscreenLayout.mobileBlocks
+      : $fullscreenLayout.desktopBlocks
+  ).map((b) => ({
+    id: b.id,
+    label: FULLSCREEN_BLOCK_META[b.id].label,
+    hint: FULLSCREEN_BLOCK_META[b.id].hint,
+    enabled: b.visible,
+  }));
+
+  function handleFsBlocksChange(e: CustomEvent<{ items: ReorderItem[]; raw: string }>) {
+    setFullscreenBlocks(
+      fsTargetProfile,
+      e.detail.items.map((item) => ({
+        id: item.id as FullscreenBlockId,
+        visible: item.enabled,
+      }))
+    );
+  }
+
+  async function refreshCustomFonts() {
+    customFonts = await listCustomFonts();
+  }
+
+  async function handleCustomFontSelected(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    fontImportError = "";
+    importingFont = true;
+    try {
+      const meta = await importCustomFontFile(file);
+      await refreshCustomFonts();
+      theme.setTypography({
+        uiFont: "custom",
+        customUiFontId: meta.id,
+        customUiFontFamily: meta.familyName,
+      });
+      addToast(`Imported font "${meta.name}"`, "success");
+    } catch (err) {
+      fontImportError = err instanceof Error ? err.message : String(err);
+      addToast(fontImportError, "error");
+    } finally {
+      importingFont = false;
+      input.value = "";
+    }
+  }
+
+  function applyCustomUiFont(font: CustomFontMeta) {
+    theme.setTypography({
+      uiFont: "custom",
+      customUiFontId: font.id,
+      customUiFontFamily: font.familyName,
+    });
+  }
+
+  function applyCustomLyricsFont(font: CustomFontMeta) {
+    theme.setTypography({
+      lyricsFont: "custom",
+      customLyricsFontId: font.id,
+      customLyricsFontFamily: font.familyName,
+    });
+  }
+
+  async function handleDeleteCustomFont(font: CustomFontMeta) {
+    try {
+      await deleteCustomFont(font.id);
+      if ($theme.typography.customUiFontId === font.id) {
+        theme.setTypography({ uiFont: "inter", customUiFontId: null, customUiFontFamily: null });
+      }
+      if ($theme.typography.customLyricsFontId === font.id) {
+        theme.setTypography({ lyricsFont: "inherit", customLyricsFontId: null, customLyricsFontFamily: null });
+      }
+      await refreshCustomFonts();
+      addToast(`Removed font "${font.name}"`, "info");
+    } catch (err) {
+      console.error("[CustomFonts] Delete failed:", err);
+    }
+  }
+
   onMount(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     osReducedMotion = mq.matches;
     mq.addEventListener('change', e => { osReducedMotion = e.matches; });
+    void refreshCustomFonts();
   });
 </script>
 
@@ -295,21 +478,24 @@
   <div class="section-body">
     <div class="settings-card">
 
-        <!-- Layout mode (Developer Mode only) -->
-        {#if $appSettings.developerMode}
-          <div class="inner-section" id="setting-layout-mode">
+        <!-- Layout & Screen Size -->
+        <div class="inner-section" id="setting-layout-mode">
+          <div class="section-header-row">
             <span class="setting-title">{$_('settings.layoutMode')}</span>
-            <span class="setting-description">{$_('settings.layoutModeDesc')}</span>
-            <div class="segmented-pill" style="margin-top: 6px;">
-              <button class="segment-btn" class:active={$layoutOverride === 'auto'} on:click={() => handleLayoutOverrideChange('auto')}><Icon name="sliders" size={14} />{$_('settings.layoutAuto')}</button>
-              <button class="segment-btn" class:active={$layoutOverride === 'desktop'} on:click={() => handleLayoutOverrideChange('desktop')}><Icon name="monitor" size={14} />{$_('settings.layoutDesktop')}</button>
-              <button class="segment-btn" class:active={$layoutOverride === 'mobile'} on:click={() => handleLayoutOverrideChange('mobile')}><Icon name="smartphone" size={14} />{$_('settings.layoutMobile')}</button>
-              <button class="segment-btn" class:active={$layoutOverride === 'hybrid'} on:click={() => handleLayoutOverrideChange('hybrid')}>{$_('settings.layoutHybrid')}</button>
-            </div>
+            <span class="screen-tier-badge">
+              {tierLabels[$screenTier]} · {$viewportSize.width}×{$viewportSize.height}{#if $hasCoarsePointer} · Touch{/if}
+            </span>
           </div>
+          <span class="setting-description">{$_('settings.layoutModeDesc')}</span>
+          <div class="segmented-pill" style="margin-top: 6px;">
+            <button class="segment-btn" class:active={$layoutOverride === 'auto'} on:click={() => handleLayoutOverrideChange('auto')}><Icon name="sliders" size={14} />{$_('settings.layoutAuto')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'desktop'} on:click={() => handleLayoutOverrideChange('desktop')}><Icon name="monitor" size={14} />{$_('settings.layoutDesktop')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'mobile'} on:click={() => handleLayoutOverrideChange('mobile')}><Icon name="smartphone" size={14} />{$_('settings.layoutMobile')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'hybrid'} on:click={() => handleLayoutOverrideChange('hybrid')}>{$_('settings.layoutHybrid')}</button>
+          </div>
+        </div>
 
-          <div class="divider"></div>
-        {/if}
+        <div class="divider"></div>
 
         <!-- Theme mode -->
         <div class="inner-section" id="setting-theme-mode">
@@ -357,9 +543,23 @@
 
         <!-- ── Custom color tokens ── -->
         <div class="inner-section" id="setting-custom-colors">
-          <div class="section-header-row">
-            <span class="setting-title">{$_('settings.customColors')}</span>
-            <button class="btn-reset-small" on:click={resetAllColors} title={$_('settings.resetAllToDefaults')}>{$_('settings.resetAll')}</button>
+          <div class="section-header-row custom-colors-header">
+            <div class="custom-colors-title-wrap">
+              <span class="setting-title">{$_('settings.customColors')}</span>
+              {#if customizedCount > 0}
+                <span class="custom-colors-count">{customizedCount}</span>
+              {/if}
+            </div>
+            <button
+              type="button"
+              class="btn-reset-small"
+              disabled={customizedCount === 0}
+              on:click={resetAllColors}
+              title={$_('settings.resetAllToDefaults')}
+            >
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
           </div>
           <span class="setting-description">{$_('settings.customColorsDesc')}</span>
 
@@ -371,18 +571,29 @@
                   {#each category.slots as slot}
                     {@const current = $theme.customColors[slot.key]}
                     {@const overridden = slot.key === 'playerBg' && $theme.matchPlayerToArt}
-                    <div class="color-token-row" class:disabled={overridden}>
-                      <span class="token-label">{slot.label}</span>
+                    <div class="color-token-row" class:disabled={overridden} class:customized={current !== null}>
+                      <div class="token-info">
+                        <span class="token-label">{slot.label}</span>
+                        {#if current !== null}
+                          <span class="token-modified-dot" aria-hidden="true"></span>
+                        {/if}
+                      </div>
                       <div class="token-controls">
-                        <!-- native color swatch (6-char only, drives hex6) -->
-                        <input
-                          type="color"
-                          value={slotHex[slot.key]}
-                          class="color-picker-input token-picker"
-                          disabled={overridden}
-                          on:input={e => onSlotColorPick(slot.key, (e.target as HTMLInputElement).value)}
+                        <!-- checkerboard-backed swatch + native color picker -->
+                        <div
+                          class="token-swatch-wrap"
+                          style="--swatch-color: {slotHex[slot.key]}; --swatch-alpha: {slotAlpha[slot.key]}"
                           title={overridden ? $_('settings.matchPlayerToArt') : slot.label}
-                        />
+                        >
+                          <input
+                            type="color"
+                            value={slotHex[slot.key]}
+                            class="token-picker-native"
+                            disabled={overridden}
+                            on:input={e => onSlotColorPick(slot.key, (e.target as HTMLInputElement).value)}
+                            aria-label={slot.label}
+                          />
+                        </div>
                         <!-- hex + alpha text input -->
                         <input
                           type="text"
@@ -393,25 +604,42 @@
                           placeholder={$_('settings.hexPlaceholder')}
                           disabled={overridden}
                           on:input={e => onSlotHexText(slot.key, (e.target as HTMLInputElement).value)}
+                          aria-label={`${slot.label} hex`}
                         />
                         <!-- alpha slider -->
                         <div class="alpha-slider-wrap" title={$_('settings.opacity')}>
-                          <div class="alpha-track" style="--color6: {slotHex[slot.key]}">
+                          <div
+                            class="alpha-track"
+                            style="--color6: {slotHex[slot.key]}; --alpha-pct: {Math.round(slotAlpha[slot.key] * 100)}%"
+                          >
+                            <div class="alpha-thumb" aria-hidden="true"></div>
                             <input
                               type="range" min="0" max="1" step="0.01"
                               value={slotAlpha[slot.key]}
                               class="alpha-range"
                               disabled={overridden}
                               on:input={e => onSlotAlpha(slot.key, parseFloat((e.target as HTMLInputElement).value))}
+                              aria-label={`${slot.label} opacity`}
                             />
                           </div>
                           <span class="slider-val">{Math.round(slotAlpha[slot.key] * 100)}%</span>
                         </div>
-                        {#if current !== null}
-                          <button class="btn-reset-token" disabled={overridden} on:click={() => resetColorToken(slot.key)} title={$_('settings.resetToDefault')}>✕</button>
-                        {:else}
-                          <span class="token-default-badge">{$_('settings.defaultBadge')}</span>
-                        {/if}
+                        <div class="token-action-slot">
+                          {#if current !== null}
+                            <button
+                              type="button"
+                              class="btn-reset-token"
+                              disabled={overridden}
+                              on:click={() => resetColorToken(slot.key)}
+                              title={$_('settings.resetToDefault')}
+                              aria-label={$_('settings.resetToDefault')}
+                            >
+                              <Icon name="refresh-cw" size={12} />
+                            </button>
+                          {:else}
+                            <span class="token-default-badge">{$_('settings.defaultBadge')}</span>
+                          {/if}
+                        </div>
                       </div>
                     </div>
                   {/each}
@@ -538,6 +766,415 @@
 
         <div class="divider"></div>
 
+        <!-- ── Typography & Custom Fonts ── -->
+        <div class="inner-section" id="setting-typography">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.typography', { default: 'Typography & Fonts' })}</span>
+            <button type="button" class="btn-reset-small" on:click={() => theme.resetTypography()}>
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
+          </div>
+          <span class="setting-description">
+            {$_('settings.typographyDesc', { default: 'Choose a built-in typeface or import your own .ttf, .otf, or .woff2 font offline.' })}
+          </span>
+
+          <div class="font-specimen" aria-hidden="true">
+            <span class="font-specimen-title">The quick brown fox jumps over 0123456789</span>
+            <span class="font-specimen-sub">Lyrics preview line · Active typeface</span>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.uiFont', { default: 'Interface font' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each fontPresets as fp}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.typography.uiFont === fp.value}
+                  on:click={() => theme.setTypography({ uiFont: fp.value })}
+                >
+                  {fp.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.lyricsFont', { default: 'Lyrics font' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              <button
+                type="button"
+                class="segment-btn"
+                class:active={$theme.typography.lyricsFont === 'inherit'}
+                on:click={() => theme.setTypography({ lyricsFont: 'inherit' })}
+              >
+                Same as UI
+              </button>
+              {#each fontPresets as fp}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.typography.lyricsFont === fp.value}
+                  on:click={() => theme.setTypography({ lyricsFont: fp.value })}
+                >
+                  {fp.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <!-- Local Custom Font Import -->
+          <div class="sub-setting-block">
+            <div class="section-header-row">
+              <span class="token-label">{$_('settings.customFonts', { default: 'Custom local fonts' })}</span>
+              <button
+                type="button"
+                class="btn-reset-small"
+                disabled={importingFont}
+                on:click={() => fontFileInput?.click()}
+              >
+                <Icon name="upload" size={12} />
+                <span>{importingFont ? 'Importing...' : $_('settings.importFont', { default: 'Import font' })}</span>
+              </button>
+            </div>
+            <input
+              bind:this={fontFileInput}
+              type="file"
+              accept=".ttf,.otf,.woff,.woff2"
+              style="display:none"
+              on:change={handleCustomFontSelected}
+            />
+            {#if fontImportError}
+              <span class="font-error-msg">{fontImportError}</span>
+            {/if}
+            {#if customFonts.length > 0}
+              <div class="custom-font-list">
+                {#each customFonts as font (font.id)}
+                  <div class="custom-font-row">
+                    <div class="custom-font-meta">
+                      <span class="custom-font-name" style={`font-family: '${font.familyName}', var(--font-ui);`}>
+                        {font.name}
+                      </span>
+                      <span class="custom-font-info">{font.format.toUpperCase()} · {Math.max(1, Math.round(font.sizeBytes / 1024))} KB</span>
+                    </div>
+                    <div class="custom-font-actions">
+                      <button
+                        type="button"
+                        class="font-apply-btn"
+                        class:active={$theme.typography.uiFont === 'custom' && $theme.typography.customUiFontId === font.id}
+                        on:click={() => applyCustomUiFont(font)}
+                      >
+                        UI
+                      </button>
+                      <button
+                        type="button"
+                        class="font-apply-btn"
+                        class:active={$theme.typography.lyricsFont === 'custom' && $theme.typography.customLyricsFontId === font.id}
+                        on:click={() => applyCustomLyricsFont(font)}
+                      >
+                        Lyrics
+                      </button>
+                      <button
+                        type="button"
+                        class="font-delete-btn"
+                        aria-label={`Remove ${font.name}`}
+                        on:click={() => handleDeleteCustomFont(font)}
+                      >
+                        <Icon name="x" size={13} />
+                      </button>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          <div class="slider-grid">
+            <label class="slider-field">
+              <div class="slider-header">
+                <span class="token-label">{$_('settings.fontScale', { default: 'UI font scale' })}</span>
+                <span class="slider-val">{Math.round($theme.typography.fontScale * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.85"
+                max="1.2"
+                step="0.05"
+                value={$theme.typography.fontScale}
+                on:input={(e) => theme.setTypography({ fontScale: Number(e.currentTarget.value) })}
+              />
+            </label>
+
+            <label class="slider-field">
+              <div class="slider-header">
+                <span class="token-label">{$_('settings.lyricsScale', { default: 'Lyrics scale' })}</span>
+                <span class="slider-val">{Math.round($theme.typography.lyricsScale * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.8"
+                max="1.35"
+                step="0.05"
+                value={$theme.typography.lyricsScale}
+                on:input={(e) => theme.setTypography({ lyricsScale: Number(e.currentTarget.value) })}
+              />
+            </label>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.letterSpacing', { default: 'Letter spacing' })}</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              {#each letterSpacingOptions as ls}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.typography.letterSpacing === ls.value}
+                  on:click={() => theme.setTypography({ letterSpacing: ls.value })}
+                >
+                  {ls.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ── Shape, Density & Glass ── -->
+        <div class="inner-section" id="setting-surface">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.surfaceStyle', { default: 'Shape, Density & Glass' })}</span>
+            <button type="button" class="btn-reset-small" on:click={() => theme.resetSurface()}>
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
+          </div>
+          <span class="setting-description">
+            {$_('settings.surfaceStyleDesc', { default: 'Customize corner rounding, spacing density, cover artwork shape, grid columns, and glass blur.' })}
+          </span>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.cornerStyle', { default: 'Corner style' })}</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              {#each cornerOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.cornerStyle === opt.value}
+                  on:click={() => theme.setSurface({ cornerStyle: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.uiDensity', { default: 'UI density' })}</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              {#each densityOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.density === opt.value}
+                  on:click={() => theme.setSurface({ density: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.coverShape', { default: 'Cover art shape' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each coverShapeOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.coverShape === opt.value}
+                  on:click={() => theme.setSurface({ coverShape: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.gridDensity', { default: 'Grid column density' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each gridDensityOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.gridDensity === opt.value}
+                  on:click={() => theme.setSurface({ gridDensity: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <label class="slider-field" style="margin-top: 12px;">
+            <div class="slider-header">
+              <span class="token-label">{$_('settings.glassIntensity', { default: 'Glass & blur intensity' })}</span>
+              <span class="slider-val">{$theme.surface.glassIntensity}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={$theme.surface.glassIntensity}
+              on:input={(e) => theme.setSurface({ glassIntensity: Number(e.currentTarget.value) })}
+            />
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ── Fullscreen Player Layout ── -->
+        <div class="inner-section" id="setting-fullscreen-layout">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.fullscreenLayout', { default: 'Fullscreen Player Layout' })}</span>
+            <button type="button" class="btn-reset-small" on:click={resetFullscreenLayout}>
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
+          </div>
+          <span class="setting-description">
+            {$_('settings.fullscreenLayoutDesc', { default: 'Rearrange and toggle Fullscreen Player components separately for Desktop and Mobile.' })}
+          </span>
+
+          <div class="sub-setting-block">
+            <span class="token-label">Presets</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each fsPresetOptions as preset}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$fullscreenLayout.preset === preset.id}
+                  on:click={() => applyFullscreenPreset(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">Editing profile</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              <button
+                type="button"
+                class="segment-btn"
+                class:active={fsTargetProfile === 'desktop'}
+                on:click={() => (fsTargetProfile = 'desktop')}
+              >
+                <Icon name="monitor" size={14} />Desktop / Tablet
+              </button>
+              <button
+                type="button"
+                class="segment-btn"
+                class:active={fsTargetProfile === 'mobile'}
+                on:click={() => (fsTargetProfile = 'mobile')}
+              >
+                <Icon name="smartphone" size={14} />Mobile
+              </button>
+            </div>
+          </div>
+
+          <div class="fs-options-row">
+            {#if fsTargetProfile === 'desktop'}
+              <div class="sub-setting-block">
+                <span class="token-label">Pane placement</span>
+                <div class="segmented-pill" style="margin-top: 6px;">
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.desktopPaneOrder === 'player-left'} on:click={() => setDesktopPaneOrder('player-left')}>Player Left</button>
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.desktopPaneOrder === 'player-right'} on:click={() => setDesktopPaneOrder('player-right')}>Player Right</button>
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.desktopPaneOrder === 'centered'} on:click={() => setDesktopPaneOrder('centered')}>Centered</button>
+                </div>
+              </div>
+            {:else}
+              <div class="sub-setting-block">
+                <span class="token-label">Lyrics &amp; Queue bar</span>
+                <div class="segmented-pill" style="margin-top: 6px;">
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.mobileDockPlacement === 'bottom'} on:click={() => setMobileDockPlacement('bottom')}>Bottom dock</button>
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.mobileDockPlacement === 'header'} on:click={() => setMobileDockPlacement('header')}>Top header</button>
+                </div>
+              </div>
+            {/if}
+
+            <div class="sub-setting-block">
+              <span class="token-label">Alignment</span>
+              <div class="segmented-pill" style="margin-top: 6px;">
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileAlignment : $fullscreenLayout.desktopAlignment) === 'left'}
+                  on:click={() => fsTargetProfile === 'mobile' ? setMobileAlignment('left') : setDesktopAlignment('left')}
+                >
+                  Left
+                </button>
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileAlignment : $fullscreenLayout.desktopAlignment) === 'center'}
+                  on:click={() => fsTargetProfile === 'mobile' ? setMobileAlignment('center') : setDesktopAlignment('center')}
+                >
+                  Center
+                </button>
+              </div>
+            </div>
+
+            <div class="sub-setting-block">
+              <span class="token-label">Artwork size</span>
+              <div class="segmented-pill" style="margin-top: 6px;">
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileArtworkSize : $fullscreenLayout.desktopArtworkSize) === 'small'}
+                  on:click={() => setArtworkSize(fsTargetProfile, 'small')}
+                >
+                  Small
+                </button>
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileArtworkSize : $fullscreenLayout.desktopArtworkSize) === 'medium'}
+                  on:click={() => setArtworkSize(fsTargetProfile, 'medium')}
+                >
+                  Medium
+                </button>
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileArtworkSize : $fullscreenLayout.desktopArtworkSize) === 'large'}
+                  on:click={() => setArtworkSize(fsTargetProfile, 'large')}
+                >
+                  Large
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="fs-reorder-card">
+            <SettingReorderList
+              items={fsReorderItems}
+              title={fsTargetProfile === 'mobile' ? 'Mobile block order' : 'Desktop block order'}
+              description="Drag or use arrows to rearrange Fullscreen Player sections. Playback controls stay enabled."
+              hideIdBadge={true}
+              lockedIds={['controls']}
+              on:change={handleFsBlocksChange}
+              on:reset={resetFullscreenLayout}
+            />
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
         <!-- ── Animations ── -->
         <div class="inner-section">
           <span class="setting-title">{$_('settings.animations')}</span>
@@ -645,12 +1282,20 @@
   .color-picker-input {
     width: 36px;
     height: 36px;
-    padding: 2px;
+    padding: 0;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     background: var(--bg-surface);
     cursor: pointer;
     flex-shrink: 0;
+    overflow: hidden;
+  }
+  .color-picker-input::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  .color-picker-input::-webkit-color-swatch {
+    border: none;
+    border-radius: calc(var(--radius-sm) - 1px);
   }
 
   .color-hex-input {
@@ -662,6 +1307,11 @@
     color: var(--text-primary);
     font-size: var(--font-size-sm);
     font-family: monospace;
+    transition: border-color var(--transition-fast);
+  }
+  .color-hex-input:focus {
+    outline: none;
+    border-color: var(--accent-primary);
   }
 
   .btn-add-color {
@@ -676,27 +1326,268 @@
   }
   .btn-add-color:hover { background: var(--accent-hover); }
 
+  .screen-tier-badge {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .sub-setting-block {
+    margin-top: 12px;
+  }
+
+  .wrap-pill {
+    flex-wrap: wrap;
+  }
+
+  .font-specimen {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .font-specimen-title {
+    font-family: var(--font-ui);
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .font-specimen-sub {
+    font-family: var(--font-lyrics, var(--font-ui));
+    font-size: calc(0.85rem * var(--lyrics-scale, 1));
+    color: var(--text-secondary);
+  }
+
+  .font-error-msg {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--error-color, #f15e6c);
+  }
+
+  .custom-font-list {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .custom-font-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+  }
+
+  .custom-font-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .custom-font-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .custom-font-info {
+    font-size: 11px;
+    color: var(--text-subdued);
+  }
+
+  .custom-font-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .font-apply-btn {
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: var(--bg-base);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .font-apply-btn.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #fff);
+  }
+
+  .font-delete-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-subdued);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .font-delete-btn:hover {
+    color: var(--error-color, #f15e6c);
+    border-color: var(--error-color, #f15e6c);
+  }
+
+  .slider-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .slider-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .slider-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .slider-val {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .slider-field input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent-primary);
+  }
+
+  .fs-options-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+  }
+
+  .fs-reorder-card {
+    margin-top: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  :global(html.layout-mobile) .font-apply-btn,
+  :global(html.layout-mobile) .font-delete-btn {
+    min-height: 40px;
+    min-width: 40px;
+  }
+
+  .section-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0;
+  }
+
+  .custom-colors-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .custom-colors-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent-primary) 18%, transparent);
+    color: var(--accent-primary);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .btn-reset-small {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm, 6px);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast), opacity var(--transition-fast);
+  }
+  .btn-reset-small:hover:not(:disabled) {
+    color: var(--text-primary);
+    border-color: var(--text-secondary);
+    background: var(--bg-highlight);
+  }
+  .btn-reset-small:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
   /* ── Color token grid & categories ── */
 
   .color-token-categories {
     display: flex;
     flex-direction: column;
     gap: 14px;
-    margin-top: 12px;
+    margin-top: 10px;
   }
 
   .color-category-group {
     background: var(--bg-surface);
     border: 1px solid var(--border-color);
-    border-radius: var(--radius-md, 8px);
-    padding: 12px 14px;
+    border-radius: var(--radius-md, 10px);
+    padding: 14px 16px;
   }
 
   .color-category-title {
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--text-primary);
-    margin-bottom: 8px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-subdued);
+    margin-bottom: 6px;
     display: block;
   }
 
@@ -710,65 +1601,125 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 7px 0;
-    border-bottom: 1px solid var(--border-color);
+    gap: 14px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--border-subtle, var(--border-color));
     opacity: 1;
     transition: opacity 0.15s ease;
   }
 
   .color-token-row:last-child {
     border-bottom: none;
+    padding-bottom: 2px;
   }
 
   .color-token-row.disabled {
     opacity: 0.45;
   }
 
+  .token-info {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 120px;
+  }
+
   .token-label {
     font-size: var(--font-size-sm);
     color: var(--text-secondary);
-    flex: 1;
-    min-width: 120px;
+    transition: color var(--transition-fast);
+  }
+
+  .color-token-row.customized .token-label {
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+
+  .token-modified-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-primary);
+    flex-shrink: 0;
   }
 
   .token-controls {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
   }
 
-  .token-picker {
-    width: 26px;
-    height: 26px;
-    padding: 1px;
-    border-radius: var(--radius-sm, 4px);
+  .token-swatch-wrap {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    overflow: hidden;
+    flex-shrink: 0;
+    background-color: #fff;
+    background-image:
+      linear-gradient(45deg, #ccc 25%, transparent 25%),
+      linear-gradient(-45deg, #ccc 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #ccc 75%),
+      linear-gradient(-45deg, transparent 75%, #ccc 75%);
+    background-size: 8px 8px;
+    background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+    transition: border-color var(--transition-fast), transform var(--transition-fast);
+  }
+  .token-swatch-wrap::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background-color: var(--swatch-color, #000);
+    opacity: var(--swatch-alpha, 1);
+    pointer-events: none;
+  }
+  .token-swatch-wrap:hover {
+    border-color: var(--text-secondary);
+  }
+
+  .token-picker-native {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+  .token-picker-native:disabled {
+    cursor: default;
   }
 
   /* narrower hex field inside token rows */
   .token-hex {
-    width: 74px;
-    height: 26px;
-    font-size: 11px;
-    padding: 3px 6px;
+    width: 82px;
+    height: 28px;
+    font-size: 12px;
+    padding: 0 6px;
     box-sizing: border-box;
     text-align: center;
+    background: var(--bg-base);
   }
 
   /* alpha slider composite */
   .alpha-slider-wrap {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
   }
 
   /* checkerboard + gradient track */
   .alpha-track {
     position: relative;
-    width: 52px;
+    width: 72px;
     height: 14px;
-    border-radius: 3px;
+    border-radius: 999px;
     /* checkerboard underneath */
     background-image:
       linear-gradient(45deg, #888 25%, transparent 25%),
@@ -787,55 +1738,87 @@
     content: '';
     position: absolute;
     inset: 0;
-    border-radius: 3px;
+    border-radius: 999px;
     background: linear-gradient(to right, transparent, var(--color6, #000));
     pointer-events: none;
   }
 
+  .alpha-thumb {
+    position: absolute;
+    top: 50%;
+    left: var(--alpha-pct, 100%);
+    transform: translate(-50%, -50%);
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #fff;
+    border: 2px solid var(--accent-primary);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+    z-index: 1;
+    transition: transform var(--transition-fast);
+  }
+
+  .alpha-track:hover .alpha-thumb {
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+
   .alpha-range {
     position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    inset: -6px -4px;
+    width: calc(100% + 8px);
+    height: calc(100% + 12px);
     opacity: 0;
     cursor: pointer;
     margin: 0;
+    z-index: 2;
   }
 
   .slider-val {
     font-size: 11px;
     color: var(--text-subdued);
     font-family: monospace;
-    min-width: 30px;
+    font-variant-numeric: tabular-nums;
+    min-width: 34px;
     text-align: right;
   }
 
+  .token-action-slot {
+    width: 52px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-shrink: 0;
+  }
+
   .btn-reset-token {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
-    color: var(--text-subdued);
-    background: transparent;
-    border: none;
-    border-radius: 3px;
+    color: var(--text-secondary);
+    background: var(--bg-base);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
     cursor: pointer;
-    transition: color var(--transition-fast), background var(--transition-fast);
+    transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
   }
-  .btn-reset-token:hover {
+  .btn-reset-token:hover:not(:disabled) {
     color: var(--error-color, #ff4d4f);
-    background: rgba(255, 77, 79, 0.1);
+    border-color: color-mix(in srgb, var(--error-color, #ff4d4f) 50%, transparent);
+    background: color-mix(in srgb, var(--error-color, #ff4d4f) 10%, transparent);
   }
 
   .token-default-badge {
     font-size: 10px;
     color: var(--text-subdued);
-    font-style: italic;
-    width: 22px;
-    text-align: center;
-    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-base);
+    border: 1px solid var(--border-color);
+    opacity: 0.8;
+    white-space: nowrap;
   }
 
   .match-player-row {
@@ -862,33 +1845,115 @@
     min-width: 44px;
     min-height: 44px;
   }
-  :global(html.layout-mobile) .btn-reset-token {
-    min-width: 44px;
-    min-height: 44px;
-  }
   :global(html.layout-mobile) .btn-add-color,
   :global(html.layout-mobile) .btn-pick-file,
   :global(html.layout-mobile) .btn-goto-skins,
   :global(html.layout-mobile) .btn-reset-small {
-    min-height: 44px;
+    min-height: 40px;
+    padding: 8px 14px;
+  }
+  :global(html.layout-mobile) .color-category-group {
+    padding: 12px;
+    border-radius: 12px;
   }
   :global(html.layout-mobile) .color-token-row {
+    position: relative;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-    padding: 8px 0;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 0;
+  }
+  :global(html.layout-mobile) .token-info {
+    min-height: 30px;
+    padding-right: 68px;
   }
   :global(html.layout-mobile) .token-controls {
     width: 100%;
-    justify-content: space-between;
+    gap: 10px;
+  }
+  :global(html.layout-mobile) .token-swatch-wrap {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
   }
   :global(html.layout-mobile) .token-hex {
+    width: 90px;
+    height: 38px;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+  :global(html.layout-mobile) .alpha-slider-wrap {
     flex: 1;
-    max-width: 80px;
+    min-width: 0;
+    gap: 8px;
   }
   :global(html.layout-mobile) .alpha-track {
     flex: 1;
-    max-width: 60px;
+    width: auto;
+    height: 18px;
+  }
+  :global(html.layout-mobile) .alpha-thumb {
+    width: 16px;
+    height: 16px;
+  }
+  :global(html.layout-mobile) .token-action-slot {
+    position: absolute;
+    top: 9px;
+    right: 0;
+    width: auto;
+  }
+  :global(html.layout-mobile) .btn-reset-token {
+    min-width: 40px;
+    min-height: 36px;
+    border-radius: 8px;
+  }
+  :global(html.layout-mobile) .token-default-badge {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+
+  @media (max-width: 560px) {
+    .color-token-row {
+      position: relative;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      padding: 12px 0;
+    }
+    .token-info {
+      min-height: 28px;
+      padding-right: 64px;
+    }
+    .token-controls {
+      width: 100%;
+      gap: 10px;
+    }
+    .token-swatch-wrap {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+    }
+    .token-hex {
+      width: 88px;
+      height: 36px;
+      font-size: 13px;
+    }
+    .alpha-slider-wrap {
+      flex: 1;
+      min-width: 0;
+      gap: 8px;
+    }
+    .alpha-track {
+      flex: 1;
+      width: auto;
+      height: 16px;
+    }
+    .token-action-slot {
+      position: absolute;
+      top: 9px;
+      right: 0;
+      width: auto;
+    }
   }
 
   /* ── Background controls ── */
