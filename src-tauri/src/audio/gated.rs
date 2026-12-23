@@ -39,12 +39,9 @@ impl CrossfadeCurve {
         match self {
             CrossfadeCurve::Linear => progress,
             CrossfadeCurve::Log => {
-                // Logarithmic curve: starts slow, ends fast
-                if progress <= 0.0 {
-                    0.0
-                } else {
-                    (progress.ln() / std::f32::consts::E.ln()).clamp(0.0, 1.0)
-                }
+                // Logarithmic curve mapped cleanly onto [0.0, 1.0] via log10(1 + 9x)
+                let x = progress.clamp(0.0, 1.0);
+                (1.0 + x * 9.0).log10().clamp(0.0, 1.0)
             }
             CrossfadeCurve::SCurve => {
                 // S-curve (smoothstep): smooth acceleration and deceleration
@@ -201,6 +198,11 @@ impl<S: Source<Item = f32>> GatedSource<S> {
         self
     }
 
+    pub fn with_crossfade_curve(mut self, curve: Arc<AtomicU8>) -> Self {
+        self.crossfade_curve = curve;
+        self
+    }
+
     /// convenience constructor when the caller doesn't need the target handle separately
     /// (tests, or a source scheduled once at construction)
     pub fn new_unscheduled(inner: S, clock: Arc<SharedClock>) -> (Self, Arc<AtomicU64>) {
@@ -343,10 +345,12 @@ impl<S: Source<Item = f32>> Iterator for GatedSource<S> {
                 bass_mult *= ((prog - 0.5) * 2.0).clamp(0.0, 1.0);
             }
 
-            // Apply intensity scaling: bass_mult goes from 1.0 down to max_bass_mult
+            // Apply intensity scaling: bass_mult goes from 1.0 down to max_bass_mult,
+            // and blend low-band gain with normal crossfade gain so 0% intensity == exact unity.
             bass_mult = 1.0 - (1.0 - bass_mult) * (1.0 - max_bass_mult);
+            let low_gain = gain + (bass_mult - gain) * intensity;
 
-            let out = s_low * bass_mult + s_high * gain;
+            let out = s_low * low_gain + s_high * gain;
             return Some(out);
         }
 
@@ -380,7 +384,6 @@ impl<S: Source<Item = f32>> Source for GatedSource<S> {
 mod tests {
     use super::*;
     use rodio::source::SineWave;
-    use std::sync::atomic::Ordering;
 
     #[test]
     fn fade_in_gain_linear() {
@@ -402,8 +405,8 @@ mod tests {
         assert_eq!(gain, 0.0);
 
         let gain = GatedSource::<SineWave>::fade_in_gain(150, 100, 100, curve);
-        // log curve at 0.5 progress should be less than 0.5
-        assert!(gain < 0.5);
+        // log curve log10(1 + 9x) at 0.5 progress is ~0.74 (> 0.5, < 1.0)
+        assert!(gain > 0.5 && gain < 1.0);
 
         let gain = GatedSource::<SineWave>::fade_in_gain(200, 100, 100, curve);
         assert_eq!(gain, 1.0);

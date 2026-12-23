@@ -6,7 +6,7 @@ describe('StreamFallbackManager', () => {
         // Reset the manager state before each test
         streamFallbackManager.reset(1, 'http://example.com/track1.mp3');
         streamFallbackManager.reset(2, 'http://example.com/track2.mp3');
-        vi.useFakeTimers();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     });
 
     afterEach(() => {
@@ -101,16 +101,17 @@ describe('StreamFallbackManager', () => {
             const fallbackFn = vi.fn().mockRejectedValue(new Error('fallback timeout'));
 
             const promise = streamFallbackManager.tryWithFallback(1, 'http://example.com/track1.mp3', primaryFn, fallbackFn);
+            const expectation = expect(promise).rejects.toThrow('fallback timeout');
 
             // Advance through all retry delays: 1s, 2s, 4s (capped at 10s)
             await vi.advanceTimersByTimeAsync(1000); // attempt 0 -> 1
             await vi.advanceTimersByTimeAsync(2000); // attempt 1 -> 2
             await vi.advanceTimersByTimeAsync(4000); // attempt 2 -> 3
 
-            await expect(promise).rejects.toThrow('fallback timeout');
+            await expectation;
 
-            // Primary called once per attempt (3 times), fallback called once per attempt (3 times)
-            expect(primaryFn).toHaveBeenCalledTimes(3);
+            // Primary called initially + once per retry (4 times), fallback called once per attempt (3 times)
+            expect(primaryFn).toHaveBeenCalledTimes(4);
             expect(fallbackFn).toHaveBeenCalledTimes(3);
         }, 10000);
 
@@ -132,7 +133,7 @@ describe('StreamFallbackManager', () => {
             const result = await promise;
 
             expect(result).toBe('fallback success on 2nd try');
-            expect(primaryCallCount).toBe(2); // Primary called twice (initial + 1 retry)
+            expect(primaryCallCount).toBe(3); // Initial + 2 retries after backoff
             expect(fallbackFn).toHaveBeenCalledTimes(2);
         }, 10000);
 
@@ -141,12 +142,13 @@ describe('StreamFallbackManager', () => {
             const fallbackFn1 = vi.fn().mockResolvedValue('track1 fallback');
             const primaryFn2 = vi.fn().mockResolvedValue('track2 success');
 
-            const [result1, result2] = await Promise.all([
+            const allPromise = Promise.all([
                 streamFallbackManager.tryWithFallback(1, 'http://example.com/track1.mp3', primaryFn1, fallbackFn1),
                 streamFallbackManager.tryWithFallback(2, 'http://example.com/track2.mp3', primaryFn2, vi.fn()),
             ]);
 
             await vi.advanceTimersByTimeAsync(1000);
+            const [result1, result2] = await allPromise;
 
             expect(result1).toBe('track1 fallback');
             expect(result2).toBe('track2 success');
@@ -250,6 +252,7 @@ describe('StreamFallbackManager', () => {
             const fallbackFn = vi.fn().mockRejectedValue(new Error('fallback timeout'));
 
             const promise = streamFallbackManager.tryWithFallback(1, 'http://example.com/track1.mp3', primaryFn, fallbackFn);
+            const expectation = expect(promise).rejects.toThrow('fallback timeout');
 
             // First retry after 1s (baseDelay * 2^0 = 1000)
             await vi.advanceTimersByTimeAsync(1000);
@@ -262,6 +265,7 @@ describe('StreamFallbackManager', () => {
             // Third retry after 4s (baseDelay * 2^2 = 4000)
             await vi.advanceTimersByTimeAsync(4000);
             expect(fallbackFn).toHaveBeenCalledTimes(3);
+            await expectation;
 
             // Fourth would be after 8s, but maxRetries=3 so it stops at 3
         }, 10000);
@@ -273,25 +277,17 @@ describe('StreamFallbackManager', () => {
                 .mockRejectedValueOnce(new Error('timeout'))
                 .mockResolvedValue('success');
 
-            // First attempt fails
+            // First attempt fails then succeeds on retry -> state resets on success
             const promise1 = streamFallbackManager.tryWithFallback(1, 'http://example.com/track1.mp3', primaryFn, vi.fn());
             await vi.advanceTimersByTimeAsync(1000);
             await promise1;
+            expect(primaryFn).toHaveBeenCalledTimes(2);
 
-            // Second call immediately - should wait for backoff
-            const startTime = Date.now();
+            // Second call after success runs immediately without stale cooldown
             const promise2 = streamFallbackManager.tryWithFallback(1, 'http://example.com/track1.mp3', primaryFn, vi.fn());
-
-            // Only 100ms passed, should wait ~900ms more (1s total backoff)
-            await vi.advanceTimersByTimeAsync(100);
-            // Primary should have been called once (the initial call that succeeded)
-            // The second call should be waiting for backoff
-            expect(primaryFn).toHaveBeenCalledTimes(1); // Not called yet, waiting
-
-            await vi.advanceTimersByTimeAsync(900);
             await promise2;
 
-            expect(primaryFn).toHaveBeenCalledTimes(2);
+            expect(primaryFn).toHaveBeenCalledTimes(3);
         });
     });
 });

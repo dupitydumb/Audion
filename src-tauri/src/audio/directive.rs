@@ -3,7 +3,7 @@
 
 use super::decision::{DecisionThread, TrackSlot};
 use super::mod_types::AudioEvent;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 use std::num::NonZero;
 use crossbeam::channel::unbounded;

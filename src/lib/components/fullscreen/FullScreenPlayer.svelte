@@ -33,7 +33,9 @@
     cycleRepeat,
     playbackContext,
   } from "$lib/stores/player";
-  import { isMobile, isCompactLandscape, isWideMobile, lowPowerVisuals, registerBackHandler } from "$lib/stores/mobile";
+  import { isMobile, isCompactLandscape, isWideMobile, isCompactPhone, lowPowerVisuals, registerBackHandler } from "$lib/stores/mobile";
+  import { fullscreenLayout, type FullscreenBlockId } from "$lib/stores/fullscreenLayout";
+  import { theme } from "$lib/stores/theme";
   import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
   import { lyricsVisible, toggleLyrics } from "$lib/stores/lyrics";
   import { goToArtistDetail, goToAlbumDetail, goToSettings } from "$lib/stores/view";
@@ -81,8 +83,17 @@
   import { parseTrackMetadata } from "$lib/utils/metadata";
 
   let showMeshSettings = false;
+  let meshSettingsInitialTab: "background" | "layout" = "background";
   let showLyricCardModal = false;
   let showMetadataModal = false;
+
+  $: mobileOrder = Object.fromEntries(
+    $fullscreenLayout.mobileBlocks.map((b, i) => [b.id, i + 1])
+  ) as Record<FullscreenBlockId, number>;
+  $: mobileVisible = Object.fromEntries(
+    $fullscreenLayout.mobileBlocks.map((b) => [b.id, b.visible])
+  ) as Record<FullscreenBlockId, boolean>;
+  $: isVinylShape = $theme.surface?.coverShape === "vinyl";
 
   let showConnectPanel = false;
   let showMobileMenu = false;
@@ -683,15 +694,21 @@
         <button
           class="mesh-settings-toggle"
           class:active={showMeshSettings}
-          on:click={() => (showMeshSettings = !showMeshSettings)}
-          aria-label="Background settings"
+          on:click={() => {
+            meshSettingsInitialTab = "background";
+            showMeshSettings = !showMeshSettings;
+          }}
+          aria-label="Fullscreen appearance and layout settings"
         >
           <Icon name="settings" size={16} />
         </button>
       {/if}
-      {#if showMeshSettings}
-        <MeshBackgroundSettings onClose={() => (showMeshSettings = false)} />
-      {/if}
+    {/if}
+    {#if showMeshSettings}
+      <MeshBackgroundSettings
+        initialTab={meshSettingsInitialTab}
+        onClose={() => (showMeshSettings = false)}
+      />
     {/if}
 
     {#if $isMobile}
@@ -739,7 +756,34 @@
           </button>
           <span class="now-playing-label" title={sourceTitle}>{sourceTitle}</span>
           <div class="mobile-header-actions">
-            {#if $isWideMobile}
+            {#if !$isWideMobile && $fullscreenLayout.mobileDockPlacement === "header"}
+              <button
+                type="button"
+                class="chevron-btn header-queue-btn"
+                class:active={$lyricsVisible}
+                aria-pressed={$lyricsVisible}
+                on:click={() => {
+                  hapticSelection();
+                  handleMobileLyricsToggle();
+                }}
+                aria-label={$_('player.lyrics')}
+              >
+                <Icon name="lyrics" size={19} />
+              </button>
+              <button
+                type="button"
+                class="chevron-btn header-queue-btn"
+                class:active={$isQueueVisible}
+                aria-pressed={$isQueueVisible}
+                on:click={() => {
+                  hapticSelection();
+                  handleMobileQueueToggle();
+                }}
+                aria-label={$_('player.queue')}
+              >
+                <Icon name="queue" size={19} />
+              </button>
+            {:else if $isWideMobile}
               <button
                 type="button"
                 class="chevron-btn header-queue-btn"
@@ -773,7 +817,11 @@
         class="player-content mobile-view"
         class:compact-landscape={$isCompactLandscape}
         class:wide-mobile={$isWideMobile}
-        class:has-compact-lyrics={!$lyricsVisible && !$isCompactLandscape && !$isWideMobile && Boolean($lyricsData?.lines)}
+        class:wide-pane-right={$isWideMobile && $fullscreenLayout.desktopPaneOrder === "player-right"}
+        class:mobile-align-center={$fullscreenLayout.mobileAlignment === "center" && !$isCompactLandscape && !$isWideMobile}
+        class:art-size-small={$fullscreenLayout.mobileArtworkSize === "small" || $isCompactPhone}
+        class:art-size-large={$fullscreenLayout.mobileArtworkSize === "large" && !$isCompactPhone}
+        class:has-compact-lyrics={!$lyricsVisible && !$isCompactLandscape && !$isWideMobile && mobileVisible.lyricsPreview && Boolean($lyricsData?.lines)}
         class:lyrics-mode={$lyricsVisible && !$isCompactLandscape && !$isWideMobile}
       >
         {#if $lyricsVisible && !$isCompactLandscape && !$isWideMobile}
@@ -836,14 +884,15 @@
             </button>
           </div>
         {/if}
-        {#if !$lyricsVisible || $isCompactLandscape || $isWideMobile}
+        {#if (!$lyricsVisible && mobileVisible.artwork) || $isCompactLandscape || $isWideMobile}
           <div
             class="art-container"
             class:playing={$isPlaying}
+            class:vinyl-spin={isVinylShape && $isPlaying}
             class:art-swiping={isArtSwiping && artSwipeLocked === "horizontal"}
-            style={artSwipeX !== 0
+            style={`${!$isCompactLandscape && !$isWideMobile ? `order: ${mobileOrder.artwork}; ` : ""}${artSwipeX !== 0
               ? `transform: translate3d(${artSwipeX}px, 0, 0) rotate(${(artSwipeX * 0.025).toFixed(2)}deg) scale(${$isPlaying ? 1 : 0.93});`
-              : ""}
+              : ""}`}
             on:touchstart={handleArtTouchStart}
             on:touchmove={handleArtTouchMove}
             on:touchend={handleArtTouchEnd}
@@ -891,9 +940,10 @@
           </div>
         {/if}
 
-        {#if !$lyricsVisible || $isWideMobile}
+        {#if (!$lyricsVisible && mobileVisible.trackInfo) || $isWideMobile}
           <div
             class="track-info"
+            style={!$isCompactLandscape && !$isWideMobile ? `order: ${mobileOrder.trackInfo};` : ""}
             in:fly={{
               y: $lowPowerVisuals ? 6 : 12,
               duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 260),
@@ -915,14 +965,16 @@
                     {$currentTrack?.title || $_('player.unknownTitle')}
                   </h1>
                 </MarqueeText>
-                <div class="quality-badge-wrapper mobile-quality-badge">
-                  <AudioQualityBadge variant="compact" />
-                  {#if $currentTrack && $currentTrack.id > 0 && currentParsedMeta.rating}
-                    <span class="fs-mobile-rating">
-                      <StarRating rating={currentParsedMeta.rating} readonly compact size={11} />
-                    </span>
-                  {/if}
-                </div>
+                {#if ($isCompactLandscape || $isWideMobile) && mobileVisible.qualityRating}
+                  <div class="quality-badge-wrapper mobile-quality-badge">
+                    <AudioQualityBadge variant="compact" />
+                    {#if $currentTrack && $currentTrack.id > 0 && currentParsedMeta.rating}
+                      <span class="fs-mobile-rating">
+                        <StarRating rating={currentParsedMeta.rating} readonly compact size={11} />
+                      </span>
+                    {/if}
+                  </div>
+                {/if}
               </div>
               <button
                 type="button"
@@ -966,6 +1018,26 @@
                   {$currentTrack.album}
                 </span>
               {/if}
+            {/if}
+          </div>
+        {/if}
+
+        {#if !$lyricsVisible && !$isCompactLandscape && !$isWideMobile && mobileVisible.qualityRating}
+          <div
+            class="quality-badge-wrapper mobile-quality-badge mobile-quality-block"
+            style={`order: ${mobileOrder.qualityRating};`}
+          >
+            <AudioQualityBadge variant="compact" />
+            {#if $currentTrack && $currentTrack.id > 0}
+              <span class="fs-mobile-rating">
+                <StarRating
+                  rating={currentParsedMeta.rating}
+                  compact
+                  size={13}
+                  disabled={savingFsRating}
+                  onChange={handleFsRatingChange}
+                />
+              </span>
             {/if}
           </div>
         {/if}
@@ -1064,6 +1136,7 @@
         {#if !$lyricsVisible || $isWideMobile}
         <div
           class="player-controls"
+          class:portrait-reorder={!$isCompactLandscape && !$isWideMobile}
           in:fly={{
             y: $lowPowerVisuals ? 6 : 12,
             duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 150 : 260),
@@ -1073,7 +1146,11 @@
             duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 110 : 180),
           }}
         >
-          <div class="progress-bar-container mobile-scrubber-stack">
+          {#if mobileVisible.scrubber || $isCompactLandscape || $isWideMobile}
+          <div
+            class="progress-bar-container mobile-scrubber-stack"
+            style={!$isCompactLandscape && !$isWideMobile ? `order: ${mobileOrder.scrubber};` : ""}
+          >
             <div
               class="progress-bar hairline-scrubber"
               class:active-seeking={isSeeking}
@@ -1129,8 +1206,12 @@
               <span class="time total">{formatDuration($duration)}</span>
             </div>
           </div>
+          {/if}
 
-          <div class="buttons">
+          <div
+            class="buttons"
+            style={!$isCompactLandscape && !$isWideMobile ? `order: ${mobileOrder.controls};` : ""}
+          >
             <button
               type="button"
               class="icon-btn shuffle-repeat"
@@ -1303,10 +1384,11 @@
           </div>
         {/if}
 
-        {#if !$lyricsVisible && !$isCompactLandscape && !$isWideMobile && $lyricsData?.lines}
+        {#if !$lyricsVisible && !$isCompactLandscape && !$isWideMobile && mobileVisible.lyricsPreview && $lyricsData?.lines}
           <!-- svelte-ignore a11y-click-events-have-key-events -->
           <div
             class="compact-lyrics-mobile"
+            style={`order: ${mobileOrder.lyricsPreview};`}
             role="button"
             tabindex="0"
             aria-label={$_('player.showLyrics')}
@@ -1376,7 +1458,7 @@
         {/if}
       </div>
 
-      {#if !$isWideMobile}
+      {#if !$isWideMobile && $fullscreenLayout.mobileDockPlacement === "bottom"}
         <!-- Thumb-Zone Bottom Action Bar -->
         <div class="mobile-bottom-dock" class:compact-dock={$isCompactLandscape}>
           <div class="mobile-bottom-dock-inner">
@@ -1448,134 +1530,164 @@
           </button>
         </div>
 
-        <div class="desktop-content">
-          <!-- Left Area: Track Info & Playback Controls -->
-          <div class="desktop-left">
-            <div class="desktop-art-section">
-              <div class="desktop-art-wrapper shadow-lg" bind:this={desktopArtWrapperEl}>
-                {#if albumArt && !$failedImageUrls.has(albumArt)}
-                  <img
-                    src={albumArt}
-                    alt="Album Art"
-                    decoding="async"
-                    on:load={() => clearImageFailed(albumArt)}
-                    on:error={() => markImageFailed(albumArt)}
-                  />
-                {:else}
-                  <div class="art-placeholder large">
-                    <Icon name="music" size={128} />
+        <div
+          class="desktop-content"
+          class:pane-right={$fullscreenLayout.desktopPaneOrder === "player-right"}
+          class:pane-centered={$fullscreenLayout.desktopPaneOrder === "centered"}
+        >
+          <!-- Player Pane: Reorderable & toggleable blocks -->
+          <div
+            class="desktop-left"
+            class:align-left={$fullscreenLayout.desktopAlignment === "left"}
+            class:art-size-small={$fullscreenLayout.desktopArtworkSize === "small"}
+            class:art-size-large={$fullscreenLayout.desktopArtworkSize === "large"}
+          >
+            {#each $fullscreenLayout.desktopBlocks as block (block.id)}
+              {#if block.visible}
+                {#if block.id === "artwork"}
+                  <div class="desktop-art-section">
+                    <div
+                      class="desktop-art-wrapper shadow-lg"
+                      class:vinyl-spin={isVinylShape && $isPlaying}
+                      bind:this={desktopArtWrapperEl}
+                    >
+                      {#if albumArt && !$failedImageUrls.has(albumArt)}
+                        <img
+                          src={albumArt}
+                          alt="Album Art"
+                          decoding="async"
+                          on:load={() => clearImageFailed(albumArt)}
+                          on:error={() => markImageFailed(albumArt)}
+                        />
+                      {:else}
+                        <div class="art-placeholder large">
+                          <Icon name="music" size={128} />
+                        </div>
+                      {/if}
+                    </div>
                   </div>
-                {/if}
-              </div>
-            </div>
+                {:else if block.id === "trackInfo"}
+                  <div class="desktop-track-details">
+                    <div class="track-info-header">
+                      <MarqueeText trigger="always" pauseOnHover="reset" resetKey={$currentTrack?.id} containerClass="title-marquee">
+                        <h1 class="desktop-title">
+                          {$currentTrack?.title || $_('player.unknownTitle')}
+                        </h1>
+                      </MarqueeText>
+                    </div>
 
-            <div class="desktop-track-details">
-              <div class="track-info-header">
-                <MarqueeText trigger="always" pauseOnHover="reset" resetKey={$currentTrack?.id} containerClass="title-marquee">
-                  <h1 class="desktop-title">
-                    {$currentTrack?.title || $_('player.unknownTitle')}
-                  </h1>
-                </MarqueeText>
-              </div>
+                    <ArtistLinks
+                      artist={$currentTrack?.artist || $_('common.unknownArtist')}
+                      artists={$currentTrack?.artists}
+                      chipClass="desktop-subtitle"
+                      wrapClass="artist-marquee"
+                      marquee
+                      marqueeTrigger="always"
+                      resetKey={$currentTrack?.id}
+                      on:select={(e) => {
+                        toggleFullScreen();
+                        goToArtistDetail(e.detail);
+                      }}
+                    />
 
-              <ArtistLinks
-                artist={$currentTrack?.artist || $_('common.unknownArtist')}
-                artists={$currentTrack?.artists}
-                chipClass="desktop-subtitle"
-                wrapClass="artist-marquee"
-                marquee
-                marqueeTrigger="always"
-                resetKey={$currentTrack?.id}
-                on:select={(e) => {
-                  toggleFullScreen();
-                  goToArtistDetail(e.detail);
-                }}
-              />
-
-              {#if $currentTrack?.album}
-                {#if $currentTrack?.album_id}
-                  <button
-                    class="desktop-album-context"
-                    on:click={() => {
-                      $currentTrack?.album_id &&
-                        (toggleFullScreen(),
-                        goToAlbumDetail($currentTrack.album_id));
-                    }}
-                  >
-                    {$currentTrack.album}
-                  </button>
-                {:else}
-                  <span class="desktop-album-context desktop-album-context--static">
-                    {$currentTrack.album}
-                  </span>
+                    {#if $currentTrack?.album}
+                      {#if $currentTrack?.album_id}
+                        <button
+                          class="desktop-album-context"
+                          on:click={() => {
+                            $currentTrack?.album_id &&
+                              (toggleFullScreen(),
+                              goToAlbumDetail($currentTrack.album_id));
+                          }}
+                        >
+                          {$currentTrack.album}
+                        </button>
+                      {:else}
+                        <span class="desktop-album-context desktop-album-context--static">
+                          {$currentTrack.album}
+                        </span>
+                      {/if}
+                    {/if}
+                  </div>
+                {:else if block.id === "qualityRating"}
+                  <div class="quality-badge-wrapper desktop-quality-badge desktop-block-slot">
+                    <AudioQualityBadge variant="full" />
+                    {#if $currentTrack && $currentTrack.id > 0}
+                      <div class="fs-rating-wrap">
+                        <StarRating
+                          rating={currentParsedMeta.rating}
+                          size={15}
+                          disabled={savingFsRating}
+                          onChange={handleFsRatingChange}
+                        />
+                      </div>
+                    {/if}
+                  </div>
+                {:else if block.id === "actions"}
+                  <div class="action-buttons desktop-block-slot">
+                    <button
+                      class="action-btn"
+                      class:active={$currentTrack
+                        ? $likedTrackIds.has($currentTrack.id)
+                        : false}
+                      on:click={() => $currentTrack && toggleLike($currentTrack.id)}
+                      aria-label="Like"
+                      title={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
+                    >
+                      {#if $currentTrack && $likedTrackIds.has($currentTrack.id)}
+                        <Icon name="heart-filled" size={24} />
+                      {:else}
+                        <Icon name="heart" size={24} />
+                      {/if}
+                    </button>
+                    <button
+                      class="action-btn"
+                      on:click={(e) => showTrackMenu(e, true)}
+                      aria-label="Add to Playlist"
+                      title={$_('contextMenu.addToPlaylist')}
+                    >
+                      <Icon name="plus" size={24} />
+                    </button>
+                    <button
+                      class="action-btn"
+                      on:click={(e) => showTrackMenu(e)}
+                      aria-label="More Options"
+                      title="More Options"
+                    >
+                      <Icon name="more-horizontal" size={24} />
+                    </button>
+                    <button
+                      class="action-btn connect-btn"
+                      class:active={connectedDevices > 0}
+                      on:click={() => (showConnectPanel = !showConnectPanel)}
+                      aria-label="Connect"
+                      title={$_('connect.title')}
+                    >
+                      <Icon name="connect" size={24} />
+                      {#if connectedDevices > 0}
+                        <div class="device-dot"></div>
+                      {/if}
+                    </button>
+                  </div>
+                {:else if block.id === "scrubber"}
+                  <FullScreenPlaybackControls part="scrubber" />
+                {:else if block.id === "controls"}
+                  <FullScreenPlaybackControls part="controls" />
+                {:else if block.id === "lyricsPreview" && $lyricsData?.lines?.length}
+                  <div class="desktop-lyrics-preview desktop-block-slot">
+                    {#each [$activeLine - 1, $activeLine, $activeLine + 1].filter((idx) => idx >= 0 && idx < $lyricsData.lines.length) as lineIdx (lineIdx)}
+                      <div class="desktop-lyrics-preview-line" class:current={lineIdx === $activeLine}>
+                        {$lyricsData.lines[lineIdx]?.text}
+                      </div>
+                    {/each}
+                  </div>
                 {/if}
               {/if}
-
-              <div class="quality-badge-wrapper desktop-quality-badge">
-                <AudioQualityBadge variant="full" />
-                {#if $currentTrack && $currentTrack.id > 0}
-                  <div class="fs-rating-wrap">
-                    <StarRating
-                      rating={currentParsedMeta.rating}
-                      size={15}
-                      disabled={savingFsRating}
-                      onChange={handleFsRatingChange}
-                    />
-                  </div>
-                {/if}
-              </div>
-
-              <div class="action-buttons">
-                <button
-                  class="action-btn"
-                  class:active={$currentTrack
-                    ? $likedTrackIds.has($currentTrack.id)
-                    : false}
-                  on:click={() => $currentTrack && toggleLike($currentTrack.id)}
-                  aria-label="Like"
-                  title={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
-                >
-                  {#if $currentTrack && $likedTrackIds.has($currentTrack.id)}
-                    <Icon name="heart-filled" size={24} />
-                  {:else}
-                    <Icon name="heart" size={24} />
-                  {/if}
-                </button>
-                <button
-                  class="action-btn"
-                  on:click={(e) => showTrackMenu(e, true)}
-                  aria-label="Add to Playlist"
-                  title={$_('contextMenu.addToPlaylist')}
-                >
-                  <Icon name="plus" size={24} />
-                </button>
-                <button
-                  class="action-btn"
-                  on:click={(e) => showTrackMenu(e)}
-                  aria-label="More Options"
-                  title="More Options"
-                >
-                  <Icon name="more-horizontal" size={24} />
-                </button>
-                <button
-                  class="action-btn connect-btn"
-                  class:active={connectedDevices > 0}
-                  on:click={() => (showConnectPanel = !showConnectPanel)}
-                  aria-label="Connect"
-                  title={$_('connect.title')}
-                >
-                  <Icon name="connect" size={24} />
-                  {#if connectedDevices > 0}
-                    <div class="device-dot"></div>
-                  {/if}
-                </button>
-              </div>
-            </div>
-
-            <FullScreenPlaybackControls />
+            {/each}
           </div>
 
           <!-- Right Area: Tabbed Content (Lyrics/Queue) -->
+          {#if $fullscreenLayout.desktopPaneOrder !== "centered"}
           <div class="desktop-right">
             <div class="tab-switcher">
               <button
@@ -1612,6 +1724,7 @@
               {/if}
             </div>
           </div>
+          {/if}
         </div>
       </div>
     {/if}
@@ -1630,6 +1743,11 @@
     on:lyricCard={() => {
       showMobileMenu = false;
       showLyricCardModal = true;
+    }}
+    on:customizeLayout={() => {
+      showMobileMenu = false;
+      meshSettingsInitialTab = "layout";
+      showMeshSettings = true;
     }}
     {albumArt}
   />
@@ -1814,10 +1932,142 @@
   .desktop-art-wrapper {
     width: 100%;
     height: 100%;
-    border-radius: 14px;
+    border-radius: var(--cover-radius, 14px);
     overflow: hidden;
     background: var(--bg-surface);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+  }
+
+  /* Custom Fullscreen Layout Overrides (Desktop + Mobile + Vinyl Spin) */
+  .desktop-content.pane-right {
+    grid-template-columns: 1fr minmax(360px, 440px);
+  }
+  .desktop-content.pane-right .desktop-left {
+    order: 2;
+    padding-left: 0;
+    padding-right: 24px;
+  }
+  .desktop-content.pane-right .desktop-right {
+    order: 1;
+  }
+  .desktop-content.pane-centered {
+    grid-template-columns: minmax(340px, 520px);
+    justify-content: center;
+  }
+  .desktop-content.pane-centered .desktop-left {
+    padding-left: 0;
+    justify-content: center;
+  }
+
+  .desktop-left {
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .desktop-left::-webkit-scrollbar {
+    display: none;
+  }
+
+  .desktop-left.align-left {
+    align-items: flex-start;
+  }
+  .desktop-left.art-size-small .desktop-art-section {
+    max-width: 260px;
+    margin-bottom: 10px;
+  }
+  .desktop-left.art-size-large .desktop-art-section {
+    max-width: min(460px, 52vh);
+  }
+
+  .desktop-block-slot {
+    width: 100%;
+    max-width: 440px;
+  }
+
+  .desktop-lyrics-preview {
+    padding: 10px 14px;
+    border-radius: var(--radius-md, 10px);
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-family: var(--font-lyrics, var(--font-ui));
+  }
+  .desktop-lyrics-preview-line {
+    font-size: calc(0.88rem * var(--lyrics-scale, 1));
+    color: rgba(255, 255, 255, 0.48);
+    line-height: 1.4;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .desktop-lyrics-preview-line.current {
+    font-size: calc(0.98rem * var(--lyrics-scale, 1));
+    font-weight: 700;
+    color: #ffffff;
+  }
+
+  /* Mobile customizable portrait layout helpers */
+  .mobile-view .player-controls.portrait-reorder {
+    display: contents;
+  }
+  .mobile-quality-block {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .mobile-view.mobile-align-center .track-info,
+  .mobile-view.mobile-align-center .track-title-meta {
+    align-items: center;
+    text-align: center;
+  }
+  .mobile-view.mobile-align-center .mobile-quality-block {
+    justify-content: center;
+  }
+  .mobile-view.art-size-small .art-container {
+    max-width: min(210px, 56vw);
+    max-height: 28vh;
+  }
+  .mobile-view.art-size-large .art-container {
+    max-width: min(360px, 90vw);
+    max-height: 46vh;
+  }
+  .mobile-view.wide-pane-right {
+    direction: rtl;
+  }
+  .mobile-view.wide-pane-right > * {
+    direction: ltr;
+  }
+
+  /* Cover shape & vinyl spin on fullscreen artwork */
+  :global(html[data-cover-shape="vinyl"]) .desktop-art-wrapper,
+  :global(html[data-cover-shape="vinyl"]) .mobile-view .art-container {
+    border-radius: 50% !important;
+  }
+  :global(html[data-cover-shape="square"]) .desktop-art-wrapper,
+  :global(html[data-cover-shape="square"]) .mobile-view .art-container {
+    border-radius: 0px !important;
+  }
+  :global(html[data-cover-shape="circle"]) .desktop-art-wrapper,
+  :global(html[data-cover-shape="circle"]) .mobile-view .art-container {
+    border-radius: 50% !important;
+  }
+
+  .vinyl-spin img {
+    animation: fs-vinyl-spin 18s linear infinite;
+  }
+
+  @keyframes fs-vinyl-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .vinyl-spin img {
+      animation: none;
+    }
   }
 
   .desktop-art-wrapper img {

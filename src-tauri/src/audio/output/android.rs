@@ -37,25 +37,29 @@ pub(crate) fn pack_f32_to_pcm(input: &[f32], kind: AndroidSampleKind, out: &mut 
     match kind {
         AndroidSampleKind::F32 => {
             for &s in input {
-                out.extend_from_slice(&s.clamp(-1.0, 1.0).to_le_bytes());
+                let clean = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                out.extend_from_slice(&clean.to_le_bytes());
             }
         }
         AndroidSampleKind::S32 => {
             for &s in input {
-                let v = (s.clamp(-1.0, 1.0) as f64 * 2_147_483_647.0).round() as i32;
+                let clean = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                let v = (clean as f64 * 2_147_483_647.0).round() as i32;
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
         AndroidSampleKind::S24P => {
             for &s in input {
-                let v = (s.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+                let clean = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                let v = (clean * 8_388_607.0).round() as i32;
                 let b = v.to_le_bytes();
                 out.extend_from_slice(&b[0..3]);
             }
         }
         AndroidSampleKind::S16 => {
             for &s in input {
-                let v = (s.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+                let clean = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+                let v = (clean * 32_767.0).round() as i16;
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -233,41 +237,64 @@ mod imp {
                         }
 
                         pack_f32_to_pcm(&f32_buf, kind, &mut pcm_buf);
-                        let num_bytes = pcm_buf.len() as i32;
+                        let mut offset = 0usize;
+                        let mut write_failed = false;
 
-                        let write_res = env.with_local_frame(8, |env| -> jni::errors::Result<i32> {
-                            let byte_buf = unsafe {
-                                env.new_direct_byte_buffer(pcm_buf.as_mut_ptr(), pcm_buf.len())?
-                            };
-                            let val = env.call_method(
-                                bridge,
-                                "writeAudioFrames",
-                                "(JLjava/nio/ByteBuffer;I)I",
-                                &[
-                                    JValue::Long(handle),
-                                    JValue::Object(&byte_buf),
-                                    JValue::Int(num_bytes),
-                                ],
-                            )?;
-                            val.i()
-                        });
+                        while offset < pcm_buf.len() && !stop_clone.load(Ordering::Acquire) {
+                            let remaining = pcm_buf.len() - offset;
+                            let num_bytes = remaining as i32;
+                            let write_res = env.with_local_frame(8, |env| -> jni::errors::Result<i32> {
+                                let byte_buf = unsafe {
+                                    env.new_direct_byte_buffer(
+                                        pcm_buf.as_mut_ptr().add(offset),
+                                        remaining,
+                                    )?
+                                };
+                                let val = env.call_method(
+                                    &bridge,
+                                    "writeAudioFrames",
+                                    "(JLjava/nio/ByteBuffer;I)I",
+                                    &[
+                                        JValue::Long(handle),
+                                        JValue::Object(&byte_buf),
+                                        JValue::Int(num_bytes),
+                                    ],
+                                )?;
+                                val.i()
+                            });
 
-                        match write_res {
-                            Ok(written) if written >= 0 => {}
-                            Ok(err_code) => {
-                                health_clone.fail(format!(
-                                    "USB DAC AudioTrack write failed (code {})",
-                                    err_code
-                                ));
-                                break;
-                            }
-                            Err(e) => {
-                                if env.exception_check().unwrap_or(false) {
-                                    let _ = env.exception_clear();
+                            match write_res {
+                                Ok(written) if written > 0 => {
+                                    offset += (written as usize).min(remaining);
                                 }
-                                health_clone.fail(format!("USB DAC JNI write error: {}", e));
-                                break;
+                                Ok(0) => {
+                                    health_clone.fail(
+                                        "USB DAC AudioTrack write returned 0 bytes".to_string(),
+                                    );
+                                    write_failed = true;
+                                    break;
+                                }
+                                Ok(err_code) => {
+                                    health_clone.fail(format!(
+                                        "USB DAC AudioTrack write failed (code {})",
+                                        err_code
+                                    ));
+                                    write_failed = true;
+                                    break;
+                                }
+                                Err(e) => {
+                                    if env.exception_check().unwrap_or(false) {
+                                        let _ = env.exception_clear();
+                                    }
+                                    health_clone.fail(format!("USB DAC JNI write error: {}", e));
+                                    write_failed = true;
+                                    break;
+                                }
                             }
+                        }
+
+                        if write_failed {
+                            break;
                         }
                     }
 

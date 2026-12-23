@@ -83,6 +83,20 @@
   --radius-xl: 16px;
   --radius-full: 9999px;
 
+  /* Typography tokens */
+  --font-ui: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-lyrics: var(--font-ui);
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Code', ui-monospace, Menlo, Consolas, monospace;
+  --font-scale: 1;
+  --lyrics-scale: 1;
+  --font-letter-spacing: normal;
+
+  /* Surface & customization tokens */
+  --density-scale: 1;
+  --glass-blur: 18px;
+  --glass-intensity: 0.65;
+  --cover-radius: var(--radius-md);
+
   /* Typography scale */
   --font-size-xs: 0.75rem;
   /* 12px */
@@ -247,8 +261,9 @@ html.layout-mobile .press-squish {
 html,
 body {
   height: 100%;
-  font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-ui, 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
+  font-size: calc(14px * var(--font-scale, 1));
+  letter-spacing: var(--font-letter-spacing, normal);
   background-color: var(--bg-base);
   color: var(--text-primary);
   overflow: hidden;
@@ -259,6 +274,22 @@ body {
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
   -webkit-user-select: none;
+}
+
+/* Clamp extreme font scales on very narrow phones so chrome stays readable */
+html.tier-compact-phone,
+html.tier-compact-phone body {
+  font-size: calc(14px * min(var(--font-scale, 1), 1.08));
+}
+
+code, pre, kbd, samp {
+  font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+}
+
+/* Respect reduced-effects by capping backdrop blur */
+html.reduced-effects {
+  --chrome-blur: none;
+  --glass-blur: 0px;
 }
 
 /* Prevent iOS WKWebView / Safari auto-zoom on form input focus (< 16px) */

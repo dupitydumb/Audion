@@ -21,6 +21,8 @@ pub mod worker;
 
 #[cfg(test)]
 mod tests_native_playback;
+#[cfg(test)]
+mod tests_playback_audit;
 
 // Re-export key types that lib.rs / other modules use
 pub use chain::AudionChain;

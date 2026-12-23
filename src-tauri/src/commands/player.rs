@@ -87,6 +87,9 @@ pub fn native_set_volume(volume: f32, state: State<PlayerState>) {
 
 #[tauri::command]
 pub fn native_seek(seconds: f32, state: State<PlayerState>) -> Result<(), String> {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err("Invalid seek position".into());
+    }
     if let Some(sink) = state.sink.lock().unwrap().as_ref() {
         sink.try_seek(std::time::Duration::from_secs_f32(seconds))
             .map_err(|e| format!("Seek failed: {}", e))?;

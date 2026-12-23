@@ -656,6 +656,7 @@
         position: relative;
         flex: 1;
         min-height: 0;
+        font-family: var(--font-lyrics, var(--font-ui));
         overflow-y: auto;
         overflow-anchor: none;
         touch-action: pan-y;
@@ -826,7 +827,7 @@
 
     .lyric-line {
         --line-distance: 6;
-        font-size: var(--lyrics-font-size, 1.15rem);
+        font-size: calc(var(--lyrics-font-size, 1.15rem) * var(--lyrics-scale, 1));
         font-weight: var(--font-weight-bold);
         line-height: 1.6;
         color: var(--lyrics-inactive);
@@ -887,7 +888,7 @@
 
     .lyric-line.active {
         color: var(--lyrics-active, var(--text-primary, #ffffff));
-        font-size: var(--lyrics-active-font-size, var(--lyrics-font-size, 1.15rem));
+        font-size: calc(var(--lyrics-active-font-size, var(--lyrics-font-size, 1.15rem)) * var(--lyrics-scale, 1));
         font-weight: 800;
         filter: blur(0px);
         opacity: 1;

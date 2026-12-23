@@ -8,7 +8,7 @@
 //! just producing a (GatedSource<ReadySource>, GatedTrackHandle) pair instead of a ReadySource for the append only queue
 
 use std::num::NonZero;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,6 +31,7 @@ pub struct GatedOpenTask {
     pub skip_silence_enabled: Arc<AtomicBool>,
     pub automix_enabled: Arc<AtomicBool>,
     pub automix_intensity: Arc<AtomicU32>, // 0-100%
+    pub crossfade_curve: Arc<AtomicU8>,
     /// exclusive output refused to resample, a rate mismatch fails the open
     pub exclusive: bool,
     pub device_sample_rate: NonZero<u32>,
@@ -78,7 +79,8 @@ pub fn spawn_gated_open_worker() -> (Sender<GatedOpenTask>, Receiver<GatedOpenRe
                 task.initial_seek,
                 task.event_tx,
                 task.clock,
-            );
+            )
+            .map(|(gated, handle)| (gated.with_crossfade_curve(task.crossfade_curve), handle));
 
             if task.abort.load(Ordering::Relaxed) {
                 continue; // superseded while we were opening => discard, same as OpenTask
@@ -144,6 +146,7 @@ mod tests {
             skip_silence_enabled: Arc::new(AtomicBool::new(false)),
             automix_enabled: Arc::new(AtomicBool::new(false)),
             automix_intensity: Arc::new(AtomicU32::new(50)),
+            crossfade_curve: Arc::new(AtomicU8::new(0)),
             exclusive: false,
             device_sample_rate: NonZero::new(sample_rate).unwrap(),
             device_channels: NonZero::new(1).unwrap(),

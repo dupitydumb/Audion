@@ -42,7 +42,7 @@
   export let showConnectPanel = false;
   export let albumArt: string | null = null;
 
-  const dispatch = createEventDispatcher<{ trackInfo: void; equalizer: void; lyricCard: void }>();
+  const dispatch = createEventDispatcher<{ trackInfo: void; equalizer: void; lyricCard: void; customizeLayout: void }>();
 
   type SheetSection = 'playlist' | 'share' | 'artist' | 'timer';
   let openSection: SheetSection | null = null;
@@ -439,6 +439,16 @@
     >
       <Icon name="sliders" size={22} />
       <span>{$_('settings.equalizer')}</span>
+    </button>
+
+    <!-- Customize Fullscreen Layout -->
+    <button
+      type="button"
+      class="sheet-item"
+      on:click={() => { showMobileMenu = false; dispatch('customizeLayout'); }}
+    >
+      <Icon name="grid" size={22} />
+      <span>{$_('settings.customizeFullscreenLayout', { default: 'Customize Layout' })}</span>
     </button>
 
     <div class="sheet-divider"></div>

@@ -1193,7 +1193,7 @@
         position: relative;
         width: 54px;
         height: 54px;
-        border-radius: 6px;
+        border-radius: var(--cover-radius, 6px);
         overflow: hidden;
         flex-shrink: 0;
         background-color: var(--bg-surface);

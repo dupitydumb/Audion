@@ -1130,8 +1130,14 @@ export async function playTrack(
                             track.id,
                             audioPath,
                             async () => {
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted');
+                                }
                                 html5Stop();
                                 await _registerTrackStreamHeaders(audioPath, initialHeaders);
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted');
+                                }
                                 await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
                                 if (!(await configureNativePlaybackAfterStart())) {
                                     throw new Error('configureNativePlaybackAfterStart returned false');
@@ -1140,17 +1146,46 @@ export async function playTrack(
                                 console.log('[Player] Unified native stream playback started:', track.title);
                             },
                             async () => {
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted during fallback');
+                                }
                                 // Fallback: refresh stream and try native once more
-                                console.warn('[Player] Native stream playback failed, refreshing stream for fallback');                                const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
-                                    throw new Error('Session aborted during fallback');                                }
+                                console.warn('[Player] Native stream playback failed, refreshing stream for fallback');
+                                const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                                    throw new Error('Session aborted during fallback');
+                                }
                                 if (!refreshed?.url) {
-                                    throw new Error('Stream refresh returned no URL');                                }
-                                audioPath = refreshed.url;                                (track as any).stream_url = refreshed.url;                                if (refreshed.headers) {                                    (track as any).stream_headers = refreshed.headers;                                }                                isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');                                isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);                                isNativeUnsupported = _isNativeUnsupportedStream(audioPath);                                                                if (!isHttpStream || isManifestOrBlob || isNativeUnsupported) {                                    throw new Error('Refreshed stream not suitable for native playback');                                }
-                                await _registerTrackStreamHeaders(audioPath, refreshed.headers);                                await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));                                if (!(await configureNativePlaybackAfterStart())) {                                    throw new Error('configureNativePlaybackAfterStart returned false on fallback');                                }                                playedViaNative = true;                                console.log('[Player] Unified native stream playback recovered on fallback:', track.title);                            }                        );                    } catch (err) {
+                                    throw new Error('Stream refresh returned no URL');
+                                }
+                                audioPath = refreshed.url;
+                                (track as any).stream_url = refreshed.url;
+                                if (refreshed.headers) {
+                                    (track as any).stream_headers = refreshed.headers;
+                                }
+                                isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+                                isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
+                                isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
+                                
+                                if (!isHttpStream || isManifestOrBlob || isNativeUnsupported) {
+                                    throw new Error('Refreshed stream not suitable for native playback');
+                                }
+                                await _registerTrackStreamHeaders(audioPath, refreshed.headers);
+                                await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+                                if (!(await configureNativePlaybackAfterStart())) {
+                                    throw new Error('configureNativePlaybackAfterStart returned false on fallback');
+                                }
+                                playedViaNative = true;
+                                console.log('[Player] Unified native stream playback recovered on fallback:', track.title);
+                            },
+                            loadAbort.signal
+                        );
+                    } catch (err) {
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
                         console.warn('[Player] Native stream playback failed after all fallbacks, falling back to HTML5:', err);
                         recordStreamFallback('native-throw', trackForPlugins, audioPath, String(err));
-                        recordedNativeThrowFallback = true;                    }
+                        recordedNativeThrowFallback = true;
+                    }
                     if (playedViaNative && get(activeBackend) !== 'native') return;
                 }
 
@@ -1722,7 +1757,7 @@ export async function setVolume(sliderValue: number): Promise<void> {
     } catch (err) {
         console.error('[Player] Volume set failed:', err);
     }
-    invoke('smtc_set_volume', { level: vol }).catch(() => { });
+    invoke('smtc_set_volume', { level: clamped }).catch(() => { });
     broadcastState(true);
 }
 
@@ -1935,9 +1970,8 @@ export function playFromQueue(index: number): void {
         } else {
             // Tauri: delegate to Rust for queue position change
             // player.rs will emit an Advance directive with the new index
-            // The directive handler will update queueIndex/shuffledIndex authoritatively
+            // The directive handler will update queueIndex/shuffledIndex and invoke playTrack authoritatively (FE-05)
             playerSetCurrent(index).catch(console.error);
-            playTrack(q[index]);
         }
     }
 }
@@ -2686,11 +2720,15 @@ export async function retryCurrentStreamTrackOnNative(track: Track, reason?: str
 }
 
 export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean> {
+    const sessionId = _currentSessionId;
+    const isStale = () => sessionId !== _currentSessionId || get(currentTrack)?.id !== track.id;
+
     let rawPath = track.local_src || (track as any).stream_url || track.path;
     if (!rawPath) return false;
 
     if (!track.local_src && _looksLikePreviewUrl(rawPath, track)) {
         const fullStreamUrl = await _resolveCatalogStream(track, rawPath);
+        if (isStale()) return false;
         if (fullStreamUrl) {
             rawPath = fullStreamUrl;
             _syncCurrentTrackStream(track.id, fullStreamUrl, track);
@@ -2705,11 +2743,13 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
     const rgDb = resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null);
 
     try {
+        if (isStale()) return false;
         nativeAudioStop().catch(() => { });
         await _registerTrackStreamHeaders(playUrl, (track as any).stream_headers);
+        if (isStale()) return false;
         activeBackend.set('html5');
         await html5Play(playUrl, vol, 0, rgDb);
-        if (get(currentTrack)?.id !== track.id) {
+        if (isStale()) {
             html5Stop();
             return false;
         }
@@ -2743,7 +2783,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
                     );
                     const isAltHttp = !!altInfo?.url && (altInfo.url.startsWith('http://') || altInfo.url.startsWith('https://'));
                     const altUrl = (isIOS && isAltHttp) ? altInfo!.url! : (altInfo?.rawBlobUrl || altInfo?.url);
-                    if (altUrl && altUrl !== playUrl && get(currentTrack)?.id === track.id) {
+                    if (altUrl && altUrl !== playUrl && !isStale()) {
                         (track as any).stream_url = altUrl;
                         if (altInfo?.headers) {
                             (track as any).stream_headers = altInfo.headers;
@@ -2751,8 +2791,9 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
                         _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
                         _syncCurrentTrackStream(track.id, altUrl, track);
                         await _registerTrackStreamHeaders(altUrl, altInfo?.headers);
+                        if (isStale()) return false;
                         await html5Play(altUrl, vol, 0, rgDb);
-                        if (get(currentTrack)?.id !== track.id) {
+                        if (isStale()) {
                             html5Stop();
                             return false;
                         }
@@ -2774,8 +2815,10 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
             }
         }
         console.warn('[Player] Per-track HTML5/AVPlayer fallback failed:', err);
-        activeBackend.set('none');
-        isTrackLoading.set(false);
+        if (!isStale()) {
+            activeBackend.set('none');
+            isTrackLoading.set(false);
+        }
         return false;
     }
 }

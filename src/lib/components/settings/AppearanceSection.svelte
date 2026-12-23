@@ -10,12 +10,47 @@
     type VisualizationMode,
     type TransitionSpeed,
     type AnimationConfig,
+    type FontPresetId,
+    type LetterSpacingPreset,
+    type CornerStyle,
+    type UiDensity,
+    type CoverShape,
+    type GridDensity,
   } from "$lib/stores/theme";
   import { darkDefaults, lightDefaults, isDarkMode } from "$lib/stores/theme";
   import { get } from "svelte/store";
   import { createEventDispatcher, onMount } from "svelte";
-  import { layoutOverride, type LayoutOverride } from "$lib/stores/mobile";
-  import { isMobile } from "$lib/stores/mobile";
+  import {
+    layoutOverride,
+    isMobile,
+    screenTier,
+    viewportSize,
+    hasCoarsePointer,
+    type LayoutOverride,
+    type ScreenTier,
+  } from "$lib/stores/mobile";
+  import {
+    fullscreenLayout,
+    FULLSCREEN_BLOCK_META,
+    applyFullscreenPreset,
+    resetFullscreenLayout,
+    setDesktopPaneOrder,
+    setDesktopAlignment,
+    setMobileAlignment,
+    setArtworkSize,
+    setMobileDockPlacement,
+    setFullscreenBlocks,
+    type FullscreenBlockId,
+    type FullscreenPresetId,
+  } from "$lib/stores/fullscreenLayout";
+  import {
+    listCustomFonts,
+    importCustomFontFile,
+    deleteCustomFont,
+    type CustomFontMeta,
+  } from "$lib/services/custom-fonts";
+  import SettingReorderList, { type ReorderItem } from "./SettingReorderList.svelte";
+  import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
   import Icon from "$lib/components/Icon.svelte";
   import { isTauri, convertFileSrc } from "$lib/api/tauri";
@@ -285,12 +320,156 @@
     { value: 'fast',   label: 'Fast' },
   ];
 
-  // Detect OS reduced-motion preference
+  // Detect OS reduced-motion preference & load saved custom fonts
   let osReducedMotion = false;
+  let customFonts: CustomFontMeta[] = [];
+  let fontImportError = "";
+  let importingFont = false;
+  let fontFileInput: HTMLInputElement | null = null;
+
+  let fsTargetProfile: "desktop" | "mobile" = get(isMobile) ? "mobile" : "desktop";
+
+  const tierLabels: Record<ScreenTier, string> = {
+    "compact-phone": "Compact Phone",
+    phone: "Phone",
+    tablet: "Tablet",
+    desktop: "Desktop",
+    tv: "TV",
+  };
+
+  const fontPresets: { value: Exclude<FontPresetId, "custom">; label: string }[] = [
+    { value: "inter", label: "Inter" },
+    { value: "system", label: "System" },
+    { value: "rounded", label: "Rounded" },
+    { value: "serif", label: "Serif" },
+    { value: "mono", label: "Mono" },
+  ];
+
+  const letterSpacingOptions: { value: LetterSpacingPreset; label: string }[] = [
+    { value: "tight", label: "Tight" },
+    { value: "normal", label: "Normal" },
+    { value: "wide", label: "Wide" },
+  ];
+
+  const cornerOptions: { value: CornerStyle; label: string }[] = [
+    { value: "sharp", label: "Sharp" },
+    { value: "rounded", label: "Rounded" },
+    { value: "pill", label: "Pill" },
+  ];
+
+  const densityOptions: { value: UiDensity; label: string }[] = [
+    { value: "compact", label: "Compact" },
+    { value: "comfortable", label: "Comfortable" },
+    { value: "spacious", label: "Spacious" },
+  ];
+
+  const coverShapeOptions: { value: CoverShape; label: string }[] = [
+    { value: "square", label: "Square" },
+    { value: "rounded", label: "Rounded" },
+    { value: "circle", label: "Circle" },
+    { value: "vinyl", label: "Vinyl" },
+  ];
+
+  const gridDensityOptions: { value: GridDensity; label: string }[] = [
+    { value: "auto", label: "Auto" },
+    { value: "compact", label: "Compact" },
+    { value: "comfortable", label: "Default" },
+    { value: "large", label: "Large" },
+  ];
+
+  const fsPresetOptions: { id: Exclude<FullscreenPresetId, "custom">; label: string }[] = [
+    { id: "default", label: "Default" },
+    { id: "artwork-focus", label: "Artwork" },
+    { id: "lyrics-focus", label: "Lyrics" },
+    { id: "thumb-first", label: "Thumb-First" },
+  ];
+
+  $: fsReorderItems = (
+    fsTargetProfile === "mobile"
+      ? $fullscreenLayout.mobileBlocks
+      : $fullscreenLayout.desktopBlocks
+  ).map((b) => ({
+    id: b.id,
+    label: FULLSCREEN_BLOCK_META[b.id].label,
+    hint: FULLSCREEN_BLOCK_META[b.id].hint,
+    enabled: b.visible,
+  }));
+
+  function handleFsBlocksChange(e: CustomEvent<{ items: ReorderItem[]; raw: string }>) {
+    setFullscreenBlocks(
+      fsTargetProfile,
+      e.detail.items.map((item) => ({
+        id: item.id as FullscreenBlockId,
+        visible: item.enabled,
+      }))
+    );
+  }
+
+  async function refreshCustomFonts() {
+    customFonts = await listCustomFonts();
+  }
+
+  async function handleCustomFontSelected(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    fontImportError = "";
+    importingFont = true;
+    try {
+      const meta = await importCustomFontFile(file);
+      await refreshCustomFonts();
+      theme.setTypography({
+        uiFont: "custom",
+        customUiFontId: meta.id,
+        customUiFontFamily: meta.familyName,
+      });
+      addToast(`Imported font "${meta.name}"`, "success");
+    } catch (err) {
+      fontImportError = err instanceof Error ? err.message : String(err);
+      addToast(fontImportError, "error");
+    } finally {
+      importingFont = false;
+      input.value = "";
+    }
+  }
+
+  function applyCustomUiFont(font: CustomFontMeta) {
+    theme.setTypography({
+      uiFont: "custom",
+      customUiFontId: font.id,
+      customUiFontFamily: font.familyName,
+    });
+  }
+
+  function applyCustomLyricsFont(font: CustomFontMeta) {
+    theme.setTypography({
+      lyricsFont: "custom",
+      customLyricsFontId: font.id,
+      customLyricsFontFamily: font.familyName,
+    });
+  }
+
+  async function handleDeleteCustomFont(font: CustomFontMeta) {
+    try {
+      await deleteCustomFont(font.id);
+      if ($theme.typography.customUiFontId === font.id) {
+        theme.setTypography({ uiFont: "inter", customUiFontId: null, customUiFontFamily: null });
+      }
+      if ($theme.typography.customLyricsFontId === font.id) {
+        theme.setTypography({ lyricsFont: "inherit", customLyricsFontId: null, customLyricsFontFamily: null });
+      }
+      await refreshCustomFonts();
+      addToast(`Removed font "${font.name}"`, "info");
+    } catch (err) {
+      console.error("[CustomFonts] Delete failed:", err);
+    }
+  }
+
   onMount(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     osReducedMotion = mq.matches;
     mq.addEventListener('change', e => { osReducedMotion = e.matches; });
+    void refreshCustomFonts();
   });
 </script>
 
@@ -299,21 +478,24 @@
   <div class="section-body">
     <div class="settings-card">
 
-        <!-- Layout mode (Developer Mode only) -->
-        {#if $appSettings.developerMode}
-          <div class="inner-section" id="setting-layout-mode">
+        <!-- Layout & Screen Size -->
+        <div class="inner-section" id="setting-layout-mode">
+          <div class="section-header-row">
             <span class="setting-title">{$_('settings.layoutMode')}</span>
-            <span class="setting-description">{$_('settings.layoutModeDesc')}</span>
-            <div class="segmented-pill" style="margin-top: 6px;">
-              <button class="segment-btn" class:active={$layoutOverride === 'auto'} on:click={() => handleLayoutOverrideChange('auto')}><Icon name="sliders" size={14} />{$_('settings.layoutAuto')}</button>
-              <button class="segment-btn" class:active={$layoutOverride === 'desktop'} on:click={() => handleLayoutOverrideChange('desktop')}><Icon name="monitor" size={14} />{$_('settings.layoutDesktop')}</button>
-              <button class="segment-btn" class:active={$layoutOverride === 'mobile'} on:click={() => handleLayoutOverrideChange('mobile')}><Icon name="smartphone" size={14} />{$_('settings.layoutMobile')}</button>
-              <button class="segment-btn" class:active={$layoutOverride === 'hybrid'} on:click={() => handleLayoutOverrideChange('hybrid')}>{$_('settings.layoutHybrid')}</button>
-            </div>
+            <span class="screen-tier-badge">
+              {tierLabels[$screenTier]} · {$viewportSize.width}×{$viewportSize.height}{#if $hasCoarsePointer} · Touch{/if}
+            </span>
           </div>
+          <span class="setting-description">{$_('settings.layoutModeDesc')}</span>
+          <div class="segmented-pill" style="margin-top: 6px;">
+            <button class="segment-btn" class:active={$layoutOverride === 'auto'} on:click={() => handleLayoutOverrideChange('auto')}><Icon name="sliders" size={14} />{$_('settings.layoutAuto')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'desktop'} on:click={() => handleLayoutOverrideChange('desktop')}><Icon name="monitor" size={14} />{$_('settings.layoutDesktop')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'mobile'} on:click={() => handleLayoutOverrideChange('mobile')}><Icon name="smartphone" size={14} />{$_('settings.layoutMobile')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'hybrid'} on:click={() => handleLayoutOverrideChange('hybrid')}>{$_('settings.layoutHybrid')}</button>
+          </div>
+        </div>
 
-          <div class="divider"></div>
-        {/if}
+        <div class="divider"></div>
 
         <!-- Theme mode -->
         <div class="inner-section" id="setting-theme-mode">
@@ -584,6 +766,415 @@
 
         <div class="divider"></div>
 
+        <!-- ── Typography & Custom Fonts ── -->
+        <div class="inner-section" id="setting-typography">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.typography', { default: 'Typography & Fonts' })}</span>
+            <button type="button" class="btn-reset-small" on:click={() => theme.resetTypography()}>
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
+          </div>
+          <span class="setting-description">
+            {$_('settings.typographyDesc', { default: 'Choose a built-in typeface or import your own .ttf, .otf, or .woff2 font offline.' })}
+          </span>
+
+          <div class="font-specimen" aria-hidden="true">
+            <span class="font-specimen-title">The quick brown fox jumps over 0123456789</span>
+            <span class="font-specimen-sub">Lyrics preview line · Active typeface</span>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.uiFont', { default: 'Interface font' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each fontPresets as fp}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.typography.uiFont === fp.value}
+                  on:click={() => theme.setTypography({ uiFont: fp.value })}
+                >
+                  {fp.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.lyricsFont', { default: 'Lyrics font' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              <button
+                type="button"
+                class="segment-btn"
+                class:active={$theme.typography.lyricsFont === 'inherit'}
+                on:click={() => theme.setTypography({ lyricsFont: 'inherit' })}
+              >
+                Same as UI
+              </button>
+              {#each fontPresets as fp}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.typography.lyricsFont === fp.value}
+                  on:click={() => theme.setTypography({ lyricsFont: fp.value })}
+                >
+                  {fp.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <!-- Local Custom Font Import -->
+          <div class="sub-setting-block">
+            <div class="section-header-row">
+              <span class="token-label">{$_('settings.customFonts', { default: 'Custom local fonts' })}</span>
+              <button
+                type="button"
+                class="btn-reset-small"
+                disabled={importingFont}
+                on:click={() => fontFileInput?.click()}
+              >
+                <Icon name="upload" size={12} />
+                <span>{importingFont ? 'Importing...' : $_('settings.importFont', { default: 'Import font' })}</span>
+              </button>
+            </div>
+            <input
+              bind:this={fontFileInput}
+              type="file"
+              accept=".ttf,.otf,.woff,.woff2"
+              style="display:none"
+              on:change={handleCustomFontSelected}
+            />
+            {#if fontImportError}
+              <span class="font-error-msg">{fontImportError}</span>
+            {/if}
+            {#if customFonts.length > 0}
+              <div class="custom-font-list">
+                {#each customFonts as font (font.id)}
+                  <div class="custom-font-row">
+                    <div class="custom-font-meta">
+                      <span class="custom-font-name" style={`font-family: '${font.familyName}', var(--font-ui);`}>
+                        {font.name}
+                      </span>
+                      <span class="custom-font-info">{font.format.toUpperCase()} · {Math.max(1, Math.round(font.sizeBytes / 1024))} KB</span>
+                    </div>
+                    <div class="custom-font-actions">
+                      <button
+                        type="button"
+                        class="font-apply-btn"
+                        class:active={$theme.typography.uiFont === 'custom' && $theme.typography.customUiFontId === font.id}
+                        on:click={() => applyCustomUiFont(font)}
+                      >
+                        UI
+                      </button>
+                      <button
+                        type="button"
+                        class="font-apply-btn"
+                        class:active={$theme.typography.lyricsFont === 'custom' && $theme.typography.customLyricsFontId === font.id}
+                        on:click={() => applyCustomLyricsFont(font)}
+                      >
+                        Lyrics
+                      </button>
+                      <button
+                        type="button"
+                        class="font-delete-btn"
+                        aria-label={`Remove ${font.name}`}
+                        on:click={() => handleDeleteCustomFont(font)}
+                      >
+                        <Icon name="x" size={13} />
+                      </button>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          <div class="slider-grid">
+            <label class="slider-field">
+              <div class="slider-header">
+                <span class="token-label">{$_('settings.fontScale', { default: 'UI font scale' })}</span>
+                <span class="slider-val">{Math.round($theme.typography.fontScale * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.85"
+                max="1.2"
+                step="0.05"
+                value={$theme.typography.fontScale}
+                on:input={(e) => theme.setTypography({ fontScale: Number(e.currentTarget.value) })}
+              />
+            </label>
+
+            <label class="slider-field">
+              <div class="slider-header">
+                <span class="token-label">{$_('settings.lyricsScale', { default: 'Lyrics scale' })}</span>
+                <span class="slider-val">{Math.round($theme.typography.lyricsScale * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min="0.8"
+                max="1.35"
+                step="0.05"
+                value={$theme.typography.lyricsScale}
+                on:input={(e) => theme.setTypography({ lyricsScale: Number(e.currentTarget.value) })}
+              />
+            </label>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.letterSpacing', { default: 'Letter spacing' })}</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              {#each letterSpacingOptions as ls}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.typography.letterSpacing === ls.value}
+                  on:click={() => theme.setTypography({ letterSpacing: ls.value })}
+                >
+                  {ls.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ── Shape, Density & Glass ── -->
+        <div class="inner-section" id="setting-surface">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.surfaceStyle', { default: 'Shape, Density & Glass' })}</span>
+            <button type="button" class="btn-reset-small" on:click={() => theme.resetSurface()}>
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
+          </div>
+          <span class="setting-description">
+            {$_('settings.surfaceStyleDesc', { default: 'Customize corner rounding, spacing density, cover artwork shape, grid columns, and glass blur.' })}
+          </span>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.cornerStyle', { default: 'Corner style' })}</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              {#each cornerOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.cornerStyle === opt.value}
+                  on:click={() => theme.setSurface({ cornerStyle: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.uiDensity', { default: 'UI density' })}</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              {#each densityOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.density === opt.value}
+                  on:click={() => theme.setSurface({ density: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.coverShape', { default: 'Cover art shape' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each coverShapeOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.coverShape === opt.value}
+                  on:click={() => theme.setSurface({ coverShape: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">{$_('settings.gridDensity', { default: 'Grid column density' })}</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each gridDensityOptions as opt}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$theme.surface.gridDensity === opt.value}
+                  on:click={() => theme.setSurface({ gridDensity: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <label class="slider-field" style="margin-top: 12px;">
+            <div class="slider-header">
+              <span class="token-label">{$_('settings.glassIntensity', { default: 'Glass & blur intensity' })}</span>
+              <span class="slider-val">{$theme.surface.glassIntensity}%</span>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={$theme.surface.glassIntensity}
+              on:input={(e) => theme.setSurface({ glassIntensity: Number(e.currentTarget.value) })}
+            />
+          </label>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ── Fullscreen Player Layout ── -->
+        <div class="inner-section" id="setting-fullscreen-layout">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.fullscreenLayout', { default: 'Fullscreen Player Layout' })}</span>
+            <button type="button" class="btn-reset-small" on:click={resetFullscreenLayout}>
+              <Icon name="refresh-cw" size={12} />
+              <span>{$_('settings.resetAll')}</span>
+            </button>
+          </div>
+          <span class="setting-description">
+            {$_('settings.fullscreenLayoutDesc', { default: 'Rearrange and toggle Fullscreen Player components separately for Desktop and Mobile.' })}
+          </span>
+
+          <div class="sub-setting-block">
+            <span class="token-label">Presets</span>
+            <div class="segmented-pill wrap-pill" style="margin-top: 6px;">
+              {#each fsPresetOptions as preset}
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={$fullscreenLayout.preset === preset.id}
+                  on:click={() => applyFullscreenPreset(preset.id)}
+                >
+                  {preset.label}
+                </button>
+              {/each}
+            </div>
+          </div>
+
+          <div class="sub-setting-block">
+            <span class="token-label">Editing profile</span>
+            <div class="segmented-pill" style="margin-top: 6px;">
+              <button
+                type="button"
+                class="segment-btn"
+                class:active={fsTargetProfile === 'desktop'}
+                on:click={() => (fsTargetProfile = 'desktop')}
+              >
+                <Icon name="monitor" size={14} />Desktop / Tablet
+              </button>
+              <button
+                type="button"
+                class="segment-btn"
+                class:active={fsTargetProfile === 'mobile'}
+                on:click={() => (fsTargetProfile = 'mobile')}
+              >
+                <Icon name="smartphone" size={14} />Mobile
+              </button>
+            </div>
+          </div>
+
+          <div class="fs-options-row">
+            {#if fsTargetProfile === 'desktop'}
+              <div class="sub-setting-block">
+                <span class="token-label">Pane placement</span>
+                <div class="segmented-pill" style="margin-top: 6px;">
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.desktopPaneOrder === 'player-left'} on:click={() => setDesktopPaneOrder('player-left')}>Player Left</button>
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.desktopPaneOrder === 'player-right'} on:click={() => setDesktopPaneOrder('player-right')}>Player Right</button>
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.desktopPaneOrder === 'centered'} on:click={() => setDesktopPaneOrder('centered')}>Centered</button>
+                </div>
+              </div>
+            {:else}
+              <div class="sub-setting-block">
+                <span class="token-label">Lyrics &amp; Queue bar</span>
+                <div class="segmented-pill" style="margin-top: 6px;">
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.mobileDockPlacement === 'bottom'} on:click={() => setMobileDockPlacement('bottom')}>Bottom dock</button>
+                  <button type="button" class="segment-btn" class:active={$fullscreenLayout.mobileDockPlacement === 'header'} on:click={() => setMobileDockPlacement('header')}>Top header</button>
+                </div>
+              </div>
+            {/if}
+
+            <div class="sub-setting-block">
+              <span class="token-label">Alignment</span>
+              <div class="segmented-pill" style="margin-top: 6px;">
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileAlignment : $fullscreenLayout.desktopAlignment) === 'left'}
+                  on:click={() => fsTargetProfile === 'mobile' ? setMobileAlignment('left') : setDesktopAlignment('left')}
+                >
+                  Left
+                </button>
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileAlignment : $fullscreenLayout.desktopAlignment) === 'center'}
+                  on:click={() => fsTargetProfile === 'mobile' ? setMobileAlignment('center') : setDesktopAlignment('center')}
+                >
+                  Center
+                </button>
+              </div>
+            </div>
+
+            <div class="sub-setting-block">
+              <span class="token-label">Artwork size</span>
+              <div class="segmented-pill" style="margin-top: 6px;">
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileArtworkSize : $fullscreenLayout.desktopArtworkSize) === 'small'}
+                  on:click={() => setArtworkSize(fsTargetProfile, 'small')}
+                >
+                  Small
+                </button>
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileArtworkSize : $fullscreenLayout.desktopArtworkSize) === 'medium'}
+                  on:click={() => setArtworkSize(fsTargetProfile, 'medium')}
+                >
+                  Medium
+                </button>
+                <button
+                  type="button"
+                  class="segment-btn"
+                  class:active={(fsTargetProfile === 'mobile' ? $fullscreenLayout.mobileArtworkSize : $fullscreenLayout.desktopArtworkSize) === 'large'}
+                  on:click={() => setArtworkSize(fsTargetProfile, 'large')}
+                >
+                  Large
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="fs-reorder-card">
+            <SettingReorderList
+              items={fsReorderItems}
+              title={fsTargetProfile === 'mobile' ? 'Mobile block order' : 'Desktop block order'}
+              description="Drag or use arrows to rearrange Fullscreen Player sections. Playback controls stay enabled."
+              hideIdBadge={true}
+              lockedIds={['controls']}
+              on:change={handleFsBlocksChange}
+              on:reset={resetFullscreenLayout}
+            />
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
         <!-- ── Animations ── -->
         <div class="inner-section">
           <span class="setting-title">{$_('settings.animations')}</span>
@@ -734,6 +1325,190 @@
     transition: background var(--transition-fast);
   }
   .btn-add-color:hover { background: var(--accent-hover); }
+
+  .screen-tier-badge {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .sub-setting-block {
+    margin-top: 12px;
+  }
+
+  .wrap-pill {
+    flex-wrap: wrap;
+  }
+
+  .font-specimen {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .font-specimen-title {
+    font-family: var(--font-ui);
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .font-specimen-sub {
+    font-family: var(--font-lyrics, var(--font-ui));
+    font-size: calc(0.85rem * var(--lyrics-scale, 1));
+    color: var(--text-secondary);
+  }
+
+  .font-error-msg {
+    display: block;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--error-color, #f15e6c);
+  }
+
+  .custom-font-list {
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .custom-font-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+  }
+
+  .custom-font-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .custom-font-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .custom-font-info {
+    font-size: 11px;
+    color: var(--text-subdued);
+  }
+
+  .custom-font-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .font-apply-btn {
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: var(--bg-base);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .font-apply-btn.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #fff);
+  }
+
+  .font-delete-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-subdued);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .font-delete-btn:hover {
+    color: var(--error-color, #f15e6c);
+    border-color: var(--error-color, #f15e6c);
+  }
+
+  .slider-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .slider-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .slider-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .slider-val {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .slider-field input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent-primary);
+  }
+
+  .fs-options-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 16px;
+  }
+
+  .fs-reorder-card {
+    margin-top: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  :global(html.layout-mobile) .font-apply-btn,
+  :global(html.layout-mobile) .font-delete-btn {
+    min-height: 40px;
+    min-width: 40px;
+  }
 
   .section-header-row {
     display: flex;

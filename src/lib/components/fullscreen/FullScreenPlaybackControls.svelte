@@ -25,6 +25,8 @@
   import { formatDuration } from "$lib/api/tauri";
   import { appSettings } from "$lib/stores/settings";
 
+  export let part: "all" | "scrubber" | "controls" = "all";
+
   let isSeeking = false;
   let seekPos = 0;
   let seekStartSecs = 0;
@@ -157,7 +159,8 @@
   }
 </script>
 
-<div class="desktop-playback-area">
+<div class="desktop-playback-area" class:part-only={part !== "all"}>
+  {#if part === "all" || part === "scrubber"}
   <div class="desktop-progress-container">
     <div
       class="desktop-progress-bar"
@@ -216,7 +219,9 @@
       <span>{formatDuration($duration)}</span>
     </div>
   </div>
+  {/if}
 
+  {#if part === "all" || part === "controls"}
   <div class="desktop-controls">
     <button
       class="control-btn"
@@ -304,6 +309,7 @@
       <div class="volume-thumb" style="left: {$volume * 100}%"></div>
     </div>
   </div>
+  {/if}
 </div>
 
 <style>

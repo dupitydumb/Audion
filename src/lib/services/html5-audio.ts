@@ -180,9 +180,9 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
         audio.src = resolvedPath;
         audio.volume = volume;
 
-        // set currentTime BEFORE play() so the browser begins decoding from the correct position
+        // Apply startTime safely once metadata is loaded (or immediately if already ready) (FE-15)
         if (startTime > 0) {
-            audio.currentTime = startTime;
+            applyStartTimeSafely(audio, startTime, seq);
         }
 
         // Wrap play in a handler to catch AbortError (common with rapid skipping) and CORS rejections on crossOrigin="anonymous" streams
@@ -416,9 +416,8 @@ export async function html5SwapPreload(trackId: string | number | null, volume: 
     const canUseEq = nextPath ? canUseHtml5EqForPath(nextPath) : false;
     const useGraph = (eqEnabled && canUseEq) || (nextPath ? replayGainNeedsGraph(nextPath) : false);
 
-    if (useGraph) {
+    if (useGraph && await ensureHtml5AudioContextRunning()) {
         ensureHtml5EqGraph(html5Audio);
-        await resumeHtml5AudioContext();
     } else {
         if (html5AudioSourceNode) {
             cleanupHtml5EqGraph();
@@ -507,20 +506,12 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
     cleanupFadeout();
     cleanupHlsMseSession();
 
-    // 1. Move current primary audio to fadeout
-    fadeoutAudio = html5Audio;
-    fadeoutDashPlayer = dashPlayer;
-    fadeoutSourceNode = html5AudioSourceNode;
-    html5AudioSourceNode = null;
-    html5AudioSourceElement = null;
-
-    // 2. Promote preload to primary
+    // Snapshot preload candidate before touching the currently playing element (FE-04)
+    const candidateAudio = preloadAudio;
+    const candidateDash = preloadDashPlayer;
     const wasPreloadDash = isPreloadDash;
-    html5Audio = preloadAudio;
-    dashPlayer = preloadDashPlayer;
-
     const nextPath = preloadPath;
-    html5SetTrackReplayGain(preloadReplayGainDb);
+    const nextReplayGainDb = preloadReplayGainDb;
 
     // Clear preload slots
     preloadAudio = null;
@@ -540,35 +531,49 @@ export async function html5StartCrossfade(trackId: string | number | null, targe
         canplayFallbackTimer = null;
     }
 
+    candidateAudio.volume = 0;
+
+    // 1. Start play on candidate FIRST so failures never destroy the outgoing playing track (FE-04)
+    try {
+        if (wasPreloadDash && candidateDash) {
+            candidateDash.play();
+        } else {
+            await candidateAudio.play();
+        }
+    } catch (err) {
+        console.error('[Html5Audio] Crossfade start play failed:', err);
+        try { clearAudioElementSource(candidateAudio); } catch (_) {}
+        if (candidateDash) {
+            try { candidateDash.destroy(); } catch (_) {}
+        }
+        return false;
+    }
+
+    // 2. Move current primary audio to fadeout and promote candidate
+    fadeoutAudio = html5Audio;
+    fadeoutDashPlayer = dashPlayer;
+    fadeoutSourceNode = html5AudioSourceNode;
+    html5AudioSourceNode = null;
+    html5AudioSourceElement = null;
+
+    html5Audio = candidateAudio;
+    dashPlayer = candidateDash;
+    html5SetTrackReplayGain(nextReplayGainDb);
+
     // Set up listeners on the new primary audio element
     setupHtml5AudioListeners(html5Audio);
 
     // Initial volumes for transition
     activeTargetVolume = targetVolume;
     const startVolume = fadeoutAudio ? fadeoutAudio.volume : targetVolume;
-    html5Audio.volume = 0;
 
-    // 3. Connect new audio to the full WebAudio graph (EQ + ReplayGain + Analyser) if needed
+    // 3. Connect new audio to WebAudio graph ONLY if AudioContext is running (FE-03)
     const eqEnabled = get(equalizer).enabled;
     const canUseEq = nextPath ? canUseHtml5EqForPath(nextPath) : false;
     const useGraph = (eqEnabled && canUseEq) || (nextPath ? replayGainNeedsGraph(nextPath) : false);
 
-    if (useGraph) {
+    if (useGraph && await ensureHtml5AudioContextRunning()) {
         ensureHtml5EqGraph(html5Audio);
-        await resumeHtml5AudioContext();
-    }
-
-    // 4. Start play on the new primary audio
-    try {
-        if (wasPreloadDash && dashPlayer) {
-            dashPlayer.play();
-        } else {
-            await html5Audio.play();
-        }
-    } catch (err) {
-        console.error('[Html5Audio] Crossfade start play failed:', err);
-        cleanupFadeout();
-        return false;
     }
 
     // 5. Volume ramping loop in Javascript (reads live activeTargetVolume so slider changes aren't clobbered)
@@ -659,28 +664,33 @@ export function html5Stop(): void {
 
 /** position is a ratio 0-1 */
 export function html5Seek(positionRatio: number): void {
+    if (!Number.isFinite(positionRatio)) return;
+    const clampedRatio = Math.max(0, Math.min(1, positionRatio));
     if (iosAvPlayerActive) {
         const st = iosAudioGetState();
-        if (st.duration > 0) {
-            iosAudioSeek(positionRatio * st.duration);
+        if (Number.isFinite(st.duration) && st.duration > 0) {
+            iosAudioSeek(clampedRatio * st.duration);
         }
         return;
     }
     const audio = getHtml5Audio();
-    if (audio.duration) {
-        audio.currentTime = positionRatio * audio.duration;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        audio.currentTime = clampedRatio * audio.duration;
     }
 }
 
 /** volume is already converted (logarithmic), not the raw slider value */
 export function html5SetVolume(audioVolume: number): void {
-    activeTargetVolume = audioVolume;
+    if (!Number.isFinite(audioVolume)) return;
+    const clamped = Math.max(0, Math.min(1, audioVolume));
+    activeTargetVolume = clamped;
     if (iosAvPlayerActive) {
-        iosAudioSetVolume(audioVolume);
+        iosAudioSetVolume(clamped);
         return;
     }
     if (!html5Audio) return; // Don't create the element just to set volume (mirrors old guard)
-    html5Audio.volume = crossfadeRampTimer ? audioVolume * crossfadeProgress : audioVolume;
+    const nextVol = crossfadeRampTimer ? clamped * crossfadeProgress : clamped;
+    html5Audio.volume = Math.max(0, Math.min(1, nextVol));
 }
 
 export function html5SetEq(state: EqualizerState): void {
@@ -730,8 +740,8 @@ export function html5GetState(): { position: number; duration: number; isPlaying
     const audio = html5Audio;
     if (!audio) return { position: 0, duration: 0, isPlaying: false };
     return {
-        position: audio.currentTime,
-        duration: audio.duration || 0,
+        position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0,
+        duration: Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0,
         isPlaying: !audio.paused && !audio.ended,
     };
 }
@@ -996,6 +1006,7 @@ function recreateHtml5AudioElement(): HTMLAudioElement {
 function setupHtml5AudioListeners(audio: HTMLAudioElement): void {
     audio.addEventListener('ended', () => {
         if (audio !== html5Audio) return;
+        if (!audio.getAttribute('src') && !audio.src) return;
         clearStallWatchdog();
         registeredCallbacks?.onBufferingChange?.(false);
         registeredCallbacks?.onEnded();
@@ -1139,9 +1150,24 @@ function switchStreamToDirectNoCors(
     }
     directAudio.volume = volume;
     if (startTime > 0) {
-        directAudio.currentTime = startTime;
+        applyStartTimeSafely(directAudio, startTime, html5PlaySeq);
     }
     return directAudio;
+}
+
+function applyStartTimeSafely(audio: HTMLAudioElement, startTime: number, seq: number): void {
+    if (!Number.isFinite(startTime) || startTime <= 0) return;
+    if (audio.readyState >= 1) {
+        audio.currentTime = startTime;
+        return;
+    }
+    const onLoadedMetadata = () => {
+        if (seq !== html5PlaySeq) return;
+        try {
+            audio.currentTime = startTime;
+        } catch (_) {}
+    };
+    audio.addEventListener('loadedmetadata', onLoadedMetadata, { once: true });
 }
 
 function canUseHtml5EqForPath(path: string): boolean {
@@ -1409,6 +1435,7 @@ function applyHtml5EqState(state: EqualizerState): void {
         // to a neutral peaking response at unity when disabled
         if (!state.enabled || !band.enabled) {
             if (GAINLESS_FILTERS.has(band.filterType) && filter.type !== 'peaking') {
+                filter.type = 'peaking';
             }
         }
     }
@@ -1886,52 +1913,53 @@ function cleanupAutomix(): void {
         try { automixFadeinFilter.disconnect(); } catch (_) {}
         automixFadeinFilter = null;
     }
-    if (automixFadeoutAudioContext) {
-        try { automixFadeoutAudioContext.close(); } catch (_) {}
-        automixFadeoutAudioContext = null;
+    // Restore primary source node to EQ chain / destination if still active on shared context
+    if (html5AudioSourceNode && html5AudioContext) {
+        try {
+            html5AudioSourceNode.disconnect();
+            const firstNode = html5EqFilters[0] ?? html5ReplayGainNode ?? html5EqGainNode ?? html5AudioContext.destination;
+            html5AudioSourceNode.connect(firstNode);
+        } catch (_) {}
     }
-    if (automixFadeinAudioContext) {
-        try { automixFadeinAudioContext.close(); } catch (_) {}
-        automixFadeinAudioContext = null;
-    }
+    automixFadeoutAudioContext = null;
+    automixFadeinAudioContext = null;
 }
 
-async function setupAutomixCrossfade(fadeoutAudio: HTMLAudioElement | null, fadeinAudio: HTMLAudioElement | null): Promise<void> {
-    if (!fadeoutAudio || !fadeinAudio) return;
-    
+async function setupAutomixCrossfade(outgoingEl: HTMLAudioElement | null, incomingEl: HTMLAudioElement | null): Promise<void> {
+    if (!outgoingEl || !incomingEl) return;
+
     try {
-        const AudioContextCtor = (window as any).AudioContext || (window as any).webkitAudioContext;
-        if (!AudioContextCtor) return;
+        // Reuse the single shared html5AudioContext and ensure it is running (FE-02)
+        if (!(await ensureHtml5AudioContextRunning()) || !html5AudioContext) return;
+        const ctx = html5AudioContext;
 
-        // Create separate audio contexts for each track's bass filter
-        automixFadeoutAudioContext = new AudioContextCtor();
-        automixFadeinAudioContext = new AudioContextCtor();
-
-        // Create bass filter for fadeout track (low-pass at 150Hz)
-        automixFadeoutFilter = automixFadeoutAudioContext!.createBiquadFilter();
-        automixFadeoutFilter.type = 'lowpass';
+        // Use lowshelf filters so .gain.value actually attenuates bass frequencies (FE-02)
+        automixFadeoutFilter = ctx.createBiquadFilter();
+        automixFadeoutFilter.type = 'lowshelf';
         automixFadeoutFilter.frequency.value = 150;
-        automixFadeoutFilter.Q.value = 0.707;
         automixFadeoutFilter.gain.value = 0;
 
-        // Create bass filter for fadein track (low-pass at 150Hz)
-        automixFadeinFilter = automixFadeinAudioContext!.createBiquadFilter();
-        automixFadeinFilter.type = 'lowpass';
+        automixFadeinFilter = ctx.createBiquadFilter();
+        automixFadeinFilter.type = 'lowshelf';
         automixFadeinFilter.frequency.value = 150;
-        automixFadeinFilter.Q.value = 0.707;
         automixFadeinFilter.gain.value = 0;
 
-        // Connect fadeout audio element to its filter chain
-        const fadeoutSource = automixFadeoutAudioContext!.createMediaElementSource(fadeoutAudio);
-        fadeoutSource.connect(automixFadeoutFilter);
-        automixFadeoutFilter.connect(automixFadeoutAudioContext!.destination);
+        // Reuse existing MediaElementAudioSourceNode if already bound to avoid InvalidStateError (FE-02)
+        const outSource = fadeoutSourceNode ?? ctx.createMediaElementSource(outgoingEl);
+        fadeoutSourceNode = outSource;
+        try { outSource.disconnect(); } catch (_) {}
+        outSource.connect(automixFadeoutFilter);
+        automixFadeoutFilter.connect(ctx.destination);
 
-        // Connect fadein audio element to its filter chain
-        const fadeinSource = automixFadeinAudioContext!.createMediaElementSource(fadeinAudio);
-        fadeinSource.connect(automixFadeinFilter);
-        automixFadeinFilter.connect(automixFadeinAudioContext!.destination);
+        const inSource = html5AudioSourceNode ?? ctx.createMediaElementSource(incomingEl);
+        html5AudioSourceNode = inSource;
+        html5AudioSourceElement = incomingEl;
+        try { inSource.disconnect(); } catch (_) {}
+        inSource.connect(automixFadeinFilter);
+        const inTarget = html5EqFilters[0] ?? html5ReplayGainNode ?? html5EqGainNode ?? ctx.destination;
+        automixFadeinFilter.connect(inTarget);
 
-        console.log('[Html5Audio] Automix crossfade setup complete');
+        console.log('[Html5Audio] Automix crossfade setup complete (shared AudioContext, lowshelf)');
     } catch (err) {
         console.error('[Html5Audio] Failed to setup automix crossfade:', err);
         cleanupAutomix();

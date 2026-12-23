@@ -95,7 +95,7 @@ export function addToQueue(tracks: Track[]): void {
 
     const currentIdx = get(queueIndex);
     const userCount = get(userQueueCount);
-    const insertPosition = currentIdx + 1 + userCount;
+    const insertPosition = Math.min(get(queue).length, currentIdx + 1 + userCount);
     const addedCount = tracks.length;
 
     queue.update(q => {
@@ -188,8 +188,11 @@ export function removeFromQueue(index: number): void {
         return newQueue;
     });
 
+    const updatedLen = get(queue).length;
     if (index < currentIdx) {
-        queueIndex.update(i => i - 1);
+        queueIndex.update(i => Math.max(0, i - 1));
+    } else if (currentIdx >= updatedLen) {
+        queueIndex.set(Math.max(0, updatedLen - 1));
     }
 
     const uCount = get(userQueueCount);
@@ -220,6 +223,8 @@ export function removeFromQueue(index: number): void {
         const ptr = sIndices.indexOf(actualCurrentQIdx);
         if (ptr !== -1) {
             shuffledIndex.set(ptr);
+        } else {
+            shuffledIndex.set(Math.max(0, Math.min(get(shuffledIndex), sIndices.length - 1)));
         }
     }
 

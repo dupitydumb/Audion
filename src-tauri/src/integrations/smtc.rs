@@ -204,6 +204,35 @@ fn percent_encode_path(path: &str) -> String {
         .join("/")
 }
 
+pub(crate) fn format_windows_cover_url(raw: &str) -> String {
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return raw.to_string();
+    }
+    let stripped = raw
+        .strip_prefix("file:///")
+        .or_else(|| raw.strip_prefix("file://"))
+        .unwrap_or(raw);
+    let forward = stripped.replace('\\', "/");
+    let trimmed = forward.trim_start_matches('/');
+    let mut encoded = String::with_capacity(trimmed.len() + 8);
+    encoded.push_str("file:///");
+    for ch in trimmed.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            ' ' => encoded.push_str("%20"),
+            '#' => encoded.push_str("%23"),
+            '?' => encoded.push_str("%3F"),
+            _ => encoded.push(ch),
+        }
+    }
+    encoded
+}
+
+pub(crate) fn sanitize_smtc_secs(secs: Option<f64>) -> Option<Duration> {
+    secs.filter(|s| s.is_finite() && *s >= 0.0)
+        .map(Duration::from_secs_f64)
+}
+
 #[cfg(target_os = "windows")]
 fn set_metadata_with_cover(
     controls: &mut MediaControls,
@@ -213,13 +242,7 @@ fn set_metadata_with_cover(
     album: Option<&str>,
     duration: Option<Duration>,
 ) -> Result<(), String> {
-    let cover = raw_cover.map(|raw| {
-        if raw.starts_with("http://") || raw.starts_with("https://") {
-            raw.to_string()
-        } else {
-            format!("file://{}", raw.replace('/', "\\"))
-        }
-    });
+    let cover = raw_cover.map(format_windows_cover_url);
     controls
         .set_metadata(MediaMetadata {
             title: Some(title),
@@ -329,7 +352,7 @@ pub fn smtc_set_metadata(
         title.as_str(),
         artist.as_deref(),
         album.as_deref(),
-        duration_secs.map(Duration::from_secs_f64),
+        sanitize_smtc_secs(duration_secs),
     );
 
     if let Some(dir) = direction.as_deref() {
@@ -362,7 +385,7 @@ pub fn smtc_set_playback(
         None => return Ok(()),
     };
 
-    let progress = position_secs.map(|s| MediaPosition(Duration::from_secs_f64(s)));
+    let progress = sanitize_smtc_secs(position_secs).map(MediaPosition);
 
     let playback = match status.as_str() {
         "playing" => MediaPlayback::Playing { progress },

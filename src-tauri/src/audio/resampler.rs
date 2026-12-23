@@ -85,11 +85,13 @@ impl RubatoResampler {
             return false;
         }
 
-        let frames_read = self.fill_input();
+        let mut frames_read = self.fill_input();
         if self.source.take_seek_flushed() {
             self.output_interleaved.clear();
             self.output_pos = 0;
             self.resampler.reset();
+            // Discard mixed pre/post-seek samples and refill cleanly from the seek target.
+            frames_read = self.fill_input();
         }
         if frames_read == 0 {
             self.done = true;
@@ -149,6 +151,30 @@ impl RubatoResampler {
         }
 
         if frames_read < self.chunk_size {
+            // Flush FFT resampler delay tail with a zero-padded chunk before marking done.
+            let delay_frames = self.resampler.output_delay();
+            if delay_frames > 0 {
+                for ch in &mut self.input_buf {
+                    ch.fill(0.0);
+                }
+                for ch in &mut self.output_buf {
+                    ch.fill(0.0);
+                }
+                let output_frames_max = self.resampler.output_frames_max();
+                if let (Ok(inp), Ok(mut out)) = (
+                    SequentialSliceOfVecs::new(&self.input_buf, self.channels, self.chunk_size),
+                    SequentialSliceOfVecs::new_mut(&mut self.output_buf, self.channels, output_frames_max),
+                ) {
+                    if let Ok((_, tail_frames)) = self.resampler.process_into_buffer(&inp, &mut out, None) {
+                        let keep = tail_frames.min(delay_frames);
+                        for frame in 0..keep {
+                            for ch in 0..self.channels {
+                                self.output_interleaved.push(self.output_buf[ch][frame]);
+                            }
+                        }
+                    }
+                }
+            }
             self.done = true;
         }
 

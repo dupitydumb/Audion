@@ -687,6 +687,7 @@ impl AudioEngine {
             skip_silence_enabled: Arc::clone(&self.skip_silence_enabled),
             automix_enabled,
             automix_intensity,
+            crossfade_curve: self.decision.crossfade_curve_handle(),
             exclusive,
             device_sample_rate: self.device_sample_rate,
             device_channels: self.device_channels,
@@ -784,15 +785,23 @@ impl AudioEngine {
     /// the invariant: clock_now - target_frame == seek position again, exactly as if the
     /// track had been playing from that position all along
     pub fn seek(&mut self, position_fraction: f64) -> Result<(), String> {
+        if !position_fraction.is_finite() {
+            return Err("Invalid seek position".to_string());
+        }
+        let clamped_fraction = position_fraction.clamp(0.0, 1.0);
         let info = self.current_info.as_mut().ok_or("No track loaded")?;
 
         let Some(current) = self.decision.current() else {
-            self.pending_seek_fraction = Some(position_fraction.clamp(0.0, 1.0));
+            self.pending_seek_fraction = Some(clamped_fraction);
             return Ok(());
         };
 
         let duration = info.duration.ok_or("Track duration unknown")?;
-        let pos = Duration::from_secs_f64(duration.as_secs_f64() * position_fraction.clamp(0.0, 1.0));
+        let target_secs = duration.as_secs_f64() * clamped_fraction;
+        if !target_secs.is_finite() || target_secs < 0.0 {
+            return Err("Invalid seek position".to_string());
+        }
+        let pos = Duration::from_secs_f64(target_secs);
 
         let _ = current.handle.seek_tx.send(pos);
 
@@ -826,6 +835,9 @@ impl AudioEngine {
     /// but takes an absolute position in seconds rather than a 0.0-1.0 fraction =>
     /// added for android_auto's jni bridge
     pub fn seek_absolute(&mut self, position_secs: f64) -> Result<(), String> {
+        if !position_secs.is_finite() || position_secs < 0.0 {
+            return Err("Invalid seek position".to_string());
+        }
         let duration = self
             .current_info
             .as_ref()
@@ -833,7 +845,7 @@ impl AudioEngine {
             .ok_or("No track loaded or duration unknown")?;
 
         let duration_secs = duration.as_secs_f64();
-        if duration_secs <= 0.0 {
+        if !duration_secs.is_finite() || duration_secs <= 0.0 {
             return Err("Track duration is zero".to_string());
         }
 
@@ -848,6 +860,9 @@ impl AudioEngine {
     /// GatedSource is already silent, and paused gating takes priority over the
     /// target-frame check either way (see gated.rs), so this never causes it to start early or skip ahead
     pub fn pause(&mut self) {
+        if self.paused_flag.load(Ordering::Relaxed) {
+            return;
+        }
         if let Some(ref mut info) = self.current_info {
             info.offset = Duration::from_secs_f64(info.position_secs());
             info.started = Instant::now();
@@ -1260,7 +1275,12 @@ impl AudioEngine {
         gated_open_result_rx_slot: &mut Receiver<GatedOpenResult>,
     ) -> Result<DeviceList, String> {
         let old_sample_rate = self.device_sample_rate.get() as f64;
-        let old_now = self.gated_clock.now();
+        let was_paused = self.paused_flag.load(Ordering::Relaxed);
+        let old_now = if was_paused {
+            self.paused_at.unwrap_or_else(|| self.gated_clock.now())
+        } else {
+            self.gated_clock.now()
+        };
 
         tracing::info!(
             "[AUDIO] set_output_device: entry — old_sample_rate={}, old_now={}, fading_out={}, decision.current={}",
@@ -1319,8 +1339,10 @@ impl AudioEngine {
             );
             Some((
                 out_slot.handle.path.clone(),
+                out_slot.handle.replay_gain_db(),
                 out_pos,
                 in_slot.handle.path.clone(),
+                in_slot.handle.replay_gain_db(),
                 in_pos,
                 elapsed,
                 fade_out_frames,
@@ -1330,14 +1352,19 @@ impl AudioEngine {
         // case A: the normal single-track snapshot, skipped entirely when mid_crossfade
         // above already found something, since that branch reconstructs current_info
         // itself from the incoming track's own path/position instead
+        let current_rg = self.decision.current().and_then(|s| s.handle.replay_gain_db());
         let snapshot = if mid_crossfade.is_some() {
             None
         } else {
             self.current_info.as_ref().map(|info| {
-                (info.path.clone(), Duration::from_secs_f64(info.position_secs()))
+                let pos = if was_paused {
+                    info.offset
+                } else {
+                    Duration::from_secs_f64(info.position_secs())
+                };
+                (info.path.clone(), current_rg, pos)
             })
         };
-        let was_paused = self.paused_flag.load(Ordering::Relaxed);
         let volume = self.volume;
         let repeat_one = self.repeat_one;
         let replay_gain_enabled = self.replay_gain_enabled.load(Ordering::Relaxed);
@@ -1465,7 +1492,7 @@ impl AudioEngine {
             }
         }
 
-        if let Some((out_path, out_pos_frames, in_path, in_pos_frames, fade_elapsed_frames, fade_total_frames)) = mid_crossfade {
+        if let Some((out_path, out_rg, out_pos_frames, in_path, in_rg, in_pos_frames, fade_elapsed_frames, fade_total_frames)) = mid_crossfade {
             new_engine.pending_track_advanced = false;
             new_engine.pending_seek = None;
             new_engine.pending_seek_fraction = None;
@@ -1501,8 +1528,8 @@ impl AudioEngine {
             // also current_generation and would otherwise be treated as a plain hard-cut resume)
             // and reconstructs each side's fade envelope independently as its own result
             // arrives, in whichever order that happens
-            let out_gen = new_engine.dispatch_gated_open(&out_path, None, Arc::clone(&abort), Some(out_position));
-            let in_gen = new_engine.dispatch_gated_open(&in_path, None, abort, Some(in_position));
+            let out_gen = new_engine.dispatch_gated_open(&out_path, out_rg, Arc::clone(&abort), Some(out_position));
+            let in_gen = new_engine.dispatch_gated_open(&in_path, in_rg, abort, Some(in_position));
             new_engine.current_generation = in_gen;
             new_engine.pending_paused = was_paused;
             new_engine.pending_fade_resume = Some(PendingFadeResume {
@@ -1518,7 +1545,7 @@ impl AudioEngine {
                 out_path, out_position.as_secs_f64(), in_path, in_position.as_secs_f64(),
                 fade_elapsed.as_secs_f64(), fade_total.as_secs_f64(), out_gen, in_gen
             );
-        } else if let Some((path, position)) = snapshot {
+        } else if let Some((path, rg, position)) = snapshot {
             new_engine.pending_track_advanced = false;
             new_engine.pending_seek = None;
             new_engine.pending_seek_fraction = None;
@@ -1550,7 +1577,7 @@ impl AudioEngine {
             // worker.rs's gated_open_result_rx is_play arm calls handle.schedule_now on a
             // matching-generation result, so this only makes current_generation match, so
             // that arm recognizes the result as "play"
-            let generation = new_engine.dispatch_gated_open(&path, None, abort, Some(position));
+            let generation = new_engine.dispatch_gated_open(&path, rg, abort, Some(position));
             new_engine.current_generation = generation;
             new_engine.pending_paused = was_paused;
 

@@ -227,15 +227,20 @@ impl PlaybackStateSync {
             // Offload periodic CPAL output device enumeration from the audio command thread
             // so slow OS driver queries never stall transport commands or auto-crossfades.
             let device_watch_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let device_watch_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (device_watch_tx, device_watch_rx) = crossbeam::channel::bounded::<DeviceList>(1);
             {
                 let device_list_bg = Arc::clone(&device_list_clone);
                 let watch_active_bg = Arc::clone(&device_watch_active);
+                let watch_stop_bg = Arc::clone(&device_watch_stop);
                 let _ = std::thread::Builder::new()
                     .name("audion-device-watch".to_string())
                     .spawn(move || {
                         loop {
                             std::thread::sleep(std::time::Duration::from_millis(2500));
+                            if watch_stop_bg.load(Ordering::Relaxed) {
+                                break;
+                            }
                             // On mobile, OS route-change callbacks (AudioDeviceCallback / AVAudioSession)
                             // already handle device changes; skip polling when idle/paused to save battery.
                             #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -255,8 +260,10 @@ impl PlaybackStateSync {
                                     }
                                 };
                                 if changed {
-                                    if device_watch_tx.try_send(new_list).is_err() {
-                                        // audio command thread exited or channel full
+                                    if let Err(crossbeam::channel::TrySendError::Disconnected(_)) =
+                                        device_watch_tx.try_send(new_list)
+                                    {
+                                        break;
                                     }
                                 }
                             }
@@ -758,11 +765,21 @@ impl PlaybackStateSync {
                                             }
 
                                             let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
-                                            if engine.pending_paused {
-                                                engine.pending_paused = false;
+                                            if engine.repeat_one {
+                                                let _ = slot.handle.repeat_one_tx.send(true);
+                                            }
+                                            if engine.pending_paused || engine.paused_flag.load(Ordering::Relaxed) {
                                                 slot.handle.set_paused(true);
+                                                if let Some(ref out_slot) = engine.fading_out {
+                                                    out_slot.handle.set_paused(true);
+                                                }
                                                 engine.paused_flag.store(true, Ordering::Relaxed);
-                                                engine.paused_at = Some(engine.gated_clock.now());
+                                                if engine.paused_at.is_none() {
+                                                    engine.paused_at = Some(engine.gated_clock.now());
+                                                }
+                                                if engine.pending_fade_resume.is_none() {
+                                                    engine.pending_paused = false;
+                                                }
                                             }
                                             engine.decision.load_current(slot);
                                             publish_engine_telemetry(engine, &buffer_ratios);
@@ -774,6 +791,16 @@ impl PlaybackStateSync {
                                         } else {
                                             handle.schedule_at(start);
                                             handle.schedule_fade_out(start, fade_total_frames);
+                                            if engine.pending_paused || engine.paused_flag.load(Ordering::Relaxed) {
+                                                handle.set_paused(true);
+                                                engine.paused_flag.store(true, Ordering::Relaxed);
+                                                if engine.paused_at.is_none() {
+                                                    engine.paused_at = Some(engine.gated_clock.now());
+                                                }
+                                                if engine.pending_fade_resume.is_none() {
+                                                    engine.pending_paused = false;
+                                                }
+                                            }
                                             engine.fading_out =
                                                 Some(TrackSlot::new(handle, engine.device_sample_rate.get()));
                                         }
@@ -859,6 +886,13 @@ impl PlaybackStateSync {
 
                                     if let Some(ref mut info) = engine.current_info {
                                         info.duration = duration;
+                                    } else if engine.pending_track_advanced {
+                                        engine.current_info = Some(TrackInfo {
+                                            path: handle.path.clone(),
+                                            duration,
+                                            started: Instant::now(),
+                                            offset: Duration::ZERO,
+                                        });
                                     }
 
                                     if engine.pending_track_advanced {
@@ -873,19 +907,27 @@ impl PlaybackStateSync {
                                     }
 
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
+                                    if engine.repeat_one {
+                                        let _ = slot.handle.repeat_one_tx.send(true);
+                                    }
 
+                                    let mut applied_pending_seek = false;
                                     if let Some(frac) = engine.pending_seek_fraction.take() {
-                                        if let Some(dur) = duration {
-                                            let pos = std::time::Duration::from_secs_f64(
-                                                dur.as_secs_f64() * frac.clamp(0.0, 1.0),
-                                            );
-                                            initial_pos_secs = pos.as_secs_f64();
-                                            let _ = slot.handle.seek_tx.send(pos);
-                                            let seek_frames = (initial_pos_secs
-                                                * engine.device_sample_rate.get() as f64)
-                                                .round() as u64;
-                                            let clock_now = engine.gated_clock.now();
-                                            slot.handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                        if frac.is_finite() {
+                                            if let Some(dur) = duration {
+                                                let target_secs = dur.as_secs_f64() * frac.clamp(0.0, 1.0);
+                                                if target_secs.is_finite() && target_secs >= 0.0 {
+                                                    let pos = std::time::Duration::from_secs_f64(target_secs);
+                                                    initial_pos_secs = pos.as_secs_f64();
+                                                    let _ = slot.handle.seek_tx.send(pos);
+                                                    let seek_frames = (initial_pos_secs
+                                                        * engine.device_sample_rate.get() as f64)
+                                                        .round() as u64;
+                                                    let clock_now = engine.gated_clock.now();
+                                                    slot.handle.schedule_at(clock_now.saturating_sub(seek_frames));
+                                                    applied_pending_seek = true;
+                                                }
+                                            }
                                         }
                                     }
 
@@ -911,7 +953,7 @@ impl PlaybackStateSync {
                                     engine.decision.load_current(slot);
                                     publish_engine_telemetry(engine, &buffer_ratios);
 
-                                    if !started_paused {
+                                    if !started_paused || applied_pending_seek {
                                         emit(AudioEvent::StateChanged {
                                             position: initial_pos_secs,
                                         });
@@ -928,6 +970,9 @@ impl PlaybackStateSync {
                                     // decision.next_slot is the state to check if something is preloaded
                                     let duration = handle.duration;
                                     let slot = TrackSlot::new(handle, engine.device_sample_rate.get());
+                                    if engine.repeat_one {
+                                        let _ = slot.handle.repeat_one_tx.send(true);
+                                    }
                                     engine.decision.load_next(slot, result.generation);
 
                                     // defensive :
@@ -1041,6 +1086,8 @@ impl PlaybackStateSync {
                     }
                 }
             }})); // closes: loop, AssertUnwindSafe closure, catch_unwind
+
+            device_watch_stop.store(true, Ordering::Relaxed);
 
             match result {
                 // rx disconnected (app shutting down) or an explicit break: exit for real.

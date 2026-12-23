@@ -54,13 +54,7 @@ fn pick_exact_config(
         if sample_rate < range.min_sample_rate() || sample_rate > range.max_sample_rate() {
             continue;
         }
-        let rank = match range.sample_format() {
-            cpal::SampleFormat::F32 => 0,
-            cpal::SampleFormat::I32 => 1,
-            cpal::SampleFormat::I16 => 2,
-            cpal::SampleFormat::U8 => 9,
-            _ => 5,
-        };
+        let rank = sample_format_rank(range.sample_format());
         let Some(cfg) = range.try_with_sample_rate(sample_rate) else {
             continue;
         };
@@ -102,15 +96,38 @@ pub fn open_exclusive(
             buffer_size: cpal::BufferSize::Default,
         })
         .with_sample_format(cfg.sample_format())
+        .with_error_callback(super::shared::on_stream_error)
         .open_stream()
         .map_err(|e| format!("Exclusive open of '{}' failed: {}", device_id, e))?;
 
     let negotiated = NegotiatedFormat {
         sample_rate,
         channels,
-        sample_format: format!("{:?}", cfg.sample_format()).to_ascii_lowercase(),
+        sample_format: canonical_sample_format_label(cfg.sample_format()).to_string(),
     };
     Ok((sink, negotiated))
+}
+
+pub(crate) fn sample_format_rank(fmt: cpal::SampleFormat) -> u8 {
+    match fmt {
+        cpal::SampleFormat::F32 => 0,
+        cpal::SampleFormat::I32 => 1,
+        cpal::SampleFormat::I24 => 2,
+        cpal::SampleFormat::I16 => 3,
+        cpal::SampleFormat::U8 => 9,
+        _ => 5,
+    }
+}
+
+pub(crate) fn canonical_sample_format_label(fmt: cpal::SampleFormat) -> &'static str {
+    match fmt {
+        cpal::SampleFormat::F32 => "f32le",
+        cpal::SampleFormat::I32 => "s32le",
+        cpal::SampleFormat::I24 => "s24le",
+        cpal::SampleFormat::I16 => "s16le",
+        cpal::SampleFormat::U8 => "u8",
+        _ => "pcm",
+    }
 }
 
 #[cfg(test)]

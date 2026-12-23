@@ -68,11 +68,14 @@ export function destroyAudioBackend(): void {
     cleanupSmtcIntegration();
 }
 
-// Wire up media-session action delegates
+// Wire up media-session action delegates (explicit resume/pause/seek for FE-06 & FE-07)
 registerMediaSessionActions(
     () => void previousTrack(),
     () => void togglePlay(),
     () => nextTrack(),
+    () => void resume(),
+    () => void pause(),
+    (fraction: number) => void seek(fraction),
 );
 
 // SMTC action delegates
@@ -193,6 +196,7 @@ export async function initAudioBackend(): Promise<void> {
                     addToast(`USB DAC connected: ${name || 'External DAC'}`, 'info', 4000);
                 }
             } else if (eventType === 'removed' && get(appSettings).pauseOnDisconnect && get(isPlaying)) {
+                void pause();
                 addToast(`${name || kind} disconnected — playback paused`, 'info', 3500);
             }
         };
@@ -378,6 +382,7 @@ export async function initAudioBackend(): Promise<void> {
 
     // Subscribe to volume changes to keep backends in sync
     audioBackendUnsubscribers.push(volume.subscribe((val) => {
+        if (get(activeBackend) === 'remote') return;
         const audioVol = sliderToAudioVolume(val);
 
         html5SetVolume(audioVol);

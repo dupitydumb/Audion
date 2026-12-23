@@ -38,6 +38,48 @@ export type PageTransition = 'none' | 'fade' | 'slide' | 'scale';
 export type VisualizationMode = 'none' | 'bars' | 'wave' | 'blur-pulse';
 export type TransitionSpeed = 'slow' | 'normal' | 'fast';
 
+export type FontPresetId = 'inter' | 'system' | 'rounded' | 'serif' | 'mono' | 'custom';
+export type LetterSpacingPreset = 'tight' | 'normal' | 'wide';
+
+export interface TypographyConfig {
+    uiFont: FontPresetId;
+    customUiFontId: string | null;
+    customUiFontFamily: string | null;
+    lyricsFont: 'inherit' | FontPresetId;
+    customLyricsFontId: string | null;
+    customLyricsFontFamily: string | null;
+    monoFont: 'system' | 'custom';
+    customMonoFontId: string | null;
+    customMonoFontFamily: string | null;
+    /** 0.85 .. 1.20 UI root font scale multiplier */
+    fontScale: number;
+    /** 0.80 .. 1.35 lyrics font scale multiplier */
+    lyricsScale: number;
+    letterSpacing: LetterSpacingPreset;
+}
+
+export type CornerStyle = 'sharp' | 'rounded' | 'pill';
+export type UiDensity = 'compact' | 'comfortable' | 'spacious';
+export type CoverShape = 'square' | 'rounded' | 'circle' | 'vinyl';
+export type GridDensity = 'auto' | 'compact' | 'comfortable' | 'large';
+
+export interface SurfaceConfig {
+    cornerStyle: CornerStyle;
+    density: UiDensity;
+    /** 0 .. 100 percentage multiplier for backdrop blur intensity */
+    glassIntensity: number;
+    coverShape: CoverShape;
+    gridDensity: GridDensity;
+}
+
+export const FONT_PRESET_STACKS: Record<Exclude<FontPresetId, 'custom'>, string> = {
+    inter: "'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
+    system: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+    rounded: "'SF Pro Rounded', 'Hiragino Maru Gothic ProN', 'Quicksand', 'Nunito', ui-rounded, 'Segoe UI', Roboto, sans-serif",
+    serif: "'New York', 'Iowan Old Style', 'Georgia', 'Cambria', 'Times New Roman', serif",
+    mono: "'SF Mono', 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, Menlo, Consolas, monospace",
+};
+
 export interface AnimationConfig {
     /** Force-disable all animations (overrides everything) */
     reducedMotion: boolean;
@@ -72,6 +114,8 @@ export interface ThemeState {
     customColors: CustomColors;
     background: BackgroundConfig;
     animation: AnimationConfig;
+    typography: TypographyConfig;
+    surface: SurfaceConfig;
     /** Allow custom JS in theme/skin packages — only for locally loaded skins */
     allowCustomJs: boolean;
     /** Custom JS script from current theme/skin */
@@ -100,6 +144,29 @@ const defaultAnimation: AnimationConfig = {
     hoverScale: true,
     accentPulse: true,
     transitionSpeed: 'normal',
+};
+
+export const defaultTypography: TypographyConfig = {
+    uiFont: 'inter',
+    customUiFontId: null,
+    customUiFontFamily: null,
+    lyricsFont: 'inherit',
+    customLyricsFontId: null,
+    customLyricsFontFamily: null,
+    monoFont: 'system',
+    customMonoFontId: null,
+    customMonoFontFamily: null,
+    fontScale: 1,
+    lyricsScale: 1,
+    letterSpacing: 'normal',
+};
+
+export const defaultSurface: SurfaceConfig = {
+    cornerStyle: 'rounded',
+    density: 'comfortable',
+    glassIntensity: 65,
+    coverShape: 'rounded',
+    gridDensity: 'auto',
 };
 
 const defaultBackground: BackgroundConfig = {
@@ -146,6 +213,8 @@ const defaultTheme: ThemeState = {
     customColors: defaultCustomColors,
     background: defaultBackground,
     animation: defaultAnimation,
+    typography: defaultTypography,
+    surface: defaultSurface,
     allowCustomJs: false,
     customCss: '',
     matchPlayerToArt: false,
@@ -170,6 +239,8 @@ function loadTheme(): ThemeState {
                 customColors: { ...defaultCustomColors, ...(parsed.customColors ?? {}) },
                 background: { ...defaultBackground, ...(parsed.background ?? {}) },
                 animation: { ...defaultAnimation, ...(parsed.animation ?? {}) },
+                typography: { ...defaultTypography, ...(parsed.typography ?? {}) },
+                surface: { ...defaultSurface, ...(parsed.surface ?? {}) },
                 customCss: typeof parsed.customCss === 'string' ? parsed.customCss : '',
                 schemes: parsed.schemes && typeof parsed.schemes === 'object' ? parsed.schemes : undefined,
             };
@@ -272,6 +343,53 @@ function createThemeStore() {
             });
         },
 
+        setTypography(cfg: Partial<TypographyConfig>) {
+            update(state => {
+                const next: TypographyConfig = {
+                    ...state.typography,
+                    ...cfg,
+                };
+                next.fontScale = Math.min(1.2, Math.max(0.85, Number(next.fontScale) || 1));
+                next.lyricsScale = Math.min(1.35, Math.max(0.8, Number(next.lyricsScale) || 1));
+                const newState = { ...state, typography: next };
+                saveTheme(newState);
+                applyTypographyVars(newState.typography);
+                return newState;
+            });
+        },
+
+        resetTypography() {
+            update(state => {
+                const newState = { ...state, typography: { ...defaultTypography } };
+                saveTheme(newState);
+                applyTypographyVars(newState.typography);
+                return newState;
+            });
+        },
+
+        setSurface(cfg: Partial<SurfaceConfig>) {
+            update(state => {
+                const next: SurfaceConfig = {
+                    ...state.surface,
+                    ...cfg,
+                };
+                next.glassIntensity = Math.min(100, Math.max(0, Math.round(Number(next.glassIntensity ?? 65))));
+                const newState = { ...state, surface: next };
+                saveTheme(newState);
+                applySurfaceVars(newState.surface);
+                return newState;
+            });
+        },
+
+        resetSurface() {
+            update(state => {
+                const newState = { ...state, surface: { ...defaultSurface } };
+                saveTheme(newState);
+                applySurfaceVars(newState.surface);
+                return newState;
+            });
+        },
+
         setAllowCustomJs(allow: boolean) {
             update(state => {
                 const newState = { ...state, allowCustomJs: allow };
@@ -335,7 +453,15 @@ function createThemeStore() {
         },
 
         /** Apply a full theme/skin package */
-        applyPackage(pkg: Partial<ThemeState> & { name?: string; author?: string; description?: string }) {
+        applyPackage(
+            pkg: Partial<Omit<ThemeState, 'typography' | 'surface'>> & {
+                typography?: Partial<TypographyConfig>;
+                surface?: Partial<SurfaceConfig>;
+                name?: string;
+                author?: string;
+                description?: string;
+            }
+        ) {
             update(state => {
                 const newState: ThemeState = {
                     ...state,
@@ -346,6 +472,8 @@ function createThemeStore() {
                     customColors: { ...defaultCustomColors, ...(pkg.customColors ?? {}) },
                     background: { ...defaultBackground, ...(pkg.background ?? {}) },
                     animation: { ...defaultAnimation, ...(pkg.animation ?? {}) },
+                    typography: pkg.typography ? { ...state.typography, ...pkg.typography } : state.typography,
+                    surface: pkg.surface ? { ...state.surface, ...pkg.surface } : state.surface,
                     // never let a package override allowCustomJs — user controls that
                     allowCustomJs: state.allowCustomJs,
                     // likewise: matching the player bar to cover art is a local
@@ -393,6 +521,10 @@ export interface AudioThemePackage {
     /** background.value is always '' for image/video (paths are machine-local) */
     background: BackgroundConfig;
     animation: AnimationConfig;
+    /** Optional portable typography settings (custom font binaries are omitted on export) */
+    typography?: Partial<TypographyConfig>;
+    /** Optional portable surface settings (corners, density, glass, cover shape, grid density) */
+    surface?: Partial<SurfaceConfig>;
     /**
      * Optional JS effect script.  Receives (canvas, ctx, accent) and must
      * return a cleanup function.  Only runs when ThemeState.allowCustomJs === true.
@@ -415,6 +547,12 @@ const VALID_MODES: ThemeMode[] = ['dark', 'light', 'system'];
 const VALID_TRANSITIONS: PageTransition[] = ['none', 'fade', 'slide', 'scale'];
 const VALID_VIZ: VisualizationMode[] = ['none', 'bars', 'wave', 'blur-pulse'];
 const VALID_SPEEDS: TransitionSpeed[] = ['slow', 'normal', 'fast'];
+const VALID_FONT_PRESETS: FontPresetId[] = ['inter', 'system', 'rounded', 'serif', 'mono', 'custom'];
+const VALID_LETTER_SPACING: LetterSpacingPreset[] = ['tight', 'normal', 'wide'];
+const VALID_CORNERS: CornerStyle[] = ['sharp', 'rounded', 'pill'];
+const VALID_DENSITIES: UiDensity[] = ['compact', 'comfortable', 'spacious'];
+const VALID_COVER_SHAPES: CoverShape[] = ['square', 'rounded', 'circle', 'vinyl'];
+const VALID_GRID_DENSITIES: GridDensity[] = ['auto', 'compact', 'comfortable', 'large'];
 
 function isHex(s: unknown): s is string {
     return typeof s === 'string' && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(s);
@@ -479,6 +617,44 @@ export function parseSkinPackage(raw: unknown): SkinPackage {
     const customJs = typeof r.customJs === 'string' && r.customJs.trim() ? r.customJs : undefined;
     const customCss = typeof r.customCss === 'string' && r.customCss.trim() ? r.customCss : undefined;
 
+    // optional portable typography
+    let typography: Partial<TypographyConfig> | undefined;
+    if (typeof r.typography === 'object' && r.typography !== null) {
+        const t = r.typography as Record<string, unknown>;
+        const parsedTypo: Partial<TypographyConfig> = {};
+        if (VALID_FONT_PRESETS.includes(t.uiFont as FontPresetId) && t.uiFont !== 'custom') {
+            parsedTypo.uiFont = t.uiFont as FontPresetId;
+        }
+        if (t.lyricsFont === 'inherit' || (VALID_FONT_PRESETS.includes(t.lyricsFont as FontPresetId) && t.lyricsFont !== 'custom')) {
+            parsedTypo.lyricsFont = t.lyricsFont as TypographyConfig['lyricsFont'];
+        }
+        if (typeof t.fontScale === 'number' && Number.isFinite(t.fontScale)) {
+            parsedTypo.fontScale = Math.min(1.2, Math.max(0.85, t.fontScale));
+        }
+        if (typeof t.lyricsScale === 'number' && Number.isFinite(t.lyricsScale)) {
+            parsedTypo.lyricsScale = Math.min(1.35, Math.max(0.8, t.lyricsScale));
+        }
+        if (VALID_LETTER_SPACING.includes(t.letterSpacing as LetterSpacingPreset)) {
+            parsedTypo.letterSpacing = t.letterSpacing as LetterSpacingPreset;
+        }
+        if (Object.keys(parsedTypo).length > 0) typography = parsedTypo;
+    }
+
+    // optional portable surface tokens
+    let surface: Partial<SurfaceConfig> | undefined;
+    if (typeof r.surface === 'object' && r.surface !== null) {
+        const s = r.surface as Record<string, unknown>;
+        const parsedSurface: Partial<SurfaceConfig> = {};
+        if (VALID_CORNERS.includes(s.cornerStyle as CornerStyle)) parsedSurface.cornerStyle = s.cornerStyle as CornerStyle;
+        if (VALID_DENSITIES.includes(s.density as UiDensity)) parsedSurface.density = s.density as UiDensity;
+        if (typeof s.glassIntensity === 'number' && Number.isFinite(s.glassIntensity)) {
+            parsedSurface.glassIntensity = Math.min(100, Math.max(0, Math.round(s.glassIntensity)));
+        }
+        if (VALID_COVER_SHAPES.includes(s.coverShape as CoverShape)) parsedSurface.coverShape = s.coverShape as CoverShape;
+        if (VALID_GRID_DENSITIES.includes(s.gridDensity as GridDensity)) parsedSurface.gridDensity = s.gridDensity as GridDensity;
+        if (Object.keys(parsedSurface).length > 0) surface = parsedSurface;
+    }
+
     // Multi-scheme parsing (Spicetify-style)
     const schemes: Record<string, SkinScheme> = {};
     if (typeof r.schemes === 'object' && r.schemes !== null) {
@@ -519,6 +695,8 @@ export function parseSkinPackage(raw: unknown): SkinPackage {
         customColors: cc,
         background: bg,
         animation: anim,
+        typography,
+        surface,
         customJs,
         customCss,
         activeScheme,
@@ -549,6 +727,14 @@ export function exportSkinPackage(state: ThemeState, name: string, author?: stri
         customColors: { ...state.customColors },
     };
 
+    const portableTypography: Partial<TypographyConfig> = {
+        uiFont: state.typography.uiFont === 'custom' ? 'inter' : state.typography.uiFont,
+        lyricsFont: state.typography.lyricsFont === 'custom' ? 'inherit' : state.typography.lyricsFont,
+        fontScale: state.typography.fontScale,
+        lyricsScale: state.typography.lyricsScale,
+        letterSpacing: state.typography.letterSpacing,
+    };
+
     return {
         version: AUDIOSKIN_VERSION,
         name: name.trim() || state.skinName || 'My Skin',
@@ -559,6 +745,8 @@ export function exportSkinPackage(state: ThemeState, name: string, author?: stri
         customColors: { ...state.customColors },
         background: bg,
         animation: { ...state.animation },
+        typography: portableTypography,
+        surface: { ...state.surface },
         customJs: state.customJs,
         customCss: state.customCss || undefined,
         activeScheme: activeSchemeName,
@@ -809,6 +997,10 @@ export function applyTheme(state: ThemeState): void {
     // Apply animation CSS vars
     applyAnimationVars(state.animation);
 
+    // Apply typography & surface customization vars
+    applyTypographyVars(state.typography);
+    applySurfaceVars(state.surface);
+
     // Apply custom JS overlay effect if allowed
     applyEffect(state.customJs, state.accentColor, state.allowCustomJs);
 
@@ -844,6 +1036,96 @@ export function applyAnimationVars(cfg: AnimationConfig): void {
     root.style.setProperty('--accent-pulse-enabled', cfg.accentPulse && !cfg.reducedMotion ? '1' : '0');
     // Page transition type — read by onNavigate handler in +layout.svelte
     root.setAttribute('data-page-transition', cfg.reducedMotion ? 'none' : cfg.pageTransition);
+}
+
+function resolveFontStack(
+    preset: FontPresetId,
+    customFamily: string | null,
+    fallback: string
+): string {
+    if (preset === 'custom' && customFamily) {
+        const safeFamily = customFamily.replace(/["'\\;{}]/g, '');
+        if (safeFamily) return `'${safeFamily}', ${fallback}`;
+    }
+    return FONT_PRESET_STACKS[preset === 'custom' ? 'inter' : preset] ?? fallback;
+}
+
+export function applyTypographyVars(cfg: TypographyConfig): void {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const merged = { ...defaultTypography, ...cfg };
+
+    const uiStack = resolveFontStack(merged.uiFont, merged.customUiFontFamily, FONT_PRESET_STACKS.inter);
+    const lyricsStack = merged.lyricsFont === 'inherit'
+        ? uiStack
+        : resolveFontStack(merged.lyricsFont, merged.customLyricsFontFamily, uiStack);
+    const monoStack = merged.monoFont === 'custom' && merged.customMonoFontFamily
+        ? resolveFontStack('custom', merged.customMonoFontFamily, FONT_PRESET_STACKS.mono)
+        : FONT_PRESET_STACKS.mono;
+
+    const spacingMap: Record<LetterSpacingPreset, string> = {
+        tight: '-0.015em',
+        normal: 'normal',
+        wide: '0.025em',
+    };
+
+    root.style.setProperty('--font-ui', uiStack);
+    root.style.setProperty('--font-lyrics', lyricsStack);
+    root.style.setProperty('--font-mono', monoStack);
+    root.style.setProperty('--font-scale', String(merged.fontScale));
+    root.style.setProperty('--lyrics-scale', String(merged.lyricsScale));
+    root.style.setProperty('--font-letter-spacing', spacingMap[merged.letterSpacing] ?? 'normal');
+
+    root.style.setProperty('--skin-font-ui', uiStack);
+    root.style.setProperty('--skin-font-lyrics', lyricsStack);
+}
+
+export function applySurfaceVars(cfg: SurfaceConfig): void {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const merged = { ...defaultSurface, ...cfg };
+
+    const radiusMap: Record<CornerStyle, { xs: string; sm: string; md: string; lg: string; xl: string }> = {
+        sharp: { xs: '0px', sm: '2px', md: '3px', lg: '4px', xl: '6px' },
+        rounded: { xs: '2px', sm: '4px', md: '8px', lg: '12px', xl: '16px' },
+        pill: { xs: '4px', sm: '10px', md: '14px', lg: '20px', xl: '26px' },
+    };
+    const r = radiusMap[merged.cornerStyle] ?? radiusMap.rounded;
+    root.style.setProperty('--radius-xs', r.xs);
+    root.style.setProperty('--radius-sm', r.sm);
+    root.style.setProperty('--radius-md', r.md);
+    root.style.setProperty('--radius-lg', r.lg);
+    root.style.setProperty('--radius-xl', r.xl);
+    root.setAttribute('data-corners', merged.cornerStyle);
+
+    const densityMap: Record<UiDensity, { xs: string; sm: string; md: string; lg: string; xl: string; scale: string }> = {
+        compact: { xs: '3px', sm: '6px', md: '12px', lg: '18px', xl: '24px', scale: '0.88' },
+        comfortable: { xs: '4px', sm: '8px', md: '16px', lg: '24px', xl: '32px', scale: '1' },
+        spacious: { xs: '6px', sm: '11px', md: '20px', lg: '30px', xl: '40px', scale: '1.14' },
+    };
+    const d = densityMap[merged.density] ?? densityMap.comfortable;
+    root.style.setProperty('--spacing-xs', d.xs);
+    root.style.setProperty('--spacing-sm', d.sm);
+    root.style.setProperty('--spacing-md', d.md);
+    root.style.setProperty('--spacing-lg', d.lg);
+    root.style.setProperty('--spacing-xl', d.xl);
+    root.style.setProperty('--density-scale', d.scale);
+    root.setAttribute('data-density', merged.density);
+
+    const blurPx = Math.round((merged.glassIntensity / 100) * 28);
+    root.style.setProperty('--glass-blur', `${blurPx}px`);
+    root.style.setProperty('--glass-intensity', String(merged.glassIntensity / 100));
+    root.style.setProperty('--chrome-blur', blurPx > 0 ? `blur(${blurPx}px) saturate(160%)` : 'none');
+
+    const coverRadiusMap: Record<CoverShape, string> = {
+        square: '0px',
+        rounded: r.md,
+        circle: '50%',
+        vinyl: '50%',
+    };
+    root.style.setProperty('--cover-radius', coverRadiusMap[merged.coverShape] ?? r.md);
+    root.setAttribute('data-cover-shape', merged.coverShape);
+    root.setAttribute('data-grid-density', merged.gridDensity);
 }
 
 /** Blob URL cache for image/video backgrounds (revoked on change) */

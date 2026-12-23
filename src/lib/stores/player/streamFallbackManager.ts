@@ -12,6 +12,7 @@ interface ProviderCascadeOptions {
     baseDelayMs?: number;
     maxDelayMs?: number;
     backoffMultiplier?: number;
+    signal?: AbortSignal;
     onProviderAttempt?: (providerIndex: number, attempt: number, error?: Error) => void;
     onProviderExhausted?: (providerIndex: number, error: Error | null) => void;
     onCascadeStep?: (fromProvider: number, toProvider: number | null) => void;
@@ -29,7 +30,32 @@ enum ErrorCode {
     NOT_FOUND = 'NOT_FOUND',            // 404
     UNSUPPORTED = 'UNSUPPORTED',        // codec/format/decoder
     RATE_LIMITED = 'RATE_LIMITED',      // 429
+    ABORTED = 'ABORTED',                // session superseded / user skip
     UNKNOWN = 'UNKNOWN',
+}
+
+function makeAbortError(message = 'Session aborted'): Error {
+    const err = new Error(message);
+    err.name = 'AbortError';
+    return err;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+        return Promise.reject(makeAbortError('Session aborted'));
+    }
+    if (ms <= 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(makeAbortError('Session aborted'));
+        };
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
 }
 
 const FALLBACK_CONFIG = {
@@ -41,6 +67,16 @@ const FALLBACK_CONFIG = {
 
 function classifyError(error: string): ErrorCode {
     const lower = error.toLowerCase();
+
+    // Abort / superseded session errors must never be retried (FE-01)
+    if (
+        lower.includes('session aborted') ||
+        lower.includes('aborterror') ||
+        lower.includes('superseded') ||
+        lower.includes('configurenativeplaybackafterstart returned false')
+    ) {
+        return ErrorCode.ABORTED;
+    }
 
     // HTTP status codes
     if (/\b5\d\d\b/.test(lower)) return ErrorCode.SERVER_ERROR;
@@ -96,11 +132,12 @@ function isRetryableErrorCode(code: ErrorCode): boolean {
         case ErrorCode.SERVER_ERROR:
         case ErrorCode.RATE_LIMITED:
             return true;
-        // Never retry on auth/forbidden/not found/unsupported
+        // Never retry on auth/forbidden/not found/unsupported/aborted
         case ErrorCode.UNAUTHORIZED:
         case ErrorCode.FORBIDDEN:
         case ErrorCode.NOT_FOUND:
         case ErrorCode.UNSUPPORTED:
+        case ErrorCode.ABORTED:
             return false;
         // Default: retry on unknown errors (conservative)
         default:
@@ -132,77 +169,103 @@ class StreamFallbackManager {
         trackId: number,
         url: string,
         primaryFn: () => Promise<T>,
-        fallbackFn: () => Promise<T>
+        fallbackFn: () => Promise<T>,
+        signal?: AbortSignal
     ): Promise<T> {
         const key = this.getKey(trackId, url);
-        const attempt = this.state.attempts.get(key) || 0;
-        const now = Date.now();
+        let attempt = this.state.attempts.get(key) || 0;
 
-        // Check if enough time has passed since last attempt
-        const lastAttempt = this.state.lastAttempt.get(key) || 0;
-        const requiredDelay = this.getDelay(attempt);
-        if (now - lastAttempt < requiredDelay) {
-            // Not enough time passed, wait
-            const waitTime = requiredDelay - (now - lastAttempt);
-            await new Promise(resolve => setTimeout(resolve, waitTime));
+        // Enforce backoff if re-entered externally before cooldown elapsed
+        const prevLastAttempt = this.state.lastAttempt.get(key) || 0;
+        if (prevLastAttempt > 0) {
+            const requiredDelay = this.getDelay(attempt);
+            const elapsed = Date.now() - prevLastAttempt;
+            if (elapsed < requiredDelay) {
+                await sleepAbortable(requiredDelay - elapsed, signal);
+            }
         }
 
-        this.state.lastAttempt.set(key, Date.now());
+        let lastError: unknown;
 
-        // Try primary first
-        try {
-            const result = await primaryFn();
-            // Success - reset counter
-            this.state.attempts.delete(key);
-            this.state.lastAttempt.delete(key);
-            return result;
-        } catch (primaryError) {
-            const errMsg = primaryError instanceof Error ? primaryError.message : String(primaryError);
-
-            // Check if we should retry at all
-            if (attempt >= FALLBACK_CONFIG.maxRetries || !this.isRetryableError(errMsg)) {
+        while (true) {
+            if (signal?.aborted) {
                 this.state.attempts.delete(key);
                 this.state.lastAttempt.delete(key);
-                throw primaryError;
+                throw makeAbortError('Session aborted');
             }
 
-            // Increment attempt counter
-            this.state.attempts.set(key, attempt + 1);
+            this.state.lastAttempt.set(key, Date.now());
+
+            // 1. Initial primary attempt (only on first iteration; subsequent iterations retry after backoff)
+            if (attempt === 0) {
+                try {
+                    const result = await primaryFn();
+                    this.state.attempts.delete(key);
+                    this.state.lastAttempt.delete(key);
+                    return result;
+                } catch (primaryError) {
+                    lastError = primaryError;
+                    const errMsg = primaryError instanceof Error ? primaryError.message : String(primaryError);
+                    if (signal?.aborted || !this.isRetryableError(errMsg)) {
+                        this.state.attempts.delete(key);
+                        this.state.lastAttempt.delete(key);
+                        throw primaryError;
+                    }
+                }
+            }
+
+            if (attempt >= FALLBACK_CONFIG.maxRetries) {
+                this.state.attempts.delete(key);
+                this.state.lastAttempt.delete(key);
+                throw lastError;
+            }
 
             const delay = this.getDelay(attempt);
-            console.log(`[StreamFallback] Attempt ${attempt + 1} failed for track ${trackId}, retrying in ${delay}ms: ${errMsg}`);
+            attempt += 1;
+            this.state.attempts.set(key, attempt);
+            const lastMsg = lastError instanceof Error ? lastError.message : String(lastError);
+            console.log(`[StreamFallback] Attempt ${attempt} failed for track ${trackId}, retrying in ${delay}ms: ${lastMsg}`);
 
-            // Wait for backoff
-            await new Promise(resolve => setTimeout(resolve, delay));
+            await sleepAbortable(delay, signal);
+            if (signal?.aborted) {
+                this.state.attempts.delete(key);
+                this.state.lastAttempt.delete(key);
+                throw makeAbortError('Session aborted');
+            }
 
-            // Retry primary
+            this.state.lastAttempt.set(key, Date.now());
+
+            // 2. Retry primary after single backoff sleep
             try {
                 const result = await primaryFn();
-                // Success - reset counter
                 this.state.attempts.delete(key);
                 this.state.lastAttempt.delete(key);
                 return result;
             } catch (primaryError2) {
+                lastError = primaryError2;
                 const errMsg2 = primaryError2 instanceof Error ? primaryError2.message : String(primaryError2);
-
-                // Check if we should try fallback or continue retrying
-                if (attempt + 1 >= FALLBACK_CONFIG.maxRetries || !this.isRetryableError(errMsg2)) {
+                if (signal?.aborted || !this.isRetryableError(errMsg2)) {
                     this.state.attempts.delete(key);
                     this.state.lastAttempt.delete(key);
                     throw primaryError2;
                 }
+            }
 
-                // Try fallback once
-                try {
-                    const result = await fallbackFn();
-                    // Fallback succeeded - reset counter
+            // 3. Try fallback once for this attempt
+            try {
+                const result = await fallbackFn();
+                this.state.attempts.delete(key);
+                this.state.lastAttempt.delete(key);
+                return result;
+            } catch (fallbackError) {
+                lastError = fallbackError;
+                const fbMsg = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+                if (signal?.aborted || attempt >= FALLBACK_CONFIG.maxRetries || !this.isRetryableError(fbMsg)) {
                     this.state.attempts.delete(key);
                     this.state.lastAttempt.delete(key);
-                    return result;
-                } catch (fallbackError) {
-                    // Both failed - recurse for next attempt
-                    return this.tryWithFallback(trackId, url, primaryFn, fallbackFn);
+                    throw fallbackError;
                 }
+                // Next loop iteration sleeps once for the next backoff tier (no double-sleep)
             }
         }
     }
@@ -223,19 +286,15 @@ class StreamFallbackManager {
             return Math.min(delay, maxDelayMs);
         };
 
+        const signal = cascadeOptions?.signal;
         for (let providerIndex = 0; providerIndex < providers.length; providerIndex++) {
+            if (signal?.aborted) throw makeAbortError('Session aborted');
             const primaryFn = providers[providerIndex];
             const key = `${trackId}:${url}:provider${providerIndex}`;
 
             for (let attempt = 0; attempt <= maxRetries; attempt++) {
+                if (signal?.aborted) throw makeAbortError('Session aborted');
                 const attemptCount = this.state.attempts.get(key) || 0;
-
-                // Backoff logic
-                const lastAttempt = this.state.lastAttempt.get(key) || 0;
-                const requiredDelay = getDelay(attemptCount);
-                if (Date.now() - lastAttempt < requiredDelay) {
-                    await new Promise(r => setTimeout(r, requiredDelay - (Date.now() - lastAttempt)));
-                }
 
                 this.state.lastAttempt.set(key, Date.now());
 
@@ -251,6 +310,12 @@ class StreamFallbackManager {
                     const errMsg = err instanceof Error ? err.message : String(err);
                     const error = err instanceof Error ? err : new Error(String(err));
 
+                    if (signal?.aborted) {
+                        this.state.attempts.delete(key);
+                        this.state.lastAttempt.delete(key);
+                        throw error;
+                    }
+
                     if (attemptCount >= maxRetries || !this.isRetryableError(errMsg)) {
                         this.state.attempts.delete(key);
                         this.state.lastAttempt.delete(key);
@@ -259,7 +324,7 @@ class StreamFallbackManager {
                     }
 
                     this.state.attempts.set(key, attemptCount + 1);
-                    await new Promise(r => setTimeout(r, getDelay(attemptCount)));
+                    await sleepAbortable(getDelay(attemptCount), signal);
                 }
             }
 

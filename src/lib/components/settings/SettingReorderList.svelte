@@ -16,6 +16,8 @@
   export let items: ReorderItem[] = [];
   export let title: string = "Source Priority";
   export let description: string = "Drag to reorder sources or toggle them on and off. Audion searches sources in this order.";
+  export let hideIdBadge: boolean = false;
+  export let lockedIds: string[] = [];
 
   const dispatch = createEventDispatcher<{
     change: { items: ReorderItem[]; raw: string };
@@ -43,6 +45,7 @@
   }
 
   function handleToggle(item: ReorderItem, checked: boolean) {
+    if (lockedIds.includes(item.id)) return;
     item.enabled = checked;
     items = [...items];
     emitChange();
@@ -138,7 +141,9 @@
         <div class="item-info">
           <div class="item-label-row">
             <span class="item-label">{item.label}</span>
-            <span class="item-id-badge">{item.id}</span>
+            {#if !hideIdBadge}
+              <span class="item-id-badge">{item.id}</span>
+            {/if}
           </div>
           {#if item.hint}
             <span class="item-hint">{item.hint}</span>
@@ -173,6 +178,7 @@
         <div class="item-toggle-wrap">
           <SettingToggle
             checked={item.enabled}
+            disabled={lockedIds.includes(item.id)}
             label={$_('settings.toggleSource', { values: { name: item.label }, default: `Enable ${item.label}` })}
             on:change={(e) => handleToggle(item, e.detail)}
           />

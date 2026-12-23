@@ -21,7 +21,7 @@ mod windows_impl {
         TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallWindowProcW, CreateIconIndirect, DefWindowProcW, GetWindowLongPtrW,
+        CallWindowProcW, CreateIconIndirect, DefWindowProcW, DestroyIcon, GetWindowLongPtrW,
         ICONINFO, SetWindowLongPtrW, GWLP_WNDPROC, WM_COMMAND, WNDPROC,
     };
 
@@ -451,8 +451,10 @@ mod windows_impl {
             Some(kind) => {
                 let hicon = create_hicon(kind)?;
                 let alt = HSTRING::from(overlay_alt_text(kind));
-                unsafe { taskbar.SetOverlayIcon(hwnd, hicon, &alt) }
-                    .map_err(|e| format!("SetOverlayIcon failed: {e}"))
+                let res = unsafe { taskbar.SetOverlayIcon(hwnd, hicon, &alt) }
+                    .map_err(|e| format!("SetOverlayIcon failed: {e}"));
+                let _ = unsafe { DestroyIcon(hicon) };
+                res
             }
         }
     }

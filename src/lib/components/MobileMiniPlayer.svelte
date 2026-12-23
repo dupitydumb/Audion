@@ -1111,7 +1111,7 @@
     position: relative;
     width: 40px;
     height: 40px;
-    border-radius: var(--radius-sm);
+    border-radius: var(--cover-radius, var(--radius-sm));
     overflow: hidden;
     flex-shrink: 0;
     background: var(--bg-surface);

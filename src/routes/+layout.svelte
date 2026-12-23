@@ -11,6 +11,7 @@
   } from "$lib/stores/theme";
   import { applyEffect } from "$lib/services/effect-overlay";
   import { applySkinCss } from "$lib/services/skin-css";
+  import { hydrateCustomFonts } from "$lib/services/custom-fonts";
   import { cleanupPlayer, initAudioBackend, currentTrack } from "$lib/stores/player";
   import {
     migrateCoversToFiles,
@@ -261,6 +262,7 @@
     window.addEventListener("error", ignoreResizeObserverLoop, true);
 
     theme.initialize();
+    void hydrateCustomFonts();
     appSettings.initialize();
 
     // Detect platform early for Linux-specific fixes (asset:// -> file://)

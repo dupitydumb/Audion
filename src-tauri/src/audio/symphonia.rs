@@ -72,8 +72,11 @@ fn parse_gain_str(s: &str) -> Option<f32> {
 }
 
 #[inline]
-fn db_to_linear(db: f32) -> f32 {
-    10.0f32.powf(db / 20.0)
+pub(crate) fn db_to_linear(db: f32) -> f32 {
+    if !db.is_finite() {
+        return 1.0;
+    }
+    10.0f32.powf(db.clamp(-24.0, 6.0) / 20.0)
 }
 
 // =============================================================================
@@ -840,11 +843,15 @@ impl Iterator for SymphoniaSource {
         }
 
         if self.frame_count == 0 {
-            if let Ok(pos) = self.seek_rx.try_recv() {
+            let mut latest_seek: Option<Duration> = None;
+            while let Ok(pos) = self.seek_rx.try_recv() {
                 if pos == Duration::MAX {
                     self.done = true;
                     return None;
                 }
+                latest_seek = Some(pos);
+            }
+            if let Some(pos) = latest_seek {
                 self.seek(pos);
                 let secs = pos.as_secs_f64();
                 let _ = self

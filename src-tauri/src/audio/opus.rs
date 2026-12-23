@@ -443,11 +443,15 @@ impl Iterator for OpusSource {
         }
 
         if self.frame_count == 0 {
-            if let Ok(pos) = self.seek_rx.try_recv() {
+            let mut latest_seek: Option<Duration> = None;
+            while let Ok(pos) = self.seek_rx.try_recv() {
                 if pos == Duration::MAX {
                     self.done = true;
                     return None;
                 }
+                latest_seek = Some(pos);
+            }
+            if let Some(pos) = latest_seek {
                 self.seek(pos);
                 let secs = pos.as_secs_f64();
                 let _ = self
