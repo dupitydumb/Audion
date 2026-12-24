@@ -18,6 +18,26 @@ export function closeShareSongModal() {
     shareSongTrack.set(null);
 }
 
+export interface BatchMetadataModalState {
+    open: boolean;
+    tracks: Track[];
+}
+
+export const batchMetadataModal = writable<BatchMetadataModalState>({
+    open: false,
+    tracks: [],
+});
+
+export function openBatchMetadataModal(tracks: Track[]) {
+    const editable = (tracks || []).filter((tr) => tr && tr.id > 0);
+    if (editable.length === 0) return;
+    batchMetadataModal.set({ open: true, tracks: editable });
+}
+
+export function closeBatchMetadataModal() {
+    batchMetadataModal.set({ open: false, tracks: [] });
+}
+
 export type ShareCollectionTarget =
     | { kind: 'album'; album: Album; tracks?: Track[] }
     | { kind: 'playlist'; playlist: Playlist; tracks?: Track[] };

@@ -11,6 +11,7 @@
   import FullScreenPlayer from "$lib/components/fullscreen/FullScreenPlayer.svelte";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
   import LanTransferModal from "$lib/components/LanTransferModal.svelte";
+  import BatchMetadataModal from "$lib/components/BatchMetadataModal.svelte";
   import { initLanTransferListeners, closeLanTransferModal } from "$lib/stores/transfer";
   import QueuePanel from "$lib/components/QueuePanel.svelte";
   import MiniPlayer from "$lib/components/MiniPlayer.svelte";
@@ -38,6 +39,8 @@
     closeFullScreen,
     isQueueVisible,
     contextMenu,
+    batchMetadataModal,
+    closeBatchMetadataModal,
   } from "$lib/stores/ui";
   import { lyricsVisible } from "$lib/stores/lyrics";
   import { pluginDrawerOpen } from "$lib/stores/plugin-drawer";
@@ -294,6 +297,13 @@
       <ToastContainer />
       <ErrorBoundary modal label="LAN transfer" onClose={closeLanTransferModal}>
         <LanTransferModal />
+      </ErrorBoundary>
+      <ErrorBoundary modal label="batch metadata" onClose={closeBatchMetadataModal}>
+        <BatchMetadataModal
+          open={$batchMetadataModal.open}
+          selectedTracks={$batchMetadataModal.tracks}
+          on:close={closeBatchMetadataModal}
+        />
       </ErrorBoundary>
       {#if $pluginStore.pendingUpdates.length > 0}
         <ErrorBoundary modal label="plugin updates" onClose={() => pluginStore.clearPendingUpdates()}>

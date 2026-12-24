@@ -20,6 +20,7 @@ import {
     openSharePlaylistModal,
     openAlbumInfoModal,
     openArtistInfoModal,
+    openBatchMetadataModal,
 } from '$lib/stores/ui';
 import { openLanTransferModal } from '$lib/stores/transfer';
 import type { Track, Album, Artist, Playlist } from '$lib/api/tauri';
@@ -1175,6 +1176,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             icon: 'info',
             action: () => opts.onMetadataOpen?.(track),
         },
+        ...(bulkTracks && bulkTracks.some((tr) => tr.id > 0) ? [{
+            label: withCount(t('contextMenu.batchEditMetadata', { default: 'Batch Edit Metadata' })),
+            icon: 'tag',
+            action: () => openBatchMetadataModal(bulkTracks.filter((tr) => tr.id > 0)),
+        }] : []),
         buildShareItem(t, {
             primaryLabel: t('contextMenu.shareSong'),
             onPrimary: () => openShareSongModal(track),
@@ -1324,6 +1330,22 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
                 }
                 : undefined,
         }),
+        ...(!opts.getTracks ? [{
+            label: t('contextMenu.batchEditMetadata', { default: 'Batch Edit Metadata' }),
+            icon: 'tag',
+            action: async () => {
+                try {
+                    const albumTracks = (await loadAlbumTracks()).filter((tr) => tr.id > 0);
+                    if (albumTracks.length === 0) {
+                        addToast('No editable library tracks in this album', 'info');
+                        return;
+                    }
+                    openBatchMetadataModal(albumTracks);
+                } catch (err) {
+                    console.error('[contextMenus] batchEditAlbum failed:', err);
+                }
+            },
+        }] : []),
         ...(showGoToArtist ? [
             SEP,
             {
@@ -1452,6 +1474,22 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
             icon: 'info',
             action: () => openArtistInfoModal(artist),
         },
+        ...(!opts.getTracks ? [{
+            label: t('contextMenu.batchEditMetadata', { default: 'Batch Edit Metadata' }),
+            icon: 'tag',
+            action: async () => {
+                try {
+                    const artistTracks = (await loadArtistTracks()).filter((tr) => tr.id > 0);
+                    if (artistTracks.length === 0) {
+                        addToast('No editable library tracks for this artist', 'info');
+                        return;
+                    }
+                    openBatchMetadataModal(artistTracks);
+                } catch (err) {
+                    console.error('[contextMenus] batchEditArtist failed:', err);
+                }
+            },
+        }] : []),
         addToPlaylistItem,
     ];
 
@@ -1538,6 +1576,26 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
         buildPinItem(t, 'playlist', playlist.id),
         { ...renameItem, icon: 'edit' },
         buildChangeCoverItem(t, playlist.id, coverInput),
+        {
+            label: t('contextMenu.batchEditMetadata', { default: 'Batch Edit Metadata' }),
+            icon: 'tag',
+            disabled: queueAndExportDisabled,
+            action: async () => {
+                try {
+                    const source = (selectedTracks && selectedTracks.length > 0)
+                        ? selectedTracks
+                        : (tracks ?? await getPlaylistTracks(playlist.id));
+                    const editable = source.filter((tr) => tr.id > 0);
+                    if (editable.length === 0) {
+                        addToast('No editable library tracks in this playlist', 'info');
+                        return;
+                    }
+                    openBatchMetadataModal(editable);
+                } catch (err) {
+                    console.error('[contextMenus] batchEditPlaylist failed:', err);
+                }
+            },
+        },
         ...(onRemoveCover ? [{
             label: t('playlist.removeCoverTitle'),
             icon: 'trash' as const,
