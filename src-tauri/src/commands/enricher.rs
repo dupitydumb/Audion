@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-const ENRICHER_USER_AGENT: &str = "Audion/1.6.4 (https://audionplayer.com)";
+const ENRICHER_USER_AGENT: &str = "Audion/1.6.5 (https://audionplayer.com)";
 
 static ENRICHER_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 

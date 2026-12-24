@@ -16,7 +16,7 @@ import {
 } from '$lib/plugins/providers';
 import { parseTrackMetadata } from '$lib/utils/metadata';
 
-const ENRICHER_UA = 'Audion/1.6.4 (https://audionplayer.com)';
+const ENRICHER_UA = 'Audion/1.6.5 (https://audionplayer.com)';
 const PLUGIN_ENRICH_TIMEOUT_MS = 8000;
 
 async function proxyJson<T>(url: string): Promise<T | null> {

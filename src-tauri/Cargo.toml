@@ -1,6 +1,6 @@
 [package]
 name = "audion"
-version = "1.6.4-10"
+version = "1.6.5"
 description = "A local Spotify-style music player"
 authors = ["AvKov"]
 edition = "2024"
