@@ -543,3 +543,90 @@ mod tests {
         assert_eq!(ImageFormat::Webp.extension(), "webp");
     }
 }
+
+
+/// Return the subdirectory used to store downscaled grid thumbnails (`<covers_dir>/thumbs`).
+pub fn get_thumbs_directory() -> std::result::Result<PathBuf, String> {
+    let thumbs_dir = get_covers_directory()?.join("thumbs");
+    fs::create_dir_all(&thumbs_dir)
+        .map_err(|e| format!("Failed to create thumbnails directory: {}", e))?;
+    Ok(thumbs_dir)
+}
+
+/// Generate (or reuse cached) a downscaled JPEG thumbnail for a local cover file.
+/// - Re-uses the original path directly when the source image is already <= `max_dim` on both axes.
+/// - Keys the cache file by `(file_path, file_size, mtime_secs, max_dim)` so updated cover art
+///   automatically invalidates stale thumbnails.
+pub fn get_or_create_cover_thumbnail(
+    file_path: &str,
+    max_dim: u32,
+) -> std::result::Result<String, String> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    use std::time::UNIX_EPOCH;
+
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty cover path".to_string());
+    }
+
+    let clamped = max_dim.clamp(64, 600);
+    let src_path = PathBuf::from(trimmed);
+    let meta = fs::metadata(&src_path)
+        .map_err(|e| format!("Cover file unavailable: {}", e))?;
+    if !meta.is_file() {
+        return Err("Cover path is not a file".to_string());
+    }
+
+    let file_size = meta.len();
+    let mtime_secs = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let mut hasher = DefaultHasher::new();
+    trimmed.hash(&mut hasher);
+    file_size.hash(&mut hasher);
+    mtime_secs.hash(&mut hasher);
+    clamped.hash(&mut hasher);
+    let hash = hasher.finish();
+
+    let thumbs_dir = get_thumbs_directory()?;
+    let thumb_path = thumbs_dir.join(format!("{:016x}_{}.jpg", hash, clamped));
+
+    if thumb_path.is_file() {
+        return Ok(thumb_path.to_string_lossy().to_string());
+    }
+
+    let img = image::open(&src_path)
+        .map_err(|e| format!("Failed to decode cover image: {}", e))?;
+
+    if img.width() <= clamped && img.height() <= clamped {
+        return Ok(trimmed.to_string());
+    }
+
+    let resized = img.thumbnail(clamped, clamped);
+    let rgb = resized.to_rgb8();
+
+    let mut encoded: Vec<u8> = Vec::with_capacity(32 * 1024);
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 82);
+    encoder
+        .encode_image(&rgb)
+        .map_err(|e| format!("Failed to encode thumbnail JPEG: {}", e))?;
+
+    // Atomic write via sibling temp file so concurrent readers never see partial JPEGs
+    let tmp_path = thumbs_dir.join(format!("{:016x}_{}.tmp", hash, clamped));
+    fs::write(&tmp_path, &encoded)
+        .map_err(|e| format!("Failed to write temp thumbnail: {}", e))?;
+    if let Err(_) = fs::rename(&tmp_path, &thumb_path) {
+        let _ = fs::remove_file(&tmp_path);
+        if !thumb_path.is_file() {
+            fs::write(&thumb_path, &encoded)
+                .map_err(|e| format!("Failed to write thumbnail: {}", e))?;
+        }
+    }
+
+    Ok(thumb_path.to_string_lossy().to_string())
+}

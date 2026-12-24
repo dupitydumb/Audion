@@ -36,6 +36,7 @@
     import Icon from "$lib/components/Icon.svelte";
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
+    import { thumbnailUrlMap, resolveGridThumbnailSrc } from "$lib/stores/thumbnails";
 
     let currentScrollTop = getScroll("albums");
 
@@ -218,7 +219,8 @@
     let:item={album}
 >
     {@const rawCover = getCoverUrl ? getCoverUrl(album) : getAlbumCoverFromTracks(album.id)}
-    {@const cover = rawCover ? ($coverFallbackUrls[rawCover] || rawCover) : null}
+    {@const resolvedCover = rawCover ? ($coverFallbackUrls[rawCover] || rawCover) : null}
+    {@const cover = !getCoverUrl && album.art_path ? resolveGridThumbnailSrc(album.art_path, resolvedCover, $thumbnailUrlMap) : resolvedCover}
     {@const isNowPlaying = playingAlbumId === album.id && playing}
     {@const isPaused = pausedAlbumId === album.id}
 

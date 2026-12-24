@@ -961,6 +961,36 @@ pub async fn get_cover_as_asset_url(file_path: String) -> Result<String, String>
     Ok(file_path)
 }
 
+/// Batch-generate or fetch cached downscaled thumbnails (~300px) for local cover files.
+/// Runs image decoding/resizing off the main thread in parallel using rayon.
+#[tauri::command]
+pub async fn get_cover_thumbnails_batch(
+    file_paths: Vec<String>,
+    max_dim: Option<u32>,
+) -> Result<HashMap<String, String>, String> {
+    use rayon::prelude::*;
+
+    if file_paths.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let dim = max_dim.unwrap_or(300).clamp(64, 600);
+    tokio::task::spawn_blocking(move || {
+        let results: HashMap<String, String> = file_paths
+            .into_par_iter()
+            .filter_map(|orig| {
+                match crate::scanner::cover_storage::get_or_create_cover_thumbnail(&orig, dim) {
+                    Ok(thumb) => Some((orig, thumb)),
+                    Err(_) => None,
+                }
+            })
+            .collect();
+        Ok(results)
+    })
+    .await
+    .map_err(|e| format!("Thumbnail batch task failed: {}", e))?
+}
+
 #[tauri::command]
 pub async fn preload_covers(_track_ids: Vec<i64>, _db: State<'_, Database>) -> Result<(), String> {
     Ok(())

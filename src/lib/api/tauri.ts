@@ -593,6 +593,14 @@ export function getTrackCoverSrc(track: Track): string | null {
 // Get the album art source URL
 // Handles both file paths and base64 data
 // Priority: file path > base64 > null
+export async function getCoverThumbnailsBatch(
+    filePaths: string[],
+    maxDim = 300,
+): Promise<Record<string, string>> {
+    if (filePaths.length === 0) return {};
+    return await invoke('get_cover_thumbnails_batch', { filePaths, maxDim });
+}
+
 export function getAlbumCoverSrc(album: Album): string | null {
     // Priority 1: File path (new system)
     if (album.art_path) {
