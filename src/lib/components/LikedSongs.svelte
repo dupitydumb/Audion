@@ -319,16 +319,8 @@
     }
 
     .sticky-top-bar.scrolled {
-        background: color-mix(in srgb, var(--bg-base) 90%, transparent);
-        backdrop-filter: blur(18px);
-        -webkit-backdrop-filter: blur(18px);
-        border-bottom-color: var(--border-subtle, var(--border-color));
-    }
-
-    :global(html.platform-android) .sticky-top-bar.scrolled {
         background: color-mix(in srgb, var(--bg-base) 96%, transparent);
-        backdrop-filter: none;
-        -webkit-backdrop-filter: none;
+        border-bottom-color: var(--border-subtle, var(--border-color));
     }
 
     .sticky-left,

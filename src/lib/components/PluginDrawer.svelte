@@ -151,9 +151,7 @@
     .drawer-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.55);
-        backdrop-filter: blur(2px);
-        -webkit-backdrop-filter: blur(2px);
+        background: rgba(0, 0, 0, 0.58);
         z-index: calc(var(--z-drawer, 1200) - 10);
         cursor: pointer;
     }

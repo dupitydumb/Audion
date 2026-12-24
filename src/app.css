@@ -869,7 +869,7 @@ html.layout-mobile .mobile-menu-backdrop {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(2px);
+  /* Avoid full-viewport backdrop-filter blur during sheet slide animations */
   z-index: var(--z-sheet, 3000);
   display: flex;
   align-items: flex-end;
@@ -950,7 +950,13 @@ html.platform-android .mobile-menu-backdrop {
   -webkit-backdrop-filter: none;
 }
 
-/* Disable expensive backdrop blur only under explicit/low-power reduced-effects mode */
+/* Disable expensive backdrop blur & frosted-glass compositing under low-power reduced-effects mode */
+html.reduced-effects {
+  --chrome-blur: none;
+  --modal-backdrop-blur: none;
+  --chrome-surface: var(--chrome-surface-strong, var(--bg-elevated));
+}
+
 html.reduced-effects *,
 html.reduced-effects *::before,
 html.reduced-effects *::after {

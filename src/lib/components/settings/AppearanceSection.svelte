@@ -28,6 +28,8 @@
     hasCoarsePointer,
     type LayoutOverride,
     type ScreenTier,
+    lowPowerVisuals,
+    setLowPowerVisuals,
   } from "$lib/stores/mobile";
   import {
     fullscreenLayout,
@@ -1317,6 +1319,15 @@
               <Icon name="info" size={14} /> Your OS has reduced motion enabled — animations are already suppressed.
             </span>
           {/if}
+
+          <!-- Low-power visual effects toggle (disables backdrop-filter blur & heavy GPU effects) -->
+          <label class="checkbox-row" style="margin-top: 10px;">
+            <input type="checkbox"
+              checked={$lowPowerVisuals}
+              on:change={e => setLowPowerVisuals((e.target as HTMLInputElement).checked)}
+            />
+            <span class="token-label">{$_('settings.lowPowerVisuals', { default: 'Low-power visual mode (disable blur & heavy GPU effects)' })}</span>
+          </label>
 
           <!-- Page transition -->
           <div style="margin-top: 12px;">
