@@ -5,7 +5,8 @@
     import { goToPlaylistDetail, goToSmartPlaylistDetail, activeHeroKey } from "$lib/stores/view";
     import { tracks as libraryTracks } from "$lib/stores/library";
     import { likedTrackIds } from "$lib/stores/liked";
-    import { smartPlaylists, countSmartPlaylist } from "$lib/stores/smartPlaylists";
+    import { smartPlaylists, countSmartPlaylist, evaluateSmartPlaylist, type SmartPlaylist } from "$lib/stores/smartPlaylists";
+    import { generatePlaylistCover } from "$lib/utils/playlistCover";
     import SmartPlaylistModal from "./SmartPlaylistModal.svelte";
     import type { Playlist } from "$lib/api/tauri";
     import {
@@ -17,7 +18,7 @@
         pickFolder,
     } from "$lib/api/tauri";
     import { playlistCovers } from "$lib/stores/playlistCovers";
-    import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
+    import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { contextMenu } from "$lib/stores/ui";
     import { buildPlaylistContextMenu } from "$lib/menus/contextMenus";
     import { confirm } from "$lib/stores/dialogs";
@@ -169,33 +170,75 @@
     }
 
     // Cover helpers
-    function initialsFromName(name: string): string {
-        if (!name) return "PL";
-        const parts = name.trim().split(/\s+/);
-        return (
-            parts
-                .slice(0, 2)
-                .map((p) => p[0]?.toUpperCase() ?? "")
-                .join("") || name.slice(0, 2).toUpperCase()
-        );
+    function generateSvgCover(name: string, size = 512, seed?: string | number): string {
+        return generatePlaylistCover(name || "Playlist", { size, seed: seed ?? name });
     }
 
-    function hashToColor(str: string): string {
-        let h = 0;
-        for (let i = 0; i < str.length; i++)
-            h = (h << 5) - h + str.charCodeAt(i);
-        return `hsl(${Math.abs(h) % 360} 30% 30%)`;
+    let editingSmartPlaylist: SmartPlaylist | null = null;
+
+    function handlePlaySmartPlaylist(sp: SmartPlaylist) {
+        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds);
+        if (matched.length === 0) return;
+        playTracks(matched, 0, {
+            type: "library",
+            displayName: sp.name,
+        });
     }
 
-    function generateSvgCover(name: string, size = 512): string {
-        const initials = initialsFromName(name);
-        const bg = hashToColor(name || "playlist");
-        const svg =
-            `<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}' viewBox='0 0 ${size} ${size}'>` +
-            `<rect width='100%' height='100%' fill='${bg}'/>` +
-            `<text x='50%' y='50%' dominant-baseline='middle' text-anchor='middle' font-family='Inter, system-ui, sans-serif' font-size='${Math.floor(size / 3)}' fill='white' font-weight='700'>${initials}</text>` +
-            `</svg>`;
-        return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+    function handleAddSmartPlaylistToQueue(sp: SmartPlaylist) {
+        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds);
+        if (matched.length > 0) addToQueue(matched);
+    }
+
+    async function handleDeleteSmartPlaylist(sp: SmartPlaylist) {
+        if (sp.builtin) return;
+        const ok = await confirm(`Delete smart playlist "${sp.name}"?`, {
+            title: "Delete Smart Playlist",
+            confirmLabel: $_("playlists.delete", { default: "Delete" }),
+            danger: true,
+        });
+        if (ok) smartPlaylists.remove(sp.id);
+    }
+
+    function handleSmartPlaylistContextMenu(sp: SmartPlaylist, e: MouseEvent) {
+        e.preventDefault();
+        const items: any[] = [
+            {
+                label: $_("common.play", { default: "Play" }),
+                icon: "play",
+                action: () => handlePlaySmartPlaylist(sp),
+            },
+            {
+                label: $_("common.addToQueue", { default: "Add to Queue" }),
+                icon: "queue-add",
+                action: () => handleAddSmartPlaylistToQueue(sp),
+            },
+        ];
+        if (!sp.builtin) {
+            items.push(
+                { type: "separator" },
+                {
+                    label: "Edit Rules",
+                    icon: "edit",
+                    action: () => {
+                        editingSmartPlaylist = sp;
+                        showSmartModal = true;
+                    },
+                },
+                {
+                    label: $_("playlists.delete", { default: "Delete" }),
+                    icon: "trash",
+                    danger: true,
+                    action: () => handleDeleteSmartPlaylist(sp),
+                },
+            );
+        }
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items,
+        });
     }
 
     function getCoverSrc(playlist: Playlist): string | null {
@@ -403,7 +446,14 @@
                     <Icon name="sparkles" size={15} />
                     <span>Smart Playlists</span>
                 </span>
-                <button type="button" class="smart-new-btn" on:click={() => (showSmartModal = true)}>
+                <button
+                    type="button"
+                    class="smart-new-btn"
+                    on:click={() => {
+                        editingSmartPlaylist = null;
+                        showSmartModal = true;
+                    }}
+                >
                     <Icon name="plus" size={14} />
                     <span>New Smart Playlist</span>
                 </button>
@@ -411,17 +461,31 @@
             <div class="smart-cards-row">
                 {#each $smartPlaylists as sp (sp.id)}
                     {@const count = smartPlaylistCounts.get(sp.id) ?? 0}
-                    <button
-                        type="button"
-                        class="smart-card"
-                        on:click={() => goToSmartPlaylistDetail(sp.id)}
+                    <div
+                        class="smart-card-slot"
+                        on:contextmenu={(e) => handleSmartPlaylistContextMenu(sp, e)}
                     >
-                        <span class="smart-card-icon"><Icon name={sp.icon || 'sparkles'} size={18} /></span>
-                        <span class="smart-card-info">
-                            <span class="smart-card-name">{sp.name}</span>
-                            <span class="smart-card-count">{count} track{count === 1 ? '' : 's'}</span>
-                        </span>
-                    </button>
+                        <MediaCard
+                            playTooltip={$_("common.playPlaylist")}
+                            resumeTooltip={$_("common.resumePlaylist")}
+                            pauseTooltip={$_("common.pause")}
+                            ariaLabel={sp.name}
+                            primaryText={sp.name}
+                            secondaryText={`${count} ${count === 1 ? $_("common.song", { default: "song" }) : $_("common.songs", { default: "songs" })}`}
+                            on:click={() => goToSmartPlaylistDetail(sp.id)}
+                            on:play={() => handlePlaySmartPlaylist(sp)}
+                            on:pause={togglePlay}
+                        >
+                            <svelte:fragment slot="cover">
+                                <img
+                                    src={generatePlaylistCover(sp.name, { seed: sp.id, size: 512 })}
+                                    alt={sp.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                />
+                            </svelte:fragment>
+                        </MediaCard>
+                    </div>
                 {/each}
             </div>
         </section>
@@ -429,7 +493,11 @@
 
     <SmartPlaylistModal
         open={showSmartModal}
-        on:close={() => (showSmartModal = false)}
+        editing={editingSmartPlaylist}
+        on:close={() => {
+            showSmartModal = false;
+            editingSmartPlaylist = null;
+        }}
         on:saved={(e) => goToSmartPlaylistDetail(e.detail.id)}
     />
 
@@ -503,10 +571,20 @@
         </div>
     {/if}
 
+    {#if $smartPlaylists.length > 0 && sortedPlaylists.length > 0}
+        <div class="playlists-section-header">
+            <span class="smart-shelf-title">
+                <Icon name="list-music" size={15} />
+                <span>{$_("sidebar.playlists")}</span>
+            </span>
+        </div>
+    {/if}
+
     <VirtualizedGrid
         items={sortedPlaylists}
         bind:currentScrollTop
         initialScrollTop={currentScrollTop}
+        externalScroll={true}
         onItemClick={handlePlaylistClick}
         onItemContextMenu={handlePlaylistContextMenu}
         emptyStateConfig={emptyState}
@@ -542,13 +620,12 @@
                         on:error={() => markImageFailed(cover)}
                     />
                 {:else}
-                    <div
-                        class="playlist-initials-cover"
-                        style="background-color: {hashToColor(playlist.name || 'playlist')}"
-                        aria-hidden="true"
-                    >
-                        {initialsFromName(playlist.name || "Playlist")}
-                    </div>
+                    <img
+                        src={generatePlaylistCover(playlist.name || "Playlist", { seed: playlist.id, size: 512 })}
+                        alt={playlist.name}
+                        loading="lazy"
+                        decoding="async"
+                    />
                 {/if}
             </svelte:fragment>
         </MediaCard>
@@ -563,6 +640,8 @@
         flex-direction: column;
         height: 100%;
         padding: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
     }
 
     .view-header {
@@ -686,10 +765,19 @@
         display: none;
     }
     .smart-shelf {
-        margin: 0 0 18px;
+        margin: 0 0 8px;
+        padding: 0 var(--spacing-md);
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 12px;
+        flex-shrink: 0;
+    }
+    .playlists-section-header {
+        padding: var(--spacing-md) var(--spacing-md) 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-shrink: 0;
     }
     .smart-shelf-header {
         display: flex;
@@ -726,76 +814,14 @@
     }
     .smart-cards-row {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
-        gap: var(--spacing-sm, 10px);
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+        gap: 24px;
     }
-    :global(html.layout-mobile) .smart-cards-row {
-        display: flex;
-        overflow-x: auto;
-        padding-bottom: 4px;
-        scrollbar-width: none;
-    }
-    :global(html.layout-mobile) .smart-cards-row::-webkit-scrollbar {
-        display: none;
-    }
-    .smart-card {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 12px 14px;
-        border-radius: var(--radius-lg, 12px);
-        border: 1px solid var(--border-color);
-        background: var(--bg-elevated);
-        color: var(--text-primary);
-        cursor: pointer;
-        flex-shrink: 0;
-        min-width: 185px;
-        text-align: left;
-        transition: background-color var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
-    }
-    .smart-card:hover {
-        border-color: color-mix(in srgb, var(--accent-primary) 45%, var(--border-color));
-        background: var(--bg-surface);
-        transform: translateY(-1px);
-    }
-    .smart-card-icon {
-        width: 38px;
-        height: 38px;
-        border-radius: var(--radius-md, 8px);
-        background: var(--accent-subtle);
-        color: var(--accent-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-shrink: 0;
-    }
-    .smart-card-info {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
+    .smart-card-slot {
         min-width: 0;
     }
-    .smart-card-name {
-        font-size: 0.88rem;
-        font-weight: 600;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-    .smart-card-count {
-        font-size: 0.75rem;
-        color: var(--text-secondary);
-    }
-    .playlist-initials-cover {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: #ffffff;
-        font-size: 2.5rem;
-        font-weight: 700;
-        letter-spacing: 0.02em;
-        user-select: none;
+    :global(html.layout-mobile) .smart-cards-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
     }
 </style>

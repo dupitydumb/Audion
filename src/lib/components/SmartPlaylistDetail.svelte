@@ -9,6 +9,7 @@
     import TrackList from './track-list/TrackList.svelte';
     import SmartPlaylistModal from './SmartPlaylistModal.svelte';
     import Icon from '$lib/components/Icon.svelte';
+    import { generatePlaylistCover } from '$lib/utils/playlistCover';
 
     export let smartPlaylistId: string;
 
@@ -59,8 +60,11 @@
             </button>
 
             <div class="hero-main">
-                <div class="hero-icon">
-                    <Icon name={playlist.icon || 'sparkles'} size={34} />
+                <div class="hero-cover">
+                    <img
+                        src={generatePlaylistCover(playlist.name, { seed: playlist.id, size: 512 })}
+                        alt={playlist.name}
+                    />
                 </div>
                 <div class="hero-meta">
                     <span class="badge">SMART PLAYLIST · {playlist.matchMode === 'all' ? 'MATCH ALL' : 'MATCH ANY'}</span>
@@ -165,16 +169,24 @@
         flex-wrap: wrap;
     }
 
-    .hero-icon {
-        width: 72px;
-        height: 72px;
-        border-radius: 14px;
-        background: var(--accent-subtle);
-        color: var(--accent-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
+    .hero-cover {
+        width: 144px;
+        height: 144px;
+        border-radius: var(--radius-md, 12px);
+        overflow: hidden;
+        box-shadow: var(--shadow-lg);
         flex-shrink: 0;
+        background: var(--bg-surface);
+    }
+    .hero-cover img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+    :global(html.layout-mobile) .hero-cover {
+        width: 108px;
+        height: 108px;
     }
 
     .hero-meta {

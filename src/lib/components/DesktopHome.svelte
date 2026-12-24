@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { generatePlaylistCover } from "$lib/utils/playlistCover";
     import { onMount } from "svelte";
     import { formatDuration, type Track, type Album, type Playlist, getPlaylistTracks, getTracksByAlbum } from "$lib/api/tauri";
     import {
@@ -209,14 +210,7 @@
     }
 
     function generateSvgCover(name: string, size = 512): string {
-        const initials = initialsFromName(name);
-        const bg = hashToColor(name || "playlist");
-        const svg =
-            `<svg xmlns='http://www.w3.org/2000/svg' width='${size}' height='${size}' viewBox='0 0 ${size} ${size}'>` +
-            `<rect width='100%' height='100%' fill='${bg}'/>` +
-            `<text x='50%' y='50%' dominant-baseline='middle' text-anchor='middle' font-family='Inter, system-ui, sans-serif' font-size='${Math.floor(size / 3)}' fill='white' font-weight='700'>${initials}</text>` +
-            `</svg>`;
-        return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+        return generatePlaylistCover(name || "Playlist", { size });
     }
 
     function getPlaylistCover(playlist: Playlist): string {
