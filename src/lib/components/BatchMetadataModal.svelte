@@ -8,6 +8,7 @@
         type TrackMetadataUpdatePayload,
     } from '$lib/api/tauri';
     import { loadLibrary } from '$lib/stores/library';
+    import { isMobilePlatform } from '$lib/stores/mobile';
     import { addToast } from '$lib/stores/toast';
     import { extractTrackYear } from '$lib/stores/smartPlaylists';
     import { portal } from '$lib/actions/portal';
@@ -158,6 +159,8 @@
         return `${cleanBase}/${cleanRel}${ext}`;
     }
 
+    $: canAutoOrganize = isTauri() && !$isMobilePlatform;
+    $: if (!canAutoOrganize && activeTab === 'organize') activeTab = 'tags';
     $: localSelected = selectedTracks.filter((t) => (!t.source_type || t.source_type === 'local') && t.path);
 
     $: organizePreview = localSelected.map((t) => {
@@ -167,8 +170,8 @@
     });
 
     async function handleExecuteOrganize() {
-        if (!isTauri()) {
-            addToast('File auto-organization requires the Audion desktop app', 'error');
+        if (!canAutoOrganize) {
+            addToast('File auto-organization is only available in the Audion desktop app', 'error');
             return;
         }
         const toMove = organizePreview.filter((item) => item.changed);
@@ -250,6 +253,7 @@
                     <Icon name="edit" size={14} />
                     <span>Batch Tag Editor</span>
                 </button>
+                {#if canAutoOrganize}
                 <button
                     class="bm-tab"
                     class:active={activeTab === 'organize'}
@@ -260,6 +264,7 @@
                     <Icon name="folder" size={14} />
                     <span>Pattern Auto-Organizer</span>
                 </button>
+                {/if}
             </div>
 
             <div class="bm-body">

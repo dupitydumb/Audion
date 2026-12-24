@@ -4,6 +4,7 @@
   import { audioChain } from "$lib/stores/audioChain";
   import { onMount } from "svelte";
   import { getPlayerNativeAudioUsed } from "$lib/stores/player/playback";
+  import { activeBackend } from "$lib/stores/player/index";
   import { isNativeAudioAvailable } from "$lib/services/native-audio";
   import {
     audioGetCacheStats,
@@ -240,6 +241,12 @@
       {/if}
     {/if}
 
+    {#if $activeBackend === "native" || (nativeAvailable && ($audioEffects.speed !== 1.0 || $audioEffects.balance !== 0 || $audioEffects.monoDownmix))}
+      <div class="dsp-backend-notice" role="status">
+        Playback Speed, Channel Balance, and Mono Downmix currently apply on the HTML5 / WebAudio backend. Native audio playback does not process these effects yet.
+      </div>
+    {/if}
+
     <SettingRow
       id="setting-playback-speed"
       label="Playback Speed"
@@ -421,5 +428,15 @@
     min-height: 44px;
     padding: 0 18px;
     flex-shrink: 0;
+  }
+  .dsp-backend-notice {
+    margin: 8px 0 4px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md, 8px);
+    background: var(--bg-elevated, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    line-height: 1.4;
   }
 </style>

@@ -171,3 +171,37 @@ describe('backup service (Wave 1)', () => {
         expect(mocks.likeTrack).toHaveBeenCalledWith(2);
     });
 });
+
+describe('backup service — cross-platform export fallbacks', () => {
+    it('uses Web Share API on mobile devices when file sharing is supported', async () => {
+        const shareMock = vi.fn(async () => {});
+        const canShareMock = vi.fn(() => true);
+        vi.stubGlobal('navigator', { share: shareMock, canShare: canShareMock });
+        vi.stubGlobal('File', class MockFile {
+            name: string;
+            type: string;
+            constructor(_parts: unknown[], name: string, opts?: { type?: string }) {
+                this.name = name;
+                this.type = opts?.type || '';
+            }
+        });
+
+        const { exportBackupToFile } = await import('./backup');
+        const res = await exportBackupToFile(true);
+        expect(res).not.toBeNull();
+        expect(res?.method).toBe('share');
+        expect(shareMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('falls back to clipboard when Web Share and DOM download are unavailable', async () => {
+        const writeText = vi.fn(async () => {});
+        vi.stubGlobal('navigator', { clipboard: { writeText } });
+        vi.stubGlobal('document', undefined);
+
+        const { exportBackupToFile } = await import('./backup');
+        const res = await exportBackupToFile(true);
+        expect(res).not.toBeNull();
+        expect(res?.method).toBe('clipboard');
+        expect(writeText).toHaveBeenCalledTimes(1);
+    });
+});

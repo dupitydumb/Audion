@@ -111,3 +111,50 @@ describe('radio store & Radio Browser client (Wave 4)', () => {
         await expect(fetchTopRadioStations(10)).rejects.toThrow('Network offline');
     });
 });
+
+describe('radio platform compatibility', () => {
+    const httpMp3 = {
+        stationuuid: 'u-http',
+        name: 'HTTP Station',
+        url: 'http://stream.example.com/live.mp3',
+        url_resolved: 'http://stream.example.com/live.mp3',
+        favicon: '',
+        tags: 'pop',
+        country: 'US',
+        countrycode: 'US',
+        language: 'english',
+        codec: 'MP3',
+        bitrate: 128,
+        votes: 10,
+    };
+    const httpsOgg = {
+        ...httpMp3,
+        stationuuid: 'u-ogg',
+        name: 'OGG Station',
+        url: 'https://stream.example.com/live.ogg',
+        url_resolved: 'https://stream.example.com/live.ogg',
+        codec: 'OGG',
+    };
+    const httpsAac = {
+        ...httpMp3,
+        stationuuid: 'u-aac',
+        name: 'AAC Station',
+        url: 'https://stream.example.com/live.aac',
+        url_resolved: 'https://stream.example.com/live.aac',
+        codec: 'AAC',
+    };
+
+    it('flags HTTP streams on HTTPS pages and OGG/FLAC streams on iOS', async () => {
+        const { getRadioStationCompatibility } = await import('./radio');
+        expect(getRadioStationCompatibility(httpMp3, { httpsPage: true, isIOS: false }).isInsecureHttp).toBe(true);
+        expect(getRadioStationCompatibility(httpMp3, { httpsPage: false, isIOS: false }).compatible).toBe(true);
+        expect(getRadioStationCompatibility(httpsOgg, { httpsPage: true, isIOS: true }).isUnsupportedIosCodec).toBe(true);
+        expect(getRadioStationCompatibility(httpsAac, { httpsPage: true, isIOS: true }).compatible).toBe(true);
+    });
+
+    it('sorts compatible stations ahead of incompatible ones', async () => {
+        const { sortStationsByCompatibility } = await import('./radio');
+        const sorted = sortStationsByCompatibility([httpMp3, httpsOgg, httpsAac], { httpsPage: true, isIOS: true });
+        expect(sorted[0].stationuuid).toBe('u-aac');
+    });
+});

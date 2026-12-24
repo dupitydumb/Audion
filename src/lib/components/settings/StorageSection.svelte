@@ -56,7 +56,13 @@
       const res = await exportBackupToFile($isMobile);
       if (res) {
         const kb = (res.sizeBytes / 1024).toFixed(1);
-        addToast(`Exported backup "${res.fileName}" (${kb} KB)`, "success", 4000);
+        if (res.method === "share") {
+          addToast(`Shared backup "${res.fileName}" (${kb} KB)`, "success", 4000);
+        } else if (res.method === "clipboard") {
+          addToast(`Copied backup JSON to clipboard (${kb} KB)`, "success", 4000);
+        } else {
+          addToast(`Exported backup "${res.fileName}" (${kb} KB)`, "success", 4000);
+        }
       }
     } catch (err) {
       addToast(`Backup export failed: ${err instanceof Error ? err.message : String(err)}`, "error", 4500);

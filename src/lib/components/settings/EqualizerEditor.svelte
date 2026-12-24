@@ -48,6 +48,20 @@
       }
     }
 
+    if ($isMobile && typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+      try {
+        const file = new File([content], fileName, { type: 'text/plain;charset=utf-8' });
+        const canShareFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+        if (canShareFiles) {
+          await navigator.share({ title: rawName, files: [file] });
+          addToast(`Shared ${fileName}`, 'success', 3000);
+          return;
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+
     try {
       const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);

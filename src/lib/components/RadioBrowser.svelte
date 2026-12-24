@@ -5,6 +5,8 @@
         fetchTopRadioStations,
         searchRadioStations,
         radioStationToTrack,
+        getRadioStationCompatibility,
+        sortStationsByCompatibility,
         type RadioStation,
     } from '$lib/stores/radio';
     import { playTracks, currentTrack, isPlaying, togglePlay } from '$lib/stores/player';
@@ -29,7 +31,7 @@
         errorMsg = '';
         activeTag = '';
         try {
-            stations = await fetchTopRadioStations(40);
+            stations = sortStationsByCompatibility(await fetchTopRadioStations(40));
         } catch (err) {
             errorMsg = err instanceof Error ? err.message : 'Failed to load radio stations';
         } finally {
@@ -46,11 +48,11 @@
         loading = true;
         errorMsg = '';
         try {
-            stations = await searchRadioStations({
+            stations = sortStationsByCompatibility(await searchRadioStations({
                 name: q || undefined,
                 tag: activeTag || undefined,
                 limit: 40,
-            });
+            }));
         } catch (err) {
             errorMsg = err instanceof Error ? err.message : 'Search failed';
         } finally {
@@ -65,6 +67,10 @@
     }
 
     function playStation(station: RadioStation) {
+        const compat = getRadioStationCompatibility(station);
+        if (!compat.compatible && compat.reason) {
+            addToast(compat.reason, 'info', 4000);
+        }
         const track = radioStationToTrack(station);
         if ($currentTrack?.external_id === track.external_id) {
             togglePlay();

@@ -114,11 +114,16 @@ export async function createBackupPayload(): Promise<AudionBackupPayload> {
     };
 }
 
-export async function exportBackupToFile(isMobileDevice = false): Promise<{ fileName: string; sizeBytes: number } | null> {
+export type BackupExportMethod = 'dialog' | 'share' | 'download' | 'clipboard';
+
+export async function exportBackupToFile(
+    isMobileDevice = false,
+): Promise<{ fileName: string; sizeBytes: number; method: BackupExportMethod } | null> {
     const payload = await createBackupPayload();
     const json = JSON.stringify(payload, null, 2);
     const stamp = new Date().toISOString().slice(0, 10);
     const fileName = `audion-backup-${stamp}.audionbackup.json`;
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
 
     if (isTauri() && !isMobileDevice) {
         try {
@@ -130,22 +135,54 @@ export async function exportBackupToFile(isMobileDevice = false): Promise<{ file
             });
             if (!savePath) return null;
             await writeTextFile(savePath, json);
-            return { fileName, sizeBytes: new Blob([json]).size };
+            return { fileName, sizeBytes: blob.size, method: 'dialog' };
         } catch (err) {
             console.warn('[Backup] Tauri dialog save failed, falling back to browser download:', err);
         }
     }
 
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    return { fileName, sizeBytes: blob.size };
+    // Mobile WebViews (Android/iOS) often ignore <a download> blob URLs; prefer native Web Share sheet
+    if (isMobileDevice && typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+        try {
+            const file = new File([blob], fileName, { type: 'application/json' });
+            const canShareFiles = typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : true;
+            if (canShareFiles) {
+                await navigator.share({
+                    title: 'Audion Backup',
+                    files: [file],
+                });
+                return { fileName, sizeBytes: blob.size, method: 'share' };
+            }
+        } catch (err) {
+            if (err instanceof Error && err.name === 'AbortError') {
+                return null;
+            }
+            console.warn('[Backup] Web Share failed, falling back to download/clipboard:', err);
+        }
+    }
+
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        try {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            return { fileName, sizeBytes: blob.size, method: 'download' };
+        } catch (err) {
+            console.warn('[Backup] Blob download failed, falling back to clipboard:', err);
+        }
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(json);
+        return { fileName, sizeBytes: blob.size, method: 'clipboard' };
+    }
+
+    throw new Error('Export is not supported in this browser environment');
 }
 
 export function parseBackupText(rawText: string): { payload: AudionBackupPayload; preview: BackupPreview } {

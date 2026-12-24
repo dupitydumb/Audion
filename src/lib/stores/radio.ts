@@ -135,3 +135,66 @@ export function radioStationToTrack(station: RadioStation): Track {
         genre: station.tags?.split(',')[0]?.trim() || 'Radio',
     };
 }
+
+export interface RadioCompatibility {
+    compatible: boolean;
+    isInsecureHttp: boolean;
+    isUnsupportedIosCodec: boolean;
+    reason?: string;
+}
+
+export function isHttpsPage(): boolean {
+    return typeof window !== 'undefined' && window.location?.protocol === 'https:';
+}
+
+export function isIOSRadioClient(): boolean {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+export function getRadioStationCompatibility(
+    station: RadioStation,
+    opts?: { httpsPage?: boolean; isIOS?: boolean },
+): RadioCompatibility {
+    const httpsPage = opts?.httpsPage ?? isHttpsPage();
+    const isIOS = opts?.isIOS ?? isIOSRadioClient();
+    const streamUrl = (station.url_resolved || station.url || '').trim().toLowerCase();
+    const codec = (station.codec || '').trim();
+
+    const isInsecureHttp = httpsPage && streamUrl.startsWith('http://');
+    const isUnsupportedIosCodec = isIOS && /\b(ogg|opus|flac|vorbis)\b/i.test(codec);
+
+    if (isInsecureHttp) {
+        return {
+            compatible: false,
+            isInsecureHttp,
+            isUnsupportedIosCodec,
+            reason: 'Unencrypted HTTP stream may be blocked on HTTPS pages.',
+        };
+    }
+    if (isUnsupportedIosCodec) {
+        return {
+            compatible: false,
+            isInsecureHttp,
+            isUnsupportedIosCodec,
+            reason: `${codec.toUpperCase()} streams may not decode natively on iOS.`,
+        };
+    }
+    return {
+        compatible: true,
+        isInsecureHttp: false,
+        isUnsupportedIosCodec: false,
+    };
+}
+
+export function sortStationsByCompatibility(
+    stations: RadioStation[],
+    opts?: { httpsPage?: boolean; isIOS?: boolean },
+): RadioStation[] {
+    return [...stations].sort((a, b) => {
+        const ca = getRadioStationCompatibility(a, opts).compatible ? 0 : 1;
+        const cb = getRadioStationCompatibility(b, opts).compatible ? 0 : 1;
+        return ca - cb;
+    });
+}

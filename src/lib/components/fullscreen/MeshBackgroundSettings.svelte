@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { isReducedMotion } from "$lib/motion";
+    import { scaleDuration, appleSheetEase } from "$lib/motion";
   import { fly } from "svelte/transition";
   import { onDestroy } from "svelte";
   import { meshSettings } from "$lib/stores/meshSettings";
@@ -25,6 +25,7 @@
   export let initialTab: "background" | "layout" = "background";
 
   let activeTab: "background" | "layout" = initialTab;
+  $: activeTab = initialTab;
   $: targetMode = ($isMobile ? "mobile" : "desktop") as "desktop" | "mobile";
   $: activeBlocks =
     targetMode === "mobile"
@@ -57,7 +58,7 @@
 <div
   class="mesh-settings-panel"
   class:mobile-sheet={$isMobile}
-  transition:fly={{ y: $isMobile ? 48 : 12, duration: isReducedMotion() ? 0 : 180 }}
+  transition:fly={{ y: $isMobile ? 48 : 12, duration: scaleDuration(180), easing: appleSheetEase }}
 >
   <div class="panel-header">
     <div class="tab-pills" role="tablist" aria-label="Fullscreen settings">

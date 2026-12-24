@@ -840,8 +840,8 @@
         class:wide-mobile={$isWideMobile}
         class:wide-pane-right={$isWideMobile && $fullscreenLayout.desktopPaneOrder === "player-right"}
         class:mobile-align-center={$fullscreenLayout.mobileAlignment === "center" && !$isCompactLandscape && !$isWideMobile}
-        class:art-size-small={$fullscreenLayout.mobileArtworkSize === "small" || $isCompactPhone}
-        class:art-size-large={$fullscreenLayout.mobileArtworkSize === "large" && !$isCompactPhone}
+        class:art-size-small={$fullscreenLayout.mobileArtworkSize === "small"}
+        class:art-size-large={$fullscreenLayout.mobileArtworkSize === "large"}
         class:has-compact-lyrics={!$lyricsVisible && !$isCompactLandscape && !$isWideMobile && mobileVisible.lyricsPreview && Boolean($lyricsData?.lines)}
         class:lyrics-mode={$lyricsVisible && !$isCompactLandscape && !$isWideMobile}
       >
@@ -913,7 +913,7 @@
           <div
             class="art-container"
             class:playing={$isPlaying}
-            class:vinyl-spin={isVinylShape && $isPlaying}
+            class:vinyl-spin={isVinylShape && $isPlaying && !$theme.animation.reducedMotion}
             class:art-swiping={isArtSwiping && artSwipeLocked === "horizontal"}
             style={`${!$isCompactLandscape && !$isWideMobile ? `order: ${mobileOrder.artwork}; ` : ""}${artSwipeX !== 0
               ? `transform: translate3d(${artSwipeX}px, 0, 0) rotate(${(artSwipeX * 0.025).toFixed(2)}deg) scale(${$isPlaying ? 1 : 0.90});`
@@ -1552,6 +1552,7 @@
           <div
             class="desktop-left"
             class:align-left={$fullscreenLayout.desktopAlignment === "left"}
+            class:align-center={$fullscreenLayout.desktopAlignment === "center"}
             class:art-size-small={$fullscreenLayout.desktopArtworkSize === "small"}
             class:art-size-large={$fullscreenLayout.desktopArtworkSize === "large"}
           >
@@ -1561,7 +1562,7 @@
                   <div class="desktop-art-section">
                     <div
                       class="desktop-art-wrapper shadow-lg"
-                      class:vinyl-spin={isVinylShape && $isPlaying}
+                      class:vinyl-spin={isVinylShape && $isPlaying && !$theme.animation.reducedMotion}
                       bind:this={desktopArtWrapperEl}
                     >
                       {#if albumArt && !$failedImageUrls.has(albumArt)}
@@ -1983,8 +1984,32 @@
   .desktop-left.align-left {
     align-items: flex-start;
   }
+  .desktop-left.align-left .desktop-track-details,
+  .desktop-left.align-left .track-info-header,
+  .desktop-left.align-left .desktop-quality-badge,
+  .desktop-left.align-left .action-buttons {
+    align-items: flex-start;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .desktop-left.align-center {
+    align-items: center;
+  }
+  .desktop-left.align-center .desktop-track-details,
+  .desktop-left.align-center .desktop-lyrics-preview {
+    align-items: center;
+    text-align: center;
+  }
+  .desktop-left.align-center .track-info-header,
+  .desktop-left.align-center .desktop-quality-badge,
+  .desktop-left.align-center .action-buttons {
+    justify-content: center;
+  }
+  .desktop-left.align-center .desktop-album-context {
+    text-align: center;
+  }
   .desktop-left.art-size-small .desktop-art-section {
-    max-width: 260px;
+    max-width: 220px;
     margin-bottom: 10px;
   }
   .desktop-left.art-size-large .desktop-art-section {
@@ -2032,20 +2057,14 @@
     flex-shrink: 0;
   }
   .mobile-view.mobile-align-center .track-info,
-  .mobile-view.mobile-align-center .track-title-meta {
+  .mobile-view.mobile-align-center .track-title-meta,
+  .mobile-view.mobile-align-center .compact-lyrics-mobile {
     align-items: center;
     text-align: center;
   }
+  .mobile-view.mobile-align-center .track-title-row,
   .mobile-view.mobile-align-center .mobile-quality-block {
     justify-content: center;
-  }
-  .mobile-view.art-size-small .art-container {
-    max-width: min(210px, 56vw);
-    max-height: 28vh;
-  }
-  .mobile-view.art-size-large .art-container {
-    max-width: min(360px, 90vw);
-    max-height: 46vh;
   }
   .mobile-view.wide-pane-right {
     direction: rtl;
@@ -2075,6 +2094,10 @@
   @keyframes fs-vinyl-spin {
     from { transform: rotate(0deg); }
     to { transform: rotate(360deg); }
+  }
+
+  :global(html[data-reduced-motion="true"]) .vinyl-spin img {
+    animation: none;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -2264,7 +2287,15 @@
     }
 
     .desktop-art-section {
-      max-width: 240px;
+      max-width: 250px;
+    }
+
+    .desktop-left.art-size-small .desktop-art-section {
+      max-width: 190px;
+    }
+
+    .desktop-left.art-size-large .desktop-art-section {
+      max-width: min(340px, 44vh);
     }
 
     .desktop-title {
@@ -2702,7 +2733,7 @@
     position: relative;
     width: min(100%, 40dvh);
     aspect-ratio: 1;
-    border-radius: 18px;
+    border-radius: var(--cover-radius, 18px);
     overflow: hidden;
     margin: 0 auto;
     flex-shrink: 0;
@@ -2718,6 +2749,28 @@
     .mobile-view:not(.compact-landscape):not(.wide-mobile) .art-container {
       width: min(100%, 34dvh);
     }
+  }
+
+  /* Explicit mobile artwork size overrides (higher specificity than base & compact-lyrics rules) */
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile).art-size-small .art-container {
+    width: min(62vw, 24dvh);
+    max-width: 220px;
+    max-height: 24dvh;
+  }
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile).has-compact-lyrics.art-size-small .art-container {
+    width: min(54vw, 20dvh);
+    max-width: 190px;
+    max-height: 20dvh;
+  }
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile).art-size-large .art-container {
+    width: min(92vw, 48dvh);
+    max-width: 400px;
+    max-height: 48dvh;
+  }
+  .player-content.mobile-view:not(.compact-landscape):not(.wide-mobile).has-compact-lyrics.art-size-large .art-container {
+    width: min(84vw, 36dvh);
+    max-width: 340px;
+    max-height: 36dvh;
   }
 
   .mobile-view .art-container.playing {
