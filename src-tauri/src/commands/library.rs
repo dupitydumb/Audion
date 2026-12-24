@@ -1650,6 +1650,30 @@ pub async fn get_music_folders(db: State<'_, Database>) -> Result<Vec<String>, S
     queries::get_music_folders(&conn).map_err(|e| e.to_string())
 }
 
+/// Query only the direct subfolders and direct tracks for the currently opened folder trail
+#[tauri::command]
+pub async fn get_folder_children(
+    trail: Vec<String>,
+    include_downloaded: Option<bool>,
+    db: State<'_, Database>,
+) -> Result<queries::FolderChildrenResult, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::get_folder_children(&conn, &trail, include_downloaded.unwrap_or(false))
+        .map_err(|e| e.to_string())
+}
+
+/// Fetch all tracks recursively under a folder trail (for Play All / Shuffle / Queue)
+#[tauri::command]
+pub async fn get_folder_tracks_recursive(
+    trail: Vec<String>,
+    include_downloaded: Option<bool>,
+    db: State<'_, Database>,
+) -> Result<Vec<queries::Track>, String> {
+    let conn = db.conn.lock().map_err(|e| e.to_string())?;
+    queries::get_folder_tracks_recursive(&conn, &trail, include_downloaded.unwrap_or(false))
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn save_image_to_gallery(
     app: tauri::AppHandle,

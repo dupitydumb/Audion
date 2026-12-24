@@ -317,6 +317,50 @@ export async function getMusicFolders(): Promise<string[]> {
     return await invoke('get_music_folders');
 }
 
+export interface FolderChildEntry {
+    name: string;
+    key: string;
+    path: string;
+    fs_path: string;
+    total_tracks: number;
+    subfolder_count: number;
+}
+
+export interface FolderBreadcrumb {
+    name: string;
+    key: string;
+    path: string;
+    fs_path: string;
+}
+
+export interface FolderChildrenResult {
+    valid_trail: string[];
+    breadcrumbs: FolderBreadcrumb[];
+    current_name: string;
+    current_fs_path: string;
+    subfolders: FolderChildEntry[];
+    tracks: Track[];
+    total_tracks: number;
+    library_local_tracks: number;
+    hidden_remote_count: number;
+    downloaded_external_count: number;
+    total_library_tracks: number;
+}
+
+export async function getFolderChildren(
+    trail: string[],
+    includeDownloaded = false,
+): Promise<FolderChildrenResult> {
+    return await invoke('get_folder_children', { trail, includeDownloaded });
+}
+
+export async function getFolderTracksRecursive(
+    trail: string[],
+    includeDownloaded = false,
+): Promise<Track[]> {
+    return await invoke('get_folder_tracks_recursive', { trail, includeDownloaded });
+}
+
 /** ordered artist name delimiter rules. index 0 = highest priority */
 export interface ArtistSplitRules {
     delimiters: string[];

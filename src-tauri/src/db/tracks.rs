@@ -661,6 +661,52 @@ pub fn get_tracks_paginated(conn: &Connection, limit: i32, offset: i32) -> Resul
     Ok(tracks)
 }
 
+/// Fetch full Track rows (without inline cover blobs) for a specific list of track IDs.
+/// Chunked to stay well under SQLite's bind parameter limit.
+pub fn get_tracks_by_ids(conn: &Connection, ids: &[i64]) -> Result<Vec<Track>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut tracks: Vec<Track> = Vec::with_capacity(ids.len());
+    for chunk in ids.chunks(500) {
+        let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(",");
+        let sql = format!(
+            "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover_path, disc_number, metadata_json, date_added              FROM tracks WHERE id IN ({})              ORDER BY disc_number, track_number, title, path",
+            placeholders
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+            Ok(Track {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                title: row.get(2)?,
+                artist: row.get(3)?,
+                album: row.get(4)?,
+                track_number: row.get(5)?,
+                duration: row.get(6)?,
+                album_id: row.get(7)?,
+                format: row.get(8)?,
+                bitrate: row.get(9)?,
+                source_type: row.get(10)?,
+                cover_url: row.get(11)?,
+                external_id: row.get(12)?,
+                local_src: row.get(13)?,
+                track_cover: None,
+                track_cover_path: row.get(14)?,
+                disc_number: row.get(15)?,
+                metadata_json: row.get(16)?,
+                date_added: row.get(17)?,
+                artists: Vec::new(),
+            })
+        })?;
+        for row in rows {
+            tracks.push(row?);
+        }
+    }
+    artists::attach_artists(conn, &mut tracks)?;
+    Ok(tracks)
+}
+
 /// Get all tracks WITH cover data (slow, for migration only)
 pub fn get_all_tracks(conn: &Connection) -> Result<Vec<Track>> {
     let query_start = Instant::now();

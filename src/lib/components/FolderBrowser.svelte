@@ -6,7 +6,14 @@
     import { addToast } from '$lib/stores/toast';
     import { contextMenu } from '$lib/stores/ui';
     import { folderBrowserTrail, goToSettings } from '$lib/stores/view';
-    import { getMusicFolders, isTauri } from '$lib/api/tauri';
+    import {
+        getMusicFolders,
+        getFolderChildren,
+        getFolderTracksRecursive,
+        isTauri,
+        type FolderChildrenResult,
+        type Track,
+    } from '$lib/api/tauri';
     import { buildFolderContextMenu } from '$lib/menus/contextMenus';
     import TrackList from './track-list/TrackList.svelte';
     import Icon from '$lib/components/Icon.svelte';
@@ -17,15 +24,63 @@
         sortSubfolders,
         sortFolderTracks,
         collectRecursiveTracks,
+        compareNatural,
         shuffleArray,
         type FolderNode,
     } from '$lib/utils/folderTree';
+
+    interface DisplayFolderCard {
+        name: string;
+        key: string;
+        path: string;
+        fsPath: string;
+        totalTracks: number;
+        subfolderCount: number;
+        /** Only populated in in-memory fallback mode */
+        node?: FolderNode;
+    }
+
+    interface DisplayBreadcrumb {
+        name: string;
+        key: string;
+        path: string;
+        fsPath: string;
+    }
 
     let includeDownloaded = false;
     let registeredRoots: string[] = [];
     let filterText = '';
     let hydratingRemaining = false;
     let destroyed = false;
+
+    // Backend SQLite query state (avoids hydrating the entire library into JS RAM)
+    let useBackendSql = isTauri();
+    let backendData: FolderChildrenResult | null = null;
+    let backendLoading = false;
+    let querySeq = 0;
+
+    async function loadBackendFolder(trail: string[], includeDl: boolean) {
+        if (!useBackendSql || destroyed) return;
+        const seq = ++querySeq;
+        backendLoading = true;
+        try {
+            const res = await getFolderChildren(trail, includeDl);
+            if (destroyed || seq !== querySeq) return;
+            backendData = res;
+        } catch (err) {
+            if (destroyed || seq !== querySeq) return;
+            console.warn('[FolderBrowser] Backend SQLite folder query failed, falling back to in-memory tree:', err);
+            useBackendSql = false;
+            backendData = null;
+            if ($trackCount > 0 && $tracks.length < $trackCount) {
+                void hydrateAllTracksForFolders();
+            }
+        } finally {
+            if (seq === querySeq) {
+                backendLoading = false;
+            }
+        }
+    }
 
     async function hydrateAllTracksForFolders() {
         if (hydratingRemaining) return;
@@ -43,15 +98,17 @@
     }
 
     onMount(async () => {
-        if (isTauri()) {
-            try {
-                registeredRoots = await getMusicFolders();
-            } catch {
-                registeredRoots = [];
+        if (!useBackendSql) {
+            if (isTauri()) {
+                try {
+                    registeredRoots = await getMusicFolders();
+                } catch {
+                    registeredRoots = [];
+                }
             }
-        }
-        if ($trackCount > 0 && $tracks.length < $trackCount) {
-            void hydrateAllTracksForFolders();
+            if ($trackCount > 0 && $tracks.length < $trackCount) {
+                void hydrateAllTracksForFolders();
+            }
         }
     });
 
@@ -59,15 +116,34 @@
         destroyed = true;
     });
 
-    $: downloadedExternalCount = $tracks.filter(
-        (t) => t.source_type && t.source_type !== 'local' && Boolean(t.local_src),
-    ).length;
+    // Trigger lightweight SQLite query whenever trail, toggle, or library size changes
+    $: if (useBackendSql) {
+        void $trackCount;
+        void loadBackendFolder($folderBrowserTrail, includeDownloaded);
+    }
 
-    // Memoize folder tree builds against track list / option changes (FB-17)
+    $: downloadedExternalCount = useBackendSql
+        ? (backendData?.downloaded_external_count ?? 0)
+        : $tracks.filter(
+            (t) => t.source_type && t.source_type !== 'local' && Boolean(t.local_src),
+        ).length;
+
+    // In-memory fallback tree (only built when NOT using SQLite backend)
     let _cachedTreeSig = '';
     let _cachedTree: FolderNode | null = null;
     $: rootLabel = $_('sidebar.folders', { default: 'Folders' });
     $: folderTree = (() => {
+        if (useBackendSql) {
+            return {
+                name: rootLabel,
+                key: '',
+                path: '',
+                fsPath: '',
+                subfolders: new Map<string, FolderNode>(),
+                tracks: [],
+                totalTracks: 0,
+            } as FolderNode;
+        }
         const list = $tracks;
         const first = list[0];
         const last = list[list.length - 1];
@@ -92,37 +168,97 @@
         return _cachedTree;
     })();
 
-    $: hiddenRemoteCount = Math.max(0, $tracks.length - folderTree.totalTracks);
+    $: resolved = useBackendSql
+        ? { node: folderTree, validTrail: backendData?.valid_trail ?? $folderBrowserTrail }
+        : resolveTrailNode(folderTree, $folderBrowserTrail);
 
-    $: resolved = resolveTrailNode(folderTree, $folderBrowserTrail);
     $: currentNode = resolved.node;
-    $: breadcrumbNodes = (() => {
-        const nodes: FolderNode[] = [];
+
+    $: totalLibraryTracks = useBackendSql
+        ? (backendData?.total_library_tracks ?? $trackCount)
+        : $tracks.length;
+
+    $: libraryLocalTracks = useBackendSql
+        ? (backendData?.library_local_tracks ?? 0)
+        : folderTree.totalTracks;
+
+    $: currentTotalTracks = useBackendSql
+        ? (backendData?.total_tracks ?? 0)
+        : currentNode.totalTracks;
+
+    $: currentDisplayName = useBackendSql
+        ? (backendData?.breadcrumbs.length ? backendData.current_name : rootLabel)
+        : currentNode.name;
+
+    $: hiddenRemoteCount = useBackendSql
+        ? (backendData?.hidden_remote_count ?? 0)
+        : Math.max(0, $tracks.length - folderTree.totalTracks);
+
+    $: breadcrumbNodes = ((): DisplayBreadcrumb[] => {
+        if (useBackendSql) {
+            return (backendData?.breadcrumbs ?? []).map((b) => ({
+                name: b.name,
+                key: b.key,
+                path: b.path,
+                fsPath: b.fs_path,
+            }));
+        }
+        const nodes: DisplayBreadcrumb[] = [];
         let cursor = folderTree;
         for (const key of resolved.validTrail) {
             const next = cursor.subfolders.get(key);
             if (!next) break;
-            nodes.push(next);
+            nodes.push({
+                name: next.name,
+                key: next.key,
+                path: next.path,
+                fsPath: next.fsPath,
+            });
             cursor = next;
         }
         return nodes;
     })();
 
-    $: childFolders = sortSubfolders(currentNode).filter(
-        (f) => !filterText.trim() || f.name.toLowerCase().includes(filterText.trim().toLowerCase()),
-    );
+    $: childFolders = ((): DisplayFolderCard[] => {
+        const q = filterText.trim().toLowerCase();
+        if (useBackendSql) {
+            const list = (backendData?.subfolders ?? []).map((f) => ({
+                name: f.name,
+                key: f.key,
+                path: f.path,
+                fsPath: f.fs_path,
+                totalTracks: f.total_tracks,
+                subfolderCount: f.subfolder_count,
+            }));
+            list.sort((a, b) => compareNatural(a.name, b.name));
+            return q ? list.filter((f) => f.name.toLowerCase().includes(q)) : list;
+        }
+        return sortSubfolders(currentNode)
+            .filter((f) => !q || f.name.toLowerCase().includes(q))
+            .map((f) => ({
+                name: f.name,
+                key: f.key,
+                path: f.path,
+                fsPath: f.fsPath,
+                totalTracks: f.totalTracks,
+                subfolderCount: f.subfolders.size,
+                node: f,
+            }));
+    })();
 
-    $: directTracks = sortFolderTracks(
-        currentNode.tracks.filter((t) => {
-            if (!filterText.trim()) return true;
-            const q = filterText.trim().toLowerCase();
-            return (
-                (t.title || '').toLowerCase().includes(q) ||
-                (t.artist || '').toLowerCase().includes(q) ||
-                (t.album || '').toLowerCase().includes(q)
-            );
-        }),
-    );
+    $: directTracks = ((): Track[] => {
+        const source = useBackendSql ? (backendData?.tracks ?? []) : currentNode.tracks;
+        const q = filterText.trim().toLowerCase();
+        const filtered = q
+            ? source.filter(
+                (t) =>
+                    (t.title || '').toLowerCase().includes(q) ||
+                    (t.artist || '').toLowerCase().includes(q) ||
+                    (t.album || '').toLowerCase().includes(q),
+            )
+            : source;
+        return sortFolderTracks(filtered);
+    })();
 
     function openFolder(key: string) {
         folderBrowserTrail.set([...resolved.validTrail, key]);
@@ -140,45 +276,72 @@
         filterText = '';
     }
 
-    function openFolderContextMenu(e: MouseEvent, node: FolderNode) {
+    async function resolveTracksForTarget(targetTrail: string[], fallbackNode?: FolderNode): Promise<Track[]> {
+        if (useBackendSql) {
+            try {
+                const fetched = await getFolderTracksRecursive(targetTrail, includeDownloaded);
+                return sortFolderTracks(fetched);
+            } catch (err) {
+                console.error('[FolderBrowser] Failed to fetch recursive folder tracks:', err);
+                return [];
+            }
+        }
+        return fallbackNode ? collectRecursiveTracks(fallbackNode) : [];
+    }
+
+    async function openFolderContextMenu(e: MouseEvent, folder: DisplayFolderCard) {
         e.preventDefault();
         e.stopPropagation();
-        const all = collectRecursiveTracks(node);
+        const x = e.clientX;
+        const y = e.clientY;
+        const targetTrail = [...resolved.validTrail, folder.key];
+        const all = await resolveTracksForTarget(targetTrail, folder.node);
         const items = buildFolderContextMenu({
-            name: node.name,
-            fsPath: node.fsPath,
+            name: folder.name,
+            fsPath: folder.fsPath,
             tracks: all,
-            onPlay: () => playFolder(node, false),
-            onShuffle: () => playFolder(node, true),
-            onAddToQueue: () => queueFolder(node),
+            onPlay: () => void playTarget(targetTrail, folder.name, false, folder.node, all),
+            onShuffle: () => void playTarget(targetTrail, folder.name, true, folder.node, all),
+            onAddToQueue: () => void queueTarget(targetTrail, folder.name, folder.node, all),
             t: (key, opts) => $_(key, opts as any),
         });
         contextMenu.set({
             visible: true,
-            x: e.clientX,
-            y: e.clientY,
+            x,
+            y,
             items,
         });
     }
 
-    function playFolder(node: FolderNode, shuffle = false) {
-        const all = collectRecursiveTracks(node);
+    async function playTarget(
+        targetTrail: string[],
+        displayName: string,
+        shuffle = false,
+        fallbackNode?: FolderNode,
+        preloaded?: Track[],
+    ) {
+        const all = preloaded ?? (await resolveTracksForTarget(targetTrail, fallbackNode));
         if (all.length === 0) return;
         const list = shuffle ? shuffleArray(all) : all;
         playTracks(list, 0, {
             type: 'library',
-            displayName: node.name,
+            displayName,
         });
     }
 
-    function queueFolder(node: FolderNode) {
-        const all = collectRecursiveTracks(node);
+    async function queueTarget(
+        targetTrail: string[],
+        displayName: string,
+        fallbackNode?: FolderNode,
+        preloaded?: Track[],
+    ) {
+        const all = preloaded ?? (await resolveTracksForTarget(targetTrail, fallbackNode));
         if (all.length === 0) return;
         addToQueue(all);
         addToast(
             $_('folders.addedToQueue', {
-                values: { count: all.length, name: node.name },
-                default: `Added ${all.length} track${all.length === 1 ? '' : 's'} from "${node.name}" to queue`,
+                values: { count: all.length, name: displayName },
+                default: `Added ${all.length} track${all.length === 1 ? '' : 's'} from "${displayName}" to queue`,
             }),
             'success',
         );
@@ -192,8 +355,8 @@
                 <h1>{$_('sidebar.folders', { default: 'Folders' })}</h1>
                 <span class="subtitle">
                     {$_('folders.trackCount', {
-                        values: { count: currentNode.totalTracks },
-                        default: `${currentNode.totalTracks} track${currentNode.totalTracks === 1 ? '' : 's'}`,
+                        values: { count: currentTotalTracks },
+                        default: `${currentTotalTracks} track${currentTotalTracks === 1 ? '' : 's'}`,
                     })}
                     {#if childFolders.length > 0}
                         · {$_('folders.folderCount', {
@@ -222,12 +385,18 @@
                         </button>
                     {/if}
                 </div>
-                {#if currentNode.totalTracks > 0}
-                    <button class="action-btn primary" on:click={() => playFolder(currentNode, false)}>
+                {#if currentTotalTracks > 0}
+                    <button
+                        class="action-btn primary"
+                        on:click={() => void playTarget(resolved.validTrail, currentDisplayName, false, currentNode)}
+                    >
                         <Icon name="play" size={14} />
                         <span>{$_('common.playAll', { default: 'Play All' })}</span>
                     </button>
-                    <button class="action-btn" on:click={() => playFolder(currentNode, true)}>
+                    <button
+                        class="action-btn"
+                        on:click={() => void playTarget(resolved.validTrail, currentDisplayName, true, currentNode)}
+                    >
                         <Icon name="shuffle" size={14} />
                         <span>{$_('common.shuffle', { default: 'Shuffle' })}</span>
                     </button>
@@ -253,7 +422,7 @@
                     on:click={() => jumpToBreadcrumb(-1)}
                 >
                     <Icon name="folder" size={14} />
-                    <span>{folderTree.name}</span>
+                    <span>{rootLabel}</span>
                 </button>
             {#each breadcrumbNodes as segNode, idx (segNode.path)}
                 <span class="crumb-sep"><Icon name="chevron-right" size={13} /></span>
@@ -268,7 +437,7 @@
             </nav>
 
             <div class="subbar-meta">
-                {#if hydratingRemaining && $trackCount > $tracks.length}
+                {#if !useBackendSql && hydratingRemaining && $trackCount > $tracks.length}
                     <span class="remote-pill">
                         {$_('folders.loadingLibrary', {
                             values: { loaded: $tracks.length, total: $trackCount },
@@ -304,8 +473,12 @@
         </div>
     </div>
 
-    {#if folderTree.totalTracks === 0}
-        {#if $tracks.length > 0}
+    {#if useBackendSql && backendLoading && !backendData}
+        <div class="empty-filter">
+            {$_('folders.loadingLibrarySimple', { default: 'Loading folders...' })}
+        </div>
+    {:else if libraryLocalTracks === 0}
+        {#if totalLibraryTracks > 0}
             <EmptyState
                 icon="folder"
                 title={$_('folders.externalOnlyTitle', { default: 'Only streaming tracks in library' })}
@@ -344,7 +517,7 @@
                             role="button"
                             tabindex="0"
                             on:click={() => openFolder(folder.key)}
-                            on:contextmenu={(e) => openFolderContextMenu(e, folder)}
+                            on:contextmenu={(e) => void openFolderContextMenu(e, folder)}
                             on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFolder(folder.key); } }}
                         >
                             <div class="folder-icon">
@@ -357,10 +530,10 @@
                                         values: { count: folder.totalTracks },
                                         default: `${folder.totalTracks} track${folder.totalTracks === 1 ? '' : 's'}`,
                                     })}
-                                    {#if folder.subfolders.size > 0}
+                                    {#if folder.subfolderCount > 0}
                                         · {$_('folders.subfolderCount', {
-                                            values: { count: folder.subfolders.size },
-                                            default: `${folder.subfolders.size} subfolder${folder.subfolders.size === 1 ? '' : 's'}`,
+                                            values: { count: folder.subfolderCount },
+                                            default: `${folder.subfolderCount} subfolder${folder.subfolderCount === 1 ? '' : 's'}`,
                                         })}
                                     {/if}
                                 </span>
@@ -369,21 +542,21 @@
                                 <button
                                     class="icon-pill"
                                     title={$_('folders.playFolder', { default: 'Play folder' })}
-                                    on:click|stopPropagation={() => playFolder(folder, false)}
+                                    on:click|stopPropagation={() => void playTarget([...resolved.validTrail, folder.key], folder.name, false, folder.node)}
                                 >
                                     <Icon name="play" size={14} />
                                 </button>
                                 <button
                                     class="icon-pill"
                                     title={$_('folders.addFolderToQueue', { default: 'Add folder to queue' })}
-                                    on:click|stopPropagation={() => queueFolder(folder)}
+                                    on:click|stopPropagation={() => void queueTarget([...resolved.validTrail, folder.key], folder.name, folder.node)}
                                 >
                                     <Icon name="queue-add" size={14} />
                                 </button>
                                 <button
                                     class="icon-pill"
                                     title={$_('common.moreOptions', { default: 'More options' })}
-                                    on:click|stopPropagation={(e) => openFolderContextMenu(e, folder)}
+                                    on:click|stopPropagation={(e) => void openFolderContextMenu(e, folder)}
                                 >
                                     <Icon name="more-vertical" size={14} />
                                 </button>
@@ -397,8 +570,8 @@
                 <div class="tracks-section">
                     <div class="section-label">
                         {$_('folders.tracksIn', {
-                            values: { name: currentNode.name },
-                            default: `Tracks in ${currentNode.name}`,
+                            values: { name: currentDisplayName },
+                            default: `Tracks in ${currentDisplayName}`,
                         })}
                     </div>
                     <TrackList tracks={directTracks} showAlbum={true} />
