@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
     import { _ } from "svelte-i18n";
     import { createEventDispatcher } from "svelte";
     import {
@@ -33,7 +34,7 @@
     // Confetti
     type Particle = { x: number; y: number; color: string; angle: number; speed: number };
     let confettiParticles: Particle[] = [];
-    const COLORS = ['#1ed760', '#ff6b6b', '#ffd93d', '#6bceff', '#ff9f43'];
+    const COLORS = ['var(--accent-primary)', '#ff6b6b', '#ffd93d', '#6bceff', '#ff9f43'];
 
     function spawnConfetti(btnEl: HTMLButtonElement) {
         const rect = btnEl.getBoundingClientRect();
@@ -135,10 +136,12 @@
         class="modal-content"
         class:mobile-menu-sheet={$isMobile}
         use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
+        use:modalLifecycle={{ onEscape: close }}
         on:click|stopPropagation
         in:responsiveModalInTransition
         out:responsiveModalOutTransition
-        role="presentation"
+        role="dialog"
+        aria-modal="true"
     >
         {#if $isMobile}
             <div class="sheet-handle-zone" aria-hidden="true">
@@ -253,7 +256,7 @@
         align-items: center;
         justify-content: center;
         z-index: var(--z-modal, 4000);
-        backdrop-filter: blur(4px);
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
@@ -305,7 +308,7 @@
 
     .close-btn:hover {
         color: var(--text-primary);
-        background-color: rgba(255, 255, 255, 0.1);
+        background-color: var(--surface-subtle-hover);
     }
 
     .modal-body {
@@ -331,7 +334,7 @@
     }
 
     .update-item {
-        background-color: rgba(255, 255, 255, 0.03);
+        background-color: var(--surface-subtle);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
         padding: var(--spacing-md);
@@ -343,7 +346,7 @@
 
     .update-item.done {
         opacity: 0.5;
-        border-color: #1ed760;
+        border-color: var(--accent-primary);
     }
 
     .update-info {
@@ -367,7 +370,7 @@
 
     .old-version { color: var(--text-subdued); }
     .arrow { color: var(--text-subdued); }
-    .new-version { color: #22c55e; font-weight: var(--font-weight-semibold); }
+    .new-version { color: var(--accent-success); font-weight: var(--font-weight-semibold); }
 
     .item-actions {
         display: flex;
@@ -402,8 +405,8 @@
 
     .btn-update-one:hover:not(:disabled) { background-color: var(--bg-highlight); }
     .btn-update-one:disabled { cursor: not-allowed; }
-    .btn-update-one.success { background-color: rgba(30,215,96,0.15); border-color: #1ed760; color: #1ed760; }
-    .btn-update-one.error { background-color: rgba(239,68,68,0.15); border-color: #ef4444; color: #ef4444; }
+    .btn-update-one.success { background-color: rgba(30,215,96,0.15); border-color: var(--accent-primary); color: var(--accent-primary); }
+    .btn-update-one.error { background-color: rgba(239,68,68,0.15); border-color: var(--accent-error); color: var(--accent-error); }
     .btn-update-one.loading { opacity: 0.75; }
 
     .modal-footer {
@@ -434,8 +437,8 @@
 
     .btn-primary:hover:not(:disabled) { opacity: 0.9; }
     .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-primary.success { background-color: #1ed760; }
-    .btn-primary.error { background-color: #ef4444; }
+    .btn-primary.success { background-color: var(--accent-primary); }
+    .btn-primary.error { background-color: var(--accent-error); }
 
     .btn-secondary {
         padding: 8px 16px;
@@ -450,7 +453,7 @@
     }
 
     .btn-secondary:hover {
-        background-color: rgba(255, 255, 255, 0.05);
+        background-color: var(--surface-subtle);
         color: var(--text-primary);
     }
 

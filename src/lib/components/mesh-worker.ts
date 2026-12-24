@@ -13,6 +13,9 @@ let speed = 1;
 let baseSpeed = 1;
 let elapsed = 0; // accumulated virtual time, decoupled from speed changes
 let lastRaf = 0;
+let lastDrawTime = 0;
+let maxFps = 0;
+let cachedImageData: ImageData | null = null;
 let paused = false;
 let isVisible = true;
 let isPlaying = false;
@@ -30,6 +33,15 @@ function lerp(a: number, b: number, t: number) {
 }
 
 function draw(time: number) {
+  if (maxFps > 0 && lastDrawTime > 0 && time - lastDrawTime < 1000 / maxFps) {
+    if (!paused && isVisible && isPlaying) {
+      rafHandle = requestAnimationFrame(draw);
+    } else {
+      rafHandle = 0;
+    }
+    return;
+  }
+  lastDrawTime = time;
   const dt = lastRaf ? time - lastRaf : 0;
   lastRaf = time;
   elapsed += dt * speed;
@@ -51,7 +63,10 @@ function draw(time: number) {
     { x: 0.75 + spread * Math.cos(t * 1.4), y: 0.75 + spread * Math.sin(t * 0.7) },
   ];
 
-  const imageData = ctx.createImageData(SIZE, SIZE);
+  if (!cachedImageData || cachedImageData.width !== SIZE || cachedImageData.height !== SIZE) {
+    cachedImageData = ctx.createImageData(SIZE, SIZE);
+  }
+  const imageData = cachedImageData;
   for (let py = 0; py < SIZE; py++) {
     for (let px = 0; px < SIZE; px++) {
       const x = px / SIZE;
@@ -92,6 +107,7 @@ self.onmessage = (e: MessageEvent) => {
     if (typeof e.data.speed === "number") speed = e.data.speed;
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
+    if (typeof e.data.maxFps === "number") maxFps = e.data.maxFps;
     canvas.width = SIZE;
     canvas.height = SIZE;
     ctx = canvas.getContext("2d")!;

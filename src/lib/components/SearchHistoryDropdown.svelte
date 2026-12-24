@@ -178,7 +178,7 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-lg);
-    z-index: 9000;
+    z-index: calc(var(--z-sticky, 100) + 10);
     overflow: hidden;
     min-width: 280px;
     max-width: 100%;

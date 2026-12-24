@@ -139,7 +139,7 @@
                 disabled={tracks.length === 0}
                 aria-label={isLikedPlaying ? $_("common.pause") : $_("artist.playAll")}
             >
-                <Icon name={isLikedPlaying ? "pause" : "play"} size={18} />
+                <Icon name={isLikedPlaying ? "pause" : "play"} size={18} fill="currentColor" />
             </button>
             <button
                 class="top-bar-btn"
@@ -233,7 +233,7 @@
                     aria-label={isLikedPlaying ? $_("common.pause") : $_("artist.playAll")}
                     title={isLikedPlaying ? $_("common.pause") : $_("artist.playAll")}
                 >
-                    <Icon name={isLikedPlaying ? "pause" : "play"} size={24} />
+                    <Icon name={isLikedPlaying ? "pause" : "play"} size={24} fill="currentColor" />
                 </button>
             </div>
         {:else}
@@ -245,7 +245,7 @@
                     aria-label="Play All"
                 >
                     <div class="btn-icon">
-                        <Icon name="play" size={24} />
+                        <Icon name="play" size={24} fill="currentColor" />
                     </div>
                     <span>{$_("artist.playAll")}</span>
                 </button>
@@ -422,7 +422,7 @@
             var(--bg-base) 100%
         );
         flex-shrink: 0;
-        transition: background-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.4s cubic-bezier(0.4, 0, 0.2, 1), color 0.4s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1), transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: background-color 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), border-color 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), color 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), opacity 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), transform 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
         transform-origin: center top;
         z-index: 10;
         pointer-events: auto;
@@ -634,7 +634,7 @@
     }
 
     :global(html.layout-mobile) .liked-body {
-        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+        padding-bottom: var(--spacing-lg);
     }
 
     :global(html.layout-mobile) .liked-gradient-bg {

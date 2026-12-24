@@ -273,7 +273,7 @@
         position: fixed;
         inset: 0;
         pointer-events: none;
-        z-index: var(--z-sheet, 3000);
+        z-index: calc(var(--z-modal, 4000) + 10);
     }
 
     .context-menu {
@@ -287,7 +287,7 @@
         padding: 6px;
         min-width: 196px;
         box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36), 0 2px 8px rgba(0, 0, 0, 0.2);
-        z-index: var(--z-sheet, 3000);
+        z-index: calc(var(--z-modal, 4000) + 10);
         display: flex;
         flex-direction: column;
         transform-origin: top left;

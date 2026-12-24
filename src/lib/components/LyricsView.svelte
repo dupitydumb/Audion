@@ -67,15 +67,14 @@
     let lyricsContainer: HTMLDivElement;
     let lineElements: HTMLDivElement[] = [];
     let scrollAnimationId: number | null = null;
+    let scrollVelocity = 0;
+    let scrollTarget = 0;
+    let lastScrollFrameTime = 0;
     let prevActiveLine = -1;
 
     const AUTO_SCROLL_GRACE_MS = 3500;
     let gracePeriodTimeout: ReturnType<typeof setTimeout> | null = null;
     let isAutoScrollSuspended = false;
-
-    function easeOutExpo(t: number): number {
-        return t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
-    }
 
     let resizeObserver: ResizeObserver | null = null;
     let lastObservedHeight = 0;
@@ -125,31 +124,54 @@
         const targetScroll = computeActiveTargetScroll(targetLine);
         if (targetScroll === null) return;
 
-        if (scrollAnimationId) {
-            cancelAnimationFrame(scrollAnimationId);
-            scrollAnimationId = null;
-        }
+        const prefersReduced =
+            reducedMotion ||
+            (typeof window !== "undefined" &&
+                window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
-        if (instant) {
+        if (instant || prefersReduced) {
+            if (scrollAnimationId) {
+                cancelAnimationFrame(scrollAnimationId);
+                scrollAnimationId = null;
+            }
+            scrollVelocity = 0;
+            scrollTarget = targetScroll;
             lyricsContainer.scrollTop = targetScroll;
             return;
         }
 
-        const startScroll = lyricsContainer.scrollTop;
-        const distance = targetScroll - startScroll;
-        const scrollDuration = 550;
-        let startTime: number | null = null;
+        // Retarget in-flight spring seamlessly without resetting velocity
+        scrollTarget = targetScroll;
+        if (scrollAnimationId !== null) return;
 
-        function step(timestamp: number) {
-            if (!startTime) startTime = timestamp;
-            const elapsed = timestamp - startTime;
-            const progress = Math.min(elapsed / scrollDuration, 1);
-            lyricsContainer.scrollTop = startScroll + distance * easeOutExpo(progress);
-            if (progress < 1) {
-                scrollAnimationId = requestAnimationFrame(step);
-            } else {
+        lastScrollFrameTime = performance.now();
+        const stiffness = 140;
+        const damping = 24;
+
+        function step(now: number) {
+            if (!lyricsContainer || isAutoScrollSuspended) {
                 scrollAnimationId = null;
+                scrollVelocity = 0;
+                return;
             }
+            const dt = Math.min((now - lastScrollFrameTime) / 1000, 0.032);
+            lastScrollFrameTime = now;
+
+            const current = lyricsContainer.scrollTop;
+            const displacement = current - scrollTarget;
+            const acc = -stiffness * displacement - damping * scrollVelocity;
+            scrollVelocity += acc * dt;
+            const next = current + scrollVelocity * dt;
+
+            if (Math.abs(scrollTarget - next) < 0.6 && Math.abs(scrollVelocity) < 8) {
+                lyricsContainer.scrollTop = scrollTarget;
+                scrollVelocity = 0;
+                scrollAnimationId = null;
+                return;
+            }
+
+            lyricsContainer.scrollTop = next;
+            scrollAnimationId = requestAnimationFrame(step);
         }
 
         scrollAnimationId = requestAnimationFrame(step);
@@ -1106,7 +1128,7 @@
     }
     .lyrics-lines.switching-mode .primary-words {
         will-change: transform;
-        transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+        transition: 
                     transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
 
@@ -1127,7 +1149,7 @@
     }
     .lyrics-lines.switching-mode .bg-vocal {
         will-change: transform;
-        transition: left 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+        transition: 
                     transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .lyric-line.active .bg-vocal { opacity: 0.7; }

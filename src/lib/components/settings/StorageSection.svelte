@@ -28,9 +28,12 @@
   import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
   import SettingToggle from "./SettingToggle.svelte";
+  import AdvancedGroup from "./AdvancedGroup.svelte";
   import { openLanTransferModal } from "$lib/stores/transfer";
 
   export let open: boolean = false;
+  export let sectionFilter: "all" | "folders" | "metadata" = "all";
+  export let metadataAdvancedOpen: boolean = false;
   const dispatch = createEventDispatcher();
 
   interface MigrationProgressUpdate {
@@ -532,11 +535,20 @@
 
 <section class="settings-section" aria-labelledby="storage-heading">
   <div class="section-header-row">
-    <h2 class="settings-section-title" id="storage-heading">{$_('settings.storage', { default: 'Music Folders' })}</h2>
-    <p class="settings-section-desc">{$_('settings.storageSubtitle', { default: 'Manage music folders, cover art cache, and downloads' })}</p>
+    <h2 class="settings-section-title" id="storage-heading">
+      {sectionFilter === 'metadata'
+        ? $_('settings.metadataAndCovers', { default: 'Tags, Metadata & Cover Art' })
+        : $_('settings.storage', { default: 'Music Folders' })}
+    </h2>
+    <p class="settings-section-desc">
+      {sectionFilter === 'metadata'
+        ? $_('settings.metadataManagementDesc', { default: 'Read full embedded tags, custom fields, ratings, and cover artwork' })
+        : $_('settings.storageSubtitle', { default: 'Manage music folders, cover art cache, and downloads' })}
+    </p>
   </div>
   <div class="section-body">
     <div class="settings-card">
+        {#if sectionFilter !== 'metadata'}
         <div class="inner-section" id="setting-lan-transfer">
           <div class="folder-section-header">
             <div>
@@ -646,8 +658,17 @@
           {/if}
         </div>
 
-        <div class="divider"></div>
+        {/if}
 
+        {#if sectionFilter !== 'folders'}
+        {#if sectionFilter === 'all'}
+          <div class="divider"></div>
+        {/if}
+        <AdvancedGroup
+          alwaysOpen={sectionFilter === 'metadata'}
+          bind:open={metadataAdvancedOpen}
+          title={$_('settings.metadataAndCovers', { default: 'Tags, Metadata & Cover Art' })}
+        >
         <!-- Metadata & Tags section -->
         <div class="card-title-group compact" id="setting-metadata-management">
           <h3 class="setting-title">{$_('settings.metadataManagement', { default: 'Tags & Metadata' })}</h3>
@@ -796,6 +817,8 @@
           <div class="progress-notice-inline">
             <span class="setting-description animate-pulse">{$_('settings.processingCovers')}</span>
           </div>
+        {/if}
+        </AdvancedGroup>
         {/if}
       </div>
     </div>

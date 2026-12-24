@@ -500,7 +500,7 @@
     font-weight: 500;
     padding: 7px 12px;
     border-radius: var(--radius-sm, 6px);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
     cursor: pointer;
     transition: background-color var(--transition-fast), border-color var(--transition-fast);
   }
@@ -574,7 +574,7 @@
     gap: 10px;
     flex-wrap: wrap;
     padding-top: 10px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid var(--border-subtle);
   }
 
   .scheme-inline-label {
@@ -596,7 +596,7 @@
     font-size: 0.75rem;
     padding: 4px 10px;
     border-radius: var(--radius-full);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-subtle);
     background: transparent;
     color: var(--text-secondary);
     cursor: pointer;
@@ -620,7 +620,7 @@
     padding: 5px 12px;
     border-radius: var(--radius-sm, 6px);
     background: transparent;
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--border-subtle);
     color: var(--text-secondary);
     cursor: pointer;
     transition: background-color var(--transition-fast), color var(--transition-fast);
@@ -652,8 +652,8 @@
     gap: 4px;
     padding: 3px;
     border-radius: var(--radius-sm, 6px);
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
   }
 
   .seg-tab {
@@ -738,8 +738,8 @@
   }
 
   .skin-card {
-    background: rgba(255, 255, 255, 0.025);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-md, 10px);
     overflow: hidden;
     display: flex;
@@ -841,7 +841,7 @@
   }
 
   .btn-icon-subtle:hover {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--surface-subtle);
     color: var(--text-primary);
   }
 
@@ -907,11 +907,11 @@
     width: 100%;
     margin-top: 10px;
     background: var(--bg-base, #0d0d0d);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm, 6px);
     padding: 10px 12px;
     color: var(--text-primary, #e0e0e0);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 0.8125rem;
     line-height: 1.5;
     resize: vertical;
@@ -939,7 +939,7 @@
   .pkg-input {
     padding: 8px 10px;
     background: var(--bg-base);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
     border-radius: var(--radius-sm, 6px);
     color: var(--text-primary);
     font-size: var(--font-size-sm);

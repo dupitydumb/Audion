@@ -4,8 +4,13 @@ import type { SubsonicSong, SubsonicAlbumSummary } from '$lib/stores/subsonic';
 // Subsonic IDs are arbitrary strings (numeric or UUID).
 // Hash to a unique positive int in [2_000_000_000, 2_999_999_999] — well above
 // any realistic local SQLite rowid. djb2 hash, always positive via >>> 0.
-const SUBSONIC_ID_OFFSET = 2_000_000_000;
-const SUBSONIC_ID_RANGE  =   999_999_999; // bucket size
+export const SUBSONIC_ID_OFFSET = 2_000_000_000;
+export const SUBSONIC_ID_RANGE  =   999_999_999; // bucket size
+
+/** Returns true when a track ID is an ephemeral client-hashed Subsonic ID (not yet persisted in SQLite). */
+export function isUnsyncedSubsonicId(id: number): boolean {
+    return id >= SUBSONIC_ID_OFFSET && id < SUBSONIC_ID_OFFSET + SUBSONIC_ID_RANGE;
+}
 
 export function subsonicSongId(songId: string): number {
     let h = 5381;

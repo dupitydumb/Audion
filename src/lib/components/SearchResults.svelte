@@ -24,6 +24,8 @@
     } from "$lib/stores/view";
     import { playTracks, addToQueue } from "$lib/stores/player";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
+    import MetadataModal from "$lib/components/MetadataModal.svelte";
+    let metadataModalTrack: Track | null = null;
     import {
         formatDuration,
         getPlaylistTracks,
@@ -344,6 +346,9 @@
                 isUnavailable: isTrackUnavailable(track),
                 variant: "full",
                 surface: "search",
+                onMetadataOpen: (tr) => {
+                    metadataModalTrack = tr;
+                },
                 t: $_,
             }),
         });
@@ -1218,6 +1223,15 @@
         {/each}
     {/if}
 </div>
+
+{#if metadataModalTrack}
+    <MetadataModal
+        track={metadataModalTrack}
+        onClose={() => {
+            metadataModalTrack = null;
+        }}
+    />
+{/if}
 
 <style>
     .search-results {

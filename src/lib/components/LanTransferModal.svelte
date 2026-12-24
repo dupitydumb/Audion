@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { onDestroy } from "svelte";
   import { _ } from "svelte-i18n";
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -424,7 +425,7 @@
     <div
       class="transfer-modal"
       class:mobile={$isMobile}
-      role="dialog"
+      role="dialog" use:modalLifecycle={{ trapFocus: true, restoreFocus: true }}
       aria-modal="true"
       aria-label={$_("transfer.title")}
       in:responsiveModalInTransition
@@ -921,12 +922,12 @@
   .transfer-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(6px);
+    background: var(--backdrop-modal);
+    backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 1200;
+    z-index: var(--z-modal, 4000);
     padding: 16px;
   }
 
@@ -941,7 +942,7 @@
     background: var(--bg-elevated, #18181b);
     color: var(--text-primary, #f4f4f5);
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-    border-radius: 16px;
+    border-radius: var(--radius-lg, 12px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -951,8 +952,8 @@
   .transfer-modal.mobile {
     width: 100%;
     max-height: 92dvh;
-    border-radius: 18px 18px 0 0;
-    padding-bottom: env(safe-area-inset-bottom, 12px);
+    border-radius: 24px 24px 0 0;
+    padding-bottom: var(--safe-area-bottom, env(safe-area-inset-bottom, 12px));
   }
 
   .sheet-handle-zone {
@@ -1123,20 +1124,20 @@
   }
 
   .mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
   }
 
   .pin-badge {
     display: inline-block;
     width: fit-content;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     font-size: 1.25rem;
     font-weight: 700;
     letter-spacing: 0.16em;
     padding: 4px 10px;
     border-radius: 8px;
-    background: rgba(29, 185, 84, 0.16);
-    color: var(--accent-primary, #1db954);
+    background: rgba(var(--accent-primary-rgb, 108, 92, 231), 0.16);
+    color: var(--accent-primary, #6C5CE7);
   }
 
   .dest-row {
@@ -1195,7 +1196,7 @@
   }
 
   .btn-primary {
-    background: var(--accent-primary, #1db954);
+    background: var(--accent-primary, #6C5CE7);
     color: #000;
   }
 
@@ -1256,8 +1257,8 @@
   }
 
   .track-row.selected {
-    background: rgba(29, 185, 84, 0.12);
-    border-color: rgba(29, 185, 84, 0.35);
+    background: rgba(var(--accent-primary-rgb, 108, 92, 231), 0.12);
+    border-color: rgba(var(--accent-primary-rgb, 108, 92, 231), 0.35);
   }
 
   .track-right {
@@ -1268,7 +1269,7 @@
   }
 
   .fmt-tag {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     font-size: 0.7rem;
     padding: 1px 5px;
     border-radius: 4px;
@@ -1350,7 +1351,7 @@
   .link-btn {
     background: transparent;
     border: none;
-    color: var(--accent-primary, #1db954);
+    color: var(--accent-primary, #6C5CE7);
     cursor: pointer;
     font-size: 0.82rem;
     padding: 2px 4px;
@@ -1370,7 +1371,7 @@
 
   .progress-fill {
     height: 100%;
-    background: var(--accent-primary, #1db954);
+    background: var(--accent-primary, #6C5CE7);
     transition: width 150ms ease;
   }
 
@@ -1388,7 +1389,7 @@
     justify-content: space-between;
     gap: 12px;
     flex-wrap: wrap;
-    border-color: rgba(29, 185, 84, 0.4);
+    border-color: rgba(var(--accent-primary-rgb, 108, 92, 231), 0.4);
   }
 
   .offer-actions {
@@ -1467,8 +1468,8 @@
     }
 
     .transfer-modal.mobile .icon-btn {
-      min-width: 40px;
-      min-height: 40px;
+      min-width: 44px;
+      min-height: 44px;
       display: inline-flex;
       align-items: center;
       justify-content: center;

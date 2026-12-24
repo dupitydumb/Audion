@@ -601,6 +601,7 @@
   class:has-titlebar={$useDesktopTitleBar}
   class:pip={$isMiniPlayer}
   class:has-mini-player={$isMobile && $currentTrack && !$isFullScreen}
+  class:fullscreen-recessed={$isMobile && $isFullScreen}
   id="main-content"
   use:edgeSwipeBack={{
     enabled:
@@ -664,6 +665,40 @@
     height: 100dvh;
     width: 100%;
     overflow: hidden; /* Prevent body scroll if content handles it, otherwise auto */
+  }
+
+  .app-content.mobile {
+    transform-origin: center top;
+    transition:
+      transform 380ms var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)),
+      border-radius 380ms var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)),
+      opacity 280ms ease;
+    will-change: transform, opacity;
+  }
+
+  .app-content.mobile.fullscreen-recessed {
+    transform: scale(0.94);
+    border-radius: 18px;
+    opacity: 0.72;
+  }
+
+  :global(html.reduced-effects) .app-content.mobile,
+  :global(html.reduced-effects) .app-content.mobile.fullscreen-recessed {
+    transform: none;
+    border-radius: 0;
+    opacity: 1;
+    transition: none;
+    will-change: auto;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .app-content.mobile,
+    .app-content.mobile.fullscreen-recessed {
+      transform: none !important;
+      border-radius: 0 !important;
+      opacity: 1 !important;
+      transition: none !important;
+    }
   }
 
   .migration-banner {
@@ -815,8 +850,8 @@
      View-transition pseudo elements render outside any component's scope,
      so these rules must be :global */
   :global(::view-transition-group(player-album-art)) {
-    animation-duration: 550ms;
-    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    animation-duration: 440ms;
+    animation-timing-function: var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
   }
 
   /* audion icon morph from startup loading screen into the sidebar
@@ -824,8 +859,8 @@
   only present on desktop layouts, since sidebar isn't rendered on mobile */
   :global(::view-transition-group(app-logo-icon)),
   :global(::view-transition-group(app-logo-text)) {
-    animation-duration: 550ms;
-    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    animation-duration: 440ms;
+    animation-timing-function: var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
   }
 
   /* browser's default page level crossfade (everything without its own

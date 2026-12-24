@@ -420,7 +420,7 @@
                     aria-label={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
                     title={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
                 >
-                    <Icon name={isThisAlbumPlaying ? "pause" : "play"} size={18} />
+                    <Icon name={isThisAlbumPlaying ? "pause" : "play"} size={18} fill="currentColor" />
                 </button>
                 <button
                     class="top-bar-btn"
@@ -556,14 +556,14 @@
                             aria-label={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
                             title={isThisAlbumPlaying ? $_("common.pause") : $_("album.play")}
                         >
-                            <Icon name={isThisAlbumPlaying ? "pause" : "play"} size={24} />
+                            <Icon name={isThisAlbumPlaying ? "pause" : "play"} size={24} fill="currentColor" />
                         </button>
                     {:else}
                         <button
                             class="btn-primary play-all-btn"
                             on:click={handlePlayAll}
                         >
-                            <Icon name="play" size={24} />
+                            <Icon name="play" size={24} fill="currentColor" />
                             {$_("album.play")}
                         </button>
 
@@ -926,7 +926,7 @@
         width: 232px;
         height: 232px;
         border-radius: var(--radius-sm);
-        background: rgba(255, 255, 255, 0.05);
+        background: var(--surface-subtle);
         position: relative;
         overflow: hidden;
         flex-shrink: 0;
@@ -1026,7 +1026,7 @@
     .shimmer-box {
         position: relative;
         overflow: hidden;
-        background: rgba(255, 255, 255, 0.05);
+        background: var(--surface-subtle);
     }
 
     .shimmer-box::after,
@@ -1043,7 +1043,7 @@
             rgba(255, 255, 255, 0.04) 70%,
             transparent 100%
         );
-        animation: skeleton-shimmer 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+        animation: skeleton-shimmer 1.8s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)) infinite;
     }
 
     @keyframes skeleton-shimmer {
@@ -1292,8 +1292,8 @@
         display: inline-flex;
         align-items: center;
         gap: var(--spacing-xs);
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: var(--surface-subtle);
+        border: 1px solid var(--border-subtle);
         border-radius: var(--radius-full);
         padding: var(--spacing-xs) 10px;
         font-size: var(--font-size-xs);
@@ -1303,8 +1303,8 @@
     }
 
     .type-chip {
-        background: rgba(var(--accent-primary-rgb, 30 215 96) / 0.1);
-        border-color: rgba(var(--accent-primary-rgb, 30 215 96) / 0.3);
+        background: rgb(var(--accent-primary-rgb, 30 215 96) / 0.1);
+        border-color: rgb(var(--accent-primary-rgb, 30 215 96) / 0.3);
         color: var(--accent-primary);
     }
 
@@ -1437,7 +1437,7 @@
     }
 
     :global(html.layout-mobile) .track-list-section {
-        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+        padding-bottom: var(--spacing-lg);
     }
 
     :global(html.layout-mobile) .sticky-play-btn {

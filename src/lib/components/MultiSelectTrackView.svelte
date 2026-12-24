@@ -520,6 +520,10 @@
         min-height: 44px;
     }
 
+    .mobile-filter-bar:focus-within {
+        box-shadow: 0 0 0 2px var(--accent-primary);
+    }
+
     .filter-icon {
         color: var(--text-subdued);
         flex-shrink: 0;
@@ -561,7 +565,7 @@
     }
 
     .multiselect-container.mobile .tracklist-container :global(.list-body) {
-        padding-bottom: calc(var(--bottom-chrome-inset, 76px) + 76px + var(--safe-area-bottom, 0px));
+        padding-bottom: 84px;
     }
 
     /* Mobile floating action button */
@@ -614,6 +618,6 @@
     }
 
     .multiselect-container.mobile .tracklist-container :global(.list-body) {
-        padding-bottom: calc(var(--bottom-chrome-inset, 76px) + 76px);
+        padding-bottom: 84px;
     }
 </style>

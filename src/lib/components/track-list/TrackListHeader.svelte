@@ -2,6 +2,7 @@
   import type { Track } from "$lib/api/tauri";
   import { multiSelect } from "$lib/stores/multiselect";
   import { _ } from "svelte-i18n";
+  import Icon from "../Icon.svelte";
 
   export let multiSelectMode = false;
   export let showAlbum = true;
@@ -68,9 +69,7 @@
         }}
       >
         {#if $multiSelect.selectedTrackIds.size > 0 && $multiSelect.selectedTrackIds.size === sortedTracks.length}
-          <svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14">
-            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-          </svg>
+          <Icon name="check" size={14} strokeWidth={2.5} />
         {:else if $multiSelect.selectedTrackIds.size > 0}
           <span class="indeterminate-dash"></span>
         {/if}

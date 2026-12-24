@@ -70,7 +70,7 @@
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     contextMenu.set({
       visible: true,
-      x: rect.right - 170,
+      x: Math.max(8, rect.right - 170),
       y: rect.bottom + 6,
       items: [
         { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => updateArtistSortMode("default") },
@@ -259,7 +259,7 @@
     primaryText={artist.name}
     secondaryText={getSecondaryText ? getSecondaryText(artist) : `${$_('artist.albums', { values: { count: artist.album_count } })} • ${$_('artist.songs', { values: { count: artist.track_count } })}`}
     variant="round"
-    coverBackground="linear-gradient(135deg, var(--accent-primary) 0%, #1a1a1a 100%)"
+    coverBackground="linear-gradient(135deg, var(--accent-primary) 0%, var(--bg-surface) 100%)"
     on:play={() => playArtist(artist)}
     on:pause={togglePlay}
   >
@@ -303,7 +303,7 @@
     justify-content: space-between;
     padding: var(--spacing-sm) var(--spacing-md);
     margin-bottom: var(--spacing-xs);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
     min-height: 44px;
     flex-shrink: 0;
   }

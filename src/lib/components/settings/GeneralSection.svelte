@@ -252,7 +252,9 @@
         id="setting-shortcuts"
         label={$_('settings.shortcuts', { default: 'Keyboard shortcuts' })}
         description={$_('settings.enableShortcutsDesc', { default: 'Control playback using global and application hotkeys.' })}
-      >
+      
+      controlLayout="stack"
+    >
         <div class="shortcuts-control-group">
           <button
             type="button"

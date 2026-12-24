@@ -408,7 +408,7 @@
 
   .source-tab.active {
     background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
+    color: var(--text-on-accent, #ffffff);
     font-weight: var(--font-weight-bold, 700);
   }
 
@@ -478,13 +478,13 @@
   .level-chip.error.active {
     background: color-mix(in srgb, var(--accent-error, #ef4444) 22%, transparent);
     border-color: var(--accent-error, #ef4444);
-    color: #fca5a5;
+    color: var(--accent-error);
   }
 
   .level-chip.warn.active {
     background: color-mix(in srgb, var(--accent-warning, #f59e0b) 22%, transparent);
     border-color: var(--accent-warning, #f59e0b);
-    color: #fcd34d;
+    color: var(--accent-warning);
   }
 
   .logs-search-input {
@@ -507,7 +507,7 @@
     border-radius: var(--radius-md);
     border: 1px solid var(--border-color);
     background: rgba(0, 0, 0, 0.35);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-family: var(--font-mono);
     font-size: 0.74rem;
     line-height: 1.45;
     display: flex;
@@ -528,12 +528,12 @@
 
   .log-row.error {
     background: rgba(239, 68, 68, 0.12);
-    color: #fecaca;
+    color: var(--accent-error);
   }
 
   .log-row.warn {
     background: rgba(245, 158, 11, 0.1);
-    color: #fde68a;
+    color: var(--accent-warning);
   }
 
   .log-row.debug {
@@ -558,12 +558,12 @@
 
   .log-badge.error {
     background: rgba(239, 68, 68, 0.3);
-    color: #fca5a5;
+    color: var(--accent-error);
   }
 
   .log-badge.warn {
     background: rgba(245, 158, 11, 0.25);
-    color: #fcd34d;
+    color: var(--accent-warning);
   }
 
   .log-text {
@@ -581,7 +581,7 @@
   }
 
   .logs-empty.error-text {
-    color: #fca5a5;
+    color: var(--accent-error);
   }
 
   :global(html.layout-mobile) .source-tab,

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import Icon from "./Icon.svelte";
     import {
         isScanning,
         scanMode,
@@ -80,19 +81,7 @@
                                 : $_('scanStatus.minimize', { default: 'Minimize scan details' })}
                             aria-expanded={!minimized}
                         >
-                            <svg
-                                width="14"
-                                height="14"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2.2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                class:rotated={minimized}
-                            >
-                                <polyline points="6 9 12 15 18 9" />
-                            </svg>
+                            <span class="chevron-wrap" class:rotated={minimized} aria-hidden="true"><Icon name="chevron-down" size={14} /></span>
                         </button>
                     {/if}
                 </div>
@@ -127,7 +116,7 @@
 
                     <div class="scan-footer-row">
                         <span class="tracks-loaded" class:pulsing={loaded > 0}>
-                            ✓ {$_('scanStatus.tracksReady', { values: { count: loaded.toLocaleString() } })}
+                            <Icon name="check" size={12} /> {$_('scanStatus.tracksReady', { values: { count: loaded.toLocaleString() } })}
                         </span>
                         {#if progress}
                             <span class="batch-info">
@@ -150,7 +139,7 @@
                                 <span class="count-item duplicates">⧉ {$_('scanStatus.tracksDuplicates', { values: { count: duplicates } })}</span>
                             {/if}
                             {#if failed > 0}
-                                <span class="count-item failed">✕ {$_('scanStatus.tracksFailed', { values: { count: failed } })}</span>
+                                <span class="count-item failed"><Icon name="x" size={12} /> {$_('scanStatus.tracksFailed', { values: { count: failed } })}</span>
                             {/if}
                         </div>
                     {/if}
@@ -305,11 +294,11 @@
         color: var(--text-primary);
     }
 
-    .scan-toggle-btn svg {
+    .scan-toggle-btn .chevron-wrap { display: inline-flex; align-items: center; justify-content: center;
         transition: transform 0.18s ease;
     }
 
-    .scan-toggle-btn svg.rotated {
+    .scan-toggle-btn .chevron-wrap.rotated {
         transform: rotate(180deg);
     }
 
@@ -394,23 +383,23 @@
     }
 
     .count-item.added {
-        color: var(--success-text, #1ed760);
-        background: var(--success-bg, rgba(30, 215, 96, 0.12));
+        color: var(--accent-success);
+        background: color-mix(in srgb, var(--accent-success) 12%, transparent);
     }
 
     .count-item.updated {
-        color: var(--info-text, #3b82f6);
-        background: var(--info-bg, rgba(59, 130, 246, 0.12));
+        color: var(--accent-info);
+        background: color-mix(in srgb, var(--accent-info) 12%, transparent);
     }
 
     .count-item.duplicates {
-        color: var(--warning-text, #f59e0b);
-        background: var(--warning-bg, rgba(245, 158, 11, 0.12));
+        color: var(--accent-warning);
+        background: color-mix(in srgb, var(--accent-warning) 12%, transparent);
     }
 
     .count-item.failed {
-        color: var(--error-text, #ef4444);
-        background: var(--error-bg, rgba(239, 68, 68, 0.12));
+        color: var(--accent-error);
+        background: color-mix(in srgb, var(--accent-error) 12%, transparent);
     }
 
     .progress-track {
@@ -424,7 +413,7 @@
     .progress-fill {
         height: 100%;
         border-radius: 999px;
-        background: linear-gradient(90deg, var(--accent-primary), var(--accent-light, #1ed760));
+        background: linear-gradient(90deg, var(--accent-primary), var(--accent-hover));
         transition: width 0.25s ease;
     }
 

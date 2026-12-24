@@ -614,7 +614,7 @@
         align-items: center;
         justify-content: center;
         color: var(--text-subdued);
-        transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: background-color 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), border-color 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), color 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), opacity 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), transform 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
         flex-shrink: 0;
         background: none;
         border: none;

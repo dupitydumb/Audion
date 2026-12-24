@@ -2408,14 +2408,14 @@
     margin-right: -4px;
   }
   :global(html.layout-mobile .row-save-btn) {
-    width: 36px;
+    width: 44px;
     height: 44px;
-    min-width: 36px;
+    min-width: 44px;
     min-height: 44px;
   }
   :global(html.layout-mobile .mobile-row-actions .row-more-btn) {
-    width: 40px;
-    min-width: 40px;
+    width: 44px;
+    min-width: 44px;
   }
   :global(html.layout-mobile .row-save-btn:active:not(:disabled)) {
     background-color: var(--surface-subtle, rgba(255, 255, 255, 0.08));

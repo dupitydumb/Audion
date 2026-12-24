@@ -146,14 +146,14 @@
           {#if albumArt && !$failedImageUrls.has(albumArt)}
             <img
               class="sheet-art"
-              in:fly={{ x: 20, duration: 250 }}
+              in:fly={{ x: 20, duration: isReducedMotion() ? 0 : 250 }}
               src={albumArt}
               alt="Cover"
               on:load={() => clearImageFailed(albumArt)}
               on:error={() => markImageFailed(albumArt)}
             />
           {:else}
-            <div class="sheet-art sheet-art-placeholder" in:fly={{ x: 20, duration: 250 }}>
+            <div class="sheet-art sheet-art-placeholder" in:fly={{ x: 20, duration: isReducedMotion() ? 0 : 250 }}>
               <Icon name="music" size={20} />
             </div>
           {/if}
@@ -687,6 +687,11 @@
     gap: 8px;
   }
 
+  .sheet-timer-btn:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
   .sheet-timer-btn {
     min-height: 44px;
     padding: 8px 16px;
@@ -773,7 +778,7 @@
     }
 
     .sheet-item {
-      min-height: 42px;
+      min-height: 44px;
       padding: 8px 16px;
       font-size: 0.9rem;
     }
@@ -790,7 +795,7 @@
 
     .sheet-timer-btn,
     .sheet-timer-fade-toggle {
-      min-height: 40px;
+      min-height: 44px;
     }
   }
 </style>

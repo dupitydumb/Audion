@@ -190,7 +190,7 @@
           {:else}
             <div class="lb-status-row" style="display: flex; justify-content: space-between; align-items: center; padding: 4px 0;">
               <div style="display: flex; align-items: center; gap: 8px;">
-                <span class="pill-badge accent" style="font-size: 0.7rem;">✓ {$_('settings.connected', { default: 'Connected' })}</span>
+                <span class="pill-badge accent" style="font-size: 0.7rem; display: inline-flex; align-items: center; gap: 4px;"><Icon name="check" size={12} /> {$_('settings.connected', { default: 'Connected' })}</span>
                 <span style="font-size: 0.8125rem;">{$_('settings.loggedInAs', { default: 'Logged in as' })} <strong>{$appSettings.lastFmUsername || $_('settings.user', { default: 'User' })}</strong></span>
               </div>
               <button class="btn-text-small" on:click={handleDisconnectLastfm} style="color: var(--error-color);">
@@ -248,7 +248,7 @@
           {:else}
             <div class="lb-status-row" style="display: flex; justify-content: space-between; align-items: center; padding: 4px 0;">
               <div style="display: flex; align-items: center; gap: 8px;">
-                <span class="pill-badge accent" style="font-size: 0.7rem;">✓ {$_('settings.connected', { default: 'Connected' })}</span>
+                <span class="pill-badge accent" style="font-size: 0.7rem; display: inline-flex; align-items: center; gap: 4px;"><Icon name="check" size={12} /> {$_('settings.connected', { default: 'Connected' })}</span>
                 <span style="font-size: 0.8125rem;">{$_('settings.loggedInAs', { default: 'Logged in as' })} <strong>{$appSettings.listenBrainzUsername || $_('settings.user', { default: 'User' })}</strong></span>
               </div>
               <button class="btn-text-small" on:click={handleRemoveLbToken} style="color: var(--error-color);">

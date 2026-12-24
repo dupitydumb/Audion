@@ -242,7 +242,7 @@
       title="Previous"
       aria-label="Previous"
     >
-      <Icon name="skip-back" size={22} />
+      <Icon name="skip-back" size={22} fill="currentColor" />
     </button>
     <button
       class="control-btn play-pause-main"
@@ -250,7 +250,7 @@
       title={$isPlaying ? "Pause" : "Play"}
       aria-label={$isPlaying ? "Pause" : "Play"}
     >
-      <Icon name={$isPlaying ? "pause" : "play"} size={32} />
+      <Icon name={$isPlaying ? "pause" : "play"} size={32} fill="currentColor" />
     </button>
     <button
       class="control-btn secondary"
@@ -258,7 +258,7 @@
       title="Next"
       aria-label="Next"
     >
-      <Icon name="skip-forward" size={22} />
+      <Icon name="skip-forward" size={22} fill="currentColor" />
     </button>
     <button
       class="control-btn"
@@ -269,10 +269,9 @@
     >
       {#key $repeat}
         <span class="icon-pop" in:iconPopTransition>
-          <Icon name="repeat" size={18} />
+          <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={18} />
         </span>
       {/key}
-      {#if $repeat === "one"}<span class="repeat-indicator">1</span>{/if}
     </button>
   </div>
 
@@ -547,21 +546,6 @@
     color: var(--accent-primary);
   }
 
-  .repeat-indicator {
-    position: absolute;
-    top: 2px;
-    right: 0;
-    font-size: 0.6rem;
-    font-weight: 800;
-    background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
 
   .desktop-volume-row {
     display: flex;

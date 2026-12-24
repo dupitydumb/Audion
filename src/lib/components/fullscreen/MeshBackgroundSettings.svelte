@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { isReducedMotion } from "$lib/motion";
   import { fly } from "svelte/transition";
   import { onDestroy } from "svelte";
   import { meshSettings } from "$lib/stores/meshSettings";
@@ -56,7 +57,7 @@
 <div
   class="mesh-settings-panel"
   class:mobile-sheet={$isMobile}
-  transition:fly={{ y: $isMobile ? 48 : 12, duration: 180 }}
+  transition:fly={{ y: $isMobile ? 48 : 12, duration: isReducedMotion() ? 0 : 180 }}
 >
   <div class="panel-header">
     <div class="tab-pills" role="tablist" aria-label="Fullscreen settings">
@@ -403,14 +404,14 @@
     bottom: 16px;
     right: 16px;
     width: 280px;
-    max-height: min(76vh, 520px);
+    max-height: min(76dvh, 520px);
     display: flex;
     flex-direction: column;
     padding: 12px 14px 14px;
     border-radius: 14px;
     background: rgba(20, 20, 22, 0.82);
-    backdrop-filter: blur(20px) saturate(1.6);
-    -webkit-backdrop-filter: blur(20px) saturate(1.6);
+    backdrop-filter: var(--chrome-blur, none);
+    -webkit-backdrop-filter: var(--chrome-blur, none);
     border: 1px solid rgba(255, 255, 255, 0.10);
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
     color: #fff;
@@ -419,8 +420,8 @@
   }
 
   .mesh-settings-panel.mobile-sheet {
-    left: 12px;
-    right: 12px;
+    left: calc(12px + var(--safe-area-left, 0px));
+    right: calc(12px + var(--safe-area-right, 0px));
     bottom: calc(12px + var(--safe-area-bottom, 0px));
     width: auto;
     max-height: 70dvh;
@@ -480,6 +481,8 @@
   }
 
   .mesh-settings-panel.mobile-sheet .close-btn {
+    min-width: 44px;
+    min-height: 44px;
     width: 36px;
     height: 36px;
   }
@@ -696,6 +699,8 @@
   }
 
   .mesh-settings-panel.mobile-sheet .mini-btn {
+    min-width: 44px;
+    min-height: 44px;
     width: 34px;
     height: 34px;
   }

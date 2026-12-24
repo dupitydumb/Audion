@@ -128,7 +128,7 @@
           on:click|stopPropagation={() => dispatch("pause")}
           aria-label={pauseTooltip}
         >
-          <Icon name="pause" size={24} />
+          <Icon name="pause" size={24} fill="currentColor" />
         </button>
       </div>
     {/if}
@@ -142,7 +142,7 @@
           aria-label={isPaused ? resumeTooltip : playTooltip}
           on:click|stopPropagation={() => dispatch("play")}
         >
-          <Icon name="play" size={24} />
+          <Icon name="play" size={24} fill="currentColor" />
         </button>
       {/if}
     </div>

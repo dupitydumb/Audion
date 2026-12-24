@@ -9,7 +9,9 @@
   } from '$lib/stores/subsonic';
   import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
   import { playTracks } from '$lib/stores/player';
-  import { goBack, activeHeroKey } from '$lib/stores/view';
+  import { goBack, goToArtistDetail, activeHeroKey } from '$lib/stores/view';
+  import { downloadTracks, needsDownloadLocation } from '$lib/services/downloadService';
+  import { addToast } from '$lib/stores/toast';
   import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
   import type { Track } from '$lib/api/tauri';
 
@@ -44,9 +46,9 @@
       albumName = album.name ?? name ?? '';
       albumArtist = album.artist ?? '';
 
-      // Cover art
+      // Cover art (500px for crisp HiDPI hero rendering)
       if (album.cover_art) {
-        try { coverUrl = await subsonicGetCoverUrl(album.cover_art, 300); } catch {}
+        try { coverUrl = await subsonicGetCoverUrl(album.cover_art, 500); } catch {}
       }
 
       // Map using credential-free subsonic:// URIs resolved fresh on playback
@@ -65,8 +67,35 @@
     }
   }
 
+  let downloadingAlbum = false;
+
   function playAll() {
     if (tracks.length) playTracks(tracks, 0);
+  }
+
+  function shuffleAll() {
+    if (!tracks.length) return;
+    const shuffled = [...tracks].sort(() => Math.random() - 0.5);
+    playTracks(shuffled, 0);
+  }
+
+  async function downloadAlbum() {
+    if (!tracks.length || downloadingAlbum) return;
+    if (needsDownloadLocation()) {
+      addToast($_('contextMenu.configureDownloadLocation', { default: 'Please configure a download folder in Settings' }), 'error');
+      return;
+    }
+    downloadingAlbum = true;
+    addToast(`Downloading ${tracks.length} tracks...`, 'info');
+    try {
+      const result = await downloadTracks(tracks);
+      addToast(`Downloaded ${result.success} of ${tracks.length} tracks`, result.failed > 0 ? 'warning' : 'success');
+    } catch (err) {
+      console.error('[SubsonicAlbumDetail] downloadAlbum failed:', err);
+      addToast('Failed to download album', 'error');
+    } finally {
+      downloadingAlbum = false;
+    }
   }
 </script>
 
@@ -100,7 +129,9 @@
       <p class="meta-type">{$_('subsonic.album', { default: 'Album' })}</p>
       <h1 class="meta-title">{albumName}</h1>
       {#if albumArtist}
-        <p class="meta-artist">{albumArtist}</p>
+        <button type="button" class="meta-artist-link" on:click={() => goToArtistDetail(albumArtist)}>
+          {albumArtist}
+        </button>
       {/if}
       <p class="meta-info">
         {$_('subsonic.tracksCount', { values: { count: tracks.length }, default: '{count} tracks' })}
@@ -111,6 +142,13 @@
           <Icon name="play" size={16} />
           {$_('subsonic.playAll', { default: 'Play All' })}
         </button>
+        <button class="secondary-action-btn" on:click={shuffleAll} disabled={loading || tracks.length === 0} aria-label={$_('common.shuffle', { default: 'Shuffle' })}>
+          <Icon name="shuffle" size={16} />
+          {$_('common.shuffle', { default: 'Shuffle' })}
+        </button>
+        <button class="secondary-action-btn icon-only" on:click={downloadAlbum} disabled={loading || tracks.length === 0 || downloadingAlbum} title={$_('contextMenu.download', { default: 'Download Album' })} aria-label={$_('contextMenu.download', { default: 'Download Album' })}>
+          <Icon name="download" size={17} />
+        </button>
       </div>
     </div>
   </div>
@@ -118,7 +156,17 @@
   <!-- Track list -->
   <div class="track-section">
     {#if loading}
-      <div class="loading-msg">{$_('subsonic.loadingTracks', { default: 'Loading tracks…' })}</div>
+      <div class="skeleton-list" aria-busy="true">
+        {#each Array(6) as _}
+          <div class="skeleton-row">
+            <div class="skeleton-num"></div>
+            <div class="skeleton-lines">
+              <div class="skeleton-title"></div>
+              <div class="skeleton-sub"></div>
+            </div>
+          </div>
+        {/each}
+      </div>
     {:else if error}
       <div class="error-msg">
         <Icon name="alert-circle" size={15} />
@@ -153,7 +201,7 @@
     align-items: flex-end;
     gap: 20px;
     padding: 20px 24px 16px;
-    background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-base, var(--bg-primary)));
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent-primary) 16%, var(--bg-elevated)) 0%, var(--bg-base, var(--bg-primary)) 100%);
     flex-shrink: 0;
   }
 
@@ -164,7 +212,9 @@
     color: var(--text-secondary);
     display: flex;
     align-items: center;
-    padding: 6px;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     transition: color 0.15s, background 0.15s;
     flex-shrink: 0;
@@ -245,13 +295,57 @@
     gap: 10px;
   }
 
+  .meta-artist-link {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0 0 4px;
+    color: var(--text-secondary);
+    font-size: 0.95rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    transition: color 0.15s;
+  }
+  .meta-artist-link:hover { color: var(--text-primary); text-decoration: underline; }
+
+  .secondary-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 8px 16px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle, var(--border-color));
+    border-radius: 24px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.1s;
+  }
+  .secondary-action-btn.icon-only {
+    width: 38px;
+    padding: 0;
+  }
+  .secondary-action-btn:hover:not(:disabled) { background: var(--bg-highlight); }
+  .secondary-action-btn:disabled { opacity: 0.4; cursor: default; }
+
+  .skeleton-list { padding: 12px 20px; display: flex; flex-direction: column; gap: 12px; }
+  .skeleton-row { display: flex; align-items: center; gap: 14px; height: 48px; }
+  .skeleton-num { width: 22px; height: 14px; border-radius: 4px; background: var(--bg-surface); }
+  .skeleton-lines { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  .skeleton-title { width: 48%; height: 14px; border-radius: 4px; background: var(--bg-surface); }
+  .skeleton-sub { width: 28%; height: 11px; border-radius: 4px; background: var(--bg-surface); opacity: 0.7; }
+
   .play-all-btn {
     display: flex;
     align-items: center;
     gap: 6px;
     padding: 8px 20px;
-    background: var(--accent-primary, #1db954);
-    color: var(--text-on-accent, #fff);
+    background: var(--accent-primary);
+    color: var(--text-on-accent, #000000);
     border: none;
     border-radius: 24px;
     font-size: 0.875rem;
@@ -308,8 +402,8 @@
   }
 
   :global(html.layout-mobile) .header-art {
-    width: 120px;
-    height: 120px;
+    width: 148px;
+    height: 148px;
     margin-top: 4px;
   }
 
@@ -336,6 +430,13 @@
 
   :global(html.layout-mobile) .play-all-btn {
     min-height: 44px;
-    padding: 10px 28px;
+    padding: 10px 24px;
+  }
+  :global(html.layout-mobile) .secondary-action-btn {
+    min-height: 44px;
+  }
+  :global(html.layout-mobile) .secondary-action-btn.icon-only {
+    width: 44px;
+    min-width: 44px;
   }
 </style>

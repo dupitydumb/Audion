@@ -502,7 +502,7 @@
     border-radius: var(--radius-sm, 6px);
     color: var(--text-primary);
     font-size: 13px;
-    font-family: monospace;
+    font-family: var(--font-mono);
     outline: none;
     transition: border-color var(--transition-fast);
   }

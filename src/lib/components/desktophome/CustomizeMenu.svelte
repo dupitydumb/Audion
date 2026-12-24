@@ -437,7 +437,7 @@
     .section-item.dragging {
         opacity: 0.4;
         background: var(--bg-highlight);
-        border-color: var(--accent-primary, #1db954);
+        border-color: var(--accent-primary);
         transform: scale(0.97);
     }
 
@@ -503,7 +503,7 @@
     }
 
     input:checked + .slider {
-        background-color: var(--accent-primary, #1db954);
+        background-color: var(--accent-primary);
     }
 
     input:checked + .slider:before {

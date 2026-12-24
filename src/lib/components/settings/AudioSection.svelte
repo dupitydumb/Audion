@@ -286,7 +286,7 @@
                   aria-selected={$appSettings.outputDevice === device.id}
                   tabindex="0"
                   on:click={() => handleDeviceSelect(device)}
-                  on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleDeviceSelect(device); }}
+                  on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleDeviceSelect(device); } }}
                 >
                   <Icon name={getDeviceIcon(device)} size="xs" />
                   <span class="device-item-name">{device.extended[0] ?? device.name}</span>
@@ -300,7 +300,7 @@
                     role="button"
                     tabindex="0"
                     aria-label="Device information"
-                    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') handleInfoClick(e, device); }}
+                    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); handleInfoClick(e, device); } }}
                   >i</span>
                   {#if infoPopoverDevice?.id === device.id}
                     <div class="device-info-popover" role="tooltip">

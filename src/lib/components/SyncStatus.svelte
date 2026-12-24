@@ -185,7 +185,7 @@
         {/if}
     {:else if $isSyncing}
         <!-- Spinning sync icon + progress text -->
-        <Icon name="sync" size={size} className="icon spinning" />
+        <Icon name="sync" size={size} spin={true} className="icon spinning" />
         {#if $syncProgress.message}
             <span class="progress-text">
                 {#if $syncProgress.total > 0}

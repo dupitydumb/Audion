@@ -10,7 +10,6 @@
     VolumeX,
     Volume1,
     Volume2,
-    Volume,
     Heart,
     Home,
     Music,
@@ -20,6 +19,8 @@
     User,
     Users,
     ListMusic,
+    ListStart,
+    ListPlus,
     Search,
     List,
     Mic2,
@@ -30,6 +31,7 @@
     Pin,
     Power,
     RefreshCw,
+    RotateCcw,
     Cloud,
     CloudOff,
     CheckCircle,
@@ -45,6 +47,7 @@
     ChevronRight,
     GripVertical,
     Download,
+    CircleArrowDown,
     Upload,
     Maximize2,
     Minimize2,
@@ -102,7 +105,9 @@
     BookmarkPlus,
     Save,
     File,
-    Activity
+    Activity,
+    Mail,
+    HardDrive
   } from 'lucide-svelte';
   import Github from './icons/Github.svelte';
   import Notch from './icons/Notch.svelte';
@@ -141,6 +146,8 @@
     | 'users'
     | 'list-music'
     | 'playlist'
+    | 'play-next'
+    | 'queue-add'
     | 'search'
     | 'queue'
     | 'list'
@@ -223,12 +230,25 @@
     | 'activity'
     | 'monitor'
     | 'smartphone'
+    | 'hard-drive'
+    | 'mail'
+    | 'rotate-ccw'
+    | 'bar-chart'
+    | 'bar-chart-2'
+    | 'bookmark'
+    | 'bookmark-check'
+    | 'bookmark-plus'
+    | 'cpu'
+    | 'grid'
+    | 'save'
+    | 'star'
     | string;
 
   export let size: number | string = 16;
   export let strokeWidth: number = 2;
   export let className: string = '';
   export let fill: string | undefined = undefined;
+  export let spin: boolean = false;
 
   const sizeMap: Record<string, number> = {
     xs: 12,
@@ -266,6 +286,8 @@
     users: Users,
     'list-music': ListMusic,
     playlist: ListMusic,
+    'play-next': ListStart,
+    'queue-add': ListPlus,
     search: Search,
     queue: List,
     list: List,
@@ -282,6 +304,7 @@
     sync: RefreshCw,
     refresh: RefreshCw,
     'refresh-cw': RefreshCw,
+    'rotate-ccw': RotateCcw,
     'sync-error': AlertCircle,
     'cloud-off': CloudOff,
     cloud: Cloud,
@@ -298,7 +321,7 @@
     'chevron-left': ChevronLeft,
     'chevron-right': ChevronRight,
     'drag-handle': GripVertical,
-    downloaded: Download,
+    downloaded: CircleArrowDown,
     download: Download,
     upload: Upload,
     fullscreen: Maximize2,
@@ -347,6 +370,8 @@
     activity: Activity,
     monitor: Monitor,
     smartphone: Smartphone,
+    'hard-drive': HardDrive,
+    mail: Mail,
     'bar-chart': BarChart2,
     'bar-chart-2': BarChart2,
     star: Star,
@@ -367,9 +392,12 @@
     floating: Floating
   };
 
+  $: if (import.meta.env?.DEV && name && !(name in iconMap)) {
+    console.warn(`[Icon] Unknown icon name "${name}", falling back to HelpCircle`);
+  }
   $: component = iconMap[name] || HelpCircle;
   $: isFilledHeart = name === 'heart-filled';
-  $: isSpin = name === 'loader' || name === 'sync';
+  $: isSpin = spin || name === 'loader';
 </script>
 
 <svelte:component

@@ -538,7 +538,7 @@
     font-size: var(--font-size-xs);
     font-weight: var(--font-weight-medium);
     color: var(--text-subdued);
-    font-family: monospace;
+    font-family: var(--font-mono);
   }
 
   .provider-actions {

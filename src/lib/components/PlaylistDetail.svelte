@@ -495,7 +495,7 @@
                     disabled={tracks.length === 0}
                     aria-label={isThisPlaylistPlaying ? $_("common.pause") : $_("common.play")}
                 >
-                    <Icon name={isThisPlaylistPlaying ? "pause" : "play"} size={18} />
+                    <Icon name={isThisPlaylistPlaying ? "pause" : "play"} size={18} fill="currentColor" />
                 </button>
                 <div class="menu-wrapper" role="presentation" on:keydown={handleMenuKeydown}>
                     <button
@@ -733,7 +733,7 @@
                             aria-label={isThisPlaylistPlaying ? $_("common.pause") : $_("common.play")}
                             title={isThisPlaylistPlaying ? $_("common.pause") : $_("common.play")}
                         >
-                            <Icon name={isThisPlaylistPlaying ? "pause" : "play"} size={24} />
+                            <Icon name={isThisPlaylistPlaying ? "pause" : "play"} size={24} fill="currentColor" />
                         </button>
                     {:else}
                         <button
@@ -1392,7 +1392,7 @@
     }
 
     :global(html.layout-mobile) .playlist-tracks {
-        padding-bottom: calc(var(--bottom-chrome-inset, 0px) + var(--safe-area-bottom, 0px));
+        padding-bottom: var(--spacing-lg);
     }
 
     :global(html.layout-mobile) .sticky-play-btn {

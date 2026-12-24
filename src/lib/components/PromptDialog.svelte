@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
     import { promptDialogStore, closePromptDialog } from "$lib/stores/dialogs";
     import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
     import { onDestroy, tick } from "svelte";
@@ -71,7 +72,7 @@
             class="dialog-box"
             transition:modalBoxTransition
             on:click|stopPropagation
-            role="dialog"
+            role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
             aria-modal="true"
             aria-labelledby="prompt-dialog-title"
             tabindex="-1"
@@ -111,7 +112,7 @@
         align-items: center;
         justify-content: center;
         z-index: var(--z-dialog, 5000);
-        backdrop-filter: blur(4px);
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     }
 
     :global(html.platform-android) .dialog-overlay {

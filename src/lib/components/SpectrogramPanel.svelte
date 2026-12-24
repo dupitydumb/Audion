@@ -450,7 +450,7 @@
   }
 
   :global(html.layout-mobile) .btn-spec-run {
-    min-height: 36px;
+    min-height: 44px;
     padding: 6px 12px;
   }
 

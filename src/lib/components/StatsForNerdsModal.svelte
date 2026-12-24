@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { addToast } from "$lib/stores/toast";
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { onDestroy } from "svelte";
   import { slide } from "svelte/transition";
   import { _ } from "svelte-i18n";
@@ -265,7 +267,7 @@
         copied = false;
       }, 1800);
     } catch {
-      // clipboard unavailable
+      addToast("Could not copy stats to clipboard", "error");
     }
   }
 </script>
@@ -289,7 +291,7 @@
       on:click|stopPropagation
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
-      role="dialog"
+      role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
       aria-modal="true"
       aria-label={$_("stats.title", { default: "Stats for Nerds" })}
     >
@@ -739,8 +741,8 @@
     inset: 0;
     z-index: var(--z-modal, 4000);
     background: var(--backdrop-modal);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: var(--modal-backdrop-blur, blur(6px));
+    -webkit-backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     display: flex;
     justify-content: center;
     align-items: center;

@@ -1,9 +1,11 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import { _ } from "svelte-i18n";
   import jsQR from "jsqr";
   import Icon from "$lib/components/Icon.svelte";
   import { isMobile } from "$lib/stores/mobile";
+  import { sheetDragDismiss } from "$lib/actions/sheetDrag";
 
   const dispatch = createEventDispatcher<{ scan: string; close: void }>();
 
@@ -248,7 +250,8 @@
   <div
     class="qr-dialog"
     class:mobile={$isMobile}
-    role="dialog"
+    use:sheetDragDismiss={{ enabled: $isMobile, onDismiss: close }}
+    role="dialog" use:modalLifecycle={{ trapFocus: true, restoreFocus: true }}
     aria-modal="true"
     aria-label={$_("transfer.scanQrTitle")}
   >
@@ -307,12 +310,12 @@
   .qr-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.78);
-    backdrop-filter: blur(6px);
+    background: var(--backdrop-modal);
+    backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 1300;
+    z-index: calc(var(--z-modal, 4000) + 1);
     padding: 16px;
   }
 
@@ -326,15 +329,16 @@
     background: var(--bg-elevated, #18181b);
     color: var(--text-primary, #f4f4f5);
     border: 1px solid var(--border-color, rgba(255, 255, 255, 0.14));
-    border-radius: 16px;
+    border-radius: var(--radius-lg, 12px);
     overflow: hidden;
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   }
 
   .qr-dialog.mobile {
     width: 100%;
-    border-radius: 18px 18px 0 0;
-    padding-bottom: env(safe-area-inset-bottom, 12px);
+    max-height: 92dvh;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: var(--safe-area-bottom, env(safe-area-inset-bottom, 12px));
   }
 
   .qr-header {
@@ -364,8 +368,8 @@
     cursor: pointer;
     padding: 6px;
     border-radius: 8px;
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -405,8 +409,8 @@
     position: absolute;
     width: 64%;
     aspect-ratio: 1 / 1;
-    border: 2px solid var(--accent-primary, #1db954);
-    border-radius: 16px;
+    border: 2px solid var(--accent-primary, #6C5CE7);
+    border-radius: var(--radius-lg, 12px);
     box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
     pointer-events: none;
   }

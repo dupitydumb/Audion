@@ -85,7 +85,7 @@
 
     import { tick, onMount } from "svelte";
     import { fade, fly, slide } from "svelte/transition";
-    import { isReducedMotion } from "$lib/motion";
+    import { appleSheetEase, isReducedMotion } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
     import { hapticSelection } from "$lib/utils/haptics";
 
@@ -141,13 +141,21 @@
 
     function mobileSlide(
         _node: Element,
-        { duration, x }: { duration: number; x: number }
+        { duration, x, minOpacity = 0 }: { duration: number; x: number; minOpacity?: number }
     ) {
         return {
             duration,
-            easing: cubicOut,
-            css: (t: number) => `opacity: ${t}; transform: translate3d(${(1 - t) * x}px, 0, 0);`,
+            easing: appleSheetEase,
+            css: (t: number) => {
+                const op = minOpacity + (1 - minOpacity) * t;
+                return `opacity: ${op.toFixed(3)}; transform: translate3d(${((1 - t) * x).toFixed(1)}px, 0, 0);`;
+            },
         };
+    }
+
+    function getMobilePushDistance(): number {
+        if (typeof window === "undefined") return 110;
+        return Math.round(Math.min(160, Math.max(88, window.innerWidth * 0.3)));
     }
 
     function pageIn(node: Element) {
@@ -161,9 +169,12 @@
         if (mobileTransitionMode === "subtab") {
             return mobileSlide(node, { x: subtabDelta > 0 ? 40 : -40, duration: 210 });
         }
+        const pushDist = getMobilePushDistance();
+        const parallaxDist = Math.round(pushDist * 0.38);
         return mobileSlide(node, {
-            x: $navDirection === "back" ? -32 : 48,
-            duration: 240,
+            x: $navDirection === "back" ? -parallaxDist : pushDist,
+            duration: $navDirection === "back" ? 270 : 300,
+            minOpacity: $navDirection === "back" ? 0.45 : 0.15,
         });
     }
 
@@ -178,9 +189,12 @@
         if (mobileTransitionMode === "subtab") {
             return mobileSlide(node, { x: subtabDelta > 0 ? -24 : 24, duration: 160 });
         }
+        const pushDist = getMobilePushDistance();
+        const parallaxDist = Math.round(pushDist * 0.38);
         return mobileSlide(node, {
-            x: $navDirection === "back" ? 48 : -32,
-            duration: 190,
+            x: $navDirection === "back" ? pushDist : -parallaxDist,
+            duration: $navDirection === "back" ? 260 : 240,
+            minOpacity: $navDirection === "back" ? 0 : 0.4,
         });
     }
     import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -953,7 +967,7 @@
     {/if}
 
     <!-- Mobile: Consistent top bar across views (Search toggle + Settings gear) -->
-    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "liked-songs", "playlist-detail"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
+    {#if $isMobile && !$useDesktopTitleBar && (!["settings", "home", "album-detail", "artist-detail", "liked-songs", "playlist-detail", "subsonic-home", "subsonic-album", "subsonic-artist"].includes($currentView.type) || $mobileSearchOpen || isSearching)}
         <header
             class="mobile-top-bar"
             class:search-active={$mobileSearchOpen || isSearching}
@@ -1751,6 +1765,10 @@
 
     .mobile-search-row .mobile-top-btn {
         margin-left: -8px;
+    }
+
+    .mobile-search-bar:focus-within {
+        box-shadow: 0 0 0 2px var(--accent-primary);
     }
 
     .mobile-search-bar {

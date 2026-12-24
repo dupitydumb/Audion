@@ -364,11 +364,6 @@
         }
     }
 
-    function getRepeatIcon(mode: "none" | "one" | "all"): string {
-        if (mode === "one") return "1";
-        return "";
-    }
-
     function formatSleepTimerRemaining(ms: number): string {
         const totalSeconds = Math.max(0, Math.floor(ms / 1000));
         const minutes = Math.floor(totalSeconds / 60);
@@ -573,7 +568,7 @@
                     title={$_('player.previous')}
                     aria-label={$_('player.previous')}
                 >
-                    <Icon name="skip-back" size={24} />
+                    <Icon name="skip-back" size={24} fill="currentColor" />
                 </button>
                 <button
                     class="play-btn"
@@ -595,7 +590,7 @@
                     title={$_('player.next')}
                     aria-label={$_('player.next')}
                 >
-                    <Icon name="skip-forward" size={24} />
+                    <Icon name="skip-forward" size={24} fill="currentColor" />
                 </button>
                 <button
                     class="icon-btn btn-repeat"
@@ -624,12 +619,9 @@
                 >
                     {#key $repeat}
                         <span class="icon-pop" in:iconPopTransition>
-                            <Icon name="repeat" size={20} />
+                            <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={20} />
                         </span>
                     {/key}
-                    {#if $repeat === "one"}
-                        <span class="repeat-one">1</span>
-                    {/if}
                 </button>
             </div>
 
@@ -725,9 +717,7 @@
                     title={$_('audionChain.title', { default: 'Audion Chain' })}
                     aria-label={$_('audionChain.title', { default: 'Audion Chain' })}
                 >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3 12h3l2-6 4 12 3-8 2 2h4" />
-                    </svg>
+                    <Icon name="activity" size={18} />
                 </button>
                 <!-- Connect button moved into utility group -->
                 <button
@@ -996,7 +986,7 @@
                             class:active={$repeat !== "none"}
                             on:click={() => { cycleRepeat(); }}
                         >
-                            <Icon name="repeat" size={16} />
+                            <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={16} />
                             <span>{$_('player.repeatMode', { values: { mode: $repeat === 'one' ? $_('player.repeatOne') : $repeat === 'all' ? $_('player.repeatAll') : $_('player.repeatOff') } })}</span>
                             {#if $repeat !== "none"}
                                 <span class="overflow-badge">{$repeat === 'one' ? '1' : 'ALL'}</span>
@@ -1326,13 +1316,13 @@
         right: 4px;
         width: 6px;
         height: 6px;
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary);
         border-radius: 50%;
-        box-shadow: 0 0 5px var(--accent-primary, #1db954);
+        box-shadow: 0 0 5px var(--accent-primary);
     }
 
     .like-btn.liked {
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
         animation: heartPop 0.32s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
     }
 
@@ -1410,7 +1400,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform 0.16s var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1));
         flex-shrink: 0;
         z-index: 10;
     }
@@ -1494,12 +1484,6 @@
         opacity: 1;
     }
 
-    .repeat-one {
-        position: absolute;
-        font-size: 0.6rem;
-        font-weight: var(--font-weight-bold);
-        margin-top: 2px;
-    }
 
     /* Progress bar */
     .progress-container {
@@ -1516,6 +1500,7 @@
         opacity: 0.75;
         min-width: 40px;
         text-align: center;
+        font-variant-numeric: tabular-nums;
     }
 
     .progress-bar {
@@ -1850,7 +1835,7 @@
 
     .sleep-timer-remaining {
         font-size: 0.72rem;
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
         font-weight: var(--font-weight-semibold);
     }
 
@@ -1874,13 +1859,13 @@
 
     .sleep-preset-btn:hover,
     .sleep-cancel-btn:hover {
-        border-color: var(--accent-primary, #1db954);
+        border-color: var(--accent-primary);
         color: var(--text-primary);
     }
 
     .sleep-preset-btn.active {
-        border-color: var(--accent-primary, #1db954);
-        color: var(--accent-primary, #1db954);
+        border-color: var(--accent-primary);
+        color: var(--accent-primary);
     }
 
     .sleep-end-track-btn {
@@ -1932,8 +1917,8 @@
     }
 
     .sleep-fade-toggle-row.active .sleep-fade-pill {
-        background: var(--accent-subtle, rgba(29, 185, 84, 0.15));
-        color: var(--accent-primary, #1db954);
+        background: var(--accent-subtle, var(--accent-subtle));
+        color: var(--accent-primary);
     }
 
     .sleep-cancel-btn {
@@ -2032,7 +2017,7 @@
 
     .device-option.active {
         background: var(--bg-surface);
-        color: var(--accent-primary, #1ed760);
+        color: var(--accent-primary);
         font-weight: var(--font-weight-medium);
     }
 
@@ -2052,7 +2037,7 @@
         font-size: 9px;
         padding: 1px 4px;
         border-radius: 4px;
-        background: var(--bg-card);
+        background: var(--bg-surface);
         color: var(--text-subdued);
         border: 1px solid var(--border-color);
     }
@@ -2131,7 +2116,7 @@
 
     .overflow-menu-item.active {
         background: var(--bg-surface);
-        color: var(--accent-primary, #1ed760);
+        color: var(--accent-primary);
         font-weight: var(--font-weight-medium);
     }
 
@@ -2140,8 +2125,8 @@
         font-size: 10px;
         padding: 1px 5px;
         border-radius: 4px;
-        background: var(--accent-subtle, rgba(29, 185, 84, 0.15));
-        color: var(--accent-primary, #1ed760);
+        background: var(--accent-subtle, var(--accent-subtle));
+        color: var(--accent-primary);
     }
 
     .overflow-divider {

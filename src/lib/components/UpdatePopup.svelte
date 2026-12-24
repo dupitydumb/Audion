@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
     import { createEventDispatcher } from "svelte";
     import { openUrl } from "@tauri-apps/plugin-opener";
     import { marked } from "marked";
@@ -102,9 +103,12 @@
         class="modal-content"
         class:mobile-menu-sheet={$isMobile}
         use:sheetDragDismiss={{ enabled: $isMobile && canClose, onClose: close }}
+        use:modalLifecycle={{ onEscape: close, canClose }}
         on:click|stopPropagation
         in:responsiveModalInTransition
         out:responsiveModalOutTransition
+        role="dialog"
+        aria-modal="true"
     >
         {#if $isMobile && canClose}
             <div class="sheet-handle-zone" aria-hidden="true">
@@ -133,7 +137,7 @@
                 </div>
             </div>
             {#if canClose}
-                <button class="close-btn" on:click={close}>
+                <button class="close-btn" on:click={close} aria-label={$_('common.close', { default: 'Close' })}>
                     <Icon name="x" size={24} />
                 </button>
             {/if}
@@ -231,7 +235,7 @@
         align-items: center;
         justify-content: center;
         z-index: var(--z-modal, 4000);
-        backdrop-filter: blur(4px);
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
     }
 
@@ -376,7 +380,7 @@
         background-color: rgba(255, 255, 255, 0.1);
         padding: 0.2em 0.4em;
         border-radius: 4px;
-        font-family: monospace;
+        font-family: var(--font-mono);
         font-size: 0.85em;
     }
 

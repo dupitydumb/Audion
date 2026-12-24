@@ -134,7 +134,7 @@
   .error-boundary.modal {
     position: fixed;
     inset: 0;
-    z-index: var(--z-modal, 5000);
+    z-index: var(--z-dialog, 5000);
     min-height: 100dvh;
     background: rgba(0, 0, 0, 0.62);
     backdrop-filter: blur(8px);

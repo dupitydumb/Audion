@@ -158,6 +158,7 @@
         description={$_('settings.crossfadeCurveDesc', { default: 'Shape of the volume envelope during crossfades' })}
         disabled={dspBypassedByExclusive}
         disabledReason="Bypassed while Exclusive DAC Mode is active (bit-perfect)"
+        controlLayout="stack"
       >
         <select
           class="setting-select"
@@ -213,6 +214,7 @@
         id="setting-automix-intensity"
         label="Automix Intensity"
         description="Controls how much sub-bass (< 150 Hz) is swapped during crossfade. 0% = no bass cut, 100% = -24dB max bass cut."
+        controlLayout="stack"
       >
         <div class="setting-slider-row">
           <input

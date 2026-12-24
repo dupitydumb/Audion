@@ -33,9 +33,101 @@
 
   // Navigation & state
   let activeTab = "general";
+  type MobileSubpageId =
+    | "library-folders"
+    | "library-metadata"
+    | "library-artists"
+    | "library-subsonic"
+    | "account-profile"
+    | "account-sync"
+    | "account-scrobbling"
+    | "playback-lyrics"
+    | "appearance-theme"
+    | "appearance-background"
+    | "appearance-typography"
+    | "appearance-layout"
+    | "appearance-motion";
+
   let showEqEditor = false;
+  let mobileSubpage: MobileSubpageId | null = null;
+  let mobileSearchOpen = false;
   let appearanceAdvancedOpen = false;
   let skinsAdvancedOpen = false;
+  let storageMetadataOpen = false;
+
+  function resolveMobileSubpage(
+    tab: string,
+    targetElementId?: string,
+    sectionId?: string,
+  ): MobileSubpageId | null {
+    const t = targetElementId || "";
+    const s = sectionId || "";
+    if (tab === "library") {
+      if (t.includes("subsonic") || s === "subsonic") return "library-subsonic";
+      if (t.includes("artist") || s === "artists") return "library-artists";
+      if (
+        t.includes("metadata") ||
+        t.includes("cover") ||
+        t.includes("enricher")
+      ) {
+        storageMetadataOpen = true;
+        return "library-metadata";
+      }
+      return "library-folders";
+    }
+    if (tab === "account") {
+      if (t.includes("lastfm") || t.includes("listenbrainz") || s === "scrobbling") {
+        return "account-scrobbling";
+      }
+      if (t.includes("sync") || s === "sync") return "account-sync";
+      return "account-profile";
+    }
+    if (tab === "playback") {
+      if (t.includes("lyrics") || s === "lyrics") return "playback-lyrics";
+      return null;
+    }
+    if (tab === "appearance") {
+      if (t.includes("background")) return "appearance-background";
+      if (t.includes("typography") || t.includes("font")) return "appearance-typography";
+      if (t.includes("surface") || t.includes("fullscreen")) return "appearance-layout";
+      if (t.includes("animation") || t.includes("motion")) return "appearance-motion";
+      return "appearance-theme";
+    }
+    return null;
+  }
+
+  function getMobileSubpageTitle(sub: MobileSubpageId | null): string {
+    switch (sub) {
+      case "library-folders":
+        return $_("settings.storage", { default: "Music Folders" });
+      case "library-metadata":
+        return $_("settings.metadataAndCovers", { default: "Tags, Metadata & Cover Art" });
+      case "library-artists":
+        return $_("settings.artists", { default: "Artist Parsing" });
+      case "library-subsonic":
+        return $_("settings.subsonic", { default: "Subsonic / Navidrome" });
+      case "account-profile":
+        return $_("settings.account", { default: "Account & Profile" });
+      case "account-sync":
+        return $_("settings.sync", { default: "Cloud Sync" });
+      case "account-scrobbling":
+        return $_("settings.scrobbling", { default: "Scrobbling" });
+      case "playback-lyrics":
+        return $_("settings.lyrics", { default: "Lyrics" });
+      case "appearance-theme":
+        return $_("settings.themeAndColors", { default: "Theme & Colors" });
+      case "appearance-background":
+        return $_("settings.background", { default: "Background & Wallpaper" });
+      case "appearance-typography":
+        return $_("settings.typography", { default: "Typography & Fonts" });
+      case "appearance-layout":
+        return $_("settings.layoutAndGlass", { default: "Shape, Glass & Fullscreen" });
+      case "appearance-motion":
+        return $_("settings.animations", { default: "Animations & Visualizer" });
+      default:
+        return "";
+    }
+  }
   let searchQuery = "";
   let activeIdx = 0;
   let searchInputEl: HTMLInputElement | null = null;
@@ -1124,6 +1216,8 @@
     activeTab = item.tab;
     mobileDetailTab = item.tab;
     showEqEditor = false;
+    mobileSearchOpen = false;
+    mobileSubpage = resolveMobileSubpage(item.tab, item.targetElementId, item.sectionId);
 
     if (item.isAdvanced) {
       if (item.tab === "skins") {
@@ -1131,6 +1225,13 @@
       } else {
         appearanceAdvancedOpen = true;
       }
+    }
+    if (
+      item.targetElementId?.includes("metadata") ||
+      item.targetElementId?.includes("cover") ||
+      item.targetElementId?.includes("enricher")
+    ) {
+      storageMetadataOpen = true;
     }
 
     searchQuery = "";
@@ -1182,6 +1283,8 @@
   function switchTab(id: string) {
     activeTab = id;
     mobileDetailTab = id;
+    mobileSubpage = null;
+    mobileSearchOpen = false;
     showEqEditor = false;
     try {
       localStorage.setItem("audion_settings_tab", id);
@@ -1193,6 +1296,10 @@
     activeTab = target.tab;
     mobileDetailTab = target.tab;
     showEqEditor = Boolean(target.openEqEditor);
+    mobileSearchOpen = false;
+    mobileSubpage = target.openEqEditor
+      ? null
+      : resolveMobileSubpage(target.tab, target.targetElementId);
     searchQuery = "";
 
     try {
@@ -1268,24 +1375,33 @@
     if (showEqEditor) {
       e.preventDefault();
       showEqEditor = false;
+    } else if (!isDesktopView && mobileSubpage !== null) {
+      e.preventDefault();
+      mobileSubpage = null;
     } else if (!isDesktopView && mobileDetailTab !== null) {
       e.preventDefault();
       mobileDetailTab = null;
+      mobileSearchOpen = false;
     }
   }
 
   // ---------------------------------------------------------------------
   // Lifecycle & Persistence
   // ---------------------------------------------------------------------
-  $: if (showEqEditor || ($isMobile && mobileDetailTab !== null)) {
+  $: if (showEqEditor || ($isMobile && (mobileDetailTab !== null || mobileSubpage !== null))) {
     if (!unregisterBackHandler) {
       unregisterBackHandler = registerBackHandler(() => {
         if (showEqEditor) {
           showEqEditor = false;
           return true;
         }
+        if ($isMobile && mobileSubpage !== null) {
+          mobileSubpage = null;
+          return true;
+        }
         if ($isMobile && mobileDetailTab !== null) {
           mobileDetailTab = null;
+          mobileSearchOpen = false;
           return true;
         }
         return false;
@@ -1496,7 +1612,7 @@
               {:else if activeTab === "extensions"}
                 <ProvidersSection />
               {:else if activeTab === "library"}
-                <StorageSection open={true} />
+                <StorageSection open={true} bind:metadataAdvancedOpen={storageMetadataOpen} />
                 <div style="margin-top: var(--spacing-lg);">
                   <ArtistsSection open={true} />
                 </div>
@@ -1543,9 +1659,9 @@
   <!-- ================================================================= -->
   <div class="settings-mobile-layout">
       <!-- Mobile Top Navigation Header -->
-      {#if !$useDesktopTitleBar || mobileDetailTab !== null || showEqEditor}
+      {#if !$useDesktopTitleBar || mobileDetailTab !== null || showEqEditor || mobileSubpage !== null}
       <header class="mobile-nav-header">
-        {#if mobileDetailTab !== null || showEqEditor}
+        {#if mobileDetailTab !== null || showEqEditor || mobileSubpage !== null}
           <div class="mobile-main-title">
             <button
               type="button"
@@ -1553,8 +1669,11 @@
               on:click={() => {
                 if (showEqEditor) {
                   showEqEditor = false;
+                } else if (mobileSubpage !== null) {
+                  mobileSubpage = null;
                 } else {
                   mobileDetailTab = null;
+                  mobileSearchOpen = false;
                 }
               }}
               aria-label={$_("common.back", { default: "Back" })}
@@ -1564,9 +1683,28 @@
             <h1 class="mobile-subpage-title">
               {showEqEditor
                 ? $_("settings.equalizer", { default: "Equalizer" })
-                : (visibleTabs.find((t) => t.id === mobileDetailTab)?.label ?? "")}
+                : mobileSubpage !== null
+                  ? getMobileSubpageTitle(mobileSubpage)
+                  : (visibleTabs.find((t) => t.id === mobileDetailTab)?.label ?? "")}
             </h1>
           </div>
+          <button
+            type="button"
+            class="mobile-header-search-btn"
+            class:active={mobileSearchOpen}
+            on:click={() => {
+              mobileSearchOpen = !mobileSearchOpen;
+              if (mobileSearchOpen) {
+                tick().then(() => searchInputEl?.focus());
+              } else {
+                searchQuery = "";
+              }
+            }}
+            aria-label={$_("settings.searchSettings", { default: "Search settings" })}
+            aria-expanded={mobileSearchOpen}
+          >
+            <Icon name={mobileSearchOpen ? "x" : "search"} size={18} />
+          </button>
         {:else}
           <div class="mobile-main-title">
             <button
@@ -1583,8 +1721,8 @@
       </header>
       {/if}
 
-      <!-- Mobile Search Bar (only on root category list) -->
-      {#if mobileDetailTab === null && !showEqEditor}
+      <!-- Mobile Search Bar (always on root list, toggleable inside any detail/subpage) -->
+      {#if (mobileDetailTab === null && !showEqEditor) || mobileSearchOpen}
         <div class="mobile-search-bar" bind:this={searchWrapperRef}>
           <div class="settings-search-wrapper">
             <Icon name="search" size={15} className="search-icon" />
@@ -1688,6 +1826,8 @@
                       class="mobile-category-row"
                       on:click={() => {
                         mobileDetailTab = tab.id;
+                        mobileSubpage = null;
+                        mobileSearchOpen = false;
                         activeTab = tab.id;
                       }}
                       role="listitem"
@@ -1726,25 +1866,92 @@
                   on:openEqEditor={() => (showEqEditor = true)}
                 />
               {:else if mobileDetailTab === "playback"}
-                <PlaybackSection open={true} />
-                <div style="margin-top: var(--spacing-md);">
+                {#if mobileSubpage === "playback-lyrics"}
                   <LyricsSection open={true} />
-                </div>
+                {:else}
+                  <PlaybackSection open={true} />
+                  <div class="mobile-category-group-card mobile-inline-drill-card" role="group">
+                    <button
+                      type="button"
+                      class="mobile-category-row"
+                      on:click={() => (mobileSubpage = "playback-lyrics")}
+                    >
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="lyrics" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.lyrics", { default: "Lyrics & Providers" })}</span>
+                        <span class="mobile-category-sub">{$_("settings.lyricsSubtitle", { default: "Auto-fetch, provider priority & cache" })}</span>
+                      </div>
+                      <div class="mobile-category-chevron">
+                        <Icon name="chevron-right" size={18} />
+                      </div>
+                    </button>
+                  </div>
+                {/if}
               {:else if mobileDetailTab === "extensions"}
                 <ProvidersSection />
               {:else if mobileDetailTab === "library"}
-                <StorageSection open={true} />
-                <div style="margin-top: var(--spacing-md);">
+                {#if mobileSubpage === "library-folders"}
+                  <StorageSection open={true} sectionFilter="folders" />
+                {:else if mobileSubpage === "library-metadata"}
+                  <StorageSection open={true} sectionFilter="metadata" />
+                {:else if mobileSubpage === "library-artists"}
                   <ArtistsSection open={true} />
-                </div>
-                <div style="margin-top: var(--spacing-md);">
+                {:else if mobileSubpage === "library-subsonic"}
                   <SubsonicSection open={true} />
-                </div>
+                {:else}
+                  <div class="mobile-category-group-card" role="group" aria-label={$_("settings.library", { default: "Library" })}>
+                    <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "library-folders")}>
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="folder" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.storage", { default: "Music Folders & Storage" })}</span>
+                        <span class="mobile-category-sub">{$_("settings.storageSubtitle", { default: "Local folders, downloads & LAN transfer" })}</span>
+                      </div>
+                      <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                    </button>
+                    <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "library-metadata")}>
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="tag" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.metadataAndCovers", { default: "Tags, Metadata & Cover Art" })}</span>
+                        <span class="mobile-category-sub">{$_("settings.metadataManagementDesc", { default: "Embedded tags, online enrichment & covers" })}</span>
+                      </div>
+                      <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                    </button>
+                    <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "library-artists")}>
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="users" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.artists", { default: "Artist Parsing & Separators" })}</span>
+                        <span class="mobile-category-sub">{$_("settings.artistSplitRulesDesc", { default: "Multi-artist delimiters & album artist rules" })}</span>
+                      </div>
+                      <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                    </button>
+                    <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "library-subsonic")}>
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="server" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.subsonic", { default: "Subsonic / Navidrome Server" })}</span>
+                        <span class="mobile-category-sub">{$_("settings.subsonicSubtitle", { default: "Remote server URL, credentials & bitrate" })}</span>
+                      </div>
+                      <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                    </button>
+                  </div>
+                {/if}
               {:else if mobileDetailTab === "appearance"}
                 <AppearanceSection
                   open={true}
                   bind:advancedOpen={appearanceAdvancedOpen}
+                  {mobileSubpage}
+                  on:openSubpage={(e) => (mobileSubpage = e.detail)}
                   on:navigate={(e) => {
+                    mobileSubpage = null;
                     mobileDetailTab = e.detail.tab;
                     activeTab = e.detail.tab;
                   }}
@@ -1755,15 +1962,48 @@
                   bind:advancedOpen={skinsAdvancedOpen}
                 />
               {:else if mobileDetailTab === "account"}
-                <AccountSection open={true} />
-                {#if $isLoggedIn}
-                  <div style="margin-top: var(--spacing-md);">
-                    <SyncSection open={true} />
+                {#if mobileSubpage === "account-profile"}
+                  <AccountSection open={true} />
+                {:else if mobileSubpage === "account-sync" && $isLoggedIn}
+                  <SyncSection open={true} />
+                {:else if mobileSubpage === "account-scrobbling"}
+                  <ScrobblingSection open={true} />
+                {:else}
+                  <div class="mobile-category-group-card" role="group" aria-label={$_("settings.account", { default: "Account" })}>
+                    <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "account-profile")}>
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="user" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.account", { default: "Account & Profile" })}</span>
+                        <span class="mobile-category-sub">{$isLoggedIn ? "Signed in · manage profile & session" : "Sign in to sync your library & playlists"}</span>
+                      </div>
+                      <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                    </button>
+                    {#if $isLoggedIn}
+                      <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "account-sync")}>
+                        <div class="mobile-category-icon-badge">
+                          <Icon name="refresh-cw" size={18} />
+                        </div>
+                        <div class="mobile-category-info">
+                          <span class="mobile-category-name">{$_("settings.sync", { default: "Cloud Sync" })}</span>
+                          <span class="mobile-category-sub">Sync likes, playlists &amp; listening history</span>
+                        </div>
+                        <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                      </button>
+                    {/if}
+                    <button type="button" class="mobile-category-row" on:click={() => (mobileSubpage = "account-scrobbling")}>
+                      <div class="mobile-category-icon-badge">
+                        <Icon name="activity" size={18} />
+                      </div>
+                      <div class="mobile-category-info">
+                        <span class="mobile-category-name">{$_("settings.scrobbling", { default: "Scrobbling (Last.fm & ListenBrainz)" })}</span>
+                        <span class="mobile-category-sub">API credentials &amp; scrobble preferences</span>
+                      </div>
+                      <div class="mobile-category-chevron"><Icon name="chevron-right" size={18} /></div>
+                    </button>
                   </div>
                 {/if}
-                <div style="margin-top: var(--spacing-md);">
-                  <ScrobblingSection open={true} />
-                </div>
               {:else if mobileDetailTab === "privacy"}
                 <PrivacySection open={true} />
               {:else if mobileDetailTab === "about"}
@@ -2069,6 +2309,8 @@
   .mobile-nav-header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     padding: 12px calc(16px + var(--safe-area-right, 0px)) 12px calc(16px + var(--safe-area-left, 0px));
     border-bottom: 1px solid var(--border-color);
     background: var(--bg-surface);
@@ -2080,6 +2322,37 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .mobile-header-search-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    border-radius: var(--radius-full, 9999px);
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    -webkit-tap-highlight-color: transparent;
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+
+  .mobile-header-search-btn:hover,
+  .mobile-header-search-btn:active,
+  .mobile-header-search-btn.active {
+    background: var(--surface-subtle-hover, var(--bg-highlight));
+    color: var(--text-primary);
+  }
+
+  .mobile-inline-drill-card {
+    margin-top: var(--spacing-md, 16px);
   }
 
   .mobile-root-back-btn {
@@ -2127,6 +2400,7 @@
   .settings-mobile-layout .settings-search-input {
     min-height: 44px;
     padding-right: 44px;
+    font-size: 16px;
   }
 
   .settings-mobile-layout .search-clear-btn {

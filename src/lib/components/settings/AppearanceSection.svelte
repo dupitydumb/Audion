@@ -53,10 +53,21 @@
   import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
   import Icon from "$lib/components/Icon.svelte";
+  import AdvancedGroup from "./AdvancedGroup.svelte";
   import { isTauri, convertFileSrc } from "$lib/api/tauri";
 
   export let open: boolean = false;
   export let advancedOpen: boolean = false;
+  export let mobileSubpage: string | null = null;
+  let customFontsOpen = false;
+  let surfaceAdvancedOpen = false;
+
+  $: showAllSections = !$isMobile;
+  $: showThemeGroup = showAllSections || mobileSubpage === "appearance-theme";
+  $: showBackgroundGroup = showAllSections || mobileSubpage === "appearance-background";
+  $: showTypographyGroup = showAllSections || mobileSubpage === "appearance-typography";
+  $: showLayoutGroup = showAllSections || mobileSubpage === "appearance-layout";
+  $: showMotionGroup = showAllSections || mobileSubpage === "appearance-motion";
   const dispatch = createEventDispatcher();
 
   function handleModeChange(mode: ThemeMode) {
@@ -476,8 +487,89 @@
 
 <section class="settings-section" aria-labelledby="appearance-heading">
   <div class="section-body">
+    {#if $isMobile && !mobileSubpage}
+      <div class="mobile-subpage-hub" role="group" aria-label={$_('settings.appearance', { default: 'Appearance' })}>
+        <button type="button" class="mobile-subpage-row" on:click={() => dispatch('openSubpage', 'appearance-theme')}>
+          <div class="mobile-subpage-icon">
+            <Icon name="palette" size={18} />
+          </div>
+          <div class="mobile-subpage-info">
+            <span class="mobile-subpage-name">{$_('settings.themeAndColors', { default: 'Theme & Colors' })}</span>
+            <span class="mobile-subpage-sub">
+              {$theme.mode.charAt(0).toUpperCase() + $theme.mode.slice(1)} · {$theme.accentColor}{#if customizedCount > 0} · {customizedCount} custom{/if}
+            </span>
+          </div>
+          <span class="mobile-accent-dot" style="background-color: {$theme.accentColor}"></span>
+          <Icon name="chevron-right" size={18} className="mobile-subpage-chevron" />
+        </button>
+
+        <button type="button" class="mobile-subpage-row" on:click={() => dispatch('openSubpage', 'appearance-background')}>
+          <div class="mobile-subpage-icon">
+            <Icon name="image" size={18} />
+          </div>
+          <div class="mobile-subpage-info">
+            <span class="mobile-subpage-name">{$_('settings.background', { default: 'Background & Wallpaper' })}</span>
+            <span class="mobile-subpage-sub">
+              {$theme.background.type === 'none' ? $_('settings.none', { default: 'None' }) : $theme.background.type.charAt(0).toUpperCase() + $theme.background.type.slice(1)}
+            </span>
+          </div>
+          <Icon name="chevron-right" size={18} className="mobile-subpage-chevron" />
+        </button>
+
+        <button type="button" class="mobile-subpage-row" on:click={() => dispatch('openSubpage', 'appearance-typography')}>
+          <div class="mobile-subpage-icon">
+            <Icon name="file-text" size={18} />
+          </div>
+          <div class="mobile-subpage-info">
+            <span class="mobile-subpage-name">{$_('settings.typography', { default: 'Typography & Fonts' })}</span>
+            <span class="mobile-subpage-sub">
+              {$theme.typography.uiFont} · {Math.round($theme.typography.fontScale * 100)}% scale
+            </span>
+          </div>
+          <Icon name="chevron-right" size={18} className="mobile-subpage-chevron" />
+        </button>
+
+        <button type="button" class="mobile-subpage-row" on:click={() => dispatch('openSubpage', 'appearance-layout')}>
+          <div class="mobile-subpage-icon">
+            <Icon name="grid" size={18} />
+          </div>
+          <div class="mobile-subpage-info">
+            <span class="mobile-subpage-name">{$_('settings.layoutAndGlass', { default: 'Shape, Glass & Fullscreen' })}</span>
+            <span class="mobile-subpage-sub">
+              Corners, density, glass blur &amp; player layout
+            </span>
+          </div>
+          <Icon name="chevron-right" size={18} className="mobile-subpage-chevron" />
+        </button>
+
+        <button type="button" class="mobile-subpage-row" on:click={() => dispatch('openSubpage', 'appearance-motion')}>
+          <div class="mobile-subpage-icon">
+            <Icon name="sparkles" size={18} />
+          </div>
+          <div class="mobile-subpage-info">
+            <span class="mobile-subpage-name">{$_('settings.animations', { default: 'Animations & Visualizer' })}</span>
+            <span class="mobile-subpage-sub">
+              {$theme.animation.reducedMotion ? 'Reduced motion' : `${$theme.animation.pageTransition} · ${$theme.animation.transitionSpeed}`}
+            </span>
+          </div>
+          <Icon name="chevron-right" size={18} className="mobile-subpage-chevron" />
+        </button>
+      </div>
+
+      <div class="skins-crosslink-card" style="margin-top: 14px;">
+        <div class="skins-crosslink-info">
+          <span class="setting-title">Need full themes or custom CSS?</span>
+          <span class="setting-description">Browse community skins or customize styles in the Skins tab.</span>
+        </div>
+        <button type="button" class="btn-goto-skins" on:click={() => dispatch('navigate', { tab: 'skins' })}>
+          <span>Go to Skins</span>
+          <Icon name="arrow-right" size={14} />
+        </button>
+      </div>
+    {:else}
     <div class="settings-card">
 
+        {#if showThemeGroup}
         <!-- Layout & Screen Size -->
         <div class="inner-section" id="setting-layout-mode">
           <div class="section-header-row">
@@ -542,6 +634,10 @@
         <div class="divider"></div>
 
         <!-- ── Custom color tokens ── -->
+        <AdvancedGroup
+          bind:open={advancedOpen}
+          title={`${$_('settings.customColors', { default: 'Custom color tokens' })}${customizedCount > 0 ? ` (${customizedCount})` : ''}`}
+        >
         <div class="inner-section" id="setting-custom-colors">
           <div class="section-header-row custom-colors-header">
             <div class="custom-colors-title-wrap">
@@ -663,8 +759,12 @@
           </div>
         </div>
 
-        <div class="divider"></div>
+        </AdvancedGroup>
+        {/if}
 
+        {#if showAllSections}<div class="divider"></div>{/if}
+
+        {#if showBackgroundGroup}
         <!-- ── Background ── -->
         <div class="inner-section" id="setting-background">
           <div class="section-header-row">
@@ -764,8 +864,11 @@
           {/if}
         </div>
 
-        <div class="divider"></div>
+        {/if}
 
+        {#if showAllSections}<div class="divider"></div>{/if}
+
+        {#if showTypographyGroup}
         <!-- ── Typography & Custom Fonts ── -->
         <div class="inner-section" id="setting-typography">
           <div class="section-header-row">
@@ -825,6 +928,10 @@
           </div>
 
           <!-- Local Custom Font Import -->
+          <AdvancedGroup
+            bind:open={customFontsOpen}
+            title={`${$_('settings.customFonts', { default: 'Custom local fonts' })}${customFonts.length > 0 ? ` (${customFonts.length})` : ''}`}
+          >
           <div class="sub-setting-block">
             <div class="section-header-row">
               <span class="token-label">{$_('settings.customFonts', { default: 'Custom local fonts' })}</span>
@@ -890,6 +997,8 @@
             {/if}
           </div>
 
+          </AdvancedGroup>
+
           <div class="slider-grid">
             <label class="slider-field">
               <div class="slider-header">
@@ -939,9 +1048,17 @@
           </div>
         </div>
 
-        <div class="divider"></div>
+        {/if}
 
+        {#if showAllSections}<div class="divider"></div>{/if}
+
+        {#if showLayoutGroup}
         <!-- ── Shape, Density & Glass ── -->
+        <AdvancedGroup
+          alwaysOpen={$isMobile}
+          bind:open={surfaceAdvancedOpen}
+          title={$_('settings.surfaceStyle', { default: 'Shape, Density & Glass' })}
+        >
         <div class="inner-section" id="setting-surface">
           <div class="section-header-row">
             <span class="setting-title">{$_('settings.surfaceStyle', { default: 'Shape, Density & Glass' })}</span>
@@ -1033,6 +1150,8 @@
             />
           </label>
         </div>
+
+        </AdvancedGroup>
 
         <div class="divider"></div>
 
@@ -1173,10 +1292,13 @@
           </div>
         </div>
 
-        <div class="divider"></div>
+        {/if}
 
+        {#if showAllSections}<div class="divider"></div>{/if}
+
+        {#if showMotionGroup}
         <!-- ── Animations ── -->
-        <div class="inner-section">
+        <div class="inner-section" id="setting-animations">
           <span class="setting-title">{$_('settings.animations')}</span>
           <span class="setting-description">{$_('settings.animationsDesc')}</span>
 
@@ -1189,8 +1311,8 @@
             <span class="token-label">{$_('settings.reduceMotion')}</span>
           </label>
           {#if osReducedMotion && !$theme.animation.reducedMotion}
-            <span class="setting-description" style="margin-top: 4px; color: var(--text-subdued);">
-              ℹ Your OS has reduced motion enabled — animations are already suppressed.
+            <span class="setting-description" style="margin-top: 4px; color: var(--text-subdued); display: inline-flex; align-items: center; gap: 6px;">
+              <Icon name="info" size={14} /> Your OS has reduced motion enabled — animations are already suppressed.
             </span>
           {/if}
 
@@ -1254,6 +1376,9 @@
         </div>
 
         
+        {/if}
+
+        {#if showAllSections}
         <!-- ── Skins & CSS Crosslink Card ── -->
         <div class="skins-crosslink-card">
           <div class="skins-crosslink-info">
@@ -1265,12 +1390,96 @@
             <Icon name="arrow-right" size={14} />
           </button>
         </div>
+        {/if}
 
       </div>
+    {/if}
     </div>
 </section>
 
 <style>
+  /* ── Mobile Level-2 Sub-page Hub ── */
+  .mobile-subpage-hub {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md, 10px);
+    overflow: hidden;
+  }
+
+  .mobile-subpage-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 14px;
+    min-height: 58px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    transition: background var(--transition-fast);
+  }
+
+  .mobile-subpage-row:last-child {
+    border-bottom: none;
+  }
+
+  .mobile-subpage-row:hover,
+  .mobile-subpage-row:active {
+    background: var(--bg-highlight);
+  }
+
+  .mobile-subpage-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+  }
+
+  .mobile-subpage-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mobile-subpage-name {
+    font-size: 0.9375rem;
+    font-weight: 500;
+    color: var(--text-primary);
+  }
+
+  .mobile-subpage-sub {
+    font-size: 0.75rem;
+    color: var(--text-subdued);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-accent-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    flex-shrink: 0;
+  }
+
+  .mobile-subpage-row :global(.mobile-subpage-chevron) {
+    color: var(--text-subdued);
+    opacity: 0.7;
+    flex-shrink: 0;
+  }
+
   /* ── Existing color-grid-compact & color-swatch-sm expected from settings/styles.css ── */
 
   .custom-color-row {
@@ -1306,7 +1515,7 @@
     background: var(--bg-surface);
     color: var(--text-primary);
     font-size: var(--font-size-sm);
-    font-family: monospace;
+    font-family: var(--font-mono);
     transition: border-color var(--transition-fast);
   }
   .color-hex-input:focus {
@@ -1777,7 +1986,7 @@
   .slider-val {
     font-size: 11px;
     color: var(--text-subdued);
-    font-family: monospace;
+    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
     min-width: 34px;
     text-align: right;
@@ -1973,7 +2182,7 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     font-size: var(--font-size-sm);
-    font-family: monospace;
+    font-family: var(--font-mono);
     resize: vertical;
     user-select: text;
     -webkit-user-select: text;

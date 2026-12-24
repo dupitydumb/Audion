@@ -12,6 +12,7 @@
   --player-bg: #111113;
 
   --accent-primary: #6C5CE7;
+  --accent-primary-rgb: 108, 92, 231;
   --accent-hover: #8174ed;
   --accent-subtle: rgba(108, 92, 231, 0.16);
 
@@ -38,6 +39,7 @@
   --surface-subtle-hover: color-mix(in srgb, var(--text-primary) 12%, transparent);
   --border-subtle: color-mix(in srgb, var(--text-primary) 10%, transparent);
   --backdrop-modal: rgba(0, 0, 0, 0.6);
+  --modal-backdrop-blur: blur(6px);
 
   /* Unified-with-native-tuning mobile chrome surfaces */
   --chrome-surface: rgba(22, 22, 27, 0.84);
@@ -60,7 +62,7 @@
   --z-sticky: 100;
   --z-mini-player: 900;
   --z-bottom-nav: 1000;
-  --z-toast: 1100;
+  --z-toast: 6000;
   --z-drawer: 1200;
   --z-fullscreen: 2000;
   --z-panel: 2100;
@@ -129,15 +131,16 @@
   --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
 
   /* Animation & easing tokens */
+  --ease-apple-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
   --ease-out-back: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-in-out: var(--ease-apple-sheet);
   --ease-spring-snappy: cubic-bezier(0.34, 1.56, 0.64, 1);
   --ease-spring-smooth: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-spring-gentle: cubic-bezier(0.25, 1, 0.5, 1);
-  --transition-fast: 150ms var(--ease-in-out);
-  --transition-normal: 250ms var(--ease-in-out);
-  --transition-slow: 400ms var(--ease-out-expo);
+  --ease-spring-gentle: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --transition-fast: 150ms var(--ease-apple-sheet);
+  --transition-normal: 240ms var(--ease-apple-sheet);
+  --transition-slow: 380ms var(--ease-apple-sheet);
   --dur-instant: 100ms;
   --dur-enter: 320ms;
   --dur-exit: 200ms;
@@ -288,6 +291,7 @@ code, pre, kbd, samp {
 
 /* Respect reduced-effects by capping backdrop blur */
 html.reduced-effects {
+  --modal-backdrop-blur: none;
   --chrome-blur: none;
   --glass-blur: 0px;
 }
@@ -661,8 +665,8 @@ a:hover {
 
 /* Shared-element hero cover morph (MediaCard <-> AlbumDetail / ArtistDetail) */
 ::view-transition-group(active-hero-art) {
-  animation-duration: 340ms;
-  animation-timing-function: var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+  animation-duration: 360ms;
+  animation-timing-function: var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
   z-index: 20;
 }
 
@@ -755,6 +759,7 @@ html.layout-mobile .carousel-container::-webkit-scrollbar {
    LIGHT MODE SUPPORT
    ============================================ */
 :root[data-theme="light"] {
+  --accent-primary-rgb: 88, 72, 214;
   --bg-base: #f5f5f7;
   --bg-elevated: #ffffff;
   --bg-surface: #ebebf0;
@@ -890,6 +895,7 @@ html.platform-ios[data-theme="light"] {
 }
 
 html.platform-android {
+  --modal-backdrop-blur: none;
   --chrome-surface: rgba(32, 32, 38, 0.94);
   --chrome-surface-strong: #202026;
   --chrome-blur: blur(10px);

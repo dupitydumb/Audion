@@ -1,9 +1,33 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import { _ } from "svelte-i18n";
-  import { fade, fly, scale } from "svelte/transition";
+  import { crossfade, fade, fly, scale } from "svelte/transition";
   import { cubicInOut, cubicOut } from "svelte/easing";
-  import { artCrossfadeIn, artCrossfadeOut, iconPopTransition, isReducedMotion } from "$lib/motion";
+  import {
+    appleSheetEase,
+    artCrossfadeIn,
+    artCrossfadeOut,
+    desktopFullScreenFallback,
+    fullScreenSheetIn,
+    fullScreenSheetOut,
+    iconPopTransition,
+    isReducedMotion,
+  } from "$lib/motion";
+
+  const [sendArt, receiveArt] = crossfade({
+    duration: (d) =>
+      isReducedMotion() ? 0 : Math.min(360, Math.max(240, Math.round(Math.sqrt(d) * 18))),
+    easing: appleSheetEase,
+    fallback(node) {
+      if (isReducedMotion()) return { duration: 0 };
+      return scale(node, {
+        start: 0.94,
+        opacity: 0,
+        duration: 240,
+        easing: appleSheetEase,
+      });
+    },
+  });
   import { flip } from "svelte/animate";
   import {
     isFullScreen,
@@ -487,8 +511,16 @@
   function handleMobileTouchStart(e: TouchEvent) {
     if (e.touches.length !== 1 || isDismissAnimating) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('[role="slider"], .progress-bar, .volume-bar, .mobile-lyrics-wrapper, .lyrics-content, input, textarea, select')) {
+    if (target?.closest('[role="slider"], .progress-bar, .volume-bar, .mobile-lyrics-wrapper, .lyrics-content, .mesh-settings-panel, .queue-panel, input, textarea, select')) {
       return;
+    }
+    let scrollEl: HTMLElement | null = target;
+    while (scrollEl && scrollEl !== e.currentTarget) {
+      const style = getComputedStyle(scrollEl);
+      if ((style.overflowY === "auto" || style.overflowY === "scroll") && scrollEl.scrollHeight > scrollEl.clientHeight + 1 && scrollEl.scrollTop > 1) {
+        return;
+      }
+      scrollEl = scrollEl.parentElement;
     }
     cancelSpringAnimation();
     dismissedByDrag = false;
@@ -668,13 +700,9 @@
     class="fullscreen-player"
     class:mobile-mode={$isMobile}
     class:reduced-effects-player={$lowPowerVisuals && $isMobile}
-    transition:fade={{
-      duration:
-        $nativeTransitionActive || isLinux || dismissedByDrag || isReducedMotion()
-          ? 0
-          : $lowPowerVisuals
-            ? 160
-            : 260,
+    transition:desktopFullScreenFallback={{
+      disabled: $isMobile || $nativeTransitionActive || dismissedByDrag,
+      lowPower: $lowPowerVisuals,
     }}
   >
     {#if $isMobile}
@@ -717,22 +745,15 @@
         class="mobile-player-container"
         class:is-dragging={isDismissDragging || isDismissAnimating}
         style={sheetTranslateY !== 0
-          ? `transform: translate3d(0, ${sheetTranslateY}px, 0); border-top-left-radius: ${mobileSheetRadius}px; border-top-right-radius: ${mobileSheetRadius}px;`
+          ? `transform: translate3d(0, ${sheetTranslateY}px, 0);`
           : ""}
-        in:fly={{
-          y: 120,
-          duration: $nativeTransitionActive || isReducedMotion() ? 0 : $lowPowerVisuals ? 180 : 300,
-          easing: cubicOut,
+        in:fullScreenSheetIn={{
+          disabled: $nativeTransitionActive,
+          lowPower: $lowPowerVisuals,
         }}
-        out:fly={{
-          y: 120,
-          duration:
-            $nativeTransitionActive || dismissedByDrag || isReducedMotion()
-              ? 0
-              : $lowPowerVisuals
-                ? 160
-                : 240,
-          easing: cubicOut,
+        out:fullScreenSheetOut={{
+          disabled: $nativeTransitionActive || dismissedByDrag,
+          lowPower: $lowPowerVisuals,
         }}
         on:touchstart={handleMobileTouchStart}
         on:touchmove={handleMobileTouchMove}
@@ -768,7 +789,7 @@
                 }}
                 aria-label={$_('player.lyrics')}
               >
-                <Icon name="lyrics" size={19} />
+                <Icon name="lyrics" size={20} />
               </button>
               <button
                 type="button"
@@ -781,7 +802,7 @@
                 }}
                 aria-label={$_('player.queue')}
               >
-                <Icon name="queue" size={19} />
+                <Icon name="queue" size={20} />
               </button>
             {:else if $isWideMobile}
               <button
@@ -849,7 +870,11 @@
               easing: cubicOut,
             }}
           >
-            <div class="mini-header-art">
+            <div
+              class="mini-header-art"
+              in:receiveArt={{ key: "mobile-fs-art" }}
+              out:sendArt={{ key: "mobile-fs-art" }}
+            >
               {#if albumArt && !$failedImageUrls.has(albumArt)}
                 <img
                   src={albumArt}
@@ -891,24 +916,14 @@
             class:vinyl-spin={isVinylShape && $isPlaying}
             class:art-swiping={isArtSwiping && artSwipeLocked === "horizontal"}
             style={`${!$isCompactLandscape && !$isWideMobile ? `order: ${mobileOrder.artwork}; ` : ""}${artSwipeX !== 0
-              ? `transform: translate3d(${artSwipeX}px, 0, 0) rotate(${(artSwipeX * 0.025).toFixed(2)}deg) scale(${$isPlaying ? 1 : 0.93});`
+              ? `transform: translate3d(${artSwipeX}px, 0, 0) rotate(${(artSwipeX * 0.025).toFixed(2)}deg) scale(${$isPlaying ? 1 : 0.90});`
               : ""}`}
             on:touchstart={handleArtTouchStart}
             on:touchmove={handleArtTouchMove}
             on:touchend={handleArtTouchEnd}
             on:touchcancel={handleArtTouchEnd}
-            in:scale={{
-              start: 0.94,
-              opacity: 0,
-              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 160 : 280),
-              easing: cubicOut,
-            }}
-            out:scale={{
-              start: 0.94,
-              opacity: 0,
-              duration: isReducedMotion() ? 0 : ($lowPowerVisuals ? 120 : 200),
-              easing: cubicOut,
-            }}
+            in:receiveArt={{ key: "mobile-fs-art" }}
+            out:sendArt={{ key: "mobile-fs-art" }}
           >
             {#if artSwipeX < -18}
               <div class="art-swipe-hint right" class:ready={artSwipeReady} aria-hidden="true">
@@ -1231,7 +1246,7 @@
               on:click={() => { hapticImpact('light'); previousTrack(); }}
               aria-label={$_('player.previous')}
             >
-              <Icon name="skip-back" size={32} />
+              <Icon name="skip-back" size={32} fill="currentColor" />
             </button>
             <button
               type="button"
@@ -1244,9 +1259,9 @@
               {#if $isTrackLoading}
                 <span class="fs-play-spinner" aria-hidden="true"></span>
               {:else if $isPlaying}
-                <Icon name="pause" size={36} />
+                <Icon name="pause" size={36} fill="currentColor" />
               {:else}
-                <Icon name="play" size={36} />
+                <Icon name="play" size={36} fill="currentColor" />
               {/if}
             </button>
             <button
@@ -1255,7 +1270,7 @@
               on:click={() => { hapticImpact('light'); nextTrack(); }}
               aria-label={$_('player.next')}
             >
-              <Icon name="skip-forward" size={32} />
+              <Icon name="skip-forward" size={32} fill="currentColor" />
             </button>
             <button
               type="button"
@@ -1266,11 +1281,9 @@
             >
               {#key $repeat}
                 <span class="icon-pop" in:iconPopTransition>
-                  <Icon name="repeat" size={22} />
+                  <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={22} />
                 </span>
               {/key}
-              {#if $repeat === "one"}<span class="repeat-one-badge">1</span
-                >{/if}
             </button>
           </div>
         </div>
@@ -1354,7 +1367,7 @@
                 on:click={() => { hapticImpact('light'); previousTrack(); }}
                 aria-label={$_('player.previous')}
               >
-                <Icon name="skip-back" size={24} />
+                <Icon name="skip-back" size={24} fill="currentColor" />
               </button>
               <button
                 type="button"
@@ -1367,9 +1380,9 @@
                 {#if $isTrackLoading}
                   <span class="fs-play-spinner compact-spinner" aria-hidden="true"></span>
                 {:else if $isPlaying}
-                  <Icon name="pause" size={22} />
+                  <Icon name="pause" size={22} fill="currentColor" />
                 {:else}
-                  <Icon name="play" size={22} />
+                  <Icon name="play" size={22} fill="currentColor" />
                 {/if}
               </button>
               <button
@@ -1378,7 +1391,7 @@
                 on:click={() => { hapticImpact('light'); nextTrack(); }}
                 aria-label={$_('player.next')}
               >
-                <Icon name="skip-forward" size={24} />
+                <Icon name="skip-forward" size={24} fill="currentColor" />
               </button>
             </div>
           </div>
@@ -2226,7 +2239,7 @@
     justify-content: center;
     border: none;
     cursor: pointer;
-    transition: background-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), border-color 0.2s cubic-bezier(0.4, 0, 0.2, 1), color 0.2s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s cubic-bezier(0.4, 0, 0.2, 1), transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+    transition: background-color 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), border-color 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), color 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), opacity 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1)), transform 0.2s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
   }
 
   .action-btn svg {
@@ -2384,6 +2397,8 @@
   }
 
   .mobile-player-container.is-dragging {
+    border-top-left-radius: 24px;
+    border-top-right-radius: 24px;
     will-change: transform;
   }
 
@@ -2404,7 +2419,7 @@
 
   .mobile-header {
     display: grid;
-    grid-template-columns: minmax(48px, 1fr) minmax(0, auto) minmax(48px, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
     padding: 0.25rem calc(8px + var(--safe-area-right, 0px)) 0.25rem calc(8px + var(--safe-area-left, 0px));
@@ -2693,9 +2708,9 @@
     flex-shrink: 0;
     box-shadow: 0 14px 28px -8px rgba(0, 0, 0, 0.45);
     border: 1px solid var(--fs-border);
-    transform: scale(0.93);
-    transition: transform 0.45s var(--ease-spring-gentle, cubic-bezier(0.25, 1, 0.5, 1)),
-                box-shadow 0.45s ease;
+    transform: scale(0.90);
+    transition: transform 0.42s var(--ease-spring-gentle, cubic-bezier(0.22, 1.12, 0.36, 1)),
+                box-shadow 0.42s ease;
     will-change: transform, box-shadow;
   }
 
@@ -3138,22 +3153,6 @@
     position: relative;
   }
 
-  .mobile-view .repeat-one-badge {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    font-size: 0.6rem;
-    font-weight: 800;
-    background: var(--accent-primary);
-    color: var(--text-on-accent, #000000);
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-  }
 
   .mobile-view .play-btn.large {
     width: 64px;
@@ -3409,6 +3408,8 @@
   .mobile-lyrics-retry-btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-height: 44px;
     gap: 6px;
     padding: 8px 16px;
     border-radius: var(--radius-full, 9999px);

@@ -9,9 +9,33 @@ export const MOTION_DURATION = {
   exit: 150,
   normal: 220,
   enter: 240,
-  sheetEnter: 320,
-  sheetExit: 220,
+  sheetEnter: 340,
+  sheetExit: 240,
+  fullSheetEnter: 380,
+  fullSheetExit: 280,
 } as const;
+
+/** Exact evaluator for Apple's signature iOS sheet/navigation curve: cubic-bezier(0.32, 0.72, 0, 1). */
+export function appleSheetEase(t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const x1 = 0.32, y1 = 0.72, x2 = 0.0, y2 = 1.0;
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  let u = t;
+  for (let i = 0; i < 6; i++) {
+    const x = ((ax * u + bx) * u + cx) * u - t;
+    if (Math.abs(x) < 1e-4) break;
+    const dx = (3 * ax * u + 2 * bx) * u + cx;
+    if (Math.abs(dx) < 1e-6) break;
+    u = Math.max(0, Math.min(1, u - x / dx));
+  }
+  return ((ay * u + by) * u + cy) * u;
+}
 
 export function isReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
@@ -90,7 +114,7 @@ export function sheetInTransition(node: Element): TransitionConfig {
   const distance = Math.max(320, height || 480);
   return {
     duration: MOTION_DURATION.sheetEnter,
-    easing: appleSpring,
+    easing: appleSheetEase,
     css: (t) => `transform: translate3d(0, ${(1 - t) * distance}px, 0);`,
   };
 }
@@ -108,12 +132,66 @@ export function sheetOutTransition(node: Element): TransitionConfig {
   const ratio = Math.min(1, remaining / endY);
   return {
     duration: Math.max(120, Math.round(MOTION_DURATION.sheetExit * ratio)),
-    easing: cubicOut,
+    easing: appleSheetEase,
     css: (t) => {
       const y = startY + (1 - t) * remaining;
       return `transform: translate3d(0, ${y}px, 0);`;
     },
   };
+}
+
+/** Full-viewport Apple Music-style Now Playing sheet entrance & exit on mobile. */
+export function fullScreenSheetIn(
+  node: Element,
+  params?: { disabled?: boolean; lowPower?: boolean }
+): TransitionConfig {
+  if (params?.disabled || isReducedMotion()) return NO_MOTION;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 840;
+  const height = node instanceof HTMLElement && node.offsetHeight > 0 ? node.offsetHeight : vh;
+  return {
+    duration: params?.lowPower ? 220 : MOTION_DURATION.fullSheetEnter,
+    easing: appleSheetEase,
+    css: (t) => `transform: translate3d(0, ${((1 - t) * height).toFixed(1)}px, 0);`,
+  };
+}
+
+export function fullScreenSheetOut(
+  node: Element,
+  params?: { disabled?: boolean; lowPower?: boolean }
+): TransitionConfig {
+  if (params?.disabled || isReducedMotion()) return NO_MOTION;
+  const startY = Math.max(0, getCurrentTranslateY(node));
+  const vh = typeof window !== "undefined" ? window.innerHeight : 840;
+  const endY = Math.max(vh, node instanceof HTMLElement ? node.offsetHeight : vh);
+  if (node instanceof HTMLElement) {
+    node.style.transition = "none";
+    node.style.transform = "";
+  }
+  const remaining = Math.max(1, endY - startY);
+  const ratio = Math.min(1, remaining / endY);
+  const baseDur = params?.lowPower ? 180 : MOTION_DURATION.fullSheetExit;
+  return {
+    duration: Math.max(140, Math.round(baseDur * ratio)),
+    easing: appleSheetEase,
+    css: (t) => {
+      const y = startY + (1 - t) * remaining;
+      return `transform: translate3d(0, ${y.toFixed(1)}px, 0);`;
+    },
+  };
+}
+
+/** Smooth scale-fade fallback for desktop fullscreen when View Transitions are unavailable (e.g. Linux). */
+export function desktopFullScreenFallback(
+  node: Element,
+  params?: { disabled?: boolean; lowPower?: boolean }
+): TransitionConfig {
+  if (params?.disabled || isReducedMotion()) return NO_MOTION;
+  return scale(node, {
+    start: 0.96,
+    opacity: 0,
+    duration: params?.lowPower ? 160 : 260,
+    easing: appleSheetEase,
+  });
 }
 
 /** Popover / dropdown / context-menu entrance & exit. */
@@ -193,6 +271,10 @@ export function toastOutTransition(node: Element): TransitionConfig {
 }
 
 /** Shared flip parameters for list/toast reordering. */
+export function getFlipMotion() {
+  return { duration: isReducedMotion() ? 0 : 200, easing: cubicOut };
+}
+
 export const FLIP_MOTION = {
   duration: 200,
   easing: cubicOut,

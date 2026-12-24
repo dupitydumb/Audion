@@ -239,7 +239,7 @@
             >
               <div class="toggle-handle"></div>
             </button>
-            <button class="btn-text-small" on:click={() => selectedBandIndex = null} aria-label={$_('settings.close')}>✕</button>
+            <button class="btn-text-small" on:click={() => selectedBandIndex = null} aria-label={$_('settings.close')}><Icon name="x" size={14} /></button>
           </div>
         </div>
 
@@ -365,7 +365,7 @@
                 on:click={() => equalizer.deleteCustomPreset(preset.name)}
                 title={$_('settings.eqDeletePreset')}
                 aria-label="{$_('settings.eqDeletePreset')} {preset.name}"
-              >✕</button>
+              ><Icon name="x" size={12} /></button>
             {/if}
           </div>
         {/each}

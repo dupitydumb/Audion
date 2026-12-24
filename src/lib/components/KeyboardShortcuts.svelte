@@ -216,6 +216,15 @@
         }
     }
 
+    function hasOpenModal(): boolean {
+        if (typeof document === "undefined") return false;
+        return Boolean(
+            document.querySelector(
+                '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]'
+            )
+        );
+    }
+
     function handleKeydown(e: KeyboardEvent) {
         // When the help/edit modal is open, only allow Escape
         if (get(isShortcutsHelpVisible)) {
@@ -225,6 +234,9 @@
             }
             return;
         }
+
+        // Suppress global shortcuts while any modal dialog is open
+        if (hasOpenModal()) return;
 
         // master toggle: if keyboard shortcuts are disabled, do nothing else
         if (!get(appSettings).shortcutsEnabled) return;
@@ -318,6 +330,7 @@
     }
 
     function handleEscape() {
+        if (hasOpenModal()) return;
         // Close panels in order of priority
         if (get(isFullScreen)) {
             toggleFullScreen();

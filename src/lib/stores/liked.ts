@@ -52,33 +52,51 @@ export async function toggleLike(trackId: number): Promise<void> {
     const playing = get(currentTrack);
     let targetId = trackId;
 
-    // If this is an external streaming track that may not be in the SQLite DB yet:
-    if (playing && (playing.id === trackId || (playing as any).track_id === trackId)) {
-        if (playing.source_type && playing.source_type !== 'local' && playing.external_id) {
+    // Locate candidate external track from currentTrack or queue if not yet persisted in SQLite
+    let externalCandidate: any =
+        playing && (playing.id === trackId || (playing as any).track_id === trackId)
+            ? playing
+            : undefined;
+    if (!externalCandidate) {
+        const { queue: playerQueue } = await import('$lib/stores/player');
+        externalCandidate = get(playerQueue).find(
+            (t) => t.id === trackId || (t as any).track_id === trackId,
+        );
+    }
+
+    if (externalCandidate?.source_type && externalCandidate.source_type !== 'local' && externalCandidate.external_id) {
+        const { isUnsyncedSubsonicId } = await import('$lib/services/subsonic-track-mapper');
+        const needsPersist =
+            targetId < 0 ||
+            isUnsyncedSubsonicId(targetId) ||
+            externalCandidate === playing;
+        if (needsPersist) {
             try {
                 const dbId = await invoke<number>('add_external_track', {
                     track: {
-                        title: playing.title,
-                        artist: playing.artist,
-                        album: playing.album || null,
-                        duration: playing.duration || null,
-                        cover_url: playing.cover_url || null,
-                        source_type: playing.source_type,
-                        external_id: playing.external_id,
-                        format: playing.format || null,
-                        bitrate: playing.bitrate || null,
-                        stream_url: (playing as any).stream_url || null,
-                        track_number: playing.track_number || null,
-                        disc_number: playing.disc_number || null,
-                        musicbrainz_recording_id: (playing as any).musicbrainz_recording_id || null,
-                        metadata_json: (playing as any).metadata_json ? JSON.stringify((playing as any).metadata_json) : null,
+                        title: externalCandidate.title,
+                        artist: externalCandidate.artist,
+                        album: externalCandidate.album || null,
+                        duration: externalCandidate.duration || null,
+                        cover_url: externalCandidate.cover_url || null,
+                        source_type: externalCandidate.source_type,
+                        external_id: externalCandidate.external_id,
+                        format: externalCandidate.format || null,
+                        bitrate: externalCandidate.bitrate || null,
+                        stream_url: (externalCandidate as any).stream_url || null,
+                        track_number: externalCandidate.track_number || null,
+                        disc_number: externalCandidate.disc_number || null,
+                        musicbrainz_recording_id: (externalCandidate as any).musicbrainz_recording_id || null,
+                        metadata_json: (externalCandidate as any).metadata_json ? JSON.stringify((externalCandidate as any).metadata_json) : null,
                     }
                 });
                 if (typeof dbId === 'number' && dbId > 0) {
                     targetId = dbId;
-                    if (playing.id !== dbId) {
-                        playing.id = dbId;
-                        currentTrack.set(playing);
+                    if (externalCandidate.id !== dbId) {
+                        externalCandidate.id = dbId;
+                        if (externalCandidate === playing) {
+                            currentTrack.set(playing);
+                        }
                     }
                 }
             } catch (err) {
@@ -175,6 +193,30 @@ export async function unlikeAll(): Promise<number> {
             for (const id of failedIds) restored.add(id);
             return restored;
         });
+    }
+
+    // Two-way Subsonic unstar sync for successfully unliked Subsonic tracks (non-fatal)
+    const failedSet = new Set(failedIds);
+    const succeededIds = idsToUnlike.filter((id) => !failedSet.has(id));
+    if (succeededIds.length > 0) {
+        void (async () => {
+            try {
+                const { subsonicConnected, subsonicUnstar } = await import('$lib/stores/subsonic');
+                if (!get(subsonicConnected)) return;
+                const { tracks: libTracks } = await import('$lib/stores/library');
+                const succeededSet = new Set(succeededIds);
+                const subsonicExternalIds = get(libTracks)
+                    .filter((t) => succeededSet.has(t.id) && t.source_type === 'subsonic' && t.external_id)
+                    .map((t) => t.external_id as string);
+                for (let i = 0; i < subsonicExternalIds.length; i += CHUNK_SIZE) {
+                    await Promise.allSettled(
+                        subsonicExternalIds.slice(i, i + CHUNK_SIZE).map((extId) => subsonicUnstar(extId)),
+                    );
+                }
+            } catch (syncErr) {
+                console.warn('[Liked] Subsonic unlikeAll sync failed (non-fatal):', syncErr);
+            }
+        })();
     }
 
     return failedIds.length;

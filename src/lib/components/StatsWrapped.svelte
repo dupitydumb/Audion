@@ -1838,7 +1838,7 @@
     }
 
     .bar.active {
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary, #6C5CE7);
         transform: scaleY(1.25);
     }
 
@@ -1995,7 +1995,7 @@
         min-height: 44px;
         border-radius: 999px;
         border: 1px solid rgba(255, 255, 255, 0.16);
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--surface-subtle);
         color: #ffffff;
         font-size: 0.85rem;
         font-weight: 700;
@@ -2016,7 +2016,7 @@
         background: rgba(255, 255, 255, 0.055);
         padding: 10px 14px;
         border-radius: 14px;
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border-subtle);
     }
 
     .premium-track-item.top-one {
@@ -2044,7 +2044,7 @@
         border-radius: 8px;
         overflow: hidden;
         flex-shrink: 0;
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--surface-subtle);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -2133,7 +2133,7 @@
         height: 100%;
         border-radius: 20px;
         object-fit: cover;
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--surface-subtle);
         box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
         display: flex;
         align-items: center;
@@ -2446,7 +2446,7 @@
         padding: 12px 14px;
         border-radius: 16px;
         background: rgba(255, 255, 255, 0.045);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border-subtle);
     }
 
     .fact-badge {
@@ -2654,9 +2654,9 @@
     }
 
     .recap-chip-btn.active {
-        border-color: var(--accent-primary, #1db954);
-        background: color-mix(in srgb, var(--accent-primary, #1db954) 16%, transparent);
-        color: var(--accent-primary, #1db954);
+        border-color: var(--accent-primary, #6C5CE7);
+        background: color-mix(in srgb, var(--accent-primary, #6C5CE7) 16%, transparent);
+        color: var(--accent-primary, #6C5CE7);
     }
 
     .recap-ratio-group {
@@ -2665,8 +2665,8 @@
         grid-template-columns: auto auto;
         padding: 3px;
         border-radius: 10px;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--surface-subtle);
+        border: 1px solid var(--border-subtle);
         gap: 2px;
     }
 
@@ -2706,7 +2706,7 @@
 
     .nav-btn,
     .studio-nav-back {
-        background: rgba(255, 255, 255, 0.09);
+        background: var(--surface-subtle);
         border: 1px solid rgba(255, 255, 255, 0.12);
         color: #ffffff;
         width: 44px;
@@ -2728,7 +2728,7 @@
 
     .share-btn {
         flex: 1;
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary, #6C5CE7);
         color: var(--text-on-accent, #000000);
         border: none;
         padding: 0 20px;
@@ -2761,19 +2761,19 @@
 
     .btn-action.primary {
         flex: 1;
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary, #6C5CE7);
         color: var(--text-on-accent, #000000);
     }
 
     .btn-action.secondary {
-        background: rgba(255, 255, 255, 0.09);
+        background: var(--surface-subtle);
         color: #ffffff;
     }
 
     .btn-action.icon-only {
         min-width: 44px;
         padding: 0 12px;
-        background: rgba(255, 255, 255, 0.07);
+        background: var(--surface-subtle);
         color: #ffffff;
     }
 
@@ -2839,11 +2839,16 @@
             align-items: stretch;
         }
 
+        .recap-themes-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
         .recap-ratio-group {
             align-self: flex-end;
         }
 
-        .recap-chip-btn {
+        .recap-chip-btn,
+        .recap-ratio-btn {
             min-height: 44px;
         }
     }

@@ -21,6 +21,8 @@
     }
     import { isQueueVisible, toggleQueue, isFullScreen, closeFullScreen, contextMenu } from "$lib/stores/ui";
     import { isMobile } from "$lib/stores/mobile";
+    import { confirm as confirmDialog } from "$lib/stores/dialogs";
+    import MetadataModal from "$lib/components/MetadataModal.svelte";
     import { longpress } from "$lib/actions/longpress";
     import { buildTrackContextMenu, isTrackUnavailable } from "$lib/menus/contextMenus";
     import { get } from "svelte/store";
@@ -253,9 +255,19 @@
         if (cleanupDragListeners) cleanupDragListeners();
     });
 
-    function handleClearUpcoming() {
+    let metadataModalTrack: Track | null = null;
+
+    async function handleClearUpcoming() {
         if (!hasUpcoming) return;
-        if (confirm($_('player.clearUpcomingConfirm', { default: 'Clear all upcoming tracks from the queue?' }))) {
+        const ok = await confirmDialog(
+            $_('player.clearUpcomingConfirm', { default: 'Clear all upcoming tracks from the queue?' }),
+            {
+                title: $_('player.clearQueue', { default: 'Clear Queue' }),
+                confirmLabel: $_('common.clear', { default: 'Clear' }),
+                danger: true,
+            },
+        );
+        if (ok) {
             clearUpcoming();
         }
     }
@@ -286,6 +298,9 @@
                 isUnavailable: isTrackUnavailable(track),
                 variant: "full",
                 surface: "queue",
+                onMetadataOpen: (tr) => {
+                    metadataModalTrack = tr;
+                },
                 t: $_,
             }),
         });
@@ -718,6 +733,15 @@
                                         <span class="track-duration"
                                             >{formatDuration(item.track.duration)}</span
                                         >
+                                        {#if $isMobile}
+                                            <button
+                                                class="more-btn"
+                                                on:click|stopPropagation={(e) => handleTrackContextMenu(e, item.track, item.index, $queue)}
+                                                aria-label={$_('common.moreOptions', { default: 'More options' })}
+                                            >
+                                                <Icon name="more-vertical" size={16} />
+                                            </button>
+                                        {/if}
                                         <button
                                             class="remove-btn"
                                             on:click={() => handleRemove(item.index)}
@@ -842,6 +866,15 @@
         </div>
     </aside>
     </div>
+{/if}
+
+{#if metadataModalTrack}
+    <MetadataModal
+        track={metadataModalTrack}
+        onClose={() => {
+            metadataModalTrack = null;
+        }}
+    />
 {/if}
 
 <style>
@@ -1345,5 +1378,24 @@
             min-width: 44px;
             min-height: 44px;
         }
+    }
+    .more-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border: none;
+        background: transparent;
+        color: var(--text-subdued);
+        border-radius: var(--radius-full);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+    }
+    .more-btn:active {
+        background: var(--bg-highlight);
+        color: var(--text-primary);
     }
 </style>

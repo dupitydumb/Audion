@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
     import { modalBackdropTransition, modalBoxTransition } from "$lib/motion";
@@ -236,7 +237,7 @@
 {#if capturing}
     <div
         class="capture-overlay"
-        role="dialog"
+        role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
         aria-label="Press a key to bind"
         on:keydown={handleCaptureKeydown}
         tabindex="-1"
@@ -427,7 +428,7 @@
                                                     on:click={() => handleResetAction(binding.action)}
                                                     title={$_('shortcuts.resetToDefaultTitle')}
                                                 >
-                                                    <Icon name="sync" size={14} />
+                                                    <Icon name="rotate-ccw" size={14} />
                                                 </button>
                                             </div>
                                         {:else}
@@ -496,7 +497,7 @@
         justify-content: center;
         padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
         background-color: var(--backdrop-modal, rgba(0, 0, 0, 0.7));
-        backdrop-filter: blur(4px);
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     }
 
     .shortcuts-modal {

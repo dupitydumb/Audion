@@ -25,6 +25,7 @@ import { openLanTransferModal } from '$lib/stores/transfer';
 import type { Track, Album, Artist, Playlist } from '$lib/api/tauri';
 import type { PlaybackContext } from '$lib/stores/player';
 import {
+    createPlaylist,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     deleteTrack,
@@ -36,7 +37,8 @@ import {
     addExternalTrack,
     getTrackById,
 } from '$lib/api/tauri';
-import { playTracks, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
+import { playTracks, playNext, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
+import { isUnsyncedSubsonicId } from '$lib/services/subsonic-track-mapper';
 import { playlists, tracks as libraryTracks, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
 import { goToAlbumDetail, goToArtistDetail } from '$lib/stores/view';
@@ -45,7 +47,7 @@ import { setCustomArtwork } from '$lib/stores/customArtwork';
 import { setPlaylistCover } from '$lib/stores/playlistCovers';
 import { addToast } from '$lib/stores/toast';
 import { confirm, confirmDelete, prompt } from '$lib/stores/dialogs';
-import { canDownload, downloadTrack, needsDownloadLocation } from '$lib/services/downloadService';
+import { canDownload, downloadTrack, downloadTracks, needsDownloadLocation } from '$lib/services/downloadService';
 import { pluginStore } from '$lib/stores/plugin-store';
 import { likedTrackIds, isLiked, toggleLike, unlikeAll } from '$lib/stores/liked';
 import { multiSelect } from '$lib/stores/multiselect';
@@ -178,7 +180,7 @@ function buildGoToArtistItem(
  * before performing DB-backed actions like Like or Add to Playlist.
  */
 async function ensureTrackPersisted(track: Track): Promise<number> {
-    if (track.id > 0) return track.id;
+    if (track.id > 0 && !isUnsyncedSubsonicId(track.id)) return track.id;
     if (!track.source_type || !track.external_id) return track.id;
 
     const dbId = await addExternalTrack({
@@ -333,7 +335,39 @@ function buildAddToPlaylistItem(
     // bulk callers pass a "(N)"-suffixed label. single-track callers omit it
     label: string = t('contextMenu.addToPlaylist'),
 ): ContextMenuItem {
-    const items = get(playlists).map((p) => ({
+    const createNewItem: ContextMenuItem = {
+        label: t('contextMenu.createNewPlaylist', { default: 'New Playlist…' }),
+        icon: 'plus',
+        action: async () => {
+            const name = await prompt(
+                t('playlists.enterPlaylistName', { default: 'Enter a name for the new playlist:' }),
+                {
+                    title: t('playlists.newPlaylist', { default: 'New Playlist' }),
+                    placeholder: t('playlists.playlistNamePlaceholder', { default: 'Playlist name' }),
+                    confirmLabel: t('common.create', { default: 'Create' }),
+                },
+            );
+            const trimmed = name?.trim();
+            if (!trimmed) return;
+            try {
+                const newId = await createPlaylist(trimmed);
+                await loadPlaylists();
+                onSelect(newId);
+                addToast(
+                    t('playlists.createdAndAdded', {
+                        values: { name: trimmed },
+                        default: `Created "${trimmed}"`,
+                    }),
+                    'success',
+                );
+            } catch (err) {
+                console.error('[contextMenus] createPlaylist failed:', err);
+                addToast(t('playlists.createFailed', { default: 'Failed to create playlist' }), 'error');
+            }
+        },
+    };
+
+    const items: ContextMenuItem[] = get(playlists).map((p) => ({
         label: p.name,
         action: () => onSelect(p.id),
     }));
@@ -342,8 +376,8 @@ function buildAddToPlaylistItem(
         label,
         icon: 'list-music',
         submenu: items.length > 0
-            ? items
-            : [{ label: t('contextMenu.noPlaylists'), action: () => {}, disabled: true }],
+            ? [createNewItem, SEP, ...items]
+            : [createNewItem],
     };
 }
 
@@ -768,8 +802,17 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         return mergePluginContextMenuItems([
             { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
             {
+                label: t('contextMenu.playNext', { default: 'Play Next' }),
+                icon: 'play-next',
+                disabled: isUnavailable,
+                action: () => {
+                    playNext([track]);
+                    addToast(t('contextMenu.playingNext', { default: 'Playing next' }), 'success');
+                },
+            },
+            {
                 label: t('contextMenu.addToQueue'),
-                icon: 'queue',
+                icon: 'queue-add',
                 disabled: isUnavailable,
                 action: () => {
                     addToQueue([track]);
@@ -777,11 +820,30 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 },
             },
             likeItem,
+            ...(canDownload(track) ? [{
+                label: t('contextMenu.download'),
+                icon: 'download' as const,
+                disabled: isUnavailable && !track.local_src,
+                action: async () => {
+                    if (needsDownloadLocation()) {
+                        addToast(t('contextMenu.configureDownloadLocation'), 'error');
+                        return;
+                    }
+                    addToast(`Downloading "${track.title}"...`, 'info');
+                    try {
+                        await downloadTrack(track);
+                        addToast(`Downloaded "${track.title}"`, 'success');
+                    } catch (err) {
+                        console.error('[contextMenus] downloadTrack failed:', err);
+                        addToast(`Failed to download "${track.title}"`, 'error');
+                    }
+                },
+            }] : []),
             SEP,
             buildGoToArtistItem(t, track.artist, track.artists),
             {
                 label: t('contextMenu.goToAlbum'),
-                icon: 'disc',
+                icon: 'disc-3',
                 action: () => { if (track.album_id) goToAlbumDetail(track.album_id); },
                 disabled: !track.album_id,
             },
@@ -802,8 +864,16 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         const canSendPlayer = get(appSettings).remoteControlEnabled && (!track.source_type || track.source_type === 'local');
         return mergePluginContextMenuItems([
             {
+                label: t('contextMenu.playNext', { default: 'Play Next' }),
+                icon: 'play-next',
+                action: () => {
+                    playNext([track]);
+                    addToast(t('contextMenu.playingNext', { default: 'Playing next' }), 'success');
+                },
+            },
+            {
                 label: t('contextMenu.addToQueue'),
-                icon: 'queue',
+                icon: 'queue-add',
                 action: () => {
                     addToQueue([track]);
                     addToast(t('contextMenu.addedToQueue'), 'success');
@@ -811,6 +881,24 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
             },
             likeItem,
             addToPlaylistItem,
+            ...(canDownload(track) ? [{
+                label: t('contextMenu.download'),
+                icon: 'download' as const,
+                action: async () => {
+                    if (needsDownloadLocation()) {
+                        addToast(t('contextMenu.configureDownloadLocation'), 'error');
+                        return;
+                    }
+                    addToast(`Downloading "${track.title}"...`, 'info');
+                    try {
+                        await downloadTrack(track);
+                        addToast(`Downloaded "${track.title}"`, 'success');
+                    } catch (err) {
+                        console.error('[contextMenus] downloadTrack failed:', err);
+                        addToast(`Failed to download "${track.title}"`, 'error');
+                    }
+                },
+            }] : []),
             SEP,
             buildShareItem(t, {
                 primaryLabel: t('player.shareSongCard', { default: 'Share Song Card' }),
@@ -858,7 +946,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     }
 
     // full (TrackList, SearchResults)========================================================================
-    const isCatalogTrack = track.id < 0;
+    const isCatalogTrack = track.id < 0 || isUnsyncedSubsonicId(track.id);
     const savedLibraryExternalKeys = isCatalogTrack
         ? new Set(
             get(libraryTracks)
@@ -867,7 +955,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         )
         : null;
     const isUnsavedCatalogTrack = (tr: Track) =>
-        tr.id < 0 &&
+        (tr.id < 0 || isUnsyncedSubsonicId(tr.id)) &&
         !!tr.source_type &&
         !!tr.external_id &&
         !(savedLibraryExternalKeys?.has(`${tr.source_type}:${tr.external_id}`) ?? false);
@@ -883,8 +971,18 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
     const items: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: doPlay, disabled: isUnavailable },
         {
+            label: withCount(t('contextMenu.playNext', { default: 'Play Next' })),
+            icon: 'play-next',
+            disabled: isUnavailable,
+            action: () => {
+                const queueable = targetTracks.filter((tr) => !isTrackUnavailable(tr));
+                playNext(queueable);
+                addToast(t('contextMenu.playingNext', { default: 'Playing next' }), 'success');
+            },
+        },
+        {
             label: withCount(t('contextMenu.addToQueue')),
-            icon: 'queue',
+            icon: 'queue-add',
             // the right-clicked track's own state still gates the menu item
             // (same as single-track), but the batch action itself must not
             // silently queue up other unavailable tracks from the selection
@@ -997,6 +1095,12 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                         adjustPlaylistTrackCount(playlistId, -removedIds.size);
                         opts.onTracksUpdated?.(sortedTracks.filter((t) => !removedIds.has(t.id)));
                         if (bulkTracks) multiSelect.clearSelections();
+                        addToast(
+                            removedIds.size === 1
+                                ? t('contextMenu.removedFromPlaylist', { default: `Removed "${track.title}" from playlist` })
+                                : `Removed ${removedIds.size} tracks from playlist`,
+                            'info',
+                        );
                     }
                     const failed = results.length - removedIds.size;
                     if (failed > 0) {
@@ -1010,23 +1114,38 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         );
     }
 
+    const downloadableTargets = targetTracks.filter((tr) => canDownload(tr));
     items.push(
         {
-            label: t('contextMenu.download'),
+            label: bulkTracks && downloadableTargets.length > 1
+                ? `${t('contextMenu.download')} (${downloadableTargets.length})`
+                : t('contextMenu.download'),
             icon: 'download',
-            disabled: !canDownload(track) || (isUnavailable && !isTidalAvailable && !track.local_src),
+            disabled: downloadableTargets.length === 0 || (!bulkTracks && isUnavailable && !isTidalAvailable && !track.local_src),
             action: async () => {
                 if (needsDownloadLocation()) {
                     addToast(t('contextMenu.configureDownloadLocation'), 'error');
                     return;
                 }
-                addToast(`Downloading "${track.title}"...`, 'info');
+                if (downloadableTargets.length > 1) {
+                    addToast(`Downloading ${downloadableTargets.length} tracks...`, 'info');
+                    try {
+                        const result = await downloadTracks(downloadableTargets);
+                        addToast(`Downloaded ${result.success} of ${downloadableTargets.length} tracks`, result.failed > 0 ? 'warning' : 'success');
+                    } catch (err) {
+                        console.error('[contextMenus] downloadTracks failed:', err);
+                        addToast('Failed to download selected tracks', 'error');
+                    }
+                    return;
+                }
+                const target = downloadableTargets[0] ?? track;
+                addToast(`Downloading "${target.title}"...`, 'info');
                 try {
-                    await downloadTrack(track);
-                    addToast(`Downloaded "${track.title}"`, 'success');
+                    await downloadTrack(target);
+                    addToast(`Downloaded "${target.title}"`, 'success');
                 } catch (err) {
                     console.error('[contextMenus] downloadTrack failed:', err);
-                    addToast(`Failed to download "${track.title}"`, 'error');
+                    addToast(`Failed to download "${target.title}"`, 'error');
                 }
             },
         },
@@ -1044,7 +1163,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
         ),
         {
             label: t('contextMenu.goToAlbum'),
-            icon: 'disc',
+            icon: 'disc-3',
             action: () => {
                 if (opts.onGoToAlbum) opts.onGoToAlbum(track);
                 else if (track.album_id) goToAlbumDetail(track.album_id);
@@ -1164,7 +1283,7 @@ export function buildAlbumContextMenu(opts: AlbumMenuOptions): ContextMenuItem[]
         ...(showAddToQueue ? [
             {
                 label: t('contextMenu.addToQueue'),
-                icon: 'queue',
+                icon: 'queue-add',
                 action: async () => {
                     try {
                         const tracks = opts.getTracks
@@ -1312,7 +1431,7 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
         ...(showAddToQueue ? [
             {
                 label: t('contextMenu.addToQueue'),
-                icon: 'queue',
+                icon: 'queue-add',
                 action: async () => {
                     try {
                         const tracks = await loadArtistTracks();
@@ -1403,7 +1522,7 @@ export function buildPlaylistContextMenu(opts: PlaylistMenuOptions): ContextMenu
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
         {
             label: queueAndExportLabel(t('contextMenu.addToQueue')),
-            icon: 'queue',
+            icon: 'queue-add',
             action: onAddToQueue,
             disabled: queueAndExportDisabled,
         },
@@ -1462,7 +1581,7 @@ export function buildLikedSongsContextMenu(opts: LikedSongsMenuOptions): Context
 
     const likedItems: ContextMenuItem[] = [
         { label: t('contextMenu.play'), icon: 'play', action: onPlay, disabled: isEmpty },
-        { label: t('contextMenu.addToQueue'), icon: 'queue', action: onAddToQueue, disabled: isEmpty },
+        { label: t('contextMenu.addToQueue'), icon: 'queue-add', action: onAddToQueue, disabled: isEmpty },
         SEP,
         {
             label: t('contextMenu.exportToZip'),

@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import Icon from "$lib/components/Icon.svelte";
   import { isMobile } from "$lib/stores/mobile";
   import {
@@ -90,7 +91,7 @@
       use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
-      role="dialog"
+      role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
       aria-modal="true"
       aria-label={ariaLabel}
     >
@@ -349,9 +350,9 @@
     align-items: center;
     justify-content: center;
     padding: calc(16px + var(--safe-area-top, 0px)) 16px calc(16px + var(--safe-area-bottom, 0px));
-    background: rgba(6, 7, 10, 0.78);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: var(--backdrop-modal);
+    backdrop-filter: var(--modal-backdrop-blur, blur(6px));
+    -webkit-backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     overscroll-behavior: contain;
   }
 
@@ -361,12 +362,12 @@
     width: 100%;
     max-width: 820px;
     max-height: min(88dvh, 660px);
-    background: #14151b;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 20px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg, 12px);
     box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
     overflow: hidden;
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .sheet-handle-zone {
@@ -389,7 +390,7 @@
     justify-content: space-between;
     gap: 12px;
     padding: 14px 18px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-bottom: 1px solid var(--border-subtle);
     flex-shrink: 0;
   }
 
@@ -404,7 +405,7 @@
     margin: 0;
     font-size: 0.98rem;
     font-weight: 700;
-    color: #fff;
+    color: var(--text-primary);
     line-height: 1.2;
     letter-spacing: -0.01em;
   }
@@ -426,7 +427,7 @@
     height: 34px;
     border-radius: 50%;
     border: none;
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--surface-subtle);
     color: rgba(255, 255, 255, 0.72);
     cursor: pointer;
     flex-shrink: 0;
@@ -434,8 +435,8 @@
   }
 
   .btn-close:hover {
-    background: rgba(255, 255, 255, 0.14);
-    color: #fff;
+    background: var(--surface-subtle-hover);
+    color: var(--text-primary);
   }
 
   /* ── Main Studio Split (Desktop & Tablet) ──────────────── */
@@ -455,7 +456,7 @@
     gap: 14px;
     padding: 20px;
     background: #0d0e13;
-    border-right: 1px solid rgba(255, 255, 255, 0.06);
+    border-right: 1px solid var(--border-subtle);
     min-width: 0;
     min-height: 0;
   }
@@ -505,8 +506,8 @@
     display: inline-flex;
     padding: 3px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
   }
 
   .ratio-btn {
@@ -526,12 +527,12 @@
   }
 
   .ratio-btn:hover {
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .ratio-btn.active {
-    background: rgba(255, 255, 255, 0.15);
-    color: #fff;
+    background: var(--surface-subtle-hover);
+    color: var(--text-primary);
   }
 
   .ratio-meta {
@@ -551,7 +552,7 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
-    background: #14151b;
+    background: var(--bg-elevated);
   }
 
   .tab-bar {
@@ -586,8 +587,8 @@
   }
 
   .tab-btn.active {
-    color: #fff;
-    border-bottom-color: #fff;
+    color: var(--text-primary);
+    border-bottom-color: var(--text-primary);
   }
 
   .tab-badge {
@@ -604,7 +605,7 @@
     min-height: 0;
     overflow-y: auto;
     padding: 16px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid var(--border-subtle);
     overscroll-behavior: contain;
   }
 
@@ -631,8 +632,8 @@
   }
 
   .preset-card:hover {
-    background: rgba(255, 255, 255, 0.07);
-    color: #fff;
+    background: var(--surface-subtle);
+    color: var(--text-primary);
   }
 
   .preset-card:active {
@@ -640,9 +641,9 @@
   }
 
   .preset-card.active {
-    border-color: #fff;
+    border-color: var(--text-primary);
     background: rgba(255, 255, 255, 0.1);
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .preset-thumb {
@@ -691,7 +692,7 @@
 
   .thumb-swiss {
     background: #0b0c10;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--border-subtle);
   }
 
   .mini-art {
@@ -834,7 +835,7 @@
 
   .group-hint {
     font-size: 0.7rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
     color: rgba(255, 255, 255, 0.45);
   }
 
@@ -851,8 +852,8 @@
   }
 
   .reset-link:hover {
-    color: #fff;
-    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+    background: var(--surface-subtle);
   }
 
   .font-grid {
@@ -878,14 +879,14 @@
   }
 
   .font-tile:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: var(--surface-subtle);
+    color: var(--text-primary);
   }
 
   .font-tile.active {
-    border-color: #fff;
-    background: rgba(255, 255, 255, 0.11);
-    color: #fff;
+    border-color: var(--text-primary);
+    background: var(--surface-subtle-hover);
+    color: var(--text-primary);
   }
 
   .font-specimen {
@@ -927,14 +928,14 @@
   }
 
   .color-swatch.active {
-    border-color: #fff;
+    border-color: var(--text-primary);
   }
 
   .swatch-fill {
     width: 100%;
     height: 100%;
     border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.22);
+    border: 1px solid var(--border-subtle);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -969,7 +970,7 @@
   .picker-plus {
     font-size: 0.88rem;
     font-weight: 800;
-    color: #fff;
+    color: var(--text-primary);
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
     pointer-events: none;
   }
@@ -981,7 +982,7 @@
     justify-content: flex-end;
     gap: 10px;
     padding: 12px 18px;
-    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    border-top: 1px solid var(--border-subtle);
     background: #101116;
     flex-shrink: 0;
   }
@@ -1012,25 +1013,25 @@
   }
 
   .action-btn.secondary {
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--surface-subtle);
     border-color: rgba(255, 255, 255, 0.1);
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .action-btn.secondary:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--surface-subtle-hover);
   }
 
   .action-btn.icon-only {
     width: 42px;
     padding: 0;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--surface-subtle);
     border-color: rgba(255, 255, 255, 0.1);
-    color: #fff;
+    color: var(--text-primary);
   }
 
   .action-btn.icon-only:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.14);
+    background: var(--surface-subtle-hover);
   }
 
   .action-btn.primary {
@@ -1081,7 +1082,7 @@
     padding: 12px 16px 10px;
     gap: 10px;
     border-right: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-bottom: 1px solid var(--border-subtle);
   }
 
   .share-modal.mobile-menu-sheet .canvas-frame {
@@ -1135,8 +1136,8 @@
       max-width: min(780px, 100%);
       height: min(82dvh, 620px);
       max-height: min(82dvh, 620px);
-      border-radius: 20px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: var(--radius-lg, 12px);
+      border-bottom: 1px solid var(--border-subtle);
     }
 
     .share-modal.mobile-menu-sheet .share-body {
@@ -1146,7 +1147,7 @@
 
     .share-modal.mobile-menu-sheet .preview-stage {
       border-bottom: none;
-      border-right: 1px solid rgba(255, 255, 255, 0.07);
+      border-right: 1px solid var(--border-subtle);
       padding: 18px;
     }
 
@@ -1175,7 +1176,7 @@
 
     .share-modal.mobile-menu-sheet .preview-stage {
       border-bottom: none;
-      border-right: 1px solid rgba(255, 255, 255, 0.07);
+      border-right: 1px solid var(--border-subtle);
       padding: 10px 12px;
       gap: 8px;
     }

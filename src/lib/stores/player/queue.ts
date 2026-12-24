@@ -80,6 +80,58 @@ export function _advanceQueueIndex(dry = false): number | null {
 
 // ─── Queue mutations ──────────────────────────────────────────────────────────
 
+export function playNext(tracks: Track[]): void {
+    if (tracks.length === 0) return;
+
+    tracks.forEach(t => {
+        if (typeof t.id !== 'number' || isNaN(t.id)) {
+            const key = t.external_id || t.path || (t as any)?.stream_url || t.title || String(Date.now() + Math.random());
+            let hash = 0;
+            for (let i = 0; i < key.length; i++) {
+                hash = ((hash << 5) - hash) + key.charCodeAt(i);
+                hash |= 0;
+            }
+            t.id = Math.abs(hash) || Date.now();
+        }
+    });
+
+    const currentIdx = get(queueIndex);
+    const insertPosition = Math.min(get(queue).length, Math.max(0, currentIdx + 1));
+    const addedCount = tracks.length;
+
+    queue.update(q => {
+        const newQueue = [...q];
+        newQueue.splice(insertPosition, 0, ...tracks);
+        pluginEvents.emit('queueChange', { queue: newQueue, index: currentIdx });
+        return newQueue;
+    });
+
+    userQueueCount.update(c => c + addedCount);
+
+    if (get(shuffle)) {
+        const preInsertLength = get(queue).length - addedCount;
+        shuffledIndices.update(indices => {
+            const baseIndices = indices.length === preInsertLength
+                ? indices
+                : Array.from({ length: preInsertLength }, (_, i) => i);
+            const shifted = baseIndices.map(i => i >= insertPosition ? i + addedCount : i);
+            const newIndices = Array.from({ length: addedCount }, (_, i) => insertPosition + i);
+            const curShufIdx = baseIndices.length === indices.length
+                ? get(shuffledIndex)
+                : Math.max(0, shifted.indexOf(currentIdx));
+            if (baseIndices.length !== indices.length) {
+                shuffledIndex.set(curShufIdx);
+            }
+            const insertShufPos = Math.min(curShufIdx + 1, shifted.length);
+            const copy = [...shifted];
+            copy.splice(insertShufPos, 0, ...newIndices);
+            return copy;
+        });
+    }
+
+    _onReorderComplete?.();
+}
+
 export function addToQueue(tracks: Track[]): void {
     tracks.forEach(t => {
         if (typeof t.id !== 'number' || isNaN(t.id)) {

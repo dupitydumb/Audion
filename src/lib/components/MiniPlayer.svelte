@@ -719,7 +719,7 @@
                             aria-label={$_('player.previous')}
                             data-tip={$_('player.previous')}
                         >
-                            <Icon name="skip-back" size={22} />
+                            <Icon name="skip-back" size={22} fill="currentColor" />
                         </button>
 
                         <button
@@ -728,7 +728,7 @@
                             aria-label={$isPlaying ? $_('common.pause') : $_('common.play')}
                             data-tip={$isPlaying ? $_('common.pause') : $_('common.play')}
                         >
-                            <Icon name={$isPlaying ? "pause" : "play"} size={28} />
+                            <Icon name={$isPlaying ? "pause" : "play"} size={28} fill="currentColor" />
                         </button>
 
                         <button
@@ -737,7 +737,7 @@
                             aria-label={$_('player.next')}
                             data-tip={$_('player.next')}
                         >
-                            <Icon name="skip-forward" size={22} />
+                            <Icon name="skip-forward" size={22} fill="currentColor" />
                         </button>
                     </div>
                 </div>
@@ -750,7 +750,7 @@
     /* ── STAGE (Transparent window container, miniplayer.md §10 & §14.2) ── */
     .stage {
         width: 100vw;
-        height: 100vh;
+        height: 100dvh;
         display: flex;
         justify-content: center;
         align-items: flex-start;
@@ -771,7 +771,7 @@
 
     /* ── THE PILL (Pure black, morphing shape, miniplayer.md §1 & §2) ── */
     .pill {
-        background: #000000;
+        background: var(--player-bg);
         margin-top: 8px;
         position: relative;
         overflow: hidden;
@@ -779,7 +779,7 @@
         box-sizing: border-box;
         box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
         pointer-events: auto;
-        will-change: width, height, border-radius, box-shadow, margin-top;
+        will-change: transform, opacity;
         transition:
             width 480ms cubic-bezier(0.32, 0.72, 0, 1),
             height 480ms cubic-bezier(0.32, 0.72, 0, 1),
@@ -865,7 +865,7 @@
     }
 
     .compact-title {
-        color: #ffffff;
+        color: var(--text-primary);
         font-size: 11px;
         font-weight: 600;
         letter-spacing: -0.01em;
@@ -892,7 +892,7 @@
         border-radius: 7px;
         overflow: hidden;
         flex-shrink: 0;
-        background: #1c1c1e;
+        background: var(--bg-elevated);
         transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
@@ -928,8 +928,9 @@
     .vbar {
         width: 3px;
         border-radius: 9999px;
-        background: var(--accent, #ff375f);
-        transition: height 60ms linear;
+        background: var(--accent-primary);
+        transition: transform 60ms linear;
+        transform-origin: bottom;
         min-height: 2px;
     }
 
@@ -957,7 +958,7 @@
     .peek-title {
         font-size: 13px;
         font-weight: 600;
-        color: #ffffff;
+        color: var(--text-primary);
     }
 
     /* ── HUD VOLUME STATE (260 × 44, miniplayer.md §5.11) ─ */
@@ -966,7 +967,7 @@
         align-items: center;
         gap: 10px;
         padding: 0 16px;
-        color: #ffffff;
+        color: var(--text-primary);
     }
 
     .hud-track {
@@ -979,7 +980,7 @@
 
     .hud-fill {
         height: 100%;
-        background: var(--accent, #ff375f);
+        background: var(--accent-primary);
         border-radius: 9999px;
     }
 
@@ -1018,7 +1019,7 @@
         border: none;
         padding: 0;
         cursor: pointer;
-        background: #1c1c1e;
+        background: var(--bg-elevated);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
         transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
@@ -1058,7 +1059,7 @@
         display: block;
         font-size: 14px;
         font-weight: 600;
-        color: #ffffff;
+        color: var(--text-primary);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -1098,9 +1099,10 @@
         width: 3.5px;
         min-height: 3px;
         border-radius: 9999px;
-        background: var(--accent, #ff375f);
-        filter: drop-shadow(0 0 5px var(--accent, #ff375f));
-        transition: height 60ms linear;
+        background: var(--accent-primary);
+        filter: drop-shadow(0 0 5px var(--accent-primary));
+        transition: transform 60ms linear;
+        transform-origin: bottom;
     }
 
     .action-btn {
@@ -1135,20 +1137,20 @@
     .action-btn.active {
         opacity: 0.95;
         pointer-events: auto;
-        color: var(--accent, #ff375f);
+        color: var(--accent-primary);
         background: rgba(255, 255, 255, 0.12);
     }
 
     .action-btn:hover {
         opacity: 1;
         background: rgba(255, 255, 255, 0.12);
-        color: #ffffff;
+        color: var(--text-primary);
         transform: scale(1.08);
     }
 
     .action-btn.close-btn:hover {
         background: rgba(255, 69, 58, 0.25);
-        color: #ff453a;
+        color: var(--accent-error);
     }
 
     /* Mini Lyrics Drawer (inside expanded island) */
@@ -1238,8 +1240,8 @@
     }
 
     .lyric-curr.started {
-        color: #ffffff;
-        text-shadow: 0 0 16px color-mix(in srgb, var(--accent, #ff375f) 45%, transparent);
+        color: var(--text-primary);
+        text-shadow: 0 0 16px color-mix(in srgb, var(--accent-primary) 45%, transparent);
     }
 
     .lyric-plain-list {
@@ -1312,7 +1314,7 @@
         right: 0;
         height: 4px;
         transform-origin: left center;
-        background: var(--accent, #ff375f);
+        background: var(--accent-primary);
         border-radius: 9999px;
         pointer-events: none;
         transition: height 150ms ease, top 150ms ease, bottom 150ms ease;
@@ -1363,7 +1365,7 @@
         border-radius: 50%;
         border: none;
         background: transparent;
-        color: #ffffff;
+        color: var(--text-primary);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -1383,7 +1385,7 @@
 
     .ctrl-btn:hover {
         background: rgba(255, 255, 255, 0.08);
-        color: #ffffff;
+        color: var(--text-primary);
         transform: scale(1.12);
     }
 
@@ -1394,13 +1396,13 @@
 
     .play-btn {
         background: transparent;
-        color: #ffffff;
+        color: var(--text-primary);
         box-shadow: none;
     }
 
     .play-btn:hover {
         background: rgba(255, 255, 255, 0.08);
-        color: #ffffff;
+        color: var(--text-primary);
         transform: scale(1.12);
         box-shadow: none;
     }
@@ -1414,7 +1416,7 @@
     .action-btn:focus-visible,
     .ctrl-btn:focus-visible,
     .scrubber-track:focus-visible {
-        outline: 2px solid var(--accent, #ff375f);
+        outline: 2px solid var(--accent-primary);
         outline-offset: 2px;
     }
 
@@ -1429,8 +1431,8 @@
         bottom: calc(100% + 6px);
         left: 50%;
         transform: translateX(-50%);
-        background: #1c1c1e;
-        color: #ffffff;
+        background: var(--bg-elevated);
+        color: var(--text-primary);
         font-size: 11px;
         font-weight: 500;
         white-space: nowrap;

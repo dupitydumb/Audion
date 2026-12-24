@@ -41,7 +41,7 @@
         slice.map(async a => {
           if (!a.cover_art) return;
           try {
-            const url = await subsonicGetCoverUrl(a.cover_art, 200);
+            const url = await subsonicGetCoverUrl(a.cover_art, 400);
             albumCovers.set(a.id, url);
             albumCovers = new Map(albumCovers);
           } catch {}
@@ -69,7 +69,15 @@
   <!-- Albums -->
   <div class="content">
     {#if loading}
-      <div class="loading-msg">{$_('subsonic.loadingAlbums', { default: 'Loading albums…' })}</div>
+      <div class="album-grid" aria-busy="true">
+        {#each Array(6) as _}
+          <div class="album-skeleton">
+            <div class="skeleton-cover"></div>
+            <div class="skeleton-line"></div>
+            <div class="skeleton-line short"></div>
+          </div>
+        {/each}
+      </div>
     {:else if error}
       <div class="error-msg">
         <Icon name="alert-circle" size={15} />
@@ -139,7 +147,7 @@
     align-items: center;
     gap: 16px;
     padding: 20px 24px 16px;
-    background: linear-gradient(to bottom, var(--bg-elevated), var(--bg-base, var(--bg-primary)));
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent-primary) 16%, var(--bg-elevated)) 0%, var(--bg-base, var(--bg-primary)) 100%);
     flex-shrink: 0;
   }
 
@@ -150,11 +158,18 @@
     color: var(--text-secondary);
     display: flex;
     align-items: center;
-    padding: 6px;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
     border-radius: 50%;
     transition: color 0.15s, background 0.15s;
     flex-shrink: 0;
   }
+
+  .album-skeleton { display: flex; flex-direction: column; gap: 8px; }
+  .skeleton-cover { width: 100%; aspect-ratio: 1; border-radius: var(--radius-md, 10px); background: var(--bg-surface); }
+  .skeleton-line { height: 13px; width: 78%; border-radius: 4px; background: var(--bg-surface); }
+  .skeleton-line.short { width: 45%; opacity: 0.7; }
   .back-btn:hover { color: var(--text-primary); background: var(--bg-elevated); }
 
   .header-meta { flex: 1; min-width: 0; }
@@ -321,7 +336,10 @@
   }
 
   :global(html.layout-mobile) .content {
-    padding: 0 12px calc(16px + var(--safe-area-bottom, 0px));
+    padding: 0 12px var(--spacing-lg, 24px);
+  }
+  :global(html.layout-mobile) .album-card:active {
+    transform: scale(0.96);
   }
 
   :global(html.layout-mobile) .album-grid {

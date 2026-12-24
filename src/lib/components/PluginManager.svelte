@@ -1593,7 +1593,7 @@
     flex-direction: column;
     gap: var(--spacing-sm);
     padding-top: 8px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--border-subtle);
   }
 
   .plugin-badges {
@@ -1761,7 +1761,7 @@
     opacity: 0.85;
   }
   .btn-install.success {
-    background-color: #1ed760;
+    background-color: var(--accent-primary);
   }
   .btn-install.error {
     background-color: #ef4444;
@@ -2107,7 +2107,7 @@
     background-color: rgba(30, 215, 96, 0.08);
     border: 1px solid rgba(30, 215, 96, 0.25);
     border-radius: var(--radius-md);
-    color: #1ed760;
+    color: var(--accent-primary);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
     margin-bottom: var(--spacing-md);
@@ -2229,7 +2229,7 @@
     font-weight: var(--font-weight-medium);
     background-color: rgba(99, 102, 241, 0.15);
     color: var(--accent-primary);
-    font-family: monospace;
+    font-family: var(--font-mono);
   }
 
   .modal-actions {
@@ -2585,7 +2585,7 @@
     flex: 1;
     min-width: 220px;
     padding: var(--spacing-sm) var(--spacing-md);
-    background: var(--bg-card);
+    background: var(--bg-surface);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     color: var(--text-primary);
@@ -2631,7 +2631,7 @@
   .registry-url {
     font-size: var(--font-size-xs);
     color: var(--text-subdued);
-    font-family: monospace;
+    font-family: var(--font-mono);
     overflow-wrap: anywhere;
   }
 
@@ -2644,7 +2644,7 @@
 
   .btn-active-status {
     border-color: rgba(30, 215, 96, 0.4);
-    color: #1ed760;
+    color: var(--accent-primary);
   }
 
   .badge-community {

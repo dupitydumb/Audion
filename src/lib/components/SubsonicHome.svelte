@@ -716,7 +716,7 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        padding: 16px 20px calc(24px + var(--safe-area-bottom, 0px));
+        padding: 16px 20px 24px;
         display: flex;
         flex-direction: column;
         gap: 22px;
@@ -876,6 +876,16 @@
     :global(html.layout-mobile) .hub-content {
         padding-left: 14px;
         padding-right: 14px;
+    }
+
+    :global(html.layout-mobile) .hub-toolbar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+    }
+    :global(html.layout-mobile) .hub-toolbar::-webkit-scrollbar {
+        display: none;
     }
 
     :global(html.layout-mobile) .hub-btn,

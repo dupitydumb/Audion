@@ -198,6 +198,7 @@
 
 <nav
     class="bottom-nav"
+    aria-label="Primary navigation"
     class:has-player={!!$currentTrack}
     bind:this={navEl}
     style="--active-tab-idx: {activeTabIndex};"
@@ -210,6 +211,7 @@
         type="button"
         class="nav-item"
         class:active={activeTab === "home"}
+        aria-current={activeTab === "home" ? "page" : undefined}
         on:click={() => handleTabClick("home")}
     >
         <Icon name="home" size={24} className="nav-icon" />
@@ -220,6 +222,7 @@
         type="button"
         class="nav-item"
         class:active={activeTab === "library"}
+        aria-current={activeTab === "library" ? "page" : undefined}
         on:click={() => handleTabClick("library")}
     >
         <Icon name="library" size={24} className="nav-icon" />
@@ -230,6 +233,7 @@
         type="button"
         class="nav-item"
         class:active={activeTab === "discover"}
+        aria-current={activeTab === "discover" ? "page" : undefined}
         on:click={() => handleTabClick("discover")}
     >
         <Icon name="compass" size={24} className="nav-icon" />
@@ -240,6 +244,7 @@
         type="button"
         class="nav-item"
         class:active={activeTab === "plugins"}
+        aria-current={activeTab === "plugins" ? "page" : undefined}
         on:click={() => handleTabClick("plugins")}
     >
         <Icon name="plugin" size={24} className="nav-icon" />
@@ -287,7 +292,7 @@
         z-index: 2;
         pointer-events: none;
         transform: translate3d(calc(var(--active-tab-idx, 0) * 100%), 0, 0);
-        transition: transform 0.28s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
+        transition: transform 0.30s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
         will-change: transform;
     }
 

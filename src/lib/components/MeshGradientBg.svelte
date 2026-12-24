@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { isMobilePlatform } from "$lib/stores/mobile";
   import { onMount, onDestroy } from "svelte";
   import { meshColors } from "$lib/stores/palette";
   import { meshSettings } from "$lib/stores/meshSettings";
@@ -39,6 +40,7 @@
       worker.postMessage(
         {
           type: "init",
+          maxFps: $isMobilePlatform ? (lite ? 15 : 24) : 0,
           canvas: offscreen,
           colors: $meshColors,
           speed: s.speed,

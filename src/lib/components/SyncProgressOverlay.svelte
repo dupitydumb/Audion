@@ -139,7 +139,7 @@
         height: 100%;
         background: var(--accent-primary);
         border-radius: 2px;
-        transition: width 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: width 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
         box-shadow: 0 0 8px var(--accent-subtle);
     }
 

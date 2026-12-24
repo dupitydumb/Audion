@@ -332,7 +332,7 @@
 
   .item-id-badge {
     font-size: 11px;
-    font-family: monospace;
+    font-family: var(--font-mono);
     color: var(--text-subdued);
     background: var(--bg-base);
     padding: 1px 6px;

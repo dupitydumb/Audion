@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
     import { onMount, onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
@@ -646,7 +647,7 @@
             use:sheetDragDismiss={{ enabled: $isMobile && !editMode, onClose }}
             in:responsiveModalInTransition
             out:responsiveModalOutTransition
-            role="dialog"
+            role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
             aria-modal="true"
             aria-label={target.kind === "album"
                 ? $_("metadata.albumInfoTitle", { default: "Album Info" })
@@ -1000,7 +1001,7 @@
         position: fixed;
         inset: 0;
         background: var(--backdrop-modal);
-        backdrop-filter: blur(6px);
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1318,7 +1319,7 @@
     }
 
     .custom-key-input {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-family: var(--font-mono);
         font-size: 0.76rem;
     }
 

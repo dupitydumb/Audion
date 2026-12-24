@@ -662,7 +662,7 @@
                                             </div>
                                         {/if}
                                         <span class="resume-play-overlay" aria-hidden="true">
-                                            <Icon name={isNowPlaying ? "pause" : "play"} size={16} />
+                                            <Icon name={isNowPlaying ? "pause" : "play"} size={16} fill="currentColor" />
                                         </span>
                                     </div>
                                     <div class="resume-meta">
@@ -1040,7 +1040,7 @@
     .cover-placeholder {
         width: 100%;
         height: 100%;
-        background: var(--surface-elevated, var(--bg-surface));
+        background: var(--bg-elevated);
         display: flex;
         align-items: center;
         justify-content: center;

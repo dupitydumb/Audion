@@ -1173,7 +1173,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--text-muted);
+    color: var(--text-subdued);
     background: var(--bg-surface);
   }
 
@@ -1209,7 +1209,7 @@
 
   .track-album-link {
     font-size: 0.82rem;
-    color: var(--text-muted);
+    color: var(--text-subdued);
     background: none;
     border: none;
     padding: 0;
@@ -1286,7 +1286,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    color: var(--text-muted);
+    color: var(--text-subdued);
   }
 
   .specs-grid {
@@ -1309,7 +1309,7 @@
 
   .resampled-pill {
     background: rgba(245, 158, 11, 0.15);
-    color: #fbbf24;
+    color: var(--accent-warning);
     border: 1px solid rgba(245, 158, 11, 0.35);
     font-size: 0.65rem;
     font-weight: 700;
@@ -1320,13 +1320,13 @@
 
   .spec-fallback-warn {
     font-size: 0.72rem;
-    color: #fbbf24;
+    color: var(--accent-warning);
     line-height: 1.3;
   }
 
   .spec-label {
     font-size: 0.72rem;
-    color: var(--text-muted);
+    color: var(--text-subdued);
   }
 
   .spec-value {
@@ -1342,7 +1342,7 @@
 
   .lossless-pill {
     background: rgba(30, 215, 96, 0.15);
-    color: #1ed760;
+    color: var(--accent-primary);
     border: 1px solid rgba(30, 215, 96, 0.3);
     font-size: 0.65rem;
     font-weight: 700;
@@ -1367,7 +1367,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--text-muted);
+    color: var(--text-subdued);
   }
 
   .bio-artist-name {
@@ -1379,7 +1379,7 @@
 
   .bio-disambiguation {
     font-size: 0.8rem;
-    color: var(--text-muted);
+    color: var(--text-subdued);
     font-style: italic;
   }
 
@@ -1431,7 +1431,7 @@
 
   .bio-empty {
     font-size: 0.82rem;
-    color: var(--text-muted);
+    color: var(--text-subdued);
     font-style: italic;
   }
 
@@ -1440,7 +1440,7 @@
     align-items: center;
     gap: 8px;
     font-size: 0.8rem;
-    color: var(--text-muted);
+    color: var(--text-subdued);
   }
 
   .wiki-link {
@@ -1559,7 +1559,7 @@
 
   .lyrics-format-badge {
     font-size: 0.72rem;
-    color: var(--text-muted);
+    color: var(--text-subdued);
   }
 
   /* Queue Tab */
@@ -1641,7 +1641,7 @@
     justify-content: center;
     gap: var(--spacing-md);
     padding: var(--spacing-xl);
-    color: var(--text-muted);
+    color: var(--text-subdued);
     text-align: center;
   }
 

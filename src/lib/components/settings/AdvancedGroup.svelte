@@ -6,6 +6,7 @@
 
   export let open: boolean = false;
   export let title: string | undefined = undefined;
+  export let alwaysOpen: boolean = false;
 
   const dispatch = createEventDispatcher<{ toggle: boolean }>();
 
@@ -15,24 +16,26 @@
   }
 </script>
 
-<div class="advanced-group">
-  <button
-    type="button"
-    class="advanced-trigger"
-    on:click={handleToggle}
-    aria-expanded={open}
-  >
-    <Icon
-      name="chevron-right"
-      size={14}
-      className="advanced-chevron {open ? 'rotated' : ''}"
-    />
-    <span class="advanced-title">
-      {title ?? $_('settings.advanced', { default: 'Advanced' })}
-    </span>
-  </button>
+<div class="advanced-group" class:always-open={alwaysOpen}>
+  {#if !alwaysOpen}
+    <button
+      type="button"
+      class="advanced-trigger"
+      on:click={handleToggle}
+      aria-expanded={open}
+    >
+      <Icon
+        name="chevron-right"
+        size={14}
+        className="advanced-chevron {open ? 'rotated' : ''}"
+      />
+      <span class="advanced-title">
+        {title ?? $_('settings.advanced', { default: 'Advanced' })}
+      </span>
+    </button>
+  {/if}
 
-  {#if open}
+  {#if alwaysOpen || open}
     <div class="advanced-body" transition:slide|local={{ duration: 180 }}>
       <slot />
     </div>
@@ -77,6 +80,14 @@
 
   .advanced-trigger :global(.advanced-chevron.rotated) {
     transform: rotate(90deg);
+  }
+
+  .advanced-group.always-open {
+    margin-top: 0;
+  }
+
+  .advanced-group.always-open .advanced-body {
+    margin-top: 0;
   }
 
   .advanced-body {

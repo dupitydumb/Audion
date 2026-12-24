@@ -267,6 +267,8 @@ export async function downloadTrack(
                 trackId: track.id,
                 localPath: actualPath
             });
+            const { loadLibrary } = await import('$lib/stores/library');
+            await loadLibrary();
         } catch (err) {
             console.error('Failed to update track in database:', err);
         }

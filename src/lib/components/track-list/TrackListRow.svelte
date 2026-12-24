@@ -183,7 +183,7 @@
       </span>
     {:else}
       <span class="track-index">{actualIndex + 1}</span>
-      <span class="hover-play" aria-hidden="true">▶</span>
+      <span class="hover-play" aria-hidden="true"><Icon name="play" size={14} fill="currentColor" /></span>
     {/if}
   </span>
 
@@ -247,11 +247,11 @@
       <div class="mobile-subtitle-row">
         {#if !track.source_type || track.source_type === "local"}
           <span class="local-file-icon" title="Local">
-            <Icon name="smartphone" size={11} strokeWidth={2.2} />
+            <Icon name={$isMobile ? "smartphone" : "hard-drive"} size={12} strokeWidth={2} />
           </span>
         {:else if track.local_src}
           <span class="downloaded-icon" title={$_('album.downloaded')}>
-            <Icon name="downloaded" size={9} strokeWidth={2.75} />
+            <Icon name="downloaded" size={12} strokeWidth={2} />
           </span>
         {/if}
         <span class="track-artist truncate">

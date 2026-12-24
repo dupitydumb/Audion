@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { createEventDispatcher, onDestroy } from "svelte";
   import { fade, scale } from "svelte/transition";
   import {
@@ -244,6 +245,7 @@
       out:responsiveModalOutTransition
       role="dialog"
       aria-modal="true"
+      use:modalLifecycle={{ onEscape: handleClose }}
     >
       {#if $isMobile}
         <div class="sheet-handle-zone" aria-hidden="true">
@@ -285,17 +287,13 @@
                 on:dragover={handleDragOver}
                 on:dragleave={handleDragLeave}
                 on:drop={handleDrop}
-                on:click={() => fileInput.click()}
-                role="button"
-                tabindex="0"
-                on:keydown={(e) => e.key === "Enter" && fileInput.click()}
               >
                 <div class="drop-icon">
                   <Icon name="folder" size={36} />
                 </div>
                 <h3>{$isMobile ? "Tap to choose a playlist file" : "Choose a playlist file or drag & drop"}</h3>
                 <p>Supports .m3u, .m3u8, JSON, .sflx exports & plain text</p>
-                <button type="button" class="btn-browse">Browse Files</button>
+                <button type="button" class="btn-browse" on:click={() => fileInput.click()}>Browse Files</button>
               </div>
 
               {#if importError}
@@ -439,8 +437,8 @@
                         <button type="button" class="btn-sm" on:click={() => startManualSearch(item)}>
                           Go
                         </button>
-                        <button type="button" class="btn-sm cancel" on:click={() => (searchingItemId = null)}>
-                          ✕
+                        <button type="button" class="btn-sm cancel" on:click={() => (searchingItemId = null)} aria-label="Cancel">
+                          <Icon name="x" size={14} />
                         </button>
                       </div>
 
@@ -508,7 +506,7 @@
     inset: 0;
     z-index: var(--z-modal, 4000);
     background: var(--backdrop-modal);
-    backdrop-filter: blur(12px);
+    backdrop-filter: var(--modal-backdrop-blur, blur(6px));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -696,7 +694,7 @@
     border-radius: 10px;
     padding: 0.75rem;
     color: var(--text-primary);
-    font-family: monospace;
+    font-family: var(--font-mono);
     font-size: 0.85rem;
     resize: vertical;
   }

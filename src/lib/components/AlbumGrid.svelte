@@ -80,7 +80,7 @@
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
         contextMenu.set({
             visible: true,
-            x: rect.right - 170,
+            x: Math.max(8, rect.right - 170),
             y: rect.bottom + 6,
             items: [
                 { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => updateAlbumSortMode("default") },
@@ -183,7 +183,7 @@
     }
 
     $: emptyState = {
-        icon: "disc",
+        icon: "disc-3",
         title: $_("album.noAlbumsFound"),
         description: $_("album.emptyHint"),
         actionLabel: $_("settings.addFolder", { default: "Add Music Folder" }),
@@ -294,7 +294,7 @@
         justify-content: space-between;
         padding: var(--spacing-sm) var(--spacing-md);
         margin-bottom: var(--spacing-xs);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
         min-height: 44px;
         flex-shrink: 0;
     }

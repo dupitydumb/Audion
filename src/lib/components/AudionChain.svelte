@@ -1,4 +1,5 @@
 <script lang="ts">
+    import Icon from "./Icon.svelte";
     import { onMount } from "svelte";
     import { slide } from "svelte/transition";
     import { _ } from "svelte-i18n";
@@ -108,9 +109,7 @@
                     <span class="verdict-dot" aria-hidden="true"></span>
                     <span>{verdictLabel($audioChain.verdict)}</span>
                     {#if $audioChain.reasons.length > 0}
-                        <svg class="verdict-chevron" class:open={showReasons} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                            <path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
+                        <span class="verdict-chevron" class:open={showReasons} aria-hidden="true"><Icon name="chevron-down" size={14} /></span>
                     {/if}
                 </button>
             {/if}
@@ -165,9 +164,7 @@
                             {#if subtitle}
                                 <span class="stage-spec">{subtitle}</span>
                             {/if}
-                            <svg class="stage-chevron" class:open={expanded} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                                <path d="M6 4l4 4-4 4" stroke-linecap="round" stroke-linejoin="round" />
-                            </svg>
+                            <span class="stage-chevron" class:open={expanded} aria-hidden="true"><Icon name="chevron-right" size={14} /></span>
                         </button>
                     {:else}
                         <div class="stage-row">
@@ -278,6 +275,9 @@
     }
 
     .verdict-chevron {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         width: 12px;
         height: 12px;
         transition: transform 0.18s ease;
@@ -464,6 +464,9 @@
     }
 
     .stage-chevron {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         width: 13px;
         height: 13px;
         color: var(--text-subdued);

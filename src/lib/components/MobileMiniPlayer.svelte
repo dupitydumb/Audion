@@ -774,7 +774,7 @@
           on:click={handlePrevious}
           aria-label={$_('player.previous')}
         >
-          <Icon name="skip-back" size={20} />
+          <Icon name="skip-back" size={20} fill="currentColor" />
         </button>
 
         <button
@@ -784,7 +784,7 @@
           on:click={handleLike}
           aria-label={isCurrentLiked ? $_('player.removeFromLiked') : $_('player.addToLiked')}
         >
-          <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={19} />
+          <Icon name={isCurrentLiked ? "heart-filled" : "heart"} size={20} />
         </button>
 
         <button
@@ -798,9 +798,9 @@
           {#if $isTrackLoading}
             <span class="mini-play-spinner" aria-hidden="true"></span>
           {:else if $isPlaying}
-            <Icon name="pause" size={20} />
+            <Icon name="pause" size={20} fill="currentColor" />
           {:else}
-            <Icon name="play" size={20} />
+            <Icon name="play" size={20} fill="currentColor" />
           {/if}
         </button>
 
@@ -810,7 +810,7 @@
           on:click={handleNext}
           aria-label={$_('player.next')}
         >
-          <Icon name="skip-forward" size={20} />
+          <Icon name="skip-forward" size={20} fill="currentColor" />
         </button>
       </div>
 
@@ -908,6 +908,10 @@
 {/if}
 
 <style>
+  .mobile-mini-player:active:not(.dragging) {
+    transform: scale(0.975);
+  }
+
   .mobile-mini-player {
     position: fixed;
     bottom: calc(var(--mobile-nav-height, 56px) + var(--mobile-mini-player-gap, 6px) + var(--safe-area-bottom, 0px));
@@ -1165,7 +1169,7 @@
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-size: 0.6rem;
+    font-size: 0.6875rem;
     font-weight: var(--font-weight-bold);
     letter-spacing: 0.04em;
     text-transform: uppercase;

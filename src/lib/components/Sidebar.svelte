@@ -866,7 +866,7 @@
                         title={$_('sidebar.artists')}
                         on:click={() => navigateAndClose(goToArtists)}
                     >
-                        <Icon name="user" size={24} />
+                        <Icon name="users" size={24} />
                         <span>{$_('sidebar.artists')}</span>
                         <span class="nav-count">{$artistCount}</span>
                     </button>
