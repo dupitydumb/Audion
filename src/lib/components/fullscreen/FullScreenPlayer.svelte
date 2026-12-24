@@ -61,7 +61,7 @@
   import { fullscreenLayout, type FullscreenBlockId } from "$lib/stores/fullscreenLayout";
   import { theme } from "$lib/stores/theme";
   import { hapticImpact, hapticSelection } from "$lib/utils/haptics";
-  import { lyricsVisible, toggleLyrics } from "$lib/stores/lyrics";
+  import { lyricsVisible, toggleLyrics, lyricsRenderMode } from "$lib/stores/lyrics";
   import { goToArtistDetail, goToAlbumDetail, goToSettings } from "$lib/stores/view";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
   import MarqueeText from "$lib/components/MarqueeText.svelte";
@@ -185,16 +185,16 @@
   const lyricsDarkPalette =
     "--text-primary: #ffffff; " +
     "--lyrics-active: #ffffff; " +
-    "--lyrics-active-future: rgba(255, 255, 255, 0.48); " +
-    "--text-secondary: rgba(255, 255, 255, 0.7); " +
-    "--text-subdued: rgba(255, 255, 255, 0.4); " +
-    "--lyrics-inactive: rgba(255, 255, 255, 0.28); " +
-    "--lyrics-near: rgba(255, 255, 255, 0.62); " +
-    "--lyrics-mid: rgba(255, 255, 255, 0.44); " +
-    "--lyrics-far: rgba(255, 255, 255, 0.26); " +
-    "--lyrics-past-near: rgba(255, 255, 255, 0.5); " +
-    "--lyrics-past-mid: rgba(255, 255, 255, 0.36); " +
-    "--lyrics-past-far: rgba(255, 255, 255, 0.24);";
+    "--lyrics-active-future: rgba(255, 255, 255, 0.52); " +
+    "--text-secondary: rgba(255, 255, 255, 0.76); " +
+    "--text-subdued: rgba(255, 255, 255, 0.48); " +
+    "--lyrics-inactive: rgba(255, 255, 255, 0.36); " +
+    "--lyrics-near: rgba(255, 255, 255, 0.78); " +
+    "--lyrics-mid: rgba(255, 255, 255, 0.6); " +
+    "--lyrics-far: rgba(255, 255, 255, 0.42); " +
+    "--lyrics-past-near: rgba(255, 255, 255, 0.56); " +
+    "--lyrics-past-mid: rgba(255, 255, 255, 0.42); " +
+    "--lyrics-past-far: rgba(255, 255, 255, 0.3);";
   function getWordPercentage(
     lineIdx: number,
     wordIdx: number,
@@ -717,21 +717,7 @@
       <div class="backdrop-layer"></div>
     {/if}
 
-    {#if !$isMobile}
-      {#if !showMeshSettings}
-        <button
-          class="mesh-settings-toggle"
-          class:active={showMeshSettings}
-          on:click={() => {
-            meshSettingsInitialTab = "background";
-            showMeshSettings = !showMeshSettings;
-          }}
-          aria-label="Fullscreen appearance and layout settings"
-        >
-          <Icon name="settings" size={16} />
-        </button>
-      {/if}
-    {/if}
+
     {#if showMeshSettings}
       <MeshBackgroundSettings
         initialTab={meshSettingsInitialTab}
@@ -1522,24 +1508,38 @@
       <!-- Desktop layout (enhanced 2-column) -->
       <div class="desktop-container">
         <!-- Header action buttons (top right) -->
-        <div style="position: absolute; top: 20px; right: 20px; display: flex; gap: 10px; z-index: 100;">
+        <div class="desktop-top-actions">
           <button
             class="desktop-close-btn"
-            style="position: static;"
-            on:click={(e) => { e.stopPropagation(); isStatsForNerdsOpen.update(v => !v); }}
-            aria-label="Stats for Nerds"
-            title="Stats for Nerds (Ctrl+I)"
+            class:active={showMeshSettings}
+            on:click={(e) => {
+              e.stopPropagation();
+              meshSettingsInitialTab = "background";
+              showMeshSettings = !showMeshSettings;
+            }}
+            aria-label="Fullscreen appearance and layout settings"
+            aria-pressed={showMeshSettings}
+            title="Customize Fullscreen"
           >
-            <Icon name="activity" size={20} />
+            <Icon name="settings" size={18} />
           </button>
           <button
             class="desktop-close-btn"
-            style="position: static;"
+            class:active={$isStatsForNerdsOpen}
+            on:click={(e) => { e.stopPropagation(); isStatsForNerdsOpen.update(v => !v); }}
+            aria-label="Stats for Nerds"
+            aria-pressed={$isStatsForNerdsOpen}
+            title="Stats for Nerds (Ctrl+I)"
+          >
+            <Icon name="activity" size={19} />
+          </button>
+          <button
+            class="desktop-close-btn"
             on:click={toggleFullScreen}
             aria-label="Close FullScreen"
             title={$_('common.close')}
           >
-            <Icon name="x" size={24} />
+            <Icon name="x" size={22} />
           </button>
         </div>
 
@@ -1703,7 +1703,10 @@
           <!-- Right Area: Tabbed Content (Lyrics/Queue) -->
           {#if $fullscreenLayout.desktopPaneOrder !== "centered"}
           <div class="desktop-right">
-            <div class="tab-switcher">
+            <div
+              class="tab-switcher"
+              class:tab-centered={$lyricsRenderMode === "dynamic" && activeTab === "lyrics"}
+            >
               <button
                 class="tab-btn"
                 class:active={activeTab === "lyrics"}
@@ -1723,7 +1726,7 @@
                     <LyricsView
                       transparent
                       reducedMotion={isAndroid}
-                      style={"--lyrics-content-padding: 2rem 3rem 2rem 0; --lyrics-font-size: clamp(20px, 2.2vh, 32px); --lyrics-active-font-size: clamp(22px, 2.5vh, 36px); --lyrics-line-padding: 0.7rem 0; --label-beam-max-width: 230px; " + lyricsDarkPalette}
+                      style={`--lyrics-content-padding: ${$lyricsRenderMode === "dynamic" ? "2rem 1.5rem" : "2rem 2.5rem 2rem 0.25rem"}; --lyrics-font-size: clamp(22px, 2.5vh, 34px); --lyrics-active-font-size: clamp(25px, 2.9vh, 40px); --lyrics-line-padding: 0.75rem 0; --label-beam-max-width: 230px; ` + lyricsDarkPalette}
                     />
                   {:else}
                     <div class="no-lyrics-desktop">
@@ -1822,28 +1825,14 @@
     transition: opacity 0.08s linear;
   }
 
-  .mesh-settings-toggle {
+  .desktop-top-actions {
     position: absolute;
-    bottom: 16px;
-    right: 16px;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
+    top: 20px;
+    right: 20px;
     display: flex;
     align-items: center;
-    justify-content: center;
-    background: rgba(20, 20, 20, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: rgba(255, 255, 255, 0.75);
-    cursor: pointer;
-    z-index: 51;
-    transition: background 0.15s ease, color 0.15s ease;
-  }
-
-  .mesh-settings-toggle:hover,
-  .mesh-settings-toggle.active {
-    background: rgba(40, 40, 40, 0.8);
-    color: #fff;
+    gap: 8px;
+    z-index: 100;
   }
 
   /* Animated blurred background */
@@ -1891,26 +1880,32 @@
   }
 
   .desktop-close-btn {
-    position: absolute;
-    top: 2rem;
-    right: 2rem;
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: var(--chrome-blur, blur(12px));
+    -webkit-backdrop-filter: var(--chrome-blur, blur(12px));
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #fff;
+    color: rgba(255, 255, 255, 0.86);
     cursor: pointer;
-    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease, transform 0.2s ease;
-    border: none;
-    z-index: 100;
+    transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease;
   }
 
   .desktop-close-btn:hover {
     background: rgba(255, 255, 255, 0.2);
-    transform: scale(1.1);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: #fff;
+    transform: scale(1.06);
+  }
+
+  .desktop-close-btn.active {
+    background: rgba(255, 255, 255, 0.24);
+    border-color: rgba(255, 255, 255, 0.34);
+    color: #fff;
   }
 
   .desktop-content {
@@ -1929,17 +1924,15 @@
   .desktop-left {
     display: flex;
     flex-direction: column;
-    justify-content: flex-start;
+    justify-content: safe center;
     align-items: center;
     max-height: 100%;
-    gap: clamp(1rem, 2.5vh, 2rem);
-    padding-left: 24px;
-    padding-top: 0.75rem;
+    gap: clamp(0.85rem, 1.9vh, 1.4rem);
+    padding: 0.75rem 0 0.75rem 24px;
     width: 100%;
   }
 
   /* Each section in the left panel shares the same max-width for uniformity */
-  .desktop-art-section,
   .desktop-track-details,
   .desktop-playback-area {
     width: 100%;
@@ -1947,10 +1940,12 @@
   }
 
   .desktop-art-section {
+    width: 100%;
+    max-width: clamp(270px, 37vh, 380px);
     aspect-ratio: 1;
     position: relative;
     flex-shrink: 0;
-    margin-bottom: 26px;
+    margin-bottom: 4px;
   }
 
   .desktop-art-wrapper {
@@ -1959,7 +1954,7 @@
     border-radius: var(--cover-radius, 14px);
     overflow: hidden;
     background: var(--bg-surface);
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), 0 6px 20px rgba(0, 0, 0, 0.34);
   }
 
   /* Custom Fullscreen Layout Overrides (Desktop + Mobile + Vinyl Spin) */
@@ -2019,11 +2014,11 @@
     text-align: center;
   }
   .desktop-left.art-size-small .desktop-art-section {
-    max-width: 220px;
-    margin-bottom: 10px;
+    max-width: clamp(190px, 25vh, 250px);
+    margin-bottom: 2px;
   }
   .desktop-left.art-size-large .desktop-art-section {
-    max-width: min(460px, 52vh);
+    max-width: clamp(320px, 47vh, 460px);
   }
 
   .desktop-block-slot {
@@ -2126,7 +2121,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    margin-bottom: 18px;
+    margin-bottom: 2px;
   }
 
   .title-marquee {
@@ -2169,8 +2164,9 @@
   }
 
   .desktop-quality-badge {
-    margin-top: 0.75rem;
-    margin-bottom: 0.25rem;
+    gap: 10px;
+    margin-top: 0;
+    margin-bottom: 0;
   }
 
   .mobile-quality-badge :global(.audio-quality-badge) {
@@ -2255,7 +2251,7 @@
     display: flex;
     gap: 12px;
     flex-shrink: 0;
-    margin-top: 18px;
+    margin-top: 2px;
     justify-content: flex-start;
   }
 
@@ -2285,33 +2281,23 @@
   }
 
   .action-btn.active {
-    color: var(--accent-primary);
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.22);
   }
 
   @media (max-height: 900px) {
     .desktop-left {
-      gap: 0.9rem;
+      gap: clamp(0.65rem, 1.5vh, 1rem);
       padding-top: 0.4rem;
-    }
-
-    .desktop-art-section {
-      max-width: 250px;
-    }
-
-    .desktop-left.art-size-small .desktop-art-section {
-      max-width: 190px;
-    }
-
-    .desktop-left.art-size-large .desktop-art-section {
-      max-width: min(340px, 44vh);
+      padding-bottom: 0.4rem;
     }
 
     .desktop-title {
-      font-size: clamp(2rem, 3.8vh, 2.35rem);
+      font-size: clamp(1.85rem, 3.6vh, 2.35rem);
     }
 
     .desktop-subtitle {
-      font-size: 1.1rem;
+      font-size: 1.08rem;
     }
   }
 
@@ -2328,12 +2314,19 @@
   .tab-switcher {
     display: flex;
     gap: 2px;
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    backdrop-filter: var(--chrome-blur, blur(12px));
+    -webkit-backdrop-filter: var(--chrome-blur, blur(12px));
     padding: 3px;
     border-radius: 999px;
     align-self: flex-start;
-    margin-bottom: 1.5rem;
-    border: none;
+    margin-bottom: 1.25rem;
+    transition: align-self 0.2s ease;
+  }
+
+  .tab-switcher.tab-centered {
+    align-self: center;
   }
 
   .tab-btn {

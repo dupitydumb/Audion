@@ -899,12 +899,12 @@
         text-shadow: none;
     }
 
-    .lyric-line.near { color: var(--lyrics-near);  filter: blur(0.3px);  opacity: 0.85; transform: scale(0.98); }
-    .lyric-line.mid  { color: var(--lyrics-mid);   filter: blur(1px);    opacity: 0.65; transform: scale(0.96); }
+    .lyric-line.near { color: var(--lyrics-near);  filter: blur(0.2px);  opacity: 0.88; transform: scale(0.985); }
+    .lyric-line.mid  { color: var(--lyrics-mid);   filter: blur(0.7px);  opacity: 0.72; transform: scale(0.965); }
     .lyric-line.far  {
         color: var(--lyrics-far);
-        filter: blur(calc(var(--line-distance) * 0.5px));
-        opacity: calc(0.55 - var(--line-distance) * 0.05);
+        filter: blur(min(2px, calc(var(--line-distance) * 0.32px)));
+        opacity: max(0.34, calc(0.64 - var(--line-distance) * 0.045));
         transform: scale(0.95);
     }
 
@@ -927,9 +927,9 @@
         text-shadow: none;
     }
 
-    .lyric-line.past.near { color: var(--lyrics-past-near); opacity: 0.75; filter: blur(0.6px); transform: scale(0.97); }
-    .lyric-line.past.mid  { color: var(--lyrics-past-mid);  opacity: 0.55; filter: blur(1.2px); transform: scale(0.95); }
-    .lyric-line.past.far  { color: var(--lyrics-past-far);  opacity: calc(0.45 - var(--line-distance) * 0.05); filter: blur(calc(var(--line-distance) * 0.6px)); transform: scale(0.94); }
+    .lyric-line.past.near { color: var(--lyrics-past-near); opacity: 0.76; filter: blur(0.5px); transform: scale(0.975); }
+    .lyric-line.past.mid  { color: var(--lyrics-past-mid);  opacity: 0.58; filter: blur(1px);   transform: scale(0.955); }
+    .lyric-line.past.far  { color: var(--lyrics-past-far);  opacity: max(0.24, calc(0.5 - var(--line-distance) * 0.045)); filter: blur(min(2.4px, calc(var(--line-distance) * 0.4px))); transform: scale(0.94); }
 
     /* ------------------------------------------------------------------ */
     /* opposite turn (secondary vocalist)                       */

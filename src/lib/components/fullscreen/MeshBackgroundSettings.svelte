@@ -58,7 +58,7 @@
 <div
   class="mesh-settings-panel"
   class:mobile-sheet={$isMobile}
-  transition:fly={{ y: $isMobile ? 48 : 12, duration: scaleDuration(180), easing: appleSheetEase }}
+  transition:fly={{ y: $isMobile ? 48 : -10, duration: scaleDuration(180), easing: appleSheetEase }}
 >
   <div class="panel-header">
     <div class="tab-pills" role="tablist" aria-label="Fullscreen settings">
@@ -402,25 +402,27 @@
 <style>
   .mesh-settings-panel {
     position: absolute;
-    bottom: 16px;
-    right: 16px;
-    width: 280px;
-    max-height: min(76dvh, 520px);
+    top: 72px;
+    right: 20px;
+    bottom: auto;
+    width: 288px;
+    max-height: min(76dvh, 540px);
     display: flex;
     flex-direction: column;
     padding: 12px 14px 14px;
     border-radius: 14px;
-    background: rgba(20, 20, 22, 0.82);
-    backdrop-filter: var(--chrome-blur, none);
-    -webkit-backdrop-filter: var(--chrome-blur, none);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
+    background: rgba(20, 20, 22, 0.84);
+    backdrop-filter: var(--chrome-blur, blur(18px));
+    -webkit-backdrop-filter: var(--chrome-blur, blur(18px));
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.52);
     color: #fff;
-    z-index: 60;
+    z-index: 120;
     font-size: 12px;
   }
 
   .mesh-settings-panel.mobile-sheet {
+    top: auto;
     left: calc(12px + var(--safe-area-left, 0px));
     right: calc(12px + var(--safe-area-right, 0px));
     bottom: calc(12px + var(--safe-area-bottom, 0px));

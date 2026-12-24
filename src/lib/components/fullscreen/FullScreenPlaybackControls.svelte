@@ -408,12 +408,7 @@
     width: 100%;
     height: 100%;
     transform-origin: left center;
-    background: linear-gradient(
-      90deg,
-      var(--accent-primary) 0%,
-      color-mix(in srgb, var(--accent-primary) 70%, var(--fs-text, #ffffff)) 50%,
-      var(--accent-primary) 100%
-    );
+    background: var(--fs-text, rgba(255, 255, 255, 0.94));
     border-radius: 9999px;
     position: relative;
     overflow: hidden;
@@ -455,23 +450,23 @@
   }
 
   .progress-thumb-dot {
-    width: 14px;
-    height: 14px;
+    width: 12px;
+    height: 12px;
     border-radius: 50%;
     background: var(--fs-text, #ffffff);
     position: absolute;
     top: 50%;
-    transform: translate(-50%, -50%) scale(1);
+    transform: translate(-50%, -50%) scale(0.92);
     pointer-events: none;
-    box-shadow: 0 0 10px rgba(0, 0, 0, 0.5), 0 0 8px var(--accent-primary);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
     transition: transform 180ms var(--ease-spring-snappy, cubic-bezier(0.34, 1.56, 0.64, 1)),
                 box-shadow 180ms ease;
   }
 
   .desktop-progress-bar:hover .progress-thumb-dot,
   .desktop-progress-bar.active-seeking .progress-thumb-dot {
-    box-shadow: 0 0 14px rgba(0, 0, 0, 0.6), 0 0 12px var(--accent-primary);
-    transform: translate(-50%, -50%) scale(1.42);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.55), 0 0 0 4px rgba(255, 255, 255, 0.16);
+    transform: translate(-50%, -50%) scale(1.25);
   }
 
   .time-row {
@@ -543,19 +538,31 @@
   }
 
   .control-btn.track-active {
-    color: var(--accent-primary);
+    color: var(--fs-text, #ffffff);
+  }
+
+  .control-btn.track-active::after {
+    content: "";
+    position: absolute;
+    bottom: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--fs-text, #ffffff);
   }
 
 
   .desktop-volume-row {
     display: flex;
     align-items: center;
-    gap: 0.9rem;
+    gap: 0.75rem;
     width: 100%;
     max-width: 280px;
-    margin: 1rem auto 0;
-    opacity: 0.6;
-    transition: opacity 0.3s;
+    margin: 0.5rem auto 0;
+    opacity: 0.72;
+    transition: opacity 0.25s ease;
   }
 
   .desktop-volume-row:hover {
@@ -594,9 +601,9 @@
 
   .volume-track {
     width: 100%;
-    height: 3px;
-    background-color: var(--fs-surface, rgba(255, 255, 255, 0.15));
-    border-radius: 1.5px;
+    height: 4px;
+    background-color: var(--fs-surface, rgba(255, 255, 255, 0.18));
+    border-radius: 9999px;
     overflow: hidden;
   }
 
