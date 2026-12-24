@@ -215,9 +215,9 @@ body.has-mini-player,
 }
 
 @keyframes meshSway {
-  0% { transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
-  50% { transform: translate3d(-3%, -2%, 0) scale(1.06) rotate(1.5deg); }
-  100% { transform: translate3d(2%, 3%, 0) scale(1.03) rotate(-1deg); }
+  0% { transform: translate3d(-4%, -3%, 0) scale(1.04) rotate(0deg); }
+  50% { transform: translate3d(5%, -4%, 0) scale(1.12) rotate(5deg); }
+  100% { transform: translate3d(-3%, 5%, 0) scale(1.08) rotate(-4deg); }
 }
 
 @keyframes springScaleIn {

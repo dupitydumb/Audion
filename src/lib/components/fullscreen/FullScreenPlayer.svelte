@@ -1855,6 +1855,16 @@
       radial-gradient(ellipse at 80% 20%, rgba(0, 0, 0, 0.1) 0%, transparent 50%),
       linear-gradient(to bottom, rgba(10, 10, 10, 0.3) 0%, rgba(10, 10, 10, 0.85) 100%);
     z-index: 1;
+    pointer-events: none;
+  }
+
+  .mobile-player-container .backdrop-layer {
+    background: linear-gradient(
+      to bottom,
+      rgba(8, 8, 10, 0.12) 0%,
+      rgba(8, 8, 10, 0.28) 55%,
+      rgba(8, 8, 10, 0.54) 100%
+    );
   }
 
   /* Shared UI Elements */

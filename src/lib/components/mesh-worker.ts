@@ -103,11 +103,14 @@ function draw(time: number) {
 self.onmessage = (e: MessageEvent) => {
   if (e.data.type === "init") {
     canvas = e.data.canvas;
+    if (typeof e.data.maxFps === "number") maxFps = e.data.maxFps;
     if (typeof e.data.quality === "number") SIZE = maxFps > 0 && maxFps <= 15 ? Math.min(e.data.quality, 32) : Math.min(e.data.quality, 64);
-    if (typeof e.data.speed === "number") speed = e.data.speed;
+    if (typeof e.data.speed === "number") {
+      baseSpeed = e.data.speed;
+      speed = baseSpeed;
+    }
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
-    if (typeof e.data.maxFps === "number") maxFps = e.data.maxFps;
     canvas.width = SIZE;
     canvas.height = SIZE;
     ctx = canvas.getContext("2d")!;

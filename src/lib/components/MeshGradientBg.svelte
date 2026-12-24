@@ -103,9 +103,10 @@
     worker?.terminate();
   });
 
-  // Lite / fallback mode: static gradient driven by CSS custom properties
+  // Lite / fallback mode: GPU-composited gradient driven by CSS custom properties & user meshSettings
+  $: liteDuration = Math.max(4, Math.round(14 / Math.max(0.25, $meshSettings.speed)));
   $: liteStyle = effectiveLite
-    ? `--c0:${$meshColors[0]};--c1:${$meshColors[1]};--c2:${$meshColors[2]};--c3:${$meshColors[3]}`
+    ? `--c0:${$meshColors[0]};--c1:${$meshColors[1]};--c2:${$meshColors[2]};--c3:${$meshColors[3]};opacity:${$meshSettings.opacity};filter:saturate(${$meshSettings.saturation});animation-duration:${liteDuration}s;`
     : "";
 
   $: effectiveBlur = $isMobilePlatform
@@ -136,18 +137,17 @@
 
   .mesh-fallback {
     position: absolute;
-    inset: -15%;
-    width: 130%;
-    height: 130%;
-    opacity: 0.45;
-    transition: background 0.6s ease;
-    animation: meshSway 18s ease-in-out infinite alternate;
-    will-change: transform;
+    inset: -16%;
+    width: 132%;
+    height: 132%;
+    opacity: 0.85;
+    transition: opacity 0.25s ease;
+    animation: meshSway 14s ease-in-out infinite alternate;
     background:
-      radial-gradient(circle at 20% 25%, var(--c0, #0a0a0a) 0%, transparent 60%),
-      radial-gradient(circle at 80% 25%, var(--c1, #0a0a0a) 0%, transparent 60%),
-      radial-gradient(circle at 20% 80%, var(--c2, #0a0a0a) 0%, transparent 60%),
-      radial-gradient(circle at 80% 80%, var(--c3, #0a0a0a) 0%, transparent 60%),
+      radial-gradient(circle at 22% 24%, var(--c0, #16161a) 0%, transparent 72%),
+      radial-gradient(circle at 78% 26%, var(--c1, #16161a) 0%, transparent 72%),
+      radial-gradient(circle at 24% 78%, var(--c2, #16161a) 0%, transparent 72%),
+      radial-gradient(circle at 78% 76%, var(--c3, #16161a) 0%, transparent 72%),
       #0a0a0a;
   }
 
