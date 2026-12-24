@@ -10,6 +10,7 @@
   import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = true;
+  $: void open;
 
   // ---------------------------------------------------------------------
   // 1. Startup Page Dropdown

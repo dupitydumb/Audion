@@ -22,13 +22,13 @@
         background: transparent;
     }
 
-    .icon {
+    .watcher-status :global(.icon) {
         width: 15px;
         height: 15px;
         color: var(--text-subdued);
     }
 
-    .spinning {
+    .watcher-status :global(.spinning) {
         animation: spin 1s linear infinite;
         color: var(--accent-primary) !important;
     }

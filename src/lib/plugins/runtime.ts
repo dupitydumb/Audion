@@ -2,6 +2,7 @@
 import type { AudionPluginManifest } from './schema';
 import { PLUGIN_PERMISSIONS, type CrossPluginAccess } from './schema';
 import { get } from 'svelte/store';
+import DOMPurify from 'dompurify';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import {
   currentTrack,
@@ -41,6 +42,11 @@ import {
   type MetadataProvider,
   type LyricsProvider,
 } from './providers';
+import {
+  buildExternalMetadataJson,
+  extractYearString,
+  normalizeGenreValue,
+} from '$lib/utils/metadata';
 
 // Cross-Plugin Permission Manager
 class PluginPermissionManager {
@@ -632,32 +638,13 @@ export class PluginRuntime {
 
   // Sanitize untrusted HTML strings (used by WASM ui.inject) before Shadow DOM insertion
   private sanitizeInjectedHtml(html: string): string {
-    if (typeof DOMParser === 'undefined') {
+    if (typeof window === 'undefined') {
       return '';
     }
-    const doc = new DOMParser().parseFromString(html, 'text/html');
-    const blockedTags = 'script, style, iframe, object, embed, link, meta, base, form';
-    doc.body.querySelectorAll(blockedTags).forEach((el) => el.remove());
-
-    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
-    let node = walker.nextNode();
-    while (node) {
-      const el = node as Element;
-      for (const attr of Array.from(el.attributes)) {
-        const name = attr.name.toLowerCase();
-        const val = attr.value.trim().toLowerCase();
-        if (name.startsWith('on') || name === 'srcdoc') {
-          el.removeAttribute(attr.name);
-        } else if (
-          (name === 'href' || name === 'src' || name === 'xlink:href' || name === 'formaction' || name === 'action') &&
-          (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html'))
-        ) {
-          el.removeAttribute(attr.name);
-        }
-      }
-      node = walker.nextNode();
-    }
-    return doc.body.innerHTML;
+    return DOMPurify.sanitize(html, {
+      FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'form'],
+      FORBID_ATTR: ['srcdoc', 'formaction'],
+    });
   }
 
   // Defense-in-depth permission check for callHost methods
@@ -919,6 +906,24 @@ export class PluginRuntime {
 
         // Call Rust command to add external track
         return (async () => {
+          const normalizedGenre =
+            normalizeGenreValue(trackData.genre) ??
+            normalizeGenreValue(trackData.genres) ??
+            null;
+          const normalizedYear =
+            extractYearString(trackData.year) ??
+            extractYearString(trackData.release_date ?? trackData.releaseDate) ??
+            null;
+          const metadataJson =
+            buildExternalMetadataJson({
+              metadata_json: trackData.metadata_json,
+              genre: trackData.genre,
+              genres: trackData.genres,
+              year: trackData.year,
+              release_date: trackData.release_date,
+              releaseDate: trackData.releaseDate,
+            }) ?? null;
+
           const trackId = await invoke<number>('add_external_track', {
             track: {
               title: trackData.title,
@@ -933,10 +938,10 @@ export class PluginRuntime {
               stream_url: trackData.stream_url || null,  // The decoded stream URL
               track_number: trackData.track_number || null,
               disc_number: trackData.disc_number || null,
+              genre: normalizedGenre,
+              year: normalizedYear,
               musicbrainz_recording_id: trackData.musicbrainz_recording_id || null,
-              metadata_json: trackData.metadata_json
-                ? JSON.stringify(trackData.metadata_json)
-                : null,
+              metadata_json: metadataJson,
             }
           });
 

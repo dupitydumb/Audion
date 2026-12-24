@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { formatBytes } from "$lib/utils/format";
     import { onMount } from "svelte";
     import { get } from "svelte/store";
     import { appSettings } from "$lib/stores/settings";
@@ -148,14 +149,6 @@
         (p) => p.name === "Tidal Search" && p.enabled,
     );
     $: shouldShowAlbum = tracks.length > 0 || isTidalAvailable;
-
-    function formatBytes(bytes: number): string {
-        if (bytes === 0) return "0 B";
-        const k = 1024;
-        const sizes = ["B", "KB", "MB", "GB"];
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
-        return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-    }
 
     async function handleDownloadAll() {
         if (isDownloading) return;
@@ -433,6 +426,7 @@
             </div>
         </div>
 
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <header
             class="album-header"
             class:light-hero={heroIsLight}
@@ -1051,26 +1045,6 @@
         100% { transform: translateX(100%); }
     }
 
-    .back-btn {
-        position: absolute;
-        top: var(--spacing-md);
-        left: var(--spacing-md);
-        width: 32px;
-        height: 32px;
-        border-radius: var(--radius-full);
-        background-color: rgba(0, 0, 0, 0.5);
-        color: var(--text-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
-    }
-
-    .back-btn:hover {
-        background-color: rgba(0, 0, 0, 0.7);
-        transform: scale(1.1);
-    }
-
     .album-cover {
         width: 232px;
         height: 232px;
@@ -1135,7 +1109,7 @@
         margin-bottom: var(--spacing-lg);
     }
 
-    .album-artist {
+    .album-meta :global(.album-artist) {
         font-weight: var(--font-weight-semibold);
         color: var(--text-primary);
         background: none;
@@ -1144,7 +1118,7 @@
         cursor: pointer;
     }
 
-    .album-artist:hover {
+    .album-meta :global(.album-artist:hover) {
         text-decoration: underline;
     }
 

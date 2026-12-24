@@ -1,6 +1,8 @@
 // Plugin state store
 import { writable, derived, get } from 'svelte/store';
 import { invoke } from '@tauri-apps/api/core';
+
+let unlistenPluginInstallRequest: (() => void) | null = null;
 import { convertFileSrc } from '@tauri-apps/api/core';
 import type { AudionPluginManifest } from '../plugins/schema';
 import {
@@ -256,9 +258,10 @@ function createPluginStore() {
                     this.checkAndApplyUpdates();
                 }
 
-                // Listen to plugin deep-link install requests
+                // Listen to plugin deep-link install requests (deduplicated)
                 const { listen } = await import('@tauri-apps/api/event');
-                listen<string>('plugin://install-request', async (event) => {
+                unlistenPluginInstallRequest?.();
+                unlistenPluginInstallRequest = await listen<string>('plugin://install-request', async (event) => {
                     const repoUrl = event.payload;
                     console.log('[PluginStore] Received deep link install request for:', repoUrl);
 

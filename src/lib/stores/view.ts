@@ -38,6 +38,7 @@ export interface ViewState {
 
 export const navDirection = writable<'forward' | 'back'>('forward');
 export const activeHeroKey = writable<string | null>(null);
+export const folderBrowserTrail = writable<string[]>([]);
 
 const MAX_HISTORY = 50;
 const history: ViewState[] = [];

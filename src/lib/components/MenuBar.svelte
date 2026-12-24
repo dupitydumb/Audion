@@ -333,7 +333,7 @@
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-    z-index: 1000;
+    z-index: var(--z-drawer, 1200);
     overflow: hidden;
     transform-origin: top left;
     animation: popoverIn 0.18s var(--ease-spring-smooth, cubic-bezier(0.16, 1, 0.3, 1));
@@ -376,7 +376,7 @@
     cursor: not-allowed;
   }
 
-  .menu-item svg {
+  .menu-item :global(svg) {
     flex-shrink: 0;
     color: var(--text-secondary);
   }

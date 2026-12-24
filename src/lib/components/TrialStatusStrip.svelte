@@ -147,7 +147,7 @@
         position: fixed;
         bottom: calc(var(--player-height, 96px) + 16px);
         left: 24px;
-        z-index: var(--z-toast, 1100);
+        z-index: var(--z-toast, 6000);
         pointer-events: none;
     }
 

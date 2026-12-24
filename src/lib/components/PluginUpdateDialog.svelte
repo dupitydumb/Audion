@@ -138,9 +138,11 @@
         use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
         use:modalLifecycle={{ onEscape: close }}
         on:click|stopPropagation
+        on:keydown|stopPropagation
         in:responsiveModalInTransition
         out:responsiveModalOutTransition
         role="dialog"
+        tabindex="-1"
         aria-modal="true"
     >
         {#if $isMobile}
@@ -457,15 +459,11 @@
         color: var(--text-primary);
     }
 
-    .spin { animation: spin 0.8s linear infinite; }
+
 
     @keyframes spin { to { transform: rotate(360deg); } }
 
-    .check-path {
-        stroke-dasharray: 30;
-        stroke-dashoffset: 30;
-        animation: draw-check 0.5s ease forwards;
-    }
+
 
     @keyframes draw-check { to { stroke-dashoffset: 0; } }
 

@@ -90,7 +90,7 @@
 
 {#if $resolvedSearchHistory.length > 0}
   <!-- preventDefault on mousedown keeps input focused when clicking dropdown items -->
-  <div class="search-history-dropdown" role="listbox" on:mousedown|preventDefault in:popoverInTransition out:popoverOutTransition>
+  <div class="search-history-dropdown" role="listbox" tabindex="-1" on:mousedown|preventDefault in:popoverInTransition out:popoverOutTransition>
     <div class="history-header">
       <span class="history-title">{$_('search.searchHistory')}</span>
       <button class="clear-btn" on:click={handleClear}>

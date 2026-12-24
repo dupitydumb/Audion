@@ -231,29 +231,34 @@ function createWebsocketStore() {
         set({ connected: false, devices: [], statusText: 'Disconnected' });
     }
 
-    // Auto connect/disconnect based on auth state, custom server mode, and settings
-    authState.subscribe($auth => {
-        if ($auth.is_logged_in && !get(customServerStatus).connected && get(appSettings).remoteControlEnabled) {
-            connect();
-        } else {
-            disconnect();
-        }
-    });
+    // Defer cross-store subscriptions to a microtask to avoid circular-import TDZ
+    // when sync.ts -> plugin-store.ts -> player/playback.ts -> websocket.ts loads.
+    queueMicrotask(() => {
+        if (!authState || !customServerStatus || !appSettings) return;
 
-    customServerStatus.subscribe($server => {
-        if ($server.connected) {
-            disconnect();
-        } else if (get(authState).is_logged_in && get(appSettings).remoteControlEnabled) {
-            connect();
-        }
-    });
+        authState.subscribe($auth => {
+            if ($auth.is_logged_in && !get(customServerStatus).connected && get(appSettings).remoteControlEnabled) {
+                connect();
+            } else {
+                disconnect();
+            }
+        });
 
-    appSettings.subscribe($settings => {
-        if ($settings.remoteControlEnabled && get(authState).is_logged_in && !get(customServerStatus).connected) {
-            connect();
-        } else if (!$settings.remoteControlEnabled) {
-            disconnect();
-        }
+        customServerStatus.subscribe($server => {
+            if ($server.connected) {
+                disconnect();
+            } else if (get(authState).is_logged_in && get(appSettings).remoteControlEnabled) {
+                connect();
+            }
+        });
+
+        appSettings.subscribe($settings => {
+            if ($settings.remoteControlEnabled && get(authState).is_logged_in && !get(customServerStatus).connected) {
+                connect();
+            } else if (!$settings.remoteControlEnabled) {
+                disconnect();
+            }
+        });
     });
 
     return {

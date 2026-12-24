@@ -11,9 +11,16 @@ vi.mock('@tauri-apps/api/event', () => ({
     listen: vi.fn(async () => () => {}),
 }));
 
-vi.mock('$lib/api/tauri', () => ({
-    isTauri: () => true,
-}));
+vi.mock('$lib/api/tauri', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('$lib/api/tauri')>();
+    return {
+        ...actual,
+        isTauri: () => true,
+        isAndroid: () => false,
+        isIOS: () => false,
+        audioSetCacheLimit: vi.fn(async () => {}),
+    };
+});
 
 vi.mock('$lib/stores/library', () => ({
     refreshAll: vi.fn(async () => {}),

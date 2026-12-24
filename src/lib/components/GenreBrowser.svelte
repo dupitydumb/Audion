@@ -3,6 +3,7 @@
     import { tracks } from '$lib/stores/library';
     import { playTracks, addToQueue } from '$lib/stores/player';
     import { extractTrackYear } from '$lib/stores/smartPlaylists';
+    import { getTrackGenre } from '$lib/utils/metadata';
     import { addToast } from '$lib/stores/toast';
     import { contextMenu } from '$lib/stores/ui';
     import { generatePlaylistCover } from '$lib/utils/playlistCover';
@@ -26,7 +27,7 @@
     $: genreBuckets = mode !== 'genres' ? [] : (() => {
         const map = new Map<string, Track[]>();
         for (const t of $tracks) {
-            const raw = (t.genre || '').trim();
+            const raw = (getTrackGenre(t) || '').trim();
             if (!raw) {
                 const list = map.get('Unknown Genre') ?? [];
                 list.push(t);

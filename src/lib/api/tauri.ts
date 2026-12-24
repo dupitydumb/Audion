@@ -411,6 +411,8 @@ export interface ExternalTrackInput {
     track_number?: number;
     disc_number?: number;
     musicbrainz_recording_id?: string;
+    genre?: string;
+    year?: string | number;
     metadata_json?: string;
 }
 

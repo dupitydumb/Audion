@@ -577,7 +577,26 @@ async fn fetch_discogs(artist: &str, title: &str, album: Option<&str>) -> Provid
     };
 
     let results = search.results.unwrap_or_default();
-    let best = results.into_iter().next();
+    let target_release = album.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(title);
+    let best = results
+        .into_iter()
+        .filter_map(|item| {
+            let raw_title = item.title.as_deref().unwrap_or("");
+            let (got_artist, got_title) = match raw_title.split_once(" - ") {
+                Some((a, t)) => (clean_discogs_name(a), t.trim().to_string()),
+                None => (String::new(), raw_title.trim().to_string()),
+            };
+            let s_release = match_score(artist, target_release, &got_artist, &got_title);
+            let s_track = match_score(artist, title, &got_artist, &got_title);
+            let score = s_release.max(s_track);
+            if score >= 40 {
+                Some((score, item))
+            } else {
+                None
+            }
+        })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, item)| item);
     let Some(hit) = best else {
         return out;
     };

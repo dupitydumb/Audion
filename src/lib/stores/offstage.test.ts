@@ -5,6 +5,7 @@ vi.mock('./ui', async () => {
     const { writable } = await import('svelte/store');
     return {
         isFullScreen: writable(false),
+        isMiniPlayer: writable(false),
     };
 });
 

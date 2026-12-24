@@ -969,11 +969,9 @@
         border-left: 1px solid var(--border-color);
         display: flex;
         flex-direction: column;
-        transition: width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    min-width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    max-width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1),
-                    opacity 0.25s ease,
-                    border-left 0.3s ease;
+        contain: layout style paint;
+        will-change: transform, opacity;
+        transition: opacity 0.2s ease;
     }
 
     .queue-panel.closed {
@@ -1283,7 +1281,7 @@
         color: var(--accent-primary);
     }
 
-    .track-artist {
+    .track-info :global(.track-artist) {
         font-size: var(--font-size-xs);
         color: var(--text-secondary);
     }

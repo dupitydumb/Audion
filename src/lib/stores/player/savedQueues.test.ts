@@ -24,6 +24,8 @@ function makeTrack(id: number): Track {
         track_number: id,
         duration: 200,
         album_id: 1,
+        format: 'FLAC',
+        bitrate: 1000,
     };
 }
 

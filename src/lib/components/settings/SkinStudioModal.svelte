@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { createEventDispatcher, onMount, onDestroy } from "svelte";
   import { get } from "svelte/store";
   import { fade, scale } from "svelte/transition";
@@ -100,38 +101,6 @@
     if (!val || typeof val !== "string") return "#1db954";
     if (val.startsWith("#") && val.length >= 7) return val.slice(0, 7);
     return "#1db954";
-  }
-
-  function handleKeydown(e: KeyboardEvent) {
-    if (!isOpen) return;
-
-    if (e.key === "Escape") {
-      e.preventDefault();
-      handleCancel();
-      return;
-    }
-
-    if (viewMode === "modal" && modalEl && e.key === "Tab") {
-      const focusable = modalEl.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      );
-      if (!focusable.length) return;
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-
-      if (e.shiftKey) {
-        if (document.activeElement === first || !modalEl.contains(document.activeElement)) {
-          e.preventDefault();
-          last.focus();
-        }
-      } else {
-        if (document.activeElement === last || !modalEl.contains(document.activeElement)) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
   }
 
   function handleBackdropClick(e: MouseEvent) {
@@ -611,8 +580,6 @@ return () => cancelAnimationFrame(animId);`,
   }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
-
 {#if isOpen}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -631,6 +598,7 @@ return () => cancelAnimationFrame(animId);`,
       aria-modal={viewMode === 'modal'}
       aria-labelledby="skin-studio-title"
       tabindex="-1"
+      use:modalLifecycle={{ onEscape: handleCancel, trapFocus: viewMode === 'modal', restoreFocus: true }}
       transition:modalBoxTransition
     >
       <div class="studio-header">

@@ -1049,6 +1049,7 @@
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
       role="dialog"
+      tabindex="-1"
       aria-modal="true"
     >
       {#if $isMobile}
@@ -1546,7 +1547,7 @@
     border-radius: inherit;
   }
 
-  .plugin-icon img + .fallback-icon {
+  .plugin-icon img + :global(.fallback-icon) {
     display: none;
   }
 
@@ -1638,11 +1639,11 @@
     font-weight: var(--font-weight-medium);
   }
 
-  .stat-item svg {
+  .stat-item :global(svg) {
     color: var(--text-subdued);
   }
 
-  .stat-item[title="Stars"] svg {
+  .stat-item[title="Stars"] :global(svg) {
     color: #ffd700;
   }
 
@@ -1767,10 +1768,6 @@
     background-color: #ef4444;
   }
 
-  .spin {
-    animation: spin 0.8s linear infinite;
-  }
-
   @keyframes spin {
     to {
       transform: rotate(360deg);
@@ -1778,12 +1775,6 @@
   }
 
   /* Checkmark draw animation */
-  .check-path {
-    stroke-dasharray: 30;
-    stroke-dashoffset: 30;
-    animation: draw-check 0.5s ease forwards;
-  }
-
   @keyframes draw-check {
     to {
       stroke-dashoffset: 0;
@@ -1797,7 +1788,7 @@
     height: 7px;
     border-radius: var(--radius-sm);
     pointer-events: none;
-    z-index: 9999;
+    z-index: var(--z-toast, 6000);
     animation: confetti-burst 1.2s ease-out forwards;
     transform-origin: center;
   }
@@ -2239,9 +2230,7 @@
     margin-top: var(--spacing-lg);
   }
 
-  .animate-spin {
-    animation: spin 1s linear infinite;
-  }
+
 
   @keyframes spin {
     from {

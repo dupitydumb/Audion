@@ -25,6 +25,7 @@
   import type { LocalSkinInfo } from "$lib/api/tauri";
 
   export let open: boolean = true;
+  $: void open;
   export let advancedOpen: boolean = false;
 
   let activeTab: "installed" | "community" = "installed";
@@ -346,7 +347,7 @@
                         {/if}
                       </div>
 
-                      <div class="action-icons" on:click|stopPropagation>
+                      <div class="action-icons" role="presentation" on:click|stopPropagation on:keydown|stopPropagation>
                         <button
                           type="button"
                           class="btn-icon-subtle"

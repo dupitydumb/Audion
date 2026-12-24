@@ -35,6 +35,7 @@ export interface BackupPreview {
     radioFavoritesCount: number;
     playlistsCount: number;
     likedTracksCount: number;
+    entityMetadataCount?: number;
 }
 
 export interface RestoreOptions {
@@ -59,6 +60,7 @@ const EXCLUDED_LS_KEYS = new Set([
     'audion_last_view_cache',
     'audion_cover_cache',
     'audion_artist_pic_cache',
+    'audion_smart_playlists_v1',
 ]);
 
 function collectLocalStorageSnapshot(): Record<string, string> {
@@ -222,6 +224,19 @@ export function parseBackupText(rawText: string): { payload: AudionBackupPayload
         }
     } catch { /* ignore */ }
 
+    let entityMetadataCount = 0;
+    try {
+        const em = ls['audion_entity_metadata_v1'];
+        if (em) {
+            const obj = JSON.parse(em);
+            if (obj && typeof obj === 'object') {
+                const artists = obj.artists && typeof obj.artists === 'object' ? Object.keys(obj.artists).length : 0;
+                const albums = obj.albums && typeof obj.albums === 'object' ? Object.keys(obj.albums).length : 0;
+                entityMetadataCount = artists + albums;
+            }
+        }
+    } catch { /* ignore */ }
+
     const payload: AudionBackupPayload = {
         schemaVersion: parsed.schemaVersion,
         app: 'Audion',
@@ -242,6 +257,7 @@ export function parseBackupText(rawText: string): { payload: AudionBackupPayload
         radioFavoritesCount,
         playlistsCount: payload.libraryMeta?.playlists?.length ?? 0,
         likedTracksCount: payload.libraryMeta?.likedTrackPaths?.length ?? 0,
+        entityMetadataCount,
     };
 
     return { payload, preview };

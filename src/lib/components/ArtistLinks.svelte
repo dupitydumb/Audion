@@ -91,7 +91,7 @@
     }
   }
 
-  async function openTapMenu(e: MouseEvent) {
+  async function openTapMenu(e: MouseEvent | KeyboardEvent) {
     e.stopPropagation();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     menuX = rect.left;
@@ -151,8 +151,16 @@
       <span
         class="artist-links-ellipsis"
         class:tappable={useTapMenu}
+        role="button"
+        tabindex={useTapMenu ? 0 : -1}
         title={useTapMenu ? "" : names.slice(1).join(" · ")}
-        on:click={(e) => useTapMenu && openTapMenu(e)}>&nbsp;…</span
+        on:click={(e) => useTapMenu && openTapMenu(e)}
+        on:keydown={(e) => {
+          if (useTapMenu && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            openTapMenu(e);
+          }
+        }}>&nbsp;…</span
       >
     {/if}
   </span>

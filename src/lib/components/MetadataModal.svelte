@@ -15,12 +15,14 @@
         updateTrackMetadata,
         setTrackRating,
         reextractTrackMetadata,
+        addExternalTrack,
+        getTrackById,
         type Track,
         type MultiProviderEnrichment,
     } from "$lib/api/tauri";
     import { enrichTrackWithProviders } from "$lib/services/enricher";
-    import { patchTrackInStore } from "$lib/stores/library";
-    import { currentTrack } from "$lib/stores/player";
+    import { patchTrackInStore, addExternalTrackToLibrary } from "$lib/stores/library";
+    import { currentTrack, queue } from "$lib/stores/player";
     import { appSettings } from "$lib/stores/settings";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { addToast } from "$lib/stores/toast";
@@ -44,8 +46,11 @@
     type ModalTab = "metadata" | "properties" | "lyrics";
 
     let activeTrack: Track = track;
+    let enrichLookupSeq = 0;
     $: if (track && track.id !== activeTrack?.id) {
         activeTrack = track;
+        enrichLookupSeq += 1;
+        lookingUpEnrich = false;
         exitEditMode();
         enrichPreview = null;
     }
@@ -115,8 +120,11 @@
     $: isLocalTrack =
         (!activeTrack.source_type || activeTrack.source_type === "local") &&
         Boolean(activeTrack.path) &&
-        !activeTrack.path.startsWith("http://") &&
-        !activeTrack.path.startsWith("https://");
+        !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(activeTrack.path);
+    $: isUnsavedExternal =
+        activeTrack.id <= 0 &&
+        Boolean(activeTrack.source_type && activeTrack.external_id);
+    $: canPersistTrack = activeTrack.id > 0 || isUnsavedExternal;
     $: audioSpecPill = formatAudioSpecPill(parsed.tech);
     $: hasLyricsTab = Boolean(parsed.lyrics) || editMode;
     $: totalTagCount = parsed.entries.length + (parsed.rating ? 1 : 0);
@@ -141,12 +149,60 @@
         }
     });
 
+    async function ensurePersistedTrackId(): Promise<number> {
+        if (activeTrack.id > 0) return activeTrack.id;
+        if (!isUnsavedExternal || !activeTrack.source_type || !activeTrack.external_id) {
+            throw new Error("Track is not saved in your library");
+        }
+        const newId = await addExternalTrack({
+            title: activeTrack.title || "Unknown Title",
+            artist: activeTrack.artist || "Unknown Artist",
+            album: activeTrack.album ?? undefined,
+            duration: activeTrack.duration ?? undefined,
+            cover_url: activeTrack.cover_url ?? undefined,
+            source_type: activeTrack.source_type,
+            external_id: activeTrack.external_id,
+            format: activeTrack.format ?? undefined,
+            bitrate: activeTrack.bitrate ?? undefined,
+            stream_url: activeTrack.path && /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(activeTrack.path)
+                ? activeTrack.path
+                : undefined,
+            track_number: activeTrack.track_number ?? undefined,
+            disc_number: activeTrack.disc_number ?? undefined,
+            genre: activeTrack.genre ?? undefined,
+            metadata_json: activeTrack.metadata_json ?? undefined,
+        });
+        const persisted = await getTrackById(newId);
+        if (persisted) {
+            activeTrack = persisted;
+            addExternalTrackToLibrary(persisted);
+        } else {
+            activeTrack = { ...activeTrack, id: newId };
+        }
+        return newId;
+    }
+
     function applyTrackUpdate(updated: Track) {
         activeTrack = updated;
         patchTrackInStore(updated);
-        if ($currentTrack && $currentTrack.id === updated.id) {
-            currentTrack.set({ ...$currentTrack, ...updated });
+        const matchesTrack = (t: Track | null | undefined) =>
+            Boolean(t) &&
+            (t!.id === updated.id ||
+                (Boolean(t!.external_id) &&
+                    t!.external_id === updated.external_id &&
+                    t!.source_type === updated.source_type));
+        if (matchesTrack($currentTrack)) {
+            currentTrack.set({ ...$currentTrack!, ...updated });
         }
+        queue.update((items) => {
+            let changed = false;
+            const next = items.map((item) => {
+                if (!matchesTrack(item)) return item;
+                changed = true;
+                return { ...item, ...updated };
+            });
+            return changed ? next : items;
+        });
         onTrackUpdated?.(updated);
     }
 
@@ -165,11 +221,12 @@
     }
 
     async function handleRatingChange(nextRating: number | null) {
-        if (savingRating) return;
+        if (savingRating || !canPersistTrack) return;
         savingRating = true;
         try {
+            const trackId = await ensurePersistedTrackId();
             const updated = await setTrackRating(
-                activeTrack.id,
+                trackId,
                 nextRating,
                 isLocalTrack && $appSettings.writeMetadataToFile,
             );
@@ -345,8 +402,9 @@
                 removedKeys.add("UnsyncLyrics");
             }
 
+            const trackId = await ensurePersistedTrackId();
             const updated = await updateTrackMetadata(
-                activeTrack.id,
+                trackId,
                 {
                     title: trimmedTitle || undefined,
                     artist: trimmedArtist || undefined,
@@ -484,6 +542,19 @@
             });
         }
 
+        // Surface enriched cover art if returned and different from current cover_url (ME-02)
+        const proposedCover = preview.cover_url?.trim() || "";
+        const currentCover = activeTrack.cover_url?.trim() || "";
+        if (proposedCover && proposedCover !== currentCover) {
+            rows.push({
+                id: "cover_url",
+                label: $_("metadata.field.CoverArt", { default: "Cover Art" }),
+                current: currentCover ? $_("metadata.existingCover", { default: "Existing cover" }) : "",
+                proposed: proposedCover,
+                source: preview.providers_matched[0] || "enricher",
+            });
+        }
+
         return rows;
     }
 
@@ -517,6 +588,9 @@
             );
             return;
         }
+        const reqSeq = ++enrichLookupSeq;
+        const reqTrackId = activeTrack.id;
+        const reqExternalId = activeTrack.external_id ?? null;
         lookingUpEnrich = true;
         enrichPreview = null;
         try {
@@ -524,6 +598,13 @@
                 builtInProviders: enabledBuiltInEnrichers,
                 includePlugins: includePluginEnrichers,
             });
+            if (
+                reqSeq !== enrichLookupSeq ||
+                activeTrack.id !== reqTrackId ||
+                (activeTrack.external_id ?? null) !== reqExternalId
+            ) {
+                return;
+            }
             if (!res.found) {
                 addToast(
                     $_("metadata.enrichNoMatch", {
@@ -557,6 +638,7 @@
             }
             enrichSelectedFields = nextSel;
         } catch (err) {
+            if (reqSeq !== enrichLookupSeq) return;
             console.error("[MetadataModal] Multi-provider lookup failed:", err);
             addToast(
                 $_("metadata.enrichFailed", {
@@ -565,7 +647,9 @@
                 "error",
             );
         } finally {
-            lookingUpEnrich = false;
+            if (reqSeq === enrichLookupSeq) {
+                lookingUpEnrich = false;
+            }
         }
     }
 
@@ -606,24 +690,33 @@
                         payload.disc_number = n;
                         nextMeta.DiscNumber = String(n);
                     }
+                } else if (row.id === "cover_url") {
+                    payload.cover_url = row.proposed;
                 } else {
                     nextMeta[row.id] = row.proposed;
                 }
             }
             payload.metadata_json = JSON.stringify(nextMeta);
 
+            const trackId = await ensurePersistedTrackId();
             const updated = await updateTrackMetadata(
-                activeTrack.id,
+                trackId,
                 payload,
                 isLocalTrack && $appSettings.writeMetadataToFile,
             );
             applyTrackUpdate(updated);
             enrichPreview = null;
+            const wroteFile = isLocalTrack && $appSettings.writeMetadataToFile;
             addToast(
-                $_("metadata.enrichApplied", {
-                    values: { count: selected.length },
-                    default: `Applied ${selected.length} enriched field(s)`,
-                }),
+                wroteFile
+                    ? $_("metadata.enrichAppliedWithFile", {
+                          values: { count: selected.length },
+                          default: `Applied ${selected.length} enriched field(s) to library and audio file`,
+                      })
+                    : $_("metadata.enrichApplied", {
+                          values: { count: selected.length },
+                          default: `Applied ${selected.length} enriched field(s) to library`,
+                      }),
                 "success",
                 2500,
             );
@@ -771,7 +864,17 @@
                 <!-- Action bar -->
                 <div class="action-bar">
                     {#if !editMode}
-                        <button type="button" class="action-btn primary" on:click={enterEditMode}>
+                        <button
+                            type="button"
+                            class="action-btn primary"
+                            disabled={!canPersistTrack}
+                            title={!canPersistTrack
+                                ? $_("metadata.unsavedTrackReadOnly", {
+                                      default: "Add this track to your library first to edit metadata",
+                                  })
+                                : undefined}
+                            on:click={enterEditMode}
+                        >
                             <Icon name="edit" size={14} />
                             <span>{$_("metadata.editTags", { default: "Edit Tags" })}</span>
                         </button>
@@ -780,9 +883,11 @@
                                 type="button"
                                 class="action-btn"
                                 disabled={lookingUpEnrich || $appSettings.offlineMode || !hasAnyEnricherEnabled}
-                                title={!hasAnyEnricherEnabled
-                                    ? $_("metadata.enrichNoProviders", { default: "Enable at least one metadata provider in Settings" })
-                                    : undefined}
+                                title={$appSettings.offlineMode
+                                    ? $_("metadata.enrichOfflineDisabled", { default: "Metadata lookup is unavailable in Offline Mode" })
+                                    : !hasAnyEnricherEnabled
+                                      ? $_("metadata.enrichNoProviders", { default: "Enable at least one metadata provider in Settings" })
+                                      : undefined}
                                 on:click={handleLookupEnrich}
                             >
                                 <Icon name={lookingUpEnrich ? "loader" : "sparkles"} size={14} />
@@ -813,6 +918,17 @@
                     {/if}
                 </div>
 
+                {#if !isLocalTrack}
+                    <div class="source-scope-notice">
+                        <Icon name="info" size={14} />
+                        <span>
+                            {$_("metadata.remoteDbOnlyNotice", {
+                                default: "Stored in Audion library only — remote/plugin source metadata is read-only.",
+                            })}
+                        </span>
+                    </div>
+                {/if}
+
                 <!-- Multi-provider preview diff card -->
                 {#if enrichPreview && enrichDiffRows.length > 0 && !editMode}
                     <section class="mb-preview-card">
@@ -839,11 +955,25 @@
                                     />
                                     <span class="mb-diff-key">{row.label}</span>
                                     <span class="mb-diff-vals">
-                                        {#if row.current}
-                                            <span class="mb-old">{row.current}</span>
-                                            <span class="mb-arrow">→</span>
+                                        {#if row.id === "cover_url"}
+                                            {#if row.current}
+                                                <span class="mb-old">{row.current}</span>
+                                                <span class="mb-arrow">→</span>
+                                            {/if}
+                                            <img
+                                                src={row.proposed}
+                                                alt={row.label}
+                                                class="enrich-cover-thumb"
+                                                loading="lazy"
+                                            />
+                                            <span class="mb-new">{$_("metadata.newCoverArt", { default: "New cover art" })}</span>
+                                        {:else}
+                                            {#if row.current}
+                                                <span class="mb-old">{row.current}</span>
+                                                <span class="mb-arrow">→</span>
+                                            {/if}
+                                            <span class="mb-new">{row.proposed}</span>
                                         {/if}
-                                        <span class="mb-new">{row.proposed}</span>
                                         <span class="source-tag">{row.source}</span>
                                     </span>
                                 </label>
@@ -1513,6 +1643,28 @@
         border-radius: 999px;
         background: color-mix(in srgb, var(--accent-primary) 16%, transparent);
         color: var(--accent-primary);
+    }
+
+    .source-scope-notice {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        margin-bottom: 12px;
+        border-radius: 8px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        font-size: 0.78rem;
+    }
+
+    .enrich-cover-thumb {
+        width: 28px;
+        height: 28px;
+        border-radius: 4px;
+        object-fit: cover;
+        flex-shrink: 0;
+        border: 1px solid var(--border-color);
     }
 
     .source-tag {

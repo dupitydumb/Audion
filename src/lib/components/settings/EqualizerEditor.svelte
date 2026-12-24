@@ -488,6 +488,7 @@
     <div
       class="eq-modal"
       role="dialog"
+      tabindex="-1"
       aria-modal="true"
       aria-label={$_('settings.eqSavePresetTitle')}
       on:click|stopPropagation

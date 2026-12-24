@@ -657,12 +657,12 @@
         border-color: var(--accent-primary);
     }
 
-    .source-pill-chevron {
+    .source-pill :global(.source-pill-chevron) {
         opacity: 0.6;
         transition: transform var(--transition-fast);
         flex-shrink: 0;
     }
-    .source-pill.open .source-pill-chevron { transform: rotate(180deg); }
+    .source-pill.open :global(.source-pill-chevron) { transform: rotate(180deg); }
 
     .source-menu {
         position: absolute;
@@ -711,7 +711,7 @@
         flex-shrink: 0;
     }
 
-    .source-menu-check  { color: var(--accent-primary); flex-shrink: 0; }
+    .source-menu-item :global(.source-menu-check)  { color: var(--accent-primary); flex-shrink: 0; }
 
     .source-menu-cached {
         font-size: 0.5rem;
@@ -983,7 +983,7 @@
 
     @media (prefers-reduced-motion: reduce) {
         .lyrics-panel.mobile,
-        .source-pill-chevron {
+        .source-pill :global(.source-pill-chevron) {
             transition: none;
         }
     }

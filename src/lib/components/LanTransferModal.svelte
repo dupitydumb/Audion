@@ -449,7 +449,7 @@
         </button>
       </header>
 
-      <nav class="tab-bar" role="tablist">
+      <div class="tab-bar" role="tablist">
         <button
           role="tab"
           aria-selected={activeTab === "receive"}
@@ -476,7 +476,7 @@
             {$_("transfer.tabSend", { values: { count: $lanTransferModal.preselectedTrackIds.length } })}
           </button>
         {/if}
-      </nav>
+      </div>
 
       <div class="modal-body">
         {#if !$appSettings.remoteControlEnabled}

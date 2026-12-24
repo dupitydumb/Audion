@@ -331,7 +331,9 @@
             in:responsiveModalInTransition
             out:responsiveModalOutTransition
             on:click|stopPropagation
-            role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
+            role="dialog"
+            tabindex="-1"
+            use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
             aria-modal="true"
             aria-label={flowStep === "method"
                 ? $_('auth.signInTitle', { default: 'Account & Sync' })

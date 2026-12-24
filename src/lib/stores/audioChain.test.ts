@@ -3,20 +3,20 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }));
 vi.mock('$lib/api/tauri', () => ({ isTauri: () => false }));
-vi.mock('$lib/stores/player', () => {
-    const { writable } = require('svelte/store');
+vi.mock('$lib/stores/player', async () => {
+    const { writable } = await import('svelte/store');
     return {
         activeBackend: writable('none'),
         currentTrack: writable(null),
         volume: writable(1),
     };
 });
-vi.mock('$lib/stores/equalizer', () => {
-    const { writable } = require('svelte/store');
+vi.mock('$lib/stores/equalizer', async () => {
+    const { writable } = await import('svelte/store');
     return { equalizer: writable({ enabled: false, bands: [], preampDb: 0 }) };
 });
-vi.mock('$lib/stores/settings', () => {
-    const { writable } = require('svelte/store');
+vi.mock('$lib/stores/settings', async () => {
+    const { writable } = await import('svelte/store');
     return { appSettings: writable({ replayGainEnabled: false, crossfadeSeconds: 0 }) };
 });
 

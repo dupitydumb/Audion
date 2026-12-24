@@ -549,12 +549,14 @@
         }
       } else {
         window.addEventListener("resize", updateHeight);
+        cleanupWindowResize = () => window.removeEventListener("resize", updateHeight);
       }
     }
   });
 
-  // Cleanup for drag listeners to prevent memory leaks
+  // Cleanup for drag and resize listeners to prevent memory leaks
   let cleanupDragListeners: (() => void) | null = null;
+  let cleanupWindowResize: (() => void) | null = null;
 
   // Cleanup on destroy
   onDestroy(() => {
@@ -580,6 +582,10 @@
 
     resizeObserver?.disconnect();
     resizeObserver = undefined;
+    if (cleanupWindowResize) {
+      cleanupWindowResize();
+      cleanupWindowResize = null;
+    }
 
     // Clean up drag listeners if component unmounts during drag
     if (cleanupDragListeners) {
@@ -1831,6 +1837,7 @@
   <!-- Virtualized scrolling container -->
   {#if sortedTracks.length > 0}
     <!-- Event delegation - handlers on container instead of each row -->
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
     <div
       class="list-body"
       class:no-album={!showAlbum}
@@ -2292,7 +2299,6 @@
   :global(.track-row.playing) { background-color: var(--bg-surface); }
   :global(.track-row.playing .track-name) { color: var(--accent-primary); }
   :global(.track-row.dragging) { opacity: 0; background: transparent; pointer-events: none; }
-  :global(.track-row.drag-over) { /* handled by row shift, no border needed */ }
   /* Smooth shift during drag — only while is-dragging to avoid layout transitions elsewhere */
   .list-body.is-dragging :global(.track-row:not(.dragging)) {
     transition: transform 160ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
@@ -2432,9 +2438,7 @@
     color: var(--text-primary);
   }
 
-  .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: var(--spacing-xl); color: var(--text-subdued); text-align: center; gap: var(--spacing-sm); height: 100%; }
-  .empty-state h3 { font-size: 1.25rem; font-weight: var(--font-weight-semibold); color: var(--text-primary); }
-  .empty-state p { font-size: var(--font-size-base); }
+
 
   :global(.downloaded-icon) { color: var(--accent-primary); display: flex; align-items: center; margin-left: var(--spacing-xs); flex-shrink: 0; }
   :global(.truncate) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

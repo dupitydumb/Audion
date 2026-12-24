@@ -1212,6 +1212,7 @@
         {/if}
     </div>
 
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
     <div
         class="sidebar-splitter"
         on:mousedown={startResize}
@@ -1600,7 +1601,7 @@
         opacity: 1;
     }
 
-    .nav-item.active svg {
+    .nav-item.active :global(svg) {
         opacity: 1;
         color: var(--accent-primary);
     }
@@ -1697,9 +1698,7 @@
         margin-bottom: var(--spacing-md);
     }
 
-    .animate-spin {
-        animation: spin 1s linear infinite;
-    }
+
 
     @keyframes spin {
         from {
@@ -1784,16 +1783,5 @@
         content-visibility: auto;
         contain-intrinsic-size: auto 44px;
     }
-    .sidebar-playlist-initials {
-        width: 24px;
-        height: 24px;
-        border-radius: 4px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        color: #ffffff;
-        font-size: 0.68rem;
-        font-weight: 700;
-        flex-shrink: 0;
-    }
+
 </style>

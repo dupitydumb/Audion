@@ -332,15 +332,27 @@ export function restartSleepTimerWithLastDuration(): void {
 // Wire up hooks into playback engine
 registerSleepTimerHooks(shouldHaltForSleepTimer, expireTimer);
 // Catch up immediately when the WebView wakes from suspension.
+let unlistenNativeSleepTimer: (() => void) | null = null;
+
+function handleSleepTimerVisibilityChange(): void {
+    if (document.visibilityState !== 'visible') return;
+    const end = get(endsAt);
+    if (get(mode) === 'duration' && end && Date.now() >= end) {
+        void expireTimer();
+    }
+    now.set(Date.now());
+}
+
+export function cleanupSleepTimerListeners(): void {
+    if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleSleepTimerVisibilityChange);
+    }
+    unlistenNativeSleepTimer?.();
+    unlistenNativeSleepTimer = null;
+}
+
 if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState !== 'visible') return;
-        const end = get(endsAt);
-        if (get(mode) === 'duration' && end && Date.now() >= end) {
-            void expireTimer();
-        }
-        now.set(Date.now());
-    });
+    document.addEventListener('visibilitychange', handleSleepTimerVisibilityChange);
 }
 if (typeof window !== 'undefined') {
     void import('@tauri-apps/api/event')
@@ -349,6 +361,10 @@ if (typeof window !== 'undefined') {
                 if (get(mode) === 'duration') void expireTimer();
             })
         )
+        .then((unlisten) => {
+            unlistenNativeSleepTimer?.();
+            unlistenNativeSleepTimer = unlisten;
+        })
         .catch(() => {});
 }
 

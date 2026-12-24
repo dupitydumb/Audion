@@ -12,7 +12,7 @@ describe('imageRetry', () => {
   let windowTarget: EventTarget;
 
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     vi.spyOn(Math, 'random').mockReturnValue(0);
     vi.resetModules();
     probes = [];

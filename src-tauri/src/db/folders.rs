@@ -100,27 +100,38 @@ pub fn update_folder_last_scanned(conn: &Connection, path: &str) -> Result<()> {
     Ok(())
 }
 
-// Cleanup tracks that no longer exist on filesystem
+fn escape_like_pattern(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+}
+
+// Cleanup local tracks that no longer exist on filesystem
 pub fn cleanup_deleted_tracks(conn: &Connection, folder_paths: &[String]) -> Result<usize> {
     if folder_paths.is_empty() {
         return Ok(0);
     }
 
-    // Build query with OR conditions for each folder
-    let conditions: Vec<String> = folder_paths
-        .iter()
-        .enumerate()
-        .map(|(i, _)| format!("path LIKE ?{}", i + 1))
-        .collect();
+    // Match each folder using escaped LIKE patterns with path separator boundaries
+    // and restrict strictly to local tracks so external/streaming tracks are never purged.
+    let mut conditions = Vec::with_capacity(folder_paths.len());
+    let mut params = Vec::with_capacity(folder_paths.len() * 3);
+    for (i, folder) in folder_paths.iter().enumerate() {
+        let trimmed = folder.trim_end_matches(|c| c == '/' || c == '\\');
+        let escaped = escape_like_pattern(trimmed);
+        let idx = i * 3 + 1;
+        conditions.push(format!(
+            "(path = ?{} OR path LIKE ?{} ESCAPE '\\' OR path LIKE ?{} ESCAPE '\\')",
+            idx,
+            idx + 1,
+            idx + 2
+        ));
+        params.push(trimmed.to_string());
+        params.push(format!("{}/%", escaped));
+        params.push(format!("{}\\\\%", escaped));
+    }
     let query = format!(
-        "SELECT id, path FROM tracks WHERE {}",
+        "SELECT id, path FROM tracks WHERE (source_type IS NULL OR source_type = 'local') AND ({})",
         conditions.join(" OR ")
     );
-
-    let mut params = Vec::new();
-    for folder in folder_paths {
-        params.push(format!("{}%", folder));
-    }
 
     let mut stmt = conn.prepare(&query)?;
     let track_rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {

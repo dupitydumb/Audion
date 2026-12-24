@@ -31,6 +31,7 @@
   import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = true;
+  $: void open;
   const dispatch = createEventDispatcher();
 
   // Audio Backend state (unified native rodio engine by default; optional HTML5 compatibility fallback)
@@ -259,7 +260,7 @@
         </button>
 
         {#if deviceDropdownOpen}
-          <div class="device-dropdown-menu" on:keydown={handleDeviceDropdownKeydown} role="listbox">
+          <div class="device-dropdown-menu" on:keydown={handleDeviceDropdownKeydown} role="listbox" tabindex="-1">
             {#if isLoadingDevices}
               <div class="device-dropdown-item loading-item">
                 <Icon name="loader" size="sm" />

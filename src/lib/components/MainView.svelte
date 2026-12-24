@@ -255,6 +255,7 @@
     $: showMobileBack =
         $navigationHistory.canGoBack &&
         ($currentView.type === "settings" ||
+            $currentView.type === "folders" ||
             $currentView.type === "listenbrainz" ||
             $currentView.type === "subsonic" ||
             $currentView.type === "subsonic-album" ||
@@ -271,6 +272,8 @@
             case "artists":
             case "playlists":
                 return $_("sidebar.library");
+            case "folders":
+                return $_("sidebar.folders", { default: "Folders" });
             case "discover":
                 return $_("sidebar.discover");
             case "plugins":
@@ -1370,7 +1373,7 @@
         background: rgba(0, 0, 0, 0.4);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        z-index: 1000;
+        z-index: var(--z-panel, 2100);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1410,7 +1413,7 @@
         gap: var(--spacing-md);
         color: var(--text-primary);
         text-align: center;
-        z-index: 1001;
+        z-index: calc(var(--z-panel, 2100) + 1);
     }
 
     .drop-icon {
@@ -1425,7 +1428,7 @@
         margin-bottom: var(--spacing-sm);
     }
 
-    .drop-icon svg {
+    .drop-icon :global(svg) {
         width: 40px;
         height: 40px;
     }
@@ -1451,7 +1454,7 @@
         color: var(--text-primary);
         padding: var(--spacing-md) var(--spacing-lg);
         border-radius: var(--radius-md);
-        z-index: var(--z-toast, 1100);
+        z-index: var(--z-toast, 6000);
         display: flex;
         align-items: center;
         gap: var(--spacing-md);
@@ -1467,7 +1470,7 @@
         flex-shrink: 0;
     }
 
-    .error-icon svg {
+    .error-icon :global(svg) {
         width: 24px;
         height: 24px;
     }
@@ -1495,7 +1498,7 @@
         background: var(--surface-subtle-hover);
     }
 
-    .error-close svg {
+    .error-close :global(svg) {
         width: 18px;
         height: 18px;
     }
@@ -1747,7 +1750,7 @@
         height: 44px;
     }
 
-    .mobile-search-bar .search-icon {
+    .mobile-search-bar :global(.search-icon) {
         color: var(--text-subdued);
         flex-shrink: 0;
     }

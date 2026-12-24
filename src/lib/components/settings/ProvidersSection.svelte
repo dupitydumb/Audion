@@ -406,9 +406,10 @@
                 </span>
               </div>
             </SettingRow>
-          </AdvancedGroup>
-        </div>
+          </div>
+        </AdvancedGroup>
       </div>
+    </div>
     </div>
   {/if}
 </section>

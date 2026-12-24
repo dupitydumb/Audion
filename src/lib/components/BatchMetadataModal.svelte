@@ -9,9 +9,11 @@
     } from '$lib/api/tauri';
     import { loadLibrary } from '$lib/stores/library';
     import { isMobilePlatform } from '$lib/stores/mobile';
+    import { appSettings } from '$lib/stores/settings';
     import { addToast } from '$lib/stores/toast';
     import { extractTrackYear } from '$lib/stores/smartPlaylists';
-    import { portal } from '$lib/actions/portal';
+    import { getTrackGenre } from '$lib/utils/metadata';
+    import BaseModal from '$lib/components/ui/BaseModal.svelte';
     import Icon from '$lib/components/Icon.svelte';
 
     export let open = false;
@@ -27,9 +29,14 @@
     let genreInput = '';
     let yearInput = '';
     let coverUrlInput = '';
+    let writeToFile = false;
     let isSaving = false;
+    let cancelRequested = false;
     let progressCurrent = 0;
     let progressTotal = 0;
+    let failedItems: Array<{ title: string; error: string }> = [];
+    let showFailedDetails = false;
+    let wasOpen = false;
 
     // Pattern File Auto-Organizer
     let rootDir = '';
@@ -42,14 +49,19 @@
     ];
     let isOrganizing = false;
 
-    $: if (open) {
+    $: if (open && !wasOpen) {
+        wasOpen = true;
         artistInput = '';
         albumInput = '';
         genreInput = '';
         yearInput = '';
         coverUrlInput = '';
+        writeToFile = $appSettings.writeMetadataToFile;
+        cancelRequested = false;
         progressCurrent = 0;
         progressTotal = 0;
+        failedItems = [];
+        showFailedDetails = false;
         // Infer common root directory from first local track
         const firstLocal = selectedTracks.find((t) => (!t.source_type || t.source_type === 'local') && t.path);
         if (firstLocal && !rootDir) {
@@ -57,6 +69,8 @@
             const parts = norm.split('/');
             rootDir = parts.length > 3 ? parts.slice(0, -2).join('/') : parts.slice(0, -1).join('/');
         }
+    } else if (!open && wasOpen) {
+        wasOpen = false;
     }
 
     function commonValue(getter: (t: Track) => string): string {
@@ -67,7 +81,8 @@
 
     $: artistPlaceholder = commonValue((t) => t.artist || '');
     $: albumPlaceholder = commonValue((t) => t.album || '');
-    $: genrePlaceholder = commonValue((t) => t.genre || '');
+    $: genrePlaceholder = commonValue((t) => getTrackGenre(t) || '');
+    $: externalSelectedCount = selectedTracks.length - localSelected.length;
     $: yearPlaceholder = commonValue((t) => String(extractTrackYear(t) ?? ''));
 
     async function handleApplyBatchTags() {
@@ -81,12 +96,27 @@
         }
 
         isSaving = true;
+        cancelRequested = false;
         progressCurrent = 0;
         progressTotal = selectedTracks.length;
+        failedItems = [];
+        showFailedDetails = false;
         let success = 0;
-        let failed = 0;
+        let skipped = 0;
 
         for (const track of selectedTracks) {
+            if (cancelRequested) {
+                skipped = selectedTracks.length - progressCurrent;
+                break;
+            }
+            if (track.id <= 0) {
+                failedItems = [
+                    ...failedItems,
+                    { title: track.title || 'Untitled', error: 'Track is not saved in library' },
+                ];
+                progressCurrent++;
+                continue;
+            }
             try {
                 let existingMeta: Record<string, unknown> = {};
                 if (track.metadata_json) {
@@ -98,12 +128,12 @@
                 }
                 let metaTouched = false;
                 if (genreInput.trim()) {
-                    existingMeta.genre = genreInput.trim();
+                    existingMeta.Genre = genreInput.trim();
                     metaTouched = true;
                 }
                 if (yearInput.trim()) {
-                    existingMeta.year = yearInput.trim();
-                    existingMeta.date = yearInput.trim();
+                    existingMeta.Year = yearInput.trim();
+                    existingMeta.RecordingDate = yearInput.trim();
                     metaTouched = true;
                 }
 
@@ -113,11 +143,22 @@
                 if (coverUrlInput.trim()) payload.cover_url = coverUrlInput.trim();
                 if (metaTouched) payload.metadata_json = JSON.stringify(existingMeta);
 
-                await updateTrackMetadata(track.id, payload);
+                const trackIsLocal =
+                    (!track.source_type || track.source_type === 'local') &&
+                    Boolean(track.path) &&
+                    !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(track.path);
+
+                await updateTrackMetadata(track.id, payload, trackIsLocal && writeToFile);
                 success++;
             } catch (err) {
                 console.warn('[BatchTag] Failed to update track:', track.id, err);
-                failed++;
+                failedItems = [
+                    ...failedItems,
+                    {
+                        title: track.title || `Track #${track.id}`,
+                        error: err instanceof Error ? err.message : String(err),
+                    },
+                ];
             } finally {
                 progressCurrent++;
             }
@@ -125,8 +166,16 @@
 
         await loadLibrary();
         isSaving = false;
-        if (failed === 0) {
-            addToast(`Updated metadata for ${success} track${success === 1 ? '' : 's'}`, 'success');
+        const failed = failedItems.length;
+        if (cancelRequested) {
+            addToast(`Cancelled after ${success} updated (${skipped} skipped${failed ? `, ${failed} failed` : ''})`, 'info');
+        } else if (failed === 0) {
+            addToast(
+                writeToFile && localSelected.length > 0
+                    ? `Updated ${success} track${success === 1 ? '' : 's'} (wrote tags to ${localSelected.length} local file${localSelected.length === 1 ? '' : 's'})`
+                    : `Updated metadata for ${success} track${success === 1 ? '' : 's'} in library`,
+                'success',
+            );
             dispatch('done');
             dispatch('close');
         } else {
@@ -224,25 +273,19 @@
     }
 </script>
 
-{#if open}
-    <div
-        class="bm-backdrop"
-        use:portal
-        role="presentation"
-        on:click|self={() => { if (!isSaving && !isOrganizing) dispatch('close'); }}
-    >
-        <div class="bm-modal" role="dialog" aria-modal="true" aria-label="Batch Tag Editor and Auto-Organizer">
-            <div class="bm-header">
-                <div class="bm-title">
-                    <Icon name="tag" size={18} />
-                    <h2>Batch Edit ({selectedTracks.length} track{selectedTracks.length === 1 ? '' : 's'})</h2>
-                </div>
-                <button class="icon-btn" on:click={() => dispatch('close')} disabled={isSaving || isOrganizing} aria-label="Close">
-                    <Icon name="x" size={18} />
-                </button>
-            </div>
+<BaseModal
+    {open}
+    maxWidth="680px"
+    ariaLabel="Batch Tag Editor and Auto-Organizer"
+    canClose={!isSaving && !isOrganizing}
+    on:close={() => dispatch('close')}
+>
+    <div slot="header" class="bm-title">
+        <Icon name="tag" size={18} />
+        <h2>Batch Edit ({selectedTracks.length} track{selectedTracks.length === 1 ? '' : 's'})</h2>
+    </div>
 
-            <div class="bm-tabs" role="tablist">
+    <div slot="subheader" class="bm-tabs" role="tablist">
                 <button
                     class="bm-tab"
                     class:active={activeTab === 'tags'}
@@ -270,8 +313,17 @@
             <div class="bm-body">
                 {#if activeTab === 'tags'}
                     <p class="hint">
-                        Leave any field blank to keep each track's existing value. Changes write directly to track metadata.
+                        Leave any field blank to keep each track's existing value.
+                        {#if externalSelectedCount > 0}
+                            Selection includes <strong>{localSelected.length}</strong> local and <strong>{externalSelectedCount}</strong> external/streaming track{externalSelectedCount === 1 ? '' : 's'} (DB-only).
+                        {/if}
                     </p>
+                    {#if localSelected.length > 0}
+                        <label class="write-file-toggle">
+                            <input type="checkbox" bind:checked={writeToFile} disabled={isSaving} />
+                            <span>Also write tags to audio files on disk ({localSelected.length} local)</span>
+                        </label>
+                    {/if}
                     <div class="form-grid">
                         <div class="field">
                             <label for="bm-artist">Artist</label>
@@ -338,66 +390,57 @@
                     </div>
                     <span class="progress-text">Processing {progressCurrent} / {progressTotal}...</span>
                 {/if}
-            </div>
 
-            <div class="bm-footer">
-                <button class="btn-secondary" on:click={() => dispatch('close')} disabled={isSaving || isOrganizing}>
-                    Cancel
-                </button>
-                {#if activeTab === 'tags'}
-                    <button class="btn-primary" on:click={handleApplyBatchTags} disabled={isSaving || selectedTracks.length === 0}>
-                        <Icon name="check" size={15} />
-                        <span>{isSaving ? 'Saving...' : `Apply to ${selectedTracks.length} Tracks`}</span>
-                    </button>
-                {:else}
-                    <button
-                        class="btn-primary"
-                        on:click={handleExecuteOrganize}
-                        disabled={isOrganizing || organizePreview.filter((x) => x.changed).length === 0}
-                    >
-                        <Icon name="folder" size={15} />
-                        <span>{isOrganizing ? 'Moving...' : `Organize ${organizePreview.filter((x) => x.changed).length} Files`}</span>
-                    </button>
+                {#if failedItems.length > 0 && !isSaving}
+                    <div class="failed-box">
+                        <button
+                            type="button"
+                            class="failed-toggle"
+                            on:click={() => (showFailedDetails = !showFailedDetails)}
+                        >
+                            <span>{failedItems.length} track{failedItems.length === 1 ? '' : 's'} failed to update</span>
+                            <Icon name={showFailedDetails ? 'chevron-up' : 'chevron-down'} size={14} />
+                        </button>
+                        {#if showFailedDetails}
+                            <ul class="failed-list">
+                                {#each failedItems as f}
+                                    <li><strong>{f.title}</strong>: {f.error}</li>
+                                {/each}
+                            </ul>
+                        {/if}
+                    </div>
                 {/if}
             </div>
-        </div>
-    </div>
-{/if}
+
+    <svelte:fragment slot="footer">
+        {#if isSaving}
+            <button class="btn-secondary" on:click={() => (cancelRequested = true)} disabled={cancelRequested}>
+                {cancelRequested ? 'Stopping...' : 'Stop Batch'}
+            </button>
+        {:else}
+            <button class="btn-secondary" on:click={() => dispatch('close')} disabled={isOrganizing}>
+                Cancel
+            </button>
+        {/if}
+        {#if activeTab === 'tags'}
+            <button class="btn-primary" on:click={handleApplyBatchTags} disabled={isSaving || selectedTracks.length === 0}>
+                <Icon name="check" size={15} />
+                <span>{isSaving ? 'Saving...' : `Apply to ${selectedTracks.length} Tracks`}</span>
+            </button>
+        {:else}
+            <button
+                class="btn-primary"
+                on:click={handleExecuteOrganize}
+                disabled={isOrganizing || organizePreview.filter((x) => x.changed).length === 0}
+            >
+                <Icon name="folder" size={15} />
+                <span>{isOrganizing ? 'Moving...' : `Organize ${organizePreview.filter((x) => x.changed).length} Files`}</span>
+            </button>
+        {/if}
+    </svelte:fragment>
+</BaseModal>
 
 <style>
-    .bm-backdrop {
-        position: fixed;
-        inset: 0;
-        background: var(--backdrop-modal, rgba(0, 0, 0, 0.6));
-        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
-        backdrop-filter: blur(6px);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 9500;
-        padding: 16px;
-    }
-
-    .bm-modal {
-        width: min(680px, 100%);
-        max-height: 90vh;
-        display: flex;
-        flex-direction: column;
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 14px;
-        overflow: hidden;
-        color: var(--text-primary);
-    }
-
-    .bm-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 16px 20px;
-        border-bottom: 1px solid var(--border-color);
-    }
-
     .bm-title {
         display: flex;
         align-items: center;
@@ -438,11 +481,48 @@
     }
 
     .bm-body {
-        padding: 16px 20px;
-        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 14px;
+    }
+
+    .write-file-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.82rem;
+        color: var(--text-primary);
+        cursor: pointer;
+    }
+
+    .failed-box {
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        background: rgba(248, 113, 113, 0.08);
+        border-radius: 8px;
+        padding: 8px 10px;
+    }
+
+    .failed-toggle {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: transparent;
+        border: none;
+        color: #f87171;
+        font-size: 0.82rem;
+        font-weight: 600;
+        cursor: pointer;
+        padding: 0;
+    }
+
+    .failed-list {
+        margin: 8px 0 0;
+        padding-left: 16px;
+        font-size: 0.76rem;
+        color: var(--text-secondary);
+        max-height: 120px;
+        overflow-y: auto;
     }
 
     .hint {
@@ -570,23 +650,6 @@
     .progress-text {
         font-size: 0.78rem;
         color: var(--text-secondary);
-    }
-
-    .bm-footer {
-        display: flex;
-        justify-content: flex-end;
-        gap: 10px;
-        padding: 14px 20px;
-        border-top: 1px solid var(--border-color);
-    }
-
-    .icon-btn {
-        background: transparent;
-        border: none;
-        color: var(--text-secondary);
-        cursor: pointer;
-        padding: 6px;
-        display: inline-flex;
     }
 
     .btn-secondary,

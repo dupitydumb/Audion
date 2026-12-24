@@ -461,6 +461,7 @@
             <div class="smart-cards-row">
                 {#each $smartPlaylists as sp (sp.id)}
                     {@const count = smartPlaylistCounts.get(sp.id) ?? 0}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
                     <div
                         class="smart-card-slot"
                         on:contextmenu={(e) => handleSmartPlaylistContextMenu(sp, e)}

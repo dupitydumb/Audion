@@ -153,6 +153,7 @@
     </div>
 
     <!-- Header -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
     <header
         class="liked-header"
         class:is-small={isHeaderSmall}
@@ -595,27 +596,7 @@
 
     /* Empty / Loading State */
     .loading,
-    .empty-state {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: 64px var(--spacing-xl);
-        color: var(--text-subdued);
-        gap: var(--spacing-md);
-    }
 
-    .empty-state p {
-        font-size: 1.2rem;
-        font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-        margin: 0;
-    }
-
-    .empty-hint {
-        font-size: var(--font-size-base);
-        color: var(--text-secondary);
-    }
 
     :global(html.layout-mobile) .liked-header {
         flex-direction: column;

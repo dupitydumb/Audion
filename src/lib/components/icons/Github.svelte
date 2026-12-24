@@ -2,6 +2,7 @@
   export let size: number = 24;
   export let strokeWidth: number = 2;
   export let fill: string = 'currentColor';
+  $: void strokeWidth;
   let className: string = '';
   export { className as class };
 </script>
@@ -11,7 +12,7 @@
   width={size}
   height={size}
   viewBox="0 0 24 24"
-  fill="currentColor"
+  {fill}
   stroke="none"
   class={className}
   aria-hidden="true"

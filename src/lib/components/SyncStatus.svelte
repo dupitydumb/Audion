@@ -338,7 +338,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .spinning {
+        .sync-status :global(.spinning) {
             animation: none;
         }
     }

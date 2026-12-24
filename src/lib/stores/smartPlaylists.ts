@@ -1,5 +1,7 @@
 import { writable, get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
+import { getTrackGenre, getTrackYear } from '$lib/utils/metadata';
+import { shuffleArray } from '$lib/utils/folderTree';
 
 export type SmartRuleField =
     | 'title'
@@ -13,6 +15,8 @@ export type SmartRuleField =
     | 'bitrate'
     | 'liked'
     | 'source_type'
+    | 'offline_ready'
+    | 'is_local'
     | 'path';
 
 export type SmartRuleOperator =
@@ -34,7 +38,16 @@ export interface SmartPlaylistRule {
     value: string;
 }
 
-export type SmartSortBy = 'title' | 'artist' | 'album' | 'duration' | 'date_added' | 'year';
+export type SmartSortBy =
+    | 'title'
+    | 'artist'
+    | 'album'
+    | 'duration'
+    | 'date_added'
+    | 'year'
+    | 'bitrate'
+    | 'source_type'
+    | 'random';
 
 export interface SmartPlaylist {
     id: string;
@@ -135,19 +148,76 @@ export const BUILTIN_SMART_PLAYLISTS: SmartPlaylist[] = [
         createdAt: 0,
         updatedAt: 0,
     },
+    {
+        id: 'builtin-offline-ready',
+        name: 'Offline-Ready',
+        description: 'All local files and downloaded tracks playable without internet',
+        icon: 'download',
+        matchMode: 'all',
+        rules: [{ id: 'r1', field: 'offline_ready', operator: 'is_true', value: '' }],
+        sortBy: 'artist',
+        sortDir: 'asc',
+        limit: null,
+        builtin: true,
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
+        id: 'builtin-local-only',
+        name: 'Local Library Only',
+        description: 'Tracks stored directly in your local music folders',
+        icon: 'folder',
+        matchMode: 'all',
+        rules: [{ id: 'r1', field: 'is_local', operator: 'is_true', value: '' }],
+        sortBy: 'artist',
+        sortDir: 'asc',
+        limit: null,
+        builtin: true,
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
+        id: 'builtin-streaming-cloud',
+        name: 'Streaming & Cloud',
+        description: 'Tracks from Subsonic and streaming plugins',
+        icon: 'globe',
+        matchMode: 'all',
+        rules: [{ id: 'r1', field: 'is_local', operator: 'is_false', value: '' }],
+        sortBy: 'date_added',
+        sortDir: 'desc',
+        limit: null,
+        builtin: true,
+        createdAt: 0,
+        updatedAt: 0,
+    },
 ];
 
 const _trackYearCache = new WeakMap<Track, number | null>();
+
+const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
 
 export function extractTrackYear(track: Track): number | null {
     if (_trackYearCache.has(track)) {
         return _trackYearCache.get(track) ?? null;
     }
     let result: number | null = null;
-    if (track.metadata_json) {
+    const yearStr = getTrackYear(track);
+    if (yearStr) {
+        const match = yearStr.match(/\b(19\d{2}|20\d{2}|21\d{2})\b/);
+        if (match) result = parseInt(match[1], 10);
+    }
+    if (result === null && track.metadata_json) {
         try {
             const meta = JSON.parse(track.metadata_json) as Record<string, unknown>;
-            const raw = meta.year ?? meta.date ?? meta.YEAR ?? meta.DATE ?? meta.originaldate;
+            const raw =
+                meta.Year ??
+                meta.RecordingDate ??
+                meta.OriginalDate ??
+                meta.year ??
+                meta.date ??
+                meta.YEAR ??
+                meta.DATE ??
+                meta.originaldate;
             if (typeof raw === 'number' && raw >= 1000 && raw <= 2999) {
                 result = raw;
             } else if (typeof raw === 'string') {
@@ -162,72 +232,130 @@ export function extractTrackYear(track: Track): number | null {
     return result;
 }
 
-export function isTrackLossless(track: Track): boolean {
-    const fmt = (track.format || '').trim().toLowerCase();
-    if (fmt && LOSSLESS_FORMATS.has(fmt)) return true;
-    const ext = (track.path || '').split('.').pop()?.toLowerCase() || '';
-    return LOSSLESS_FORMATS.has(ext);
+export function getTrackFormatNormalized(track: Track): string {
+    const explicit = (track.format || '').trim().toLowerCase();
+    if (explicit) return explicit;
+    const rawPath = (track.local_src || track.path || '').trim();
+    if (rawPath && !URI_SCHEME_RE.test(rawPath)) {
+        const clean = rawPath.split(/[?#]/)[0];
+        const base = clean.split(/[\\/]/).pop() || '';
+        const dotIdx = base.lastIndexOf('.');
+        if (dotIdx > 0 && dotIdx < base.length - 1) {
+            return base.slice(dotIdx + 1).toLowerCase();
+        }
+    }
+    if (track.source_type && track.source_type !== 'local') {
+        return 'stream';
+    }
+    return '';
 }
 
-function matchRule(track: Track, rule: SmartPlaylistRule, likedIds: Set<number>): boolean {
+export function isTrackLossless(track: Track): boolean {
+    const fmt = getTrackFormatNormalized(track);
+    return Boolean(fmt && LOSSLESS_FORMATS.has(fmt));
+}
+
+export function isTrackLocal(track: Track): boolean {
+    if (track.source_type && track.source_type !== 'local') return false;
+    const p = (track.path || '').trim();
+    return Boolean(p) && !URI_SCHEME_RE.test(p);
+}
+
+export function isTrackOfflineReady(track: Track): boolean {
+    if (isTrackLocal(track)) return true;
+    return Boolean(track.local_src && track.local_src.trim().length > 0);
+}
+
+type CompiledRule = (track: Track) => boolean;
+
+function compileRule(rule: SmartPlaylistRule, likedIds: Set<number>): CompiledRule {
     const val = (rule.value || '').trim().toLowerCase();
 
     switch (rule.field) {
         case 'lossless': {
-            const lossless = isTrackLossless(track);
-            return rule.operator === 'is_false' ? !lossless : lossless;
+            const wantFalse = rule.operator === 'is_false';
+            return (track) => (wantFalse ? !isTrackLossless(track) : isTrackLossless(track));
         }
         case 'liked': {
-            const liked = likedIds.has(track.id);
-            return rule.operator === 'is_false' ? !liked : liked;
+            const wantFalse = rule.operator === 'is_false';
+            return (track) => {
+                const liked = likedIds.has(track.id);
+                return wantFalse ? !liked : liked;
+            };
+        }
+        case 'offline_ready': {
+            const wantFalse = rule.operator === 'is_false';
+            return (track) => (wantFalse ? !isTrackOfflineReady(track) : isTrackOfflineReady(track));
+        }
+        case 'is_local': {
+            const wantFalse = rule.operator === 'is_false';
+            return (track) => (wantFalse ? !isTrackLocal(track) : isTrackLocal(track));
         }
         case 'duration':
         case 'bitrate':
         case 'year': {
             const numTarget = Number(rule.value);
-            if (!Number.isFinite(numTarget)) return true;
-            const actual =
-                rule.field === 'duration'
-                    ? (track.duration ?? 0)
-                    : rule.field === 'bitrate'
-                      ? (track.bitrate ?? 0)
-                      : (extractTrackYear(track) ?? 0);
-            if (rule.field === 'year' && actual === 0) return false;
-            switch (rule.operator) {
-                case 'equals': return actual === numTarget;
-                case 'not_equals': return actual !== numTarget;
-                case 'gt': return actual > numTarget;
-                case 'gte': return actual >= numTarget;
-                case 'lt': return actual < numTarget;
-                case 'lte': return actual <= numTarget;
-                default: return actual >= numTarget;
-            }
+            if (!Number.isFinite(numTarget)) return () => true;
+            const field = rule.field;
+            const op = rule.operator;
+            return (track) => {
+                const actual =
+                    field === 'duration'
+                        ? (track.duration ?? 0)
+                        : field === 'bitrate'
+                          ? (track.bitrate ?? 0)
+                          : (extractTrackYear(track) ?? 0);
+                // Unknown/missing numeric metadata (0 or null, common on remote streams) must not match numeric bounds
+                if (actual <= 0) return false;
+                switch (op) {
+                    case 'equals': return actual === numTarget;
+                    case 'not_equals': return actual !== numTarget;
+                    case 'gt': return actual > numTarget;
+                    case 'gte': return actual >= numTarget;
+                    case 'lt': return actual < numTarget;
+                    case 'lte': return actual <= numTarget;
+                    default: return actual >= numTarget;
+                }
+            };
         }
         default: {
-            const rawField =
-                rule.field === 'title'
-                    ? (track.title || '')
-                    : rule.field === 'artist'
-                      ? (track.artist || '')
-                      : rule.field === 'album'
-                        ? (track.album || '')
-                        : rule.field === 'genre'
-                          ? (track.genre || '')
-                          : rule.field === 'format'
-                            ? (track.format || track.path.split('.').pop() || '')
-                            : rule.field === 'source_type'
-                              ? (track.source_type || 'local')
-                              : (track.path || '');
-            const actual = rawField.toLowerCase();
-            switch (rule.operator) {
-                case 'contains': return val === '' ? true : actual.includes(val);
-                case 'not_contains': return val === '' ? true : !actual.includes(val);
-                case 'equals': return actual === val;
-                case 'not_equals': return actual !== val;
-                default: return actual.includes(val);
-            }
+            const field = rule.field;
+            const op = rule.operator;
+            return (track) => {
+                const rawField =
+                    field === 'title'
+                        ? (track.title || '')
+                        : field === 'artist'
+                          ? (track.artist || '')
+                          : field === 'album'
+                            ? (track.album || '')
+                            : field === 'genre'
+                              ? (getTrackGenre(track) || '')
+                              : field === 'format'
+                                ? getTrackFormatNormalized(track)
+                                : field === 'source_type'
+                                  ? (track.source_type || 'local')
+                                  : (track.local_src || track.path || '');
+                const actual = rawField.toLowerCase();
+                switch (op) {
+                    case 'contains': return val === '' ? true : actual.includes(val);
+                    case 'not_contains': return val === '' ? true : !actual.includes(val);
+                    case 'equals': return actual === val;
+                    case 'not_equals': return actual !== val;
+                    default: return actual.includes(val);
+                }
+            };
         }
     }
+}
+
+function compilePlaylistMatcher(playlist: SmartPlaylist, likedIds: Set<number>): CompiledRule {
+    if (!playlist.rules || playlist.rules.length === 0) return () => true;
+    const compiled = playlist.rules.map((r) => compileRule(r, likedIds));
+    if (playlist.matchMode === 'any') {
+        return (track) => compiled.some((fn) => fn(track));
+    }
+    return (track) => compiled.every((fn) => fn(track));
 }
 
 export function evaluateSmartPlaylist(
@@ -235,37 +363,41 @@ export function evaluateSmartPlaylist(
     allTracks: Track[],
     likedIds: Set<number>,
 ): Track[] {
-    const filtered = allTracks.filter((track) => {
-        if (!playlist.rules || playlist.rules.length === 0) return true;
-        if (playlist.matchMode === 'any') {
-            return playlist.rules.some((r) => matchRule(track, r, likedIds));
-        }
-        return playlist.rules.every((r) => matchRule(track, r, likedIds));
-    });
+    const matcher = compilePlaylistMatcher(playlist, likedIds);
+    const filtered = allTracks.filter(matcher);
 
-    const dir = playlist.sortDir === 'desc' ? -1 : 1;
-    const sorted = [...filtered].sort((a, b) => {
-        switch (playlist.sortBy) {
-            case 'artist':
-                return (a.artist || '').localeCompare(b.artist || '') * dir;
-            case 'album':
-                return (a.album || '').localeCompare(b.album || '') * dir;
-            case 'duration':
-                return ((a.duration ?? 0) - (b.duration ?? 0)) * dir;
-            case 'date_added':
-                return (a.date_added || '').localeCompare(b.date_added || '') * dir;
-            case 'year':
-                return ((extractTrackYear(a) ?? 0) - (extractTrackYear(b) ?? 0)) * dir;
-            case 'title':
-            default:
-                return (a.title || '').localeCompare(b.title || '') * dir;
-        }
-    });
+    let ordered: Track[];
+    if (playlist.sortBy === 'random') {
+        ordered = shuffleArray(filtered);
+    } else {
+        const dir = playlist.sortDir === 'desc' ? -1 : 1;
+        ordered = [...filtered].sort((a, b) => {
+            switch (playlist.sortBy) {
+                case 'artist':
+                    return (a.artist || '').localeCompare(b.artist || '') * dir;
+                case 'album':
+                    return (a.album || '').localeCompare(b.album || '') * dir;
+                case 'duration':
+                    return ((a.duration ?? 0) - (b.duration ?? 0)) * dir;
+                case 'date_added':
+                    return (a.date_added || '').localeCompare(b.date_added || '') * dir;
+                case 'year':
+                    return ((extractTrackYear(a) ?? 0) - (extractTrackYear(b) ?? 0)) * dir;
+                case 'bitrate':
+                    return ((a.bitrate ?? 0) - (b.bitrate ?? 0)) * dir;
+                case 'source_type':
+                    return (a.source_type || 'local').localeCompare(b.source_type || 'local') * dir;
+                case 'title':
+                default:
+                    return (a.title || '').localeCompare(b.title || '') * dir;
+            }
+        });
+    }
 
     if (playlist.limit && playlist.limit > 0) {
-        return sorted.slice(0, playlist.limit);
+        return ordered.slice(0, playlist.limit);
     }
-    return sorted;
+    return ordered;
 }
 
 /** Allocation-free track count for Smart Playlist shelves (skips array copy & sorting). */
@@ -279,14 +411,10 @@ export function countSmartPlaylist(
     if (!rules || rules.length === 0) {
         return Math.min(allTracks.length, limit);
     }
+    const matcher = compilePlaylistMatcher(playlist, likedIds);
     let count = 0;
-    const anyMode = playlist.matchMode === 'any';
     for (let i = 0; i < allTracks.length; i++) {
-        const track = allTracks[i];
-        const matched = anyMode
-            ? rules.some((r) => matchRule(track, r, likedIds))
-            : rules.every((r) => matchRule(track, r, likedIds));
-        if (matched) {
+        if (matcher(allTracks[i])) {
             count++;
             if (count >= limit) return limit;
         }
@@ -360,14 +488,49 @@ function createSmartPlaylistsStore() {
         },
         importCustom(items: SmartPlaylist[], replace = false): number {
             if (!Array.isArray(items)) return 0;
+            const validFields = new Set<string>(SMART_RULE_FIELDS.map((f) => f.id));
+            const validOps = new Set<string>([
+                'contains', 'not_contains', 'equals', 'not_equals',
+                'gt', 'gte', 'lt', 'lte', 'is_true', 'is_false',
+            ]);
+            const validSorts = new Set<string>(['title', 'artist', 'album', 'duration', 'date_added', 'year', 'bitrate', 'source_type', 'random']);
             const valid = items
-                .filter((p) => p && typeof p.name === 'string' && Array.isArray(p.rules))
-                .map((p) => ({
-                    ...p,
-                    id: p.id && !p.id.startsWith('builtin-') ? p.id : makeId('sp'),
-                    builtin: false,
-                    updatedAt: Date.now(),
-                }));
+                .filter((p) => p && typeof p.name === 'string' && p.name.trim().length > 0 && Array.isArray(p.rules))
+                .map((p) => {
+                    const sanitizedRules: SmartPlaylistRule[] = p.rules
+                        .filter(
+                            (r) =>
+                                r &&
+                                typeof r.field === 'string' &&
+                                validFields.has(r.field) &&
+                                typeof r.operator === 'string' &&
+                                validOps.has(r.operator),
+                        )
+                        .map((r, idx) => ({
+                            id: typeof r.id === 'string' && r.id ? r.id : makeId(`r${idx}`),
+                            field: r.field,
+                            operator: r.operator,
+                            value: typeof r.value === 'string' ? r.value : String(r.value ?? ''),
+                        }));
+                    const parsedLimit =
+                        typeof p.limit === 'number' && Number.isFinite(p.limit) && p.limit > 0
+                            ? Math.floor(p.limit)
+                            : null;
+                    return {
+                        id: typeof p.id === 'string' && p.id && !p.id.startsWith('builtin-') ? p.id : makeId('sp'),
+                        name: p.name.trim(),
+                        description: typeof p.description === 'string' ? p.description : undefined,
+                        icon: typeof p.icon === 'string' ? p.icon : 'sparkles',
+                        matchMode: p.matchMode === 'any' ? ('any' as const) : ('all' as const),
+                        rules: sanitizedRules,
+                        sortBy: validSorts.has(p.sortBy) ? p.sortBy : ('title' as const),
+                        sortDir: p.sortDir === 'desc' ? ('desc' as const) : ('asc' as const),
+                        limit: parsedLimit,
+                        builtin: false,
+                        createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
+                        updatedAt: Date.now(),
+                    };
+                });
             const existing = replace ? [] : get({ subscribe }).filter((p) => !p.builtin);
             const map = new Map<string, SmartPlaylist>();
             for (const p of existing) map.set(p.id, p);
@@ -392,5 +555,7 @@ export const SMART_RULE_FIELDS: { id: SmartRuleField; label: string; kind: 'text
     { id: 'duration', label: 'Duration (seconds)', kind: 'number' },
     { id: 'bitrate', label: 'Bitrate (kbps)', kind: 'number' },
     { id: 'source_type', label: 'Source (local, subsonic...)', kind: 'text' },
+    { id: 'offline_ready', label: 'Offline-Ready (Local or Downloaded)', kind: 'boolean' },
+    { id: 'is_local', label: 'Local File Only', kind: 'boolean' },
     { id: 'path', label: 'Folder / File Path', kind: 'text' },
 ];

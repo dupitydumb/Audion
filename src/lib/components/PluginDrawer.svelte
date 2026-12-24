@@ -195,7 +195,7 @@
         min-width: 0;
     }
 
-    .drawer-icon {
+    .drawer-title-row :global(.drawer-icon) {
         color: var(--accent-primary);
         flex-shrink: 0;
     }
@@ -257,7 +257,7 @@
         text-align: center;
     }
 
-    .empty-icon {
+    .empty-state :global(.empty-icon) {
         color: var(--text-subdued);
         opacity: 0.4;
         margin-bottom: 8px;

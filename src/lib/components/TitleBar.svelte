@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { focusOnMount } from "$lib/actions/focusOnMount";
     import { _ } from "svelte-i18n";
     import { onMount } from "svelte";
     import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -209,6 +210,7 @@
         {#if $useDesktopTitleBar}
             <div
                 class="drag-region"
+                role="presentation"
                 data-tauri-drag-region
                 on:dblclick={toggleMaximize}
             ></div>
@@ -233,7 +235,7 @@
                         on:input={handleSearchInput}
                         on:keydown={handleKeydown}
                         spellcheck="false"
-                        autofocus
+                        use:focusOnMount
                     />
                     <button
                         class="clear-search"
@@ -329,6 +331,7 @@
         {#if $useDesktopTitleBar}
             <div
                 class="drag-region"
+                role="presentation"
                 data-tauri-drag-region
                 on:dblclick={toggleMaximize}
             ></div>
@@ -580,7 +583,7 @@
         box-shadow: 0 0 0 1px var(--accent-subtle);
     }
 
-    .search-icon {
+    .search-input-wrapper :global(.search-icon) {
         color: var(--text-subdued);
         flex-shrink: 0;
     }

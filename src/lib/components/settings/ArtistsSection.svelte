@@ -17,6 +17,7 @@
   import { createEventDispatcher } from "svelte";
 
   export let open: boolean = false;
+  $: void open;
   const dispatch = createEventDispatcher();
 
   // current, editable state

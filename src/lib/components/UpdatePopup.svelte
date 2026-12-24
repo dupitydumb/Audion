@@ -92,10 +92,11 @@
     $: canClose = !(mode === "ota" && isBusy);
 </script>
 
-<!-- svelte-ignore a11y-click-events-have-key-events -->
+<!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
     class="modal-overlay"
     class:mobile-menu-backdrop={$isMobile}
+    role="presentation"
     on:click={canClose ? close : undefined}
     transition:modalBackdropTransition
 >
@@ -105,9 +106,11 @@
         use:sheetDragDismiss={{ enabled: $isMobile && canClose, onClose: close }}
         use:modalLifecycle={{ onEscape: close, canClose }}
         on:click|stopPropagation
+        on:keydown|stopPropagation
         in:responsiveModalInTransition
         out:responsiveModalOutTransition
         role="dialog"
+        tabindex="-1"
         aria-modal="true"
     >
         {#if $isMobile && canClose}

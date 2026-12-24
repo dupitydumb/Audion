@@ -1,12 +1,16 @@
+import { registerBackHandler } from '$lib/stores/mobile';
+
 export interface ModalLifecycleOptions {
     /** Trap Tab / Shift+Tab focus within the modal element. Defaults to true. */
     trapFocus?: boolean;
     /** Restore focus to the element that was active before mount. Defaults to true. */
     restoreFocus?: boolean;
-    /** Optional Escape-key callback. When provided, handles Escape and stops propagation. */
+    /** Optional Escape-key / Android-back callback. When provided, handles dismissal and stops propagation. */
     onEscape?: () => void;
-    /** Set false to temporarily suppress Escape dismissal (e.g. mid-install). */
+    /** Set false to temporarily suppress Escape / back dismissal (e.g. mid-install). */
     canClose?: boolean;
+    /** Register Android hardware back handler when onEscape is provided. Defaults to true. */
+    handleBack?: boolean;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -91,6 +95,22 @@ export function modalLifecycle(node: HTMLElement, initialOptions: ModalLifecycle
 
     window.addEventListener('keydown', handleKeydown, true);
 
+    let unregisterBack: (() => void) | null = null;
+    function syncBackHandler() {
+        const shouldHandleBack = Boolean(options.onEscape) && options.handleBack !== false;
+        if (shouldHandleBack && !unregisterBack) {
+            unregisterBack = registerBackHandler(() => {
+                if (options.canClose === false) return true;
+                options.onEscape?.();
+                return true;
+            });
+        } else if (!shouldHandleBack && unregisterBack) {
+            unregisterBack();
+            unregisterBack = null;
+        }
+    }
+    syncBackHandler();
+
     return {
         update(nextOptions: ModalLifecycleOptions = {}) {
             options = {
@@ -99,9 +119,12 @@ export function modalLifecycle(node: HTMLElement, initialOptions: ModalLifecycle
                 canClose: true,
                 ...nextOptions,
             };
+            syncBackHandler();
         },
         destroy() {
             window.removeEventListener('keydown', handleKeydown, true);
+            unregisterBack?.();
+            unregisterBack = null;
             if (
                 options.restoreFocus !== false &&
                 previousFocus &&

@@ -422,10 +422,12 @@
 
 <svelte:window on:click={() => (sourceMenuOpen = false)} />
 
+{#if $isInspectorOpen}
 <aside
   class="right-inspector-dock"
-  class:closed={!$isInspectorOpen}
   aria-label="Inspector Dock"
+  in:fly={{ x: 40, duration: 200, easing: cubicOut }}
+  out:fly={{ x: 40, duration: 150, easing: cubicOut }}
 >
   <!-- Segmented Header Tabs -->
   <header class="inspector-header">
@@ -743,8 +745,10 @@
                       class="source-menu-item"
                       class:active={isActive}
                       role="option"
+                      tabindex="0"
                       aria-selected={isActive}
                       on:click={() => handleSourceSelect("user")}
+                      on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleSourceSelect("user"); } }}
                     >
                       <span class="source-menu-label">{$_("lyrics.imported")}</span>
                       <span class="source-menu-format">
@@ -773,8 +777,10 @@
                       class="source-menu-item"
                       class:active={isActive}
                       role="option"
+                      tabindex="0"
                       aria-selected={isActive}
                       on:click={() => handleSourceSelect("embedded")}
+                      on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleSourceSelect("embedded"); } }}
                     >
                       <span class="source-menu-label">{$_("lyrics.embedded")}</span>
                       <span class="source-menu-format">
@@ -795,8 +801,10 @@
                       class="source-menu-item"
                       class:active={isActive}
                       role="option"
+                      tabindex="0"
                       aria-selected={isActive}
                       on:click={() => handleSourceSelect(src.id)}
+                      on:keydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handleSourceSelect(src.id); } }}
                     >
                       <span class="source-menu-label">{src.label}</span>
                       <span class="source-menu-format">{src.format.toUpperCase()}</span>
@@ -979,6 +987,7 @@
   {/if}
   </div>
 </aside>
+{/if}
 
 <LyricCardModal
   bind:open={showLyricCardModal}
@@ -1003,23 +1012,8 @@
     position: relative;
     z-index: 1;
     flex-shrink: 0;
-    transition:
-      width 0.28s cubic-bezier(0.25, 0.1, 0.25, 1),
-      min-width 0.28s cubic-bezier(0.25, 0.1, 0.25, 1),
-      max-width 0.28s cubic-bezier(0.25, 0.1, 0.25, 1),
-      opacity 0.22s ease,
-      border-left 0.28s ease;
-  }
-
-  .right-inspector-dock.closed {
-    width: 0 !important;
-    min-width: 0 !important;
-    max-width: 0 !important;
-    opacity: 0;
-    padding: 0;
-    border-left: none;
-    overflow: hidden;
-    pointer-events: none;
+    contain: layout style paint;
+    will-change: transform, opacity;
   }
 
   .inspector-tab-viewport {

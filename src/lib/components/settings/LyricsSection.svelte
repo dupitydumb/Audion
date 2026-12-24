@@ -22,6 +22,7 @@
   import AdvancedGroup from "./AdvancedGroup.svelte";
 
   export let open: boolean = true;
+  $: void open;
 
   const defaultPriorityExample = PRIORITY_TOKENS.map((t) => t.id).join('/');
   const deleteExampleTokens = [DELETABLE_PRIORITY_TOKENS[0]?.id, DELETABLE_PRIORITY_TOKENS[1]?.id].filter(Boolean);

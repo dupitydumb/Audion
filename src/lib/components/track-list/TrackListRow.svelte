@@ -121,7 +121,7 @@
   data-track-id={track.id}
   data-track-index={actualIndex}
   role="button"
-  aria-selected={isSelected}
+  aria-pressed={isSelected}
   tabindex={isFocused ? 0 : (actualIndex === 0 ? 0 : -1)}
   style={dragShift !== 0 ? `transform: translateY(${dragShift}px)` : undefined}
   draggable={!$isMobile}
@@ -162,6 +162,7 @@
       class="drag-handle"
       on:pointerdown={(e) => onPointerDown(e, actualIndex)}
       on:click|stopPropagation
+      on:keydown|stopPropagation
       on:dblclick|stopPropagation
       title={$_('player.dragToReorder')}
       aria-label={$_('player.dragToReorder')}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatBytes as formatBytesUtil, formatDurationMs as formatTime } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
   import { appSettings, type MetadataEnricherProviderId } from "$lib/stores/settings";
   import {
@@ -116,6 +117,7 @@
   }
 
   export let open: boolean = false;
+  $: void open;
   export let sectionFilter: "all" | "folders" | "metadata" = "all";
   export let metadataAdvancedOpen: boolean = false;
   const dispatch = createEventDispatcher();
@@ -485,23 +487,7 @@
     }
   }
 
-  function formatBytes(bytes: number): string {
-    if (bytes === 0) return "0 B";
-    const k = 1024;
-    const sizes = ["B", "KB", "MB", "GB"];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
-  }
-
-  function formatTime(ms: number): string {
-    if (!ms || ms === 0) return "0s";
-    const seconds = Math.floor(ms / 1000);
-    if (seconds < 60) return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    if (remainingSeconds === 0) return `${minutes}m`;
-    return `${minutes}m ${remainingSeconds}s`;
-  }
+  const formatBytes = (bytes: number): string => formatBytesUtil(bytes, 2);
 
   async function handleSyncCovers() {
     isSyncingCovers = true;

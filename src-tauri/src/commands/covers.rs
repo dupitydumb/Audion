@@ -446,23 +446,26 @@ pub async fn merge_duplicate_covers(
 
             // Get all tracks for this album with cover paths
             let tracks = {
-                let conn = db_clone.conn.lock().unwrap();
-                let mut track_stmt = conn
-                    .prepare(
-                        "SELECT id, track_cover_path FROM tracks 
-                         WHERE album = ? AND track_cover_path IS NOT NULL AND track_cover_path != ''"
-                    )
-                    .unwrap();
+                let Ok(conn) = db_clone.conn.lock() else {
+                    log::warn!("[MERGE] Failed to acquire DB lock for album {:?}", album_name);
+                    return;
+                };
+                let Ok(mut track_stmt) = conn.prepare(
+                    "SELECT id, track_cover_path FROM tracks 
+                     WHERE album = ? AND track_cover_path IS NOT NULL AND track_cover_path != ''"
+                ) else {
+                    log::warn!("[MERGE] Failed to prepare cover query for album {:?}", album_name);
+                    return;
+                };
 
-                let tracks: Vec<(i64, String)> = track_stmt
-                    .query_map([&album_name], |row| {
-                        Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                    })
-                    .unwrap()
-                    .filter_map(|r| r.ok())
-                    .collect();
+                let Ok(rows) = track_stmt.query_map([&album_name], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                }) else {
+                    log::warn!("[MERGE] Failed to query covers for album {:?}", album_name);
+                    return;
+                };
 
-                tracks
+                rows.filter_map(|r| r.ok()).collect::<Vec<(i64, String)>>()
             };
 
             if tracks.len() < 2 {
@@ -1169,7 +1172,7 @@ fn palette_from_bytes(image_bytes: &[u8]) -> Result<Vec<PaletteColor>, String> {
         .collect();
 
     // most dominant (largest share of the image) first
-    colors.sort_by(|a, b| b.weight.partial_cmp(&a.weight).unwrap());
+    colors.sort_by(|a, b| b.weight.total_cmp(&a.weight));
 
     // Grayscale Chroma Guard: return clean neutral slate/monochrome palette if near-grayscale
     if is_near_grayscale(&colors) {

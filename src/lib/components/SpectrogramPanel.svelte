@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatTime } from "$lib/utils/format";
   import { tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { _ } from "svelte-i18n";
@@ -57,13 +58,6 @@
   function formatKhz(hz: number): string {
     const khz = hz / 1000;
     return khz >= 10 ? `${khz.toFixed(1)} kHz` : `${khz.toFixed(2)} kHz`;
-  }
-
-  function formatTime(sec: number): string {
-    if (!Number.isFinite(sec) || sec <= 0) return "0:00";
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m}:${s.toString().padStart(2, "0")}`;
   }
 
   // Smooth Spek-inspired perceptual heatmap LUT (256 RGBA entries)

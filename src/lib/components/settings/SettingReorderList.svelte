@@ -125,6 +125,8 @@
         <!-- Drag Handle -->
         <div
           class="drag-handle"
+          role="button"
+          tabindex="0"
           draggable="true"
           on:dragstart={(e) => handleDragStart(e, idx)}
           on:dragend={handleDragEnd}

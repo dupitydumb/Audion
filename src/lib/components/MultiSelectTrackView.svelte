@@ -358,7 +358,7 @@
         font-weight: var(--font-weight-semibold);
     }
 
-    .selected-count svg {
+    .selected-count :global(svg) {
         flex-shrink: 0;
     }
 
@@ -432,7 +432,7 @@
         transform: none;
     }
 
-    .btn-primary svg {
+    .btn-primary :global(svg) {
         flex-shrink: 0;
     }
 
@@ -542,7 +542,7 @@
         box-shadow: 0 0 0 2px var(--accent-primary);
     }
 
-    .filter-icon {
+    .mobile-filter-bar :global(.filter-icon) {
         color: var(--text-subdued);
         flex-shrink: 0;
     }
@@ -592,7 +592,7 @@
         bottom: calc(var(--bottom-chrome-inset, 76px) + 12px);
         left: var(--spacing-md);
         right: var(--spacing-md);
-        z-index: var(--z-toast, 1100);
+        z-index: var(--z-toast, 6000);
         pointer-events: none;
     }
 
@@ -626,7 +626,7 @@
         box-shadow: none;
     }
 
-    .mobile-fab svg {
+    .mobile-fab :global(svg) {
         flex-shrink: 0;
     }
 

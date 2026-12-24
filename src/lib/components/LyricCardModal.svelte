@@ -4,7 +4,7 @@
   import { lyricsData, activeLine } from "$lib/stores/lyrics";
   import { albumPalette, meshColors } from "$lib/stores/palette";
   import { resolveTrackCover } from "$lib/stores/library";
-  import { saveImageToGallery } from "$lib/api/tauri";
+  import { copyShareCardImage, nativeShareCardImage, sanitizeCardFileNamePart, saveShareCardImage } from "$lib/shareCard/export";
   import { addToast } from "$lib/stores/toast";
   import { registerBackHandler } from "$lib/stores/mobile";
   import Icon from "$lib/components/Icon.svelte";
@@ -1027,34 +1027,23 @@
     ctx.fillText(truncateText(ctx, album ? `${artist} · ${album}` : artist, colW), colX, thumbY + (isStory ? 84 : 68));
   }
 
-  async function getCanvasBlob(): Promise<Blob | null> {
-    if (!canvas) return null;
-    return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
-    });
+  function getExportFileName(): string {
+    const track = $currentTrack;
+    const cleanTitle = sanitizeCardFileNamePart(track?.title, "Lyrics");
+    const cleanArtist = sanitizeCardFileNamePart(track?.artist, "Audion");
+    return `${cleanArtist} - ${cleanTitle} (Lyrics).png`;
   }
 
   async function copyToClipboard() {
     if (isCopying) return;
     isCopying = true;
     try {
-      const blob = await getCanvasBlob();
-      if (!blob) throw new Error("Canvas render failed");
-
-      if (navigator.clipboard && (window as any).ClipboardItem) {
-        await navigator.clipboard.write([
-          new (window as any).ClipboardItem({ "image/png": blob })
-        ]);
-        addToast("Lyric card copied to clipboard!", "success");
-      } else {
-        // Fallback: download
-        await saveImage();
-      }
-    } catch (err) {
-      console.error("[LyricCard] Clipboard copy failed:", err);
-      // Image clipboard writes are unsupported on some WebViews (Android),
-      // so save to the gallery instead of failing outright.
-      await saveImage();
+      await copyShareCardImage({
+        canvas,
+        fileName: getExportFileName(),
+        cardLabel: "Lyric card",
+        logTag: "LyricCard",
+      });
     } finally {
       isCopying = false;
     }
@@ -1064,52 +1053,26 @@
     if (isSaving || !canvas) return;
     isSaving = true;
     try {
-      const dataUrl = canvas.toDataURL("image/png");
-      const base64Data = dataUrl.split(",")[1];
-      const track = $currentTrack;
-      const cleanTitle = (track?.title || "Lyrics").replace(/[\\/:*?"<>|]/g, "_");
-      const cleanArtist = (track?.artist || "Audion").replace(/[\\/:*?"<>|]/g, "_");
-      const fileName = `${cleanArtist} - ${cleanTitle} (Lyrics).png`;
-
-      try {
-        await saveImageToGallery(base64Data, fileName);
-        addToast("Lyric card saved to gallery!", "success");
-      } catch (err) {
-        console.warn("[LyricCard] Gallery save failed, falling back to download:", err);
-        const link = document.createElement("a");
-        link.download = fileName;
-        link.href = dataUrl;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        addToast("Lyric card downloaded!", "success");
-      }
-    } catch (err) {
-      console.error("[LyricCard] Image export failed:", err);
-      addToast("Failed to export lyric card", "error");
+      await saveShareCardImage({
+        canvas,
+        fileName: getExportFileName(),
+        cardLabel: "Lyric card",
+        logTag: "LyricCard",
+      });
     } finally {
       isSaving = false;
     }
   }
 
   async function nativeShare() {
-    try {
-      const blob = await getCanvasBlob();
-      if (!blob) return;
-      const file = new File([blob], "Audion_Lyrics.png", { type: "image/png" });
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: `${$currentTrack?.title} Lyrics`,
-          text: `Check out these lyrics on Audion`,
-        });
-      } else {
-        await copyToClipboard();
-      }
-    } catch (err) {
-      console.warn("[LyricCard] Native share aborted or failed:", err);
-    }
+    await nativeShareCardImage({
+      canvas,
+      shareFileName: "Audion_Lyrics.png",
+      title: `${$currentTrack?.title} Lyrics`,
+      text: "Check out these lyrics on Audion",
+      logTag: "LyricCard",
+      fallbackCopy: copyToClipboard,
+    });
   }
 
   $: if (open) {

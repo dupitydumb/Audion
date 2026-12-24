@@ -710,7 +710,7 @@
     color: white;
     padding: 0.75rem 1rem;
     text-align: center;
-    z-index: var(--z-toast, 1100);
+    z-index: var(--z-toast, 6000);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
     animation: slideDown 0.3s ease-out;
   }
@@ -800,7 +800,7 @@
     color: white;
     padding: 0.75rem 1rem;
     text-align: center;
-    z-index: var(--z-toast, 1100);
+    z-index: var(--z-toast, 6000);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
     animation: slideDown 0.3s ease-out;
   }

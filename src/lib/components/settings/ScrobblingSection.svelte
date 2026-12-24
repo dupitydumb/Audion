@@ -19,6 +19,7 @@
   import SettingToggle from "./SettingToggle.svelte";
 
   export let open: boolean = true;
+  $: void open;
   const dispatch = createEventDispatcher();
 
   // ListenBrainz state

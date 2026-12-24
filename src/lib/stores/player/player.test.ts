@@ -75,8 +75,8 @@ vi.mock('$lib/services/html5-audio', () => ({
     isIosAvPlayerActive: vi.fn().mockReturnValue(false),
 }));
 
-vi.mock('$lib/stores/library', () => {
-    const { writable } = require('svelte/store');
+vi.mock('$lib/stores/library', async () => {
+    const { writable } = await import('svelte/store');
     return {
         tracks: writable([]),
         getFullTrack: mocks.getFullTrack,
@@ -91,8 +91,8 @@ vi.mock('$lib/stores/replayGain', () => ({ resolveTrackReplayGainDb: () => null 
 vi.mock('$lib/stores/customArtwork', () => ({ hasCustomArtworkForTrack: () => false }));
 vi.mock('$lib/services/cover-fetcher', () => ({ fetchTrackCover: vi.fn().mockResolvedValue(null) }));
 vi.mock('$lib/stores/activity', () => ({ recordTrackPlay: vi.fn() }));
-vi.mock('$lib/stores/websocket', () => {
-    const { writable } = require('svelte/store');
+vi.mock('$lib/stores/websocket', async () => {
+    const { writable } = await import('svelte/store');
     return {
         activeRemoteDevice: writable(null),
         wsStore: { send: vi.fn() },

@@ -616,43 +616,55 @@ impl LibraryProvider for LocalProvider {
     }
 
     async fn reorder_playlist_tracks(&self, playlist_id: i64, from_index: i64, to_index: i64) -> Result<(), String> {
-        let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT track_id, position FROM playlist_tracks 
-             WHERE playlist_id = ?1 
-             ORDER BY position",
-            )
-            .map_err(|e| e.to_string())?;
+        let mut conn = self.db.conn.lock().map_err(|e| e.to_string())?;
+        let tracks: Vec<(i64, i64)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT track_id, position FROM playlist_tracks 
+                 WHERE playlist_id = ?1 
+                 ORDER BY position",
+                )
+                .map_err(|e| e.to_string())?;
 
-        let tracks: Vec<(i64, i64)> = stmt
-            .query_map([playlist_id], |row| Ok((row.get(0)?, row.get(1)?)))
-            .map_err(|e| e.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([playlist_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
 
         if tracks.is_empty() {
             return Err("Playlist is empty".to_string());
         }
 
         let mut track_ids: Vec<i64> = tracks.iter().map(|(id, _)| *id).collect();
+        let len = track_ids.len();
+        if from_index < 0
+            || to_index < 0
+            || (from_index as usize) >= len
+            || (to_index as usize) >= len
+        {
+            return Err(format!(
+                "Reorder index out of bounds: from_index={}, to_index={}, len={}",
+                from_index, to_index, len
+            ));
+        }
+
         let moved_track_id = track_ids.remove(from_index as usize);
         track_ids.insert(to_index as usize, moved_track_id);
 
-        conn.execute("BEGIN TRANSACTION", []).map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
         for (new_position, track_id) in track_ids.iter().enumerate() {
-            conn.execute(
+            tx.execute(
                 "UPDATE playlist_tracks 
                  SET position = ?1 
                  WHERE playlist_id = ?2 AND track_id = ?3",
                 params![new_position as i64, playlist_id, track_id],
             )
-            .map_err(|e| {
-                let _ = conn.execute("ROLLBACK", []);
-                e.to_string()
-            })?;
+            .map_err(|e| e.to_string())?;
         }
-        conn.execute("COMMIT", []).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
 
         // Enqueue sync change
         if queries::is_logged_in(&conn) {

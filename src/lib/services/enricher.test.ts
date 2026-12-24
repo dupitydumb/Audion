@@ -156,4 +156,50 @@ describe('plugin metadata enricher service', () => {
         expect(artistRes.fields.ReleaseCountry).toEqual({ value: 'France', source: 'CustomDB' });
         expect(artistRes.fields.SCENE).toEqual({ value: 'French Touch', source: 'CustomDB' });
     });
+
+    it('enriches non-local plugin tracks, propagates cover_url, and isolates failing plugins (ME-02, ME-13)', async () => {
+        const externalTrack: Track = {
+            ...sampleTrack,
+            id: -42,
+            path: 'youtube-music://MV_3Dpw-BRY',
+            source_type: 'youtube-music',
+            external_id: 'MV_3Dpw-BRY',
+            cover_url: null,
+        };
+
+        const brokenPlugin: MetadataProvider = {
+            id: 'broken-enricher',
+            name: 'BrokenDB',
+            search: async () => {
+                throw new Error('503 Service Unavailable');
+            },
+            enrichTrack: async () => {
+                throw new Error('Plugin timeout');
+            },
+        };
+
+        const coverPlugin: MetadataProvider = {
+            id: 'cover-enricher',
+            name: 'CoverDB',
+            search: async () => ({}),
+            enrichTrack: async () => ({
+                bpm: 91,
+                cover_url: 'https://cdn.example.com/outrun-hq.jpg',
+                label: 'Should Not Overwrite Built-In',
+            }),
+        };
+
+        const merged = await enrichTrackWithProviders(externalTrack, {
+            builtInProviders: ['musicbrainz'],
+            includePlugins: true,
+            pluginProvidersOverride: [brokenPlugin, coverPlugin],
+        });
+
+        expect(merged.found).toBe(true);
+        // Built-in provider Label wins over plugin Label (first-writer priority)
+        expect(merged.fields.Label).toEqual({ value: 'Record Makers', source: 'MusicBrainz' });
+        // Plugin fills missing BPM & cover_url even when another plugin throws
+        expect(merged.fields.Bpm).toEqual({ value: '91', source: 'CoverDB' });
+        expect(merged.cover_url).toBe('https://cdn.example.com/outrun-hq.jpg');
+    });
 });

@@ -1,8 +1,11 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { fly } from "svelte/transition";
+    import { cubicOut } from "svelte/easing";
     import { get } from "svelte/store";
     import { appSettings } from "$lib/stores/settings";
-    import { globalProviders } from "$lib/plugins/providers";
+    import { globalProviders, type MetadataArtistItem } from "$lib/plugins/providers";
+    import { getTrackGenre, getTrackYear } from "$lib/utils/metadata";
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import type { Album, Track } from "$lib/api/tauri";
     import {
@@ -41,7 +44,11 @@
     } from "$lib/services/downloadService";
     import { addToast } from "$lib/stores/toast";
     import { contextMenu } from "$lib/stores/ui";
-    import { buildArtistContextMenu } from "$lib/menus/contextMenus";
+    import {
+        addTracksListToPlaylist,
+        buildAddToPlaylistMenuItems,
+        buildArtistContextMenu,
+    } from "$lib/menus/contextMenus";
     import {
         artistPictureCache,
         getCachedArtistPicture,
@@ -60,7 +67,21 @@
     let tracks: Track[] = [];
     let loading = true;
     let loadError: string | null = null;
-    let activeTab: "albums" | "tracks" | "about" = "albums";
+    type ArtistTab = "albums" | "tracks" | "about";
+    const TAB_ORDER: Record<ArtistTab, number> = {
+        albums: 0,
+        tracks: 1,
+        about: 2,
+    };
+    let activeTab: ArtistTab = "albums";
+    let tabDirection = 1;
+
+    // External/plugin artist metadata (complements MusicBrainz + local library metadata)
+    let externalArtistMeta: MetadataArtistItem | null = null;
+    let externalMetaSource: string | null = null;
+    let externalMetaLoading = false;
+    let externalMetaFetched = false;
+    let aboutRequestId = 0;
 
     // MusicBrainz artist info
     let mbInfo: MbArtistInfo | null = null;
@@ -150,12 +171,195 @@
         }
     }
 
-    function handleAboutTab() {
-        activeTab = "about";
-        // Fire all three in parallel — each self-guards against double-fetching
-        loadMbInfo();
-        loadSimilarArtists();
-        loadDiscography();
+    function formatSourceLabel(sourceType?: string | null): string {
+        if (!sourceType || sourceType === "local") return "Local Library";
+        const normalized = sourceType.trim().toLowerCase();
+        if (normalized === "subsonic" || normalized === "navidrome") return "Subsonic";
+        if (normalized === "youtube" || normalized === "ytmusic") return "YouTube";
+        if (normalized === "spotify") return "Spotify";
+        if (normalized === "tidal") return "Tidal";
+        if (normalized === "jellyfin") return "Jellyfin";
+        return sourceType.charAt(0).toUpperCase() + sourceType.slice(1);
+    }
+
+    $: localArtistMeta = (() => {
+        const genreMap = new Map<string, string>();
+        const years: number[] = [];
+        const sourceLabels = new Set<string>();
+        const streamSourceIds = new Set<string>();
+
+        for (const t of tracks) {
+            const g = getTrackGenre(t);
+            if (g) {
+                for (const part of g.split(/[;,/|]/)) {
+                    const clean = part.trim();
+                    if (clean && !genreMap.has(clean.toLowerCase())) {
+                        genreMap.set(clean.toLowerCase(), clean);
+                    }
+                }
+            }
+            const y = getTrackYear(t);
+            if (y) {
+                const parsedYear = parseInt(y, 10);
+                if (!Number.isNaN(parsedYear)) years.push(parsedYear);
+            }
+            const st = t.source_type && t.source_type !== "local" ? t.source_type : null;
+            sourceLabels.add(formatSourceLabel(st));
+            if (st) streamSourceIds.add(st.toLowerCase());
+        }
+
+        years.sort((a, b) => a - b);
+        const yearSpan =
+            years.length === 0
+                ? null
+                : years[0] === years[years.length - 1]
+                  ? String(years[0])
+                  : `${years[0]} – ${years[years.length - 1]}`;
+
+        return {
+            genres: Array.from(genreMap.values()),
+            yearSpan,
+            sources: Array.from(sourceLabels),
+            streamSourceIds: Array.from(streamSourceIds),
+        };
+    })();
+
+    $: mergedAboutGenres = (() => {
+        const seen = new Map<string, string>();
+        const add = (list?: string[] | null) => {
+            if (!list) return;
+            for (const g of list) {
+                const clean = String(g || "").trim();
+                if (clean && !seen.has(clean.toLowerCase())) {
+                    seen.set(clean.toLowerCase(), clean);
+                }
+            }
+        };
+        add(mbInfo?.genres);
+        add(externalArtistMeta?.genres);
+        add(localArtistMeta.genres);
+        return Array.from(seen.values());
+    })();
+
+    $: mergedAboutBio = mbInfo?.bio || externalArtistMeta?.bio || null;
+    $: mergedAboutWikiUrl = mbInfo?.wikipedia_url || externalArtistMeta?.wikipedia_url || null;
+    $: mergedAboutDisambiguation = mbInfo?.disambiguation || externalArtistMeta?.disambiguation || null;
+    $: mergedAboutCountry = externalArtistMeta?.country || null;
+    $: mergedAboutYears = externalArtistMeta?.active_years || localArtistMeta.yearSpan || null;
+    $: hasAnyAboutOverview =
+        tracks.length > 0 ||
+        albums.length > 0 ||
+        Boolean(mergedAboutCountry) ||
+        Boolean(mergedAboutYears);
+    $: hasAnyAboutDetails =
+        hasAnyAboutOverview ||
+        mergedAboutGenres.length > 0 ||
+        Boolean(mergedAboutBio) ||
+        Boolean(mergedAboutWikiUrl) ||
+        Boolean(mergedAboutDisambiguation);
+    $: aboutAttributionSources = [
+        ...(localArtistMeta.sources.length > 0 ? localArtistMeta.sources : []),
+        ...(mbInfo ? ["MusicBrainz"] : []),
+        ...(externalMetaSource ? [externalMetaSource] : []),
+    ];
+
+    async function loadExternalArtistMeta() {
+        if (externalMetaFetched || externalMetaLoading || get(appSettings).offlineMode) return;
+        const providers = globalProviders
+            .getAllMetadataProviders()
+            .filter((p) => p.id !== "musicbrainz");
+        if (providers.length === 0) {
+            externalMetaFetched = true;
+            return;
+        }
+
+        const reqId = aboutRequestId;
+        const targetName = artistName;
+        const preferredIds = new Set(localArtistMeta.streamSourceIds);
+        const orderedProviders = [...providers].sort((a, b) => {
+            const aMatch = preferredIds.has(a.id.toLowerCase()) ? 0 : 1;
+            const bMatch = preferredIds.has(b.id.toLowerCase()) ? 0 : 1;
+            return aMatch - bMatch;
+        });
+
+        externalMetaLoading = true;
+        try {
+            const lowerTarget = targetName.trim().toLowerCase();
+            for (const provider of orderedProviders) {
+                try {
+                    let candidate: MetadataArtistItem | null = null;
+                    if (provider.enrichArtist) {
+                        const enriched = await provider.enrichArtist({ name: targetName });
+                        if (enriched) {
+                            candidate = {
+                                id: enriched.id || targetName,
+                                name: enriched.name || targetName,
+                                bio: enriched.bio,
+                                genres: enriched.genres,
+                                country: enriched.country,
+                                active_years: enriched.active_years,
+                                disambiguation: enriched.disambiguation,
+                                wikipedia_url: enriched.wikipedia_url,
+                                provider_id: provider.id,
+                            };
+                        }
+                    }
+                    if (!candidate && provider.search) {
+                        const res = await provider.search(targetName, "artist");
+                        const list = res?.artists ?? [];
+                        const best =
+                            list.find((a) => a.name?.trim().toLowerCase() === lowerTarget) ||
+                            list[0];
+                        if (best) {
+                            if (provider.getArtist && best.id) {
+                                try {
+                                    const full = await provider.getArtist(best.id);
+                                    candidate = full || best;
+                                } catch {
+                                    candidate = best;
+                                }
+                            } else {
+                                candidate = best;
+                            }
+                        }
+                    }
+
+                    const hasUsefulInfo = Boolean(
+                        candidate &&
+                            (candidate.bio ||
+                                (candidate.genres && candidate.genres.length > 0) ||
+                                candidate.country ||
+                                candidate.active_years ||
+                                candidate.disambiguation ||
+                                candidate.wikipedia_url),
+                    );
+                    if (hasUsefulInfo && reqId === aboutRequestId) {
+                        externalArtistMeta = candidate;
+                        externalMetaSource = provider.name || provider.id;
+                        break;
+                    }
+                } catch (err) {
+                    console.warn(`[ArtistDetail] External metadata provider "${provider.id}" failed:`, err);
+                }
+            }
+        } finally {
+            if (reqId === aboutRequestId) {
+                externalMetaLoading = false;
+                externalMetaFetched = true;
+            }
+        }
+    }
+
+    function selectTab(next: ArtistTab) {
+        if (next === activeTab) return;
+        tabDirection = TAB_ORDER[next] > TAB_ORDER[activeTab] ? 1 : -1;
+        activeTab = next;
+        if (next === "about") {
+            loadMbInfo();
+            loadExternalArtistMeta();
+            loadSimilarArtists();
+            loadDiscography();
+        }
     }
 
     $: totalDuration = tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
@@ -260,10 +464,15 @@
         failedImage = false;
         loadArtistData();
         void getArtistPicture(artistName);
-        // Reset MB info so it gets re-fetched for the new artist
+        // Reset About metadata so it gets re-fetched for the new artist
+        aboutRequestId += 1;
         mbInfo = null;
         mbFetched = false;
         mbError = null;
+        externalArtistMeta = null;
+        externalMetaSource = null;
+        externalMetaFetched = false;
+        externalMetaLoading = false;
         similarArtists = [];
         similarFetched = false;
         discography = [];
@@ -274,6 +483,7 @@
         heroIsLight = false;
         if (activeTab === "about") {
             loadMbInfo();
+            loadExternalArtistMeta();
             loadSimilarArtists();
             loadDiscography();
         }
@@ -323,6 +533,7 @@
                 artist: { name: artistName },
                 showPlay: true,
                 onPlay: handlePlayAll,
+                getTracks: async () => tracks,
                 t: $_,
             }),
         });
@@ -331,6 +542,23 @@
     function openHeaderMenu(e: MouseEvent) {
         const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
         handleContextMenu(e, rect);
+    }
+
+    function openAddToPlaylistMenu(e: MouseEvent) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        contextMenu.set({
+            visible: true,
+            x: rect.left,
+            y: rect.bottom + 4,
+            items: buildAddToPlaylistMenuItems($_, async (pid) => {
+                try {
+                    await addTracksListToPlaylist(pid, tracks, artistName);
+                } catch (err) {
+                    console.error("[ArtistDetail] addArtistToPlaylist failed:", err);
+                    addToast("Failed to add artist to playlist", "error");
+                }
+            }),
+        });
     }
 
     // Dynamic Ambient Hero Banner Palette
@@ -515,6 +743,7 @@
             </div>
         </div>
 
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
         <header
             class="artist-header"
             class:light-hero={heroIsLight}
@@ -531,7 +760,6 @@
                         }),
                     ),
             }}
-            role="banner"
             bind:this={headerElement}
         >
             <div
@@ -627,9 +855,21 @@
                         <button
                             class="btn-primary play-all-btn"
                             on:click={handlePlayAll}
+                            disabled={tracks.length === 0}
                         >
                             <Icon name="play" size={24} fill="currentColor" />
                             {$_('artist.playAll')}
+                        </button>
+
+                        <button
+                            type="button"
+                            class="btn-secondary"
+                            on:click|stopPropagation={openAddToPlaylistMenu}
+                            disabled={tracks.length === 0}
+                            title={$_('contextMenu.addToPlaylist', { default: 'Add to Playlist' })}
+                        >
+                            <Icon name="list-music" size={18} />
+                            <span>{$_('contextMenu.addToPlaylist', { default: 'Add to Playlist' })}</span>
                         </button>
 
                         {#if hasDownloadable}
@@ -647,30 +887,46 @@
                                 {/if}
                             </button>
                         {/if}
+
+                        <button
+                            type="button"
+                            class="btn-icon-more"
+                            on:click|stopPropagation={openHeaderMenu}
+                            aria-label={$_('common.more')}
+                            title={$_('common.more')}
+                        >
+                            <Icon name="more-vertical" size={18} />
+                        </button>
                     {/if}
                 </div>
             </div>
         </header>
 
-        <div class="tabs">
+        <div class="tabs" role="tablist">
             <button
                 class="tab"
+                role="tab"
+                aria-selected={activeTab === "albums"}
                 class:active={activeTab === "albums"}
-                on:click={() => (activeTab = "albums")}
+                on:click={() => selectTab("albums")}
             >
                 {$_('artist.tabAlbums')}
             </button>
             <button
                 class="tab"
+                role="tab"
+                aria-selected={activeTab === "tracks"}
                 class:active={activeTab === "tracks"}
-                on:click={() => (activeTab = "tracks")}
+                on:click={() => selectTab("tracks")}
             >
                 {$_('artist.tabTracks')}
             </button>
             <button
                 class="tab"
+                role="tab"
+                aria-selected={activeTab === "about"}
                 class:active={activeTab === "about"}
-                on:click={handleAboutTab}
+                on:click={() => selectTab("about")}
             >
                 {$_('artist.tabAbout')}
             </button>
@@ -678,41 +934,105 @@
 
         <div class="artist-content">
             {#if activeTab === "albums"}
-                {#if albums.length === 0}
-                    <EmptyState
-                        icon="disc"
-                        title={$_("albums.emptyTitle", { default: "No albums found" })}
-                    />
-                {:else}
-                    <AlbumGrid {albums} externalScroll={true} />
-                {/if}
+                <div
+                    class="artist-tab-pane"
+                    in:fly={{ x: tabDirection * 24, duration: 200, easing: cubicOut }}
+                >
+                    {#if albums.length === 0}
+                        <EmptyState
+                            icon="disc"
+                            title={$_("albums.emptyTitle", { default: "No albums found" })}
+                        />
+                    {:else}
+                        <AlbumGrid {albums} externalScroll={true} />
+                    {/if}
+                </div>
             {:else if activeTab === "tracks"}
-                {#if tracks.length === 0}
-                    <EmptyState
-                        icon="music"
-                        title={$_("tracks.emptyTitle", { default: "No tracks found" })}
-                    />
-                {:else}
-                    <TrackList
-                        {tracks}
-                        showAlbum={true}
-                        externalScroll={true}
-                        playbackContext={{
-                            type: "artist",
-                            artistName,
-                            displayName: artistName,
-                        }}
-                    />
-                {/if}
+                <div
+                    class="artist-tab-pane"
+                    in:fly={{ x: tabDirection * 24, duration: 200, easing: cubicOut }}
+                >
+                    {#if tracks.length === 0}
+                        <EmptyState
+                            icon="music"
+                            title={$_("tracks.emptyTitle", { default: "No tracks found" })}
+                        />
+                    {:else}
+                        <TrackList
+                            {tracks}
+                            showAlbum={true}
+                            externalScroll={true}
+                            playbackContext={{
+                                type: "artist",
+                                artistName,
+                                displayName: artistName,
+                            }}
+                        />
+                    {/if}
+                </div>
             {:else}
-                <!-- About tab: MusicBrainz info -->
-                <div class="about-panel">
-                    {#if mbLoading}
+                <!-- About tab: Local + External/Stream + MusicBrainz metadata -->
+                <div
+                    class="about-panel artist-tab-pane"
+                    in:fly={{ x: tabDirection * 24, duration: 200, easing: cubicOut }}
+                >
+                    {#if hasAnyAboutOverview}
+                        <section class="about-section">
+                            <h3 class="about-heading">{$_('artist.overview', { default: 'Overview' })}</h3>
+                            <div class="about-facts-grid">
+                                {#if localArtistMeta.sources.length > 0}
+                                    <div class="about-fact-card">
+                                        <span class="fact-label">{$_('common.source', { default: 'Source' })}</span>
+                                        <span class="fact-value">{localArtistMeta.sources.join(" • ")}</span>
+                                    </div>
+                                {/if}
+                                {#if mergedAboutYears}
+                                    <div class="about-fact-card">
+                                        <span class="fact-label">{$_('common.years', { default: 'Years' })}</span>
+                                        <span class="fact-value">{mergedAboutYears}</span>
+                                    </div>
+                                {/if}
+                                {#if mergedAboutCountry}
+                                    <div class="about-fact-card">
+                                        <span class="fact-label">{$_('common.country', { default: 'Country' })}</span>
+                                        <span class="fact-value">{mergedAboutCountry}</span>
+                                    </div>
+                                {/if}
+                                <div class="about-fact-card">
+                                    <span class="fact-label">{$_('artist.tabAlbums')}</span>
+                                    <span class="fact-value">{albums.length}</span>
+                                </div>
+                                <div class="about-fact-card">
+                                    <span class="fact-label">{$_('artist.tabTracks')}</span>
+                                    <span class="fact-value">{tracks.length}</span>
+                                </div>
+                                {#if totalDuration > 0}
+                                    <div class="about-fact-card">
+                                        <span class="fact-label">{$_('common.duration', { default: 'Duration' })}</span>
+                                        <span class="fact-value">{formatDuration(totalDuration)}</span>
+                                    </div>
+                                {/if}
+                            </div>
+                        </section>
+                    {/if}
+
+                    {#if mergedAboutGenres.length > 0}
+                        <section class="about-section">
+                            <h3 class="about-heading">{$_('artist.genres')}</h3>
+                            <div class="genre-pills">
+                                {#each mergedAboutGenres as genre}
+                                    <span class="genre-pill">{genre}</span>
+                                {/each}
+                            </div>
+                        </section>
+                    {/if}
+
+                    {#if mbLoading || externalMetaLoading}
                         <div class="about-loading">
                             <div class="spinner"></div>
                             <span>{$_('artist.lookingUp')}</span>
                         </div>
-                    {:else if mbError}
+                    {:else if mbError && !mergedAboutBio && !externalArtistMeta}
                         <EmptyState
                             icon="alert-circle"
                             title={$_("artist.loadError", { default: "Failed to load artist info" })}
@@ -720,29 +1040,18 @@
                             actionLabel={$_("common.retry", { default: "Retry" })}
                             onAction={retryMbInfo}
                         />
-                    {:else if mbInfo}
-                        {#if mbInfo.genres.length > 0}
-                            <section class="about-section">
-                                <h3 class="about-heading">{$_('artist.genres')}</h3>
-                                <div class="genre-pills">
-                                    {#each mbInfo.genres as genre}
-                                        <span class="genre-pill">{genre}</span>
-                                    {/each}
-                                </div>
-                            </section>
-                        {/if}
-
-                        {#if mbInfo.bio}
+                    {:else if mergedAboutBio || mergedAboutWikiUrl || mergedAboutDisambiguation}
+                        {#if mergedAboutBio}
                             <section class="about-section">
                                 <h3 class="about-heading">{$_('artist.about')}</h3>
-                                <p class="about-bio">{mbInfo.bio}</p>
+                                <p class="about-bio">{mergedAboutBio}</p>
                             </section>
                         {/if}
 
-                        {#if mbInfo.wikipedia_url}
+                        {#if mergedAboutWikiUrl}
                             <a
                                 class="wiki-link"
-                                href={mbInfo.wikipedia_url}
+                                href={mergedAboutWikiUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                             >
@@ -751,18 +1060,22 @@
                             </a>
                         {/if}
 
-                        {#if mbInfo.disambiguation}
+                        {#if mergedAboutDisambiguation}
                             <p class="about-disambiguation">
-                                ({mbInfo.disambiguation})
+                                ({mergedAboutDisambiguation})
                             </p>
                         {/if}
-
-                        <p class="mb-attribution">{$_('artist.dataFromMusicBrainz')}</p>
-                    {:else}
+                    {:else if !hasAnyAboutDetails}
                         <EmptyState
                             icon="user"
                             title={$_('artist.noInfoFound')}
                         />
+                    {/if}
+
+                    {#if aboutAttributionSources.length > 0}
+                        <p class="mb-attribution">
+                            {aboutAttributionSources.join(" • ")}
+                        </p>
                     {/if}
 
                     <!-- ── Similar / Related Artists ── -->
@@ -1408,6 +1721,63 @@
     .btn-secondary:disabled {
         opacity: 0.7;
         cursor: not-allowed;
+    }
+
+    .btn-icon-more {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: var(--radius-full);
+        background: transparent;
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast);
+    }
+
+    .btn-icon-more:hover {
+        color: var(--text-primary);
+        border-color: var(--text-primary);
+        background: var(--bg-highlight);
+    }
+
+    .artist-tab-pane {
+        width: 100%;
+        min-height: 0;
+    }
+
+    .about-facts-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+        gap: var(--spacing-sm);
+    }
+
+    .about-fact-card {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: var(--spacing-sm) var(--spacing-md);
+        border-radius: var(--radius-md);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+    }
+
+    .fact-label {
+        font-size: 0.7rem;
+        font-weight: var(--font-weight-semibold);
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--text-subdued);
+    }
+
+    .fact-value {
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-semibold);
+        color: var(--text-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
 
     .spinner-sm {

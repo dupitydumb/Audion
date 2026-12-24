@@ -300,11 +300,6 @@
         cursor: pointer;
     }
 
-    .top-track-artist.link:hover {
-        text-decoration: underline;
-        color: var(--text-primary);
-    }
-
     .top-track-plays {
         font-size: var(--font-size-xs);
         color: var(--text-subdued);

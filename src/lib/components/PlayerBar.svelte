@@ -899,7 +899,7 @@
                 </button>
 
                 {#if showDevicePicker}
-                    <div class="device-picker-menu" on:click|stopPropagation>
+                    <div class="device-picker-menu" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
                         <div class="device-menu-header">Output Device</div>
                         <button
                             class="device-option"
@@ -966,7 +966,7 @@
                 </button>
 
                 {#if showOverflowMenu}
-                    <div class="overflow-menu-popover" on:click|stopPropagation>
+                    <div class="overflow-menu-popover" role="menu" tabindex="-1" on:click|stopPropagation on:keydown|stopPropagation>
                         <div class="overflow-menu-header">Quick Actions</div>
 
                         <button
@@ -1405,7 +1405,7 @@
         z-index: 10;
     }
 
-    .play-btn svg {
+    .play-btn :global(svg) {
         width: 24px;
         height: 24px;
     }

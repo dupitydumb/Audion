@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatTime } from "$lib/utils/format";
     import { addToast } from "$lib/stores/toast";
     import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { onDestroy } from "svelte";
@@ -114,13 +115,6 @@
     stopTelemetryPolling();
     if (copyTimer) clearTimeout(copyTimer);
   });
-
-  function formatTime(sec: number): string {
-    if (!sec || isNaN(sec) || sec <= 0) return "0:00";
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
-    return `${m}:${s.toString().padStart(2, "0")}`;
-  }
 
   function handleKeydown(e: KeyboardEvent) {
     if (!open) return;
@@ -291,7 +285,9 @@
       on:click|stopPropagation
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
-      role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
+      role="dialog"
+      tabindex="-1"
+      use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
       aria-modal="true"
       aria-label={$_("stats.title", { default: "Stats for Nerds" })}
     >

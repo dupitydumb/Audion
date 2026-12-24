@@ -4,7 +4,7 @@
     import { likedTrackIds } from '$lib/stores/liked';
     import {
         smartPlaylists,
-        evaluateSmartPlaylist,
+        countSmartPlaylist,
         SMART_RULE_FIELDS,
         type SmartPlaylist,
         type SmartPlaylistRule,
@@ -13,7 +13,7 @@
         type SmartSortBy,
     } from '$lib/stores/smartPlaylists';
     import Icon from '$lib/components/Icon.svelte';
-    import { portal } from '$lib/actions/portal';
+    import BaseModal from '$lib/components/ui/BaseModal.svelte';
 
     export let open = false;
     export let editing: SmartPlaylist | null = null;
@@ -27,8 +27,20 @@
     let sortDir: 'asc' | 'desc' = 'asc';
     let limitStr = '';
     let rules: SmartPlaylistRule[] = [];
+    let wasOpen = false;
+    let lastEditingId: string | null = null;
 
-    $: if (open) {
+    $: availableSourceTypes = (() => {
+        const set = new Set<string>(['local', 'subsonic', 'server', 'youtube-music', 'tidal', 'soundcloud', 'spotify']);
+        for (const t of $tracks) {
+            if (t.source_type) set.add(t.source_type);
+        }
+        return Array.from(set).sort();
+    })();
+
+    $: if (open && (!wasOpen || (editing?.id ?? null) !== lastEditingId)) {
+        wasOpen = true;
+        lastEditingId = editing?.id ?? null;
         if (editing) {
             name = editing.name;
             description = editing.description || '';
@@ -48,6 +60,9 @@
                 { id: `r_${Date.now()}`, field: 'genre', operator: 'contains', value: '' },
             ];
         }
+    } else if (!open && wasOpen) {
+        wasOpen = false;
+        lastEditingId = null;
     }
 
     function fieldKind(field: SmartRuleField): 'text' | 'number' | 'boolean' {
@@ -123,7 +138,7 @@
         updatedAt: 0,
     } satisfies SmartPlaylist;
 
-    $: previewCount = open ? evaluateSmartPlaylist(previewDraft, $tracks, $likedTrackIds).length : 0;
+    $: previewCount = open ? countSmartPlaylist(previewDraft, $tracks, $likedTrackIds) : 0;
 
     function handleSave() {
         if (!name.trim()) return;
@@ -158,25 +173,18 @@
     }
 </script>
 
-{#if open}
-    <div
-        class="sp-backdrop"
-        use:portal
-        role="presentation"
-        on:click|self={() => dispatch('close')}
-    >
-        <div class="sp-modal" role="dialog" aria-modal="true" aria-label="Smart Playlist Builder">
-            <div class="sp-header">
-                <div class="sp-title-row">
-                    <Icon name="sparkles" size={18} />
-                    <h2>{editing ? 'Edit Smart Playlist' : 'New Smart Playlist'}</h2>
-                </div>
-                <button class="icon-btn" on:click={() => dispatch('close')} aria-label="Close">
-                    <Icon name="x" size={18} />
-                </button>
-            </div>
+<BaseModal
+    {open}
+    maxWidth="620px"
+    ariaLabel="Smart Playlist Builder"
+    on:close={() => dispatch('close')}
+>
+    <div slot="header" class="sp-title-row">
+        <Icon name="sparkles" size={18} />
+        <h2>{editing ? 'Edit Smart Playlist' : 'New Smart Playlist'}</h2>
+    </div>
 
-            <div class="sp-body">
+    <div class="sp-body">
                 <div class="field-row">
                     <label for="sp-name">Playlist Name</label>
                     <input id="sp-name" type="text" placeholder="e.g. Late Night Jazz FLAC" bind:value={name} />
@@ -218,7 +226,12 @@
                             {#if kind !== 'boolean'}
                                 <input
                                     type={kind === 'number' ? 'number' : 'text'}
-                                    placeholder={kind === 'number' ? '0' : 'value...'}
+                                    list={rule.field === 'source_type' ? 'sp-source-types' : undefined}
+                                    placeholder={rule.field === 'source_type'
+                                        ? 'local, subsonic, tidal...'
+                                        : kind === 'number'
+                                          ? '0'
+                                          : 'value...'}
                                     bind:value={rule.value}
                                 />
                             {/if}
@@ -228,6 +241,12 @@
                             </button>
                         </div>
                     {/each}
+
+                    <datalist id="sp-source-types">
+                        {#each availableSourceTypes as src}
+                            <option value={src}></option>
+                        {/each}
+                    </datalist>
 
                     <button class="add-rule-btn" on:click={addRule}>
                         <Icon name="plus" size={14} />
@@ -244,7 +263,10 @@
                             <option value="album">Album</option>
                             <option value="year">Year</option>
                             <option value="duration">Duration</option>
+                            <option value="bitrate">Bitrate</option>
+                            <option value="source_type">Source</option>
                             <option value="date_added">Date Added</option>
+                            <option value="random">Random (Shuffle)</option>
                         </select>
                     </div>
                     <div class="field-col">
@@ -261,51 +283,16 @@
                 </div>
             </div>
 
-            <div class="sp-footer">
-                <button class="btn-secondary" on:click={() => dispatch('close')}>Cancel</button>
-                <button class="btn-primary" on:click={handleSave} disabled={!name.trim()}>
-                    <Icon name="check" size={15} />
-                    <span>{editing ? 'Save Changes' : 'Create Smart Playlist'}</span>
-                </button>
-            </div>
-        </div>
-    </div>
-{/if}
+    <svelte:fragment slot="footer">
+        <button class="btn-secondary" on:click={() => dispatch('close')}>Cancel</button>
+        <button class="btn-primary" on:click={handleSave} disabled={!name.trim()}>
+            <Icon name="check" size={15} />
+            <span>{editing ? 'Save Changes' : 'Create Smart Playlist'}</span>
+        </button>
+    </svelte:fragment>
+</BaseModal>
 
 <style>
-    .sp-backdrop {
-        position: fixed;
-        inset: 0;
-        background: var(--backdrop-modal, rgba(0, 0, 0, 0.6));
-        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
-        -webkit-backdrop-filter: var(--modal-backdrop-blur, blur(6px));
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 9500;
-        padding: 16px;
-    }
-
-    .sp-modal {
-        width: min(620px, 100%);
-        max-height: 88vh;
-        display: flex;
-        flex-direction: column;
-        background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
-        border-radius: 14px;
-        overflow: hidden;
-        color: var(--text-primary);
-    }
-
-    .sp-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 16px 20px;
-        border-bottom: 1px solid var(--border-color);
-    }
-
     .sp-title-row {
         display: flex;
         align-items: center;
@@ -320,8 +307,6 @@
     }
 
     .sp-body {
-        padding: 18px 20px;
-        overflow-y: auto;
         display: flex;
         flex-direction: column;
         gap: 14px;
@@ -399,14 +384,6 @@
         display: grid;
         grid-template-columns: 1fr 1fr 1fr;
         gap: 10px;
-    }
-
-    .sp-footer {
-        display: flex;
-        justify-content: flex-end;
-        gap: 10px;
-        padding: 14px 20px;
-        border-top: 1px solid var(--border-color);
     }
 
     .icon-btn {

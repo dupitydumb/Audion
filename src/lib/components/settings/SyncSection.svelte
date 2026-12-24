@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatDurationMs as formatTime } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
   import { syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openSubscribePortal } from "$lib/stores/sync";
   import { addToast } from "$lib/stores/toast";
@@ -8,6 +9,7 @@
   import Icon from "$lib/components/Icon.svelte";
 
   export let open: boolean = false;
+  $: void open;
   const dispatch = createEventDispatcher();
 
   let openingPortal = false;
@@ -29,15 +31,7 @@
   $: libraryProgress = isUnlimitedTier ? 100 : Math.min(($trackCount / 100) * 100, 100);
   $: playlistProgress = isUnlimitedTier ? 100 : Math.min(($playlists.length / 3) * 100, 100);
 
-  function formatTime(ms: number): string {
-    if (!ms || ms === 0) return "0s";
-    const seconds = Math.floor(ms / 1000);
-    if (seconds < 60) return `${seconds}s`;
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    if (remainingSeconds === 0) return `${minutes}m`;
-    return `${minutes}m ${remainingSeconds}s`;
-  }
+
 
   function formatLastSynced(isoString: string | null): string {
     if (!isoString) return $_('syncSection.notSyncedYet');

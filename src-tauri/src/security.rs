@@ -27,13 +27,12 @@ pub fn is_safe_path(path: &Path) -> Result<bool, String> {
         format!("Failed to canonicalize path {:?}: {}", path, e)
     })?;
 
-    // Get allowed directories from the static, or return true if not initialized
-    // (fallback for backward compatibility during transition)
+    // Fail closed if allowed directories have not been initialized
     let allowed = match ALLOWED_DIRS.get() {
-        Some(dirs) => dirs,
-        None => {
-            log::warn!("[SECURITY] Allowed directories not initialized, allowing operation");
-            return Ok(true);
+        Some(dirs) if !dirs.is_empty() => dirs,
+        _ => {
+            log::warn!("[SECURITY] Allowed directories not initialized; refusing path {:?}", path);
+            return Ok(false);
         }
     };
 

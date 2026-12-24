@@ -193,7 +193,7 @@ customArtworks.subscribe(() => {
 
 export async function updateMediaSessionMetadata(track: Track): Promise<void> {
     if (isNativeIosMediaManaged()) return;
-    if (!('mediaSession' in navigator)) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
 
     initMediaSessionHandlers();
 
@@ -241,7 +241,7 @@ export async function updateMediaSessionMetadata(track: Track): Promise<void> {
 
 export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'none'): void {
     if (isNativeIosMediaManaged()) return;
-    if (!('mediaSession' in navigator)) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
         navigator.mediaSession.playbackState = state;
     } catch (err) {
@@ -251,7 +251,7 @@ export function updateMediaSessionPlaybackState(state: 'playing' | 'paused' | 'n
 
 export function updateMediaSessionPosition(): void {
     if (isNativeIosMediaManaged()) return;
-    if (!('mediaSession' in navigator)) return;
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
 
     let dur = get(duration);
     let pos = get(currentTime);

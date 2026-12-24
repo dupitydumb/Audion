@@ -3,7 +3,8 @@
   import { currentTrack } from "$lib/stores/player";
   import { albumPalette, meshColors } from "$lib/stores/palette";
   import { resolveTrackCover } from "$lib/stores/library";
-  import { saveImageToGallery, type Track } from "$lib/api/tauri";
+  import type { Track } from "$lib/api/tauri";
+  import { copyShareCardImage, nativeShareCardImage, sanitizeCardFileNamePart, saveShareCardImage } from "$lib/shareCard/export";
   import { addToast } from "$lib/stores/toast";
   import { registerBackHandler } from "$lib/stores/mobile";
   import {
@@ -858,31 +859,22 @@
     ctx.fillText(truncateText(ctx, album ? `${artist} · ${album}` : artist, innerW), padX, subY);
   }
 
-  async function getCanvasBlob(): Promise<Blob | null> {
-    if (!canvas) return null;
-    return new Promise((resolve) => {
-      canvas.toBlob((blob) => resolve(blob), "image/png");
-    });
+  function getExportFileName(): string {
+    const cleanTitle = sanitizeCardFileNamePart(activeTrack?.title, "Song");
+    const cleanArtist = sanitizeCardFileNamePart(activeTrack?.artist, "Audion");
+    return `${cleanArtist} - ${cleanTitle}.png`;
   }
 
   async function copyToClipboard() {
     if (isCopying) return;
     isCopying = true;
     try {
-      const blob = await getCanvasBlob();
-      if (!blob) throw new Error("Canvas render failed");
-
-      if (navigator.clipboard && (window as any).ClipboardItem) {
-        await navigator.clipboard.write([
-          new (window as any).ClipboardItem({ "image/png": blob })
-        ]);
-        addToast("Song card copied to clipboard!", "success");
-      } else {
-        await saveImage();
-      }
-    } catch (err) {
-      console.error("[SongCard] Clipboard copy failed:", err);
-      await saveImage();
+      await copyShareCardImage({
+        canvas,
+        fileName: getExportFileName(),
+        cardLabel: "Song card",
+        logTag: "SongCard",
+      });
     } finally {
       isCopying = false;
     }
@@ -892,53 +884,28 @@
     if (isSaving || !canvas) return;
     isSaving = true;
     try {
-      const dataUrl = canvas.toDataURL("image/png");
-      const base64Data = dataUrl.split(",")[1];
-      const cleanTitle = (activeTrack?.title || "Song").replace(/[\\/:*?"<>|]/g, "_");
-      const cleanArtist = (activeTrack?.artist || "Audion").replace(/[\\/:*?"<>|]/g, "_");
-      const fileName = `${cleanArtist} - ${cleanTitle}.png`;
-
-      try {
-        await saveImageToGallery(base64Data, fileName);
-        addToast("Song card saved to gallery!", "success");
-      } catch (err) {
-        console.warn("[SongCard] Gallery save failed, falling back to download:", err);
-        const link = document.createElement("a");
-        link.download = fileName;
-        link.href = dataUrl;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        addToast("Song card downloaded!", "success");
-      }
-    } catch (err) {
-      console.error("[SongCard] Image export failed:", err);
-      addToast("Failed to export song card", "error");
+      await saveShareCardImage({
+        canvas,
+        fileName: getExportFileName(),
+        cardLabel: "Song card",
+        logTag: "SongCard",
+      });
     } finally {
       isSaving = false;
     }
   }
 
   async function nativeShare() {
-    try {
-      const blob = await getCanvasBlob();
-      if (!blob) return;
-      const file = new File([blob], "Audion_Song.png", { type: "image/png" });
-      const title = activeTrack?.title || "Song";
-      const artist = activeTrack?.artist || "";
-
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: artist ? `${title} — ${artist}` : title,
-          text: artist ? `Listening to ${title} by ${artist} on Audion` : `Listening to ${title} on Audion`,
-        });
-      } else {
-        await copyToClipboard();
-      }
-    } catch (err) {
-      console.warn("[SongCard] Native share aborted or failed:", err);
-    }
+    const title = activeTrack?.title || "Song";
+    const artist = activeTrack?.artist || "";
+    await nativeShareCardImage({
+      canvas,
+      shareFileName: "Audion_Song.png",
+      title: artist ? `${title} — ${artist}` : title,
+      text: artist ? `Listening to ${title} by ${artist} on Audion` : `Listening to ${title} on Audion`,
+      logTag: "SongCard",
+      fallbackCopy: copyToClipboard,
+    });
   }
 
   let unregisterBackHandler: (() => void) | null = null;

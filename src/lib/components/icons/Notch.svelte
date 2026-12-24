@@ -11,7 +11,7 @@
   width={size}
   height={size}
   viewBox="0 0 24 24"
-  fill="none"
+  {fill}
   stroke="currentColor"
   stroke-width={strokeWidth}
   stroke-linecap="round"

@@ -49,7 +49,7 @@ function makeTouchEvent(type: string, clientX: number, clientY: number, touchesC
 
 describe('longpress Svelte action', () => {
   beforeEach(() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   });
 
   afterEach(() => {

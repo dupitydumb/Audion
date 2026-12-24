@@ -213,7 +213,7 @@
     margin: 8px 0 16px;
   }
 
-  .loading-msg, .empty-msg {
+  .empty-msg {
     padding: 32px 0;
     color: var(--text-secondary);
     font-size: 0.875rem;
@@ -332,6 +332,7 @@
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
   }
 

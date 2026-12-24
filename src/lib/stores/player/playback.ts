@@ -1136,6 +1136,43 @@ export async function playTrack(
                 let playedViaNative = false;
                 let recordedNativeThrowFallback = false;
                 if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
+                    let refreshFallbackAttempted = false;
+                    const tryRefreshAndRetryNative = async () => {
+                        refreshFallbackAttempted = true;
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                            throw new Error('Session aborted during fallback');
+                        }
+                        // Fallback: refresh stream and try native once more
+                        console.warn('[Player] Native stream playback failed, refreshing stream for fallback');
+                        const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
+                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
+                            throw new Error('Session aborted during fallback');
+                        }
+                        if (!refreshed?.url) {
+                            throw new Error('Stream refresh returned no URL');
+                        }
+                        audioPath = refreshed.url;
+                        (track as any).stream_url = refreshed.url;
+                        if (refreshed.headers) {
+                            (track as any).stream_headers = refreshed.headers;
+                        }
+                        isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
+                        isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
+                        isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
+
+                        if (!isHttpStream || isManifestOrBlob || isNativeUnsupported) {
+                            throw new Error('Refreshed stream not suitable for native playback');
+                        }
+                        await _registerTrackStreamHeaders(audioPath, refreshed.headers);
+                        await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
+                        if (!(await configureNativePlaybackAfterStart())) {
+                            throw new Error('configureNativePlaybackAfterStart returned false on fallback');
+                        }
+                        _awaitingNativeStreamReady = true;
+                        playedViaNative = true;
+                        console.log('[Player] Unified native stream playback recovered on fallback:', track.title);
+                    };
+
                     // Use StreamFallbackManager for unified retry/fallback with exponential backoff
                     try {
                         await streamFallbackManager.tryWithFallback(
@@ -1154,49 +1191,29 @@ export async function playTrack(
                                 if (!(await configureNativePlaybackAfterStart())) {
                                     throw new Error('configureNativePlaybackAfterStart returned false');
                                 }
+                                _awaitingNativeStreamReady = true;
                                 playedViaNative = true;
                                 console.log('[Player] Unified native stream playback started:', track.title);
                             },
-                            async () => {
-                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
-                                    throw new Error('Session aborted during fallback');
-                                }
-                                // Fallback: refresh stream and try native once more
-                                console.warn('[Player] Native stream playback failed, refreshing stream for fallback');
-                                const refreshed = await _refreshStreamForNativeRetry(trackForPlugins, audioPath);
-                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) {
-                                    throw new Error('Session aborted during fallback');
-                                }
-                                if (!refreshed?.url) {
-                                    throw new Error('Stream refresh returned no URL');
-                                }
-                                audioPath = refreshed.url;
-                                (track as any).stream_url = refreshed.url;
-                                if (refreshed.headers) {
-                                    (track as any).stream_headers = refreshed.headers;
-                                }
-                                isHttpStream = audioPath.startsWith('http://') || audioPath.startsWith('https://');
-                                isManifestOrBlob = _isManifestOrBlobStream(audioPath, refreshed.meta?.format || trackForPlugins.format || track.format);
-                                isNativeUnsupported = _isNativeUnsupportedStream(audioPath);
-                                
-                                if (!isHttpStream || isManifestOrBlob || isNativeUnsupported) {
-                                    throw new Error('Refreshed stream not suitable for native playback');
-                                }
-                                await _registerTrackStreamHeaders(audioPath, refreshed.headers);
-                                await nativeAudioPlay(audioPath, track.id, resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null));
-                                if (!(await configureNativePlaybackAfterStart())) {
-                                    throw new Error('configureNativePlaybackAfterStart returned false on fallback');
-                                }
-                                playedViaNative = true;
-                                console.log('[Player] Unified native stream playback recovered on fallback:', track.title);
-                            },
+                            tryRefreshAndRetryNative,
                             loadAbort.signal
                         );
                     } catch (err) {
                         if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        console.warn('[Player] Native stream playback failed after all fallbacks, falling back to HTML5:', err);
-                        recordStreamFallback('native-throw', trackForPlugins, audioPath, String(err));
-                        recordedNativeThrowFallback = true;
+                        if (!refreshFallbackAttempted) {
+                            try {
+                                await tryRefreshAndRetryNative();
+                            } catch (retryErr) {
+                                if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                                console.warn('[Player] Native stream playback failed after all fallbacks, falling back to HTML5:', retryErr);
+                                recordStreamFallback('native-throw', trackForPlugins, audioPath, String(retryErr));
+                                recordedNativeThrowFallback = true;
+                            }
+                        } else {
+                            console.warn('[Player] Native stream playback failed after all fallbacks, falling back to HTML5:', err);
+                            recordStreamFallback('native-throw', trackForPlugins, audioPath, String(err));
+                            recordedNativeThrowFallback = true;
+                        }
                     }
                     if (playedViaNative && get(activeBackend) !== 'native') return;
                 }
@@ -1423,8 +1440,8 @@ export function playTracks(
     userQueueCount.set(0);
 
     playbackContext.set(context ?? null);
-    if (context) {
-        recordRecentPlayContext(context);
+    if (context && context.type !== 'library') {
+        recordRecentPlayContext({ ...context, type: context.type });
     }
 
     if (tracks.length === 0) {

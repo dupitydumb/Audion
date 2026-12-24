@@ -12,7 +12,7 @@ use rand;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tauri::{command, AppHandle, Emitter, State};
+use tauri::{command, AppHandle, Emitter, Manager, State};
 
 use crate::db::{self, Database};
 
@@ -63,6 +63,33 @@ pub async fn download_and_save_audio(
         .map_err(|e| format!("Security Error: {}", e))?;
     } else {
         return Err("Invalid path: No parent directory".to_string());
+    }
+
+    // Security: Confine download target to configured music folders, standard audio/download dirs, or app dirs
+    let mut allowed_roots: Vec<String> = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        db::queries::get_music_folders(&conn).unwrap_or_default()
+    };
+    if let Some(dir) = dirs::download_dir() {
+        allowed_roots.push(dir.to_string_lossy().to_string());
+    }
+    if let Some(dir) = dirs::audio_dir() {
+        allowed_roots.push(dir.to_string_lossy().to_string());
+    }
+    if let Ok(dir) = app.path().app_data_dir() {
+        allowed_roots.push(dir.to_string_lossy().to_string());
+    }
+    if let Ok(dir) = app.path().app_cache_dir() {
+        allowed_roots.push(dir.to_string_lossy().to_string());
+    }
+    if !allowed_roots
+        .iter()
+        .any(|root| super::library::path_is_within(&input.path, root))
+    {
+        return Err(
+            "Security Error: Download path must be inside a configured music folder, Downloads, Music, or app directory"
+                .to_string(),
+        );
     }
 
     // Debug: Log input values

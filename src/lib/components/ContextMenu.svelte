@@ -152,13 +152,15 @@
         role="presentation"
     >
         {#key $isMobile ? "mobile" : `${$contextMenu.x}-${$contextMenu.y}`}
-        <!-- svelte-ignore a11y-click-events-have-key-events -->
         <div
             class="context-menu"
             class:mobile-menu-sheet={$isMobile}
+            role="menu"
+            tabindex="-1"
             bind:this={menuElement}
             use:sheetDragDismiss={{ enabled: $isMobile, onClose: closeMenu }}
             on:click|stopPropagation
+            on:keydown|stopPropagation
             style={$isMobile
                 ? undefined
                 : `top: ${adjustedY}px; left: ${adjustedX}px;`}

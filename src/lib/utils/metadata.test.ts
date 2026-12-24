@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
     parseMetadataJson,
+    parseTrackMetadata,
+    buildExternalMetadataJson,
+    getTrackGenre,
+    getTrackYear,
     formatSampleRate,
     formatBitDepth,
     formatChannels,
@@ -8,6 +12,7 @@ import {
     formatAudioSpecPill,
     formatMetadataKey,
 } from './metadata';
+import type { Track } from '$lib/api/tauri';
 
 describe('metadata utils', () => {
     it('parses standard, custom, rating, lyrics, and _tech fields', () => {
@@ -60,5 +65,56 @@ describe('metadata utils', () => {
     it('handles empty or malformed JSON gracefully', () => {
         expect(parseMetadataJson(null).entries).toEqual([]);
         expect(parseMetadataJson('{bad json').rating).toBeNull();
+    });
+
+    it('normalizes lowercase and array plugin metadata keys for genre and year', () => {
+        const parsed = parseMetadataJson(
+            JSON.stringify({
+                genres: ['Indie Pop', 'Dream Pop'],
+                release_date: '2023-09-15',
+            }),
+        );
+        expect(parsed.genre).toBe('Indie Pop; Dream Pop');
+        expect(parsed.year).toBe('2023');
+
+        const parsedSingle = parseMetadataJson(
+            JSON.stringify({
+                genre: 'Electronic',
+                year: 2021,
+            }),
+        );
+        expect(parsedSingle.genre).toBe('Electronic');
+        expect(parsedSingle.year).toBe('2021');
+    });
+
+    it('falls back to track.genre and builds external metadata_json cleanly', () => {
+        const metadataJson = buildExternalMetadataJson({
+            genres: ['Synthwave', 'Retrowave'],
+            release_date: '2020-05-01',
+        });
+        expect(metadataJson).toBeTruthy();
+
+        const streamTrack = {
+            id: -42,
+            path: 'plugin://tidal/123',
+            title: 'Sunset',
+            artist: 'The Midnight',
+            album: 'Endless Summer',
+            track_number: 1,
+            duration: 240,
+            album_id: null,
+            genre: 'Synthwave',
+            metadata_json: metadataJson ?? null,
+        } as Track;
+
+        expect(getTrackGenre(streamTrack)).toBe('Synthwave; Retrowave');
+        expect(getTrackYear(streamTrack)).toBe('2020');
+
+        const genreOnlyTrack = {
+            ...streamTrack,
+            metadata_json: null,
+        } as Track;
+        expect(parseTrackMetadata(genreOnlyTrack).genre).toBe('Synthwave');
+        expect(getTrackGenre(genreOnlyTrack)).toBe('Synthwave');
     });
 });

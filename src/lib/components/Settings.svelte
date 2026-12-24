@@ -1873,7 +1873,6 @@
                         mobileSearchOpen = false;
                         activeTab = tab.id;
                       }}
-                      role="listitem"
                     >
                       <div class="mobile-category-icon-badge">
                         <Icon name={tab.icon} size={18} />

@@ -7,14 +7,50 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Normalize a filesystem path for cross-platform containment checks:
+/// strips Windows verbatim `\\?\` prefixes, normalizes separators to `/`,
+/// and folds ASCII case on Windows/UNC paths.
+pub(crate) fn normalize_fs_path_for_compare(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{}", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("\\\\?\\") {
+        rest.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    let is_windows = stripped.starts_with("\\\\")
+        || stripped.contains('\\')
+        || (stripped.len() >= 2
+            && stripped.as_bytes()[0].is_ascii_alphabetic()
+            && stripped.as_bytes()[1] == b':');
+    let mut norm = stripped.replace('\\', "/");
+    while norm.len() > 1 && norm.ends_with('/') {
+        norm.pop();
+    }
+    if is_windows {
+        norm.to_ascii_lowercase()
+    } else {
+        norm
+    }
+}
+
 /// true if path is folder itself or lives under it, matching on path separators
 pub(crate) fn path_is_within(path: &str, folder: &str) -> bool {
-    let folder = folder.trim_end_matches(['/', '\\']);
-    if path == folder {
+    let norm_path = normalize_fs_path_for_compare(path);
+    let norm_folder = normalize_fs_path_for_compare(folder);
+    if norm_folder.is_empty() {
+        return false;
+    }
+    if norm_path == norm_folder {
         return true;
     }
-    path.strip_prefix(folder)
-        .map(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+    if norm_folder == "/" {
+        return norm_path.starts_with('/');
+    }
+    norm_path
+        .strip_prefix(&norm_folder)
+        .map(|rest| rest.starts_with('/'))
         .unwrap_or(false)
 }
 use tauri::Emitter;
@@ -1404,6 +1440,10 @@ pub struct ExternalTrackInput {
     pub track_number: Option<i32>,
     pub disc_number: Option<i32>,
     pub musicbrainz_recording_id: Option<String>,
+    #[serde(default)]
+    pub genre: Option<String>,
+    #[serde(default)]
+    pub year: Option<serde_json::Value>,
     pub metadata_json: Option<String>,
 }
 
@@ -1441,6 +1481,39 @@ pub async fn add_external_track(
     let result = hasher.finalize();
     let content_hash = Some(format!("{:016x}", u64::from_be_bytes(result[..8].try_into().unwrap())));
 
+    // Merge top-level genre / year into metadata_json so TrackList, GenreBrowser, and MetadataModal display them
+    let merged_metadata_json = {
+        let mut map: serde_json::Map<String, serde_json::Value> = track
+            .metadata_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(s).ok())
+            .unwrap_or_default();
+
+        if let Some(g) = track.genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if !map.contains_key("Genre") && !map.contains_key("genre") {
+                map.insert("Genre".to_string(), serde_json::Value::String(g.to_string()));
+            }
+        }
+        if let Some(y_val) = track.year.as_ref() {
+            let y_str = match y_val {
+                serde_json::Value::String(s) => Some(s.trim().to_string()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            };
+            if let Some(y) = y_str.filter(|s| !s.is_empty()) {
+                if !map.contains_key("Year") && !map.contains_key("year") {
+                    map.insert("Year".to_string(), serde_json::Value::String(y));
+                }
+            }
+        }
+
+        if map.is_empty() {
+            track.metadata_json
+        } else {
+            serde_json::to_string(&map).ok().or(track.metadata_json)
+        }
+    };
+
     let track_insert = queries::TrackInsert {
         path,
         title: Some(track.title),
@@ -1460,7 +1533,7 @@ pub async fn add_external_track(
         content_hash,
         local_src: None,
         musicbrainz_recording_id: track.musicbrainz_recording_id,
-        metadata_json: track.metadata_json,
+        metadata_json: merged_metadata_json,
         file_id: None, // external/streamed track => no filesystem identity
         mtime: None,
         size: None,

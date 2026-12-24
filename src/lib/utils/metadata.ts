@@ -434,17 +434,38 @@ export function parseMetadataJson(rawJson: string | null | undefined): ParsedTra
     let lyrics: string | null = null;
     let tagPlayCount: number | null = null;
 
-    for (const [key, val] of Object.entries(obj)) {
-        if (key === '_tech' && val && typeof val === 'object' && !Array.isArray(val)) {
+    const KEY_ALIASES: Record<string, string> = {
+        genre: 'Genre',
+        genres: 'Genre',
+        year: 'Year',
+        release_date: 'ReleaseDate',
+        releaseDate: 'ReleaseDate',
+        recording_date: 'RecordingDate',
+        recordingDate: 'RecordingDate',
+        bpm: 'Bpm',
+        label: 'Label',
+        publisher: 'Publisher',
+        isrc: 'Isrc',
+        composer: 'Composer',
+        comment: 'Comment',
+        description: 'Description',
+        language: 'Language',
+        mood: 'Mood',
+    };
+
+    for (const [rawKey, val] of Object.entries(obj)) {
+        if (rawKey === '_tech' && val && typeof val === 'object' && !Array.isArray(val)) {
             tech = val as TrackAudioProperties;
             continue;
         }
-        if (key.startsWith('_')) continue;
+        if (rawKey.startsWith('_')) continue;
 
-        if (key === 'Rating') {
+        const key = KEY_ALIASES[rawKey] ?? rawKey;
+
+        if (key === 'Rating' || rawKey === 'rating') {
             rating = parseRatingValue(val);
             if (rating !== null) {
-                rawTags[key] = String(rating);
+                rawTags['Rating'] = String(rating);
             }
             continue;
         }
@@ -461,9 +482,16 @@ export function parseMetadataJson(rawJson: string | null | undefined): ParsedTra
                 ? val.trim()
                 : typeof val === 'number' || typeof val === 'boolean'
                   ? String(val)
-                  : '';
+                  : Array.isArray(val)
+                    ? val
+                          .map((item) => (typeof item === 'string' || typeof item === 'number' ? String(item).trim() : ''))
+                          .filter(Boolean)
+                          .join('; ')
+                    : '';
         if (!strVal) continue;
 
+        // If an alias maps to a canonical key already present, avoid duplicating entries
+        if (rawTags[key] && rawKey !== key) continue;
         rawTags[key] = strVal;
 
         if (key === 'Lyrics' || key === 'UnsyncLyrics') {
@@ -535,7 +563,94 @@ export function parseMetadataJson(rawJson: string | null | undefined): ParsedTra
 
 export function parseTrackMetadata(track: Track | null | undefined): ParsedTrackMetadata {
     if (!track) return EMPTY_PARSED;
-    return parseMetadataJson(track.metadata_json);
+    const parsed = parseMetadataJson(track.metadata_json);
+    const fallbackGenre = track.genre?.trim() || null;
+    if (!parsed.genre && fallbackGenre) {
+        const genreEntry: MetadataEntry = {
+            key: 'Genre',
+            label: KEY_LABELS.Genre,
+            value: fallbackGenre,
+            category: 'general',
+            isCustom: false,
+        };
+        const general = [...parsed.byCategory.general, genreEntry].sort((a, b) => {
+            const oa = KEY_ORDER[a.key] ?? 999;
+            const ob = KEY_ORDER[b.key] ?? 999;
+            if (oa !== ob) return oa - ob;
+            return a.label.localeCompare(b.label);
+        });
+        return {
+            ...parsed,
+            genre: fallbackGenre,
+            rawTags: { ...parsed.rawTags, Genre: fallbackGenre },
+            byCategory: { ...parsed.byCategory, general },
+            entries: [
+                ...general,
+                ...parsed.byCategory.credits,
+                ...parsed.byCategory.release,
+                ...parsed.byCategory.musical,
+                ...parsed.byCategory.identifiers,
+                ...parsed.byCategory.custom,
+            ],
+        };
+    }
+    return parsed;
+}
+
+export function normalizeGenreValue(genre?: string | string[] | null): string | null {
+    if (!genre) return null;
+    if (Array.isArray(genre)) {
+        const joined = genre.map((g) => String(g || '').trim()).filter(Boolean).join('; ');
+        return joined || null;
+    }
+    const trimmed = String(genre).trim();
+    return trimmed || null;
+}
+
+export function extractYearString(value?: string | number | null): string | null {
+    if (value == null) return null;
+    const match = String(value).match(/\b(\d{4})\b/);
+    return match ? match[1] : null;
+}
+
+export function buildExternalMetadataJson(input: {
+    metadata_json?: string | Record<string, unknown> | null;
+    genre?: string | string[] | null;
+    genres?: string[] | null;
+    year?: string | number | null;
+    release_date?: string | null;
+    releaseDate?: string | null;
+}): string | undefined {
+    let base: Record<string, unknown> = {};
+    if (typeof input.metadata_json === 'string' && input.metadata_json.trim()) {
+        try {
+            const parsed = JSON.parse(input.metadata_json);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+                base = { ...parsed };
+            }
+        } catch {
+            // ignore malformed metadata_json
+        }
+    } else if (input.metadata_json && typeof input.metadata_json === 'object' && !Array.isArray(input.metadata_json)) {
+        base = { ...input.metadata_json };
+    }
+
+    const genreStr = normalizeGenreValue(input.genre) ?? normalizeGenreValue(input.genres);
+    if (genreStr && !base.Genre && !base.genre) {
+        base.Genre = genreStr;
+    }
+
+    const releaseDate = (input.release_date || input.releaseDate || '').trim();
+    if (releaseDate && !base.ReleaseDate && !base.release_date) {
+        base.ReleaseDate = releaseDate;
+    }
+
+    const yearStr = extractYearString(input.year) ?? extractYearString(releaseDate);
+    if (yearStr && !base.Year && !base.year) {
+        base.Year = yearStr;
+    }
+
+    return Object.keys(base).length > 0 ? JSON.stringify(base) : undefined;
 }
 
 export function getTrackRating(track: Track | null | undefined): number | null {

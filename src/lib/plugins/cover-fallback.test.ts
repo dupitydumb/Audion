@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { get } from 'svelte/store';
 
-const { mockSettings, mockRuntime } = vi.hoisted(() => {
-  const { writable } = require('svelte/store') as typeof import('svelte/store');
+const { mockSettings, mockRuntime } = await vi.hoisted(async () => {
+  const { writable } = await import('svelte/store');
   return {
     mockSettings: writable({
       offlineMode: false,

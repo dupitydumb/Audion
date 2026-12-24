@@ -31,6 +31,9 @@ jobs:
       - name: Frontend Check (Svelte & TypeScript)
         run: npm run check
 
+      - name: Frontend Unit Tests (Vitest)
+        run: npm test
+
       - name: Cargo Check for Linux Target
         run: cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
 

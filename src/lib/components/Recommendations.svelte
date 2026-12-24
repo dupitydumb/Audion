@@ -316,7 +316,7 @@
         margin: 0;
     }
 
-    .state-card.error svg {
+    .state-card.error :global(svg) {
         color: var(--error-color);
     }
 

@@ -448,6 +448,7 @@
         on:click={handleCollapse}
     >
         <!-- Island Pill: single pure-black morphing shape (miniplayer.md §1) -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
             class="pill"
             class:notch={displayMode === "notch"}
@@ -1441,7 +1442,7 @@
         pointer-events: none;
         opacity: 0;
         transition: opacity 120ms ease;
-        z-index: 10001;
+        z-index: calc(var(--z-toast, 6000) + 100);
         border: 1px solid rgba(255, 255, 255, 0.1);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
     }

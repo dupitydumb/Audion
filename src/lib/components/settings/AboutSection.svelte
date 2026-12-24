@@ -15,6 +15,7 @@
   import { addToast } from "$lib/stores/toast";
 
   export let open: boolean = true;
+  $: void open;
   const dispatch = createEventDispatcher();
 
   let showUpdatePopup = false;

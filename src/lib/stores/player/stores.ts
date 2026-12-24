@@ -18,7 +18,7 @@ export const activeBackend = writable<ActiveBackend>('none');
 
 // Playback Context Tracking
 export interface PlaybackContext {
-    type: 'playlist' | 'album' | 'artist';
+    type: 'playlist' | 'album' | 'artist' | 'library';
     playlistId?: number;
     albumId?: number;
     artistName?: string;

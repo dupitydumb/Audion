@@ -204,38 +204,51 @@ export function scheduleStateSave(): void {
     }, 1000); // Debounce 1 second
 }
 
-// Subscribe to store changes for auto-save
-export function setupAutoSave(): void {
-    localVolume.subscribe(() => scheduleStateSave());
-    lyricsVisible.subscribe(() => scheduleStateSave());
-    // Trigger save on track change
-    currentTrack.subscribe(() => scheduleStateSave());
-    // Trigger save on shuffle/repeat toggle
-    shuffle.subscribe(() => scheduleStateSave());
-    repeat.subscribe(() => scheduleStateSave());
-    // Trigger save on queue changes (might be frequent for big adds, but debounced)
-    queue.subscribe(() => scheduleStateSave());
+let autoSaveCleanup: (() => void) | null = null;
 
-    // We do NOT subscribe to currentTime because it changes every ~16ms
-    // Instead, we rely on the debounced save from other events, 
-    // OR we should perhaps catch "pause" event? 
-    // Capturing exact second when closing app is hard without "beforeunload"
-    // But saving every time track changes or user pauses is good baseline.
-    // If user just closes app while playing, we might lose last X seconds of progress.
-    // We can add a periodic save if playing?
+export function teardownAutoSave(): void {
+    autoSaveCleanup?.();
+    autoSaveCleanup = null;
+}
 
-    // Save immediately when pausing or when the window/app is hidden/backgrounded
-    isPlaying.subscribe((playing) => {
-        if (!playing) scheduleStateSave();
-    });
-    isWindowHidden.subscribe((hidden) => {
-        if (hidden) savePersistedState();
-    });
+// Subscribe to store changes for auto-save (idempotent; tears down any prior handles)
+export function setupAutoSave(): () => void {
+    if (autoSaveCleanup) {
+        return autoSaveCleanup;
+    }
+
+    const unsubscribers = [
+        localVolume.subscribe(() => scheduleStateSave()),
+        lyricsVisible.subscribe(() => scheduleStateSave()),
+        currentTrack.subscribe(() => scheduleStateSave()),
+        shuffle.subscribe(() => scheduleStateSave()),
+        repeat.subscribe(() => scheduleStateSave()),
+        queue.subscribe(() => scheduleStateSave()),
+        isPlaying.subscribe((playing) => {
+            if (!playing) scheduleStateSave();
+        }),
+        isWindowHidden.subscribe((hidden) => {
+            if (hidden) savePersistedState();
+        }),
+    ];
 
     // Periodic progress save only while actively playing and visible
-    setInterval(() => {
+    const intervalId = setInterval(() => {
         if (get(isPlaying) && !get(isWindowHidden)) {
             scheduleStateSave();
         }
     }, 5000);
+
+    autoSaveCleanup = () => {
+        clearInterval(intervalId);
+        if (saveTimeout) {
+            clearTimeout(saveTimeout);
+            saveTimeout = null;
+        }
+        for (const unsub of unsubscribers) {
+            unsub();
+        }
+    };
+
+    return autoSaveCleanup;
 }

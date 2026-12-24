@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { formatBytes } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
   import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, openSubscribePortal, refreshSupporterStatus, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
   import { audioGetCacheStats, audioClearCache, audioSetCacheLimit, type AudioCacheStats } from "$lib/api/tauri";
@@ -94,13 +95,6 @@
     } finally {
       clearingCache = false;
     }
-  }
-
-  function formatBytes(bytes: number): string {
-    if (!bytes) return "0 B";
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
-    return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
   }
 
   async function handleRescanServer() {

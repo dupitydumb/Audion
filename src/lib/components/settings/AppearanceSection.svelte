@@ -57,6 +57,7 @@
   import { isTauri, convertFileSrc } from "$lib/api/tauri";
 
   export let open: boolean = false;
+  $: void open;
   export let advancedOpen: boolean = false;
   export let mobileSubpage: string | null = null;
   let customFontsOpen = false;
@@ -788,15 +789,16 @@
 
           {#if bgType === 'color'}
             <div class="bg-control-row" style="margin-top: 10px;">
-              <label class="token-label">{$_('settings.colorLabel')}</label>
-              <input type="color" value={bgColorValue} class="color-picker-input" on:input={e => setBgColor((e.target as HTMLInputElement).value)} />
+              <label class="token-label" for="bg-color-picker">{$_('settings.colorLabel')}</label>
+              <input id="bg-color-picker" type="color" value={bgColorValue} class="color-picker-input" on:input={e => setBgColor((e.target as HTMLInputElement).value)} />
             </div>
           {/if}
 
           {#if bgType === 'gradient'}
             <div style="margin-top: 10px;">
-              <label class="token-label">{$_('settings.gradientCss')}</label>
+              <label class="token-label" for="bg-gradient-css">{$_('settings.gradientCss')}</label>
               <textarea
+                id="bg-gradient-css"
                 class="gradient-input"
                 rows="2"
                 value={bgGradientValue}

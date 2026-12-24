@@ -196,6 +196,7 @@
     });
 </script>
 
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <nav
     class="bottom-nav"
     aria-label="Primary navigation"
@@ -423,7 +424,7 @@
         color: var(--accent-primary);
     }
 
-    .nav-icon {
+    .bottom-nav :global(.nav-icon) {
         display: block;
         width: 24px;
         height: 24px;

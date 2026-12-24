@@ -263,7 +263,7 @@ describe('Audio Playback Audit Mitigations (FE-01 .. FE-18)', () => {
             (globalThis as any).Audio = ControlledMockAudio;
             try {
                 const onEnded = vi.fn();
-                html5SetCallbacks({ onEnded, onPlayStateChange: vi.fn(), onDuration: vi.fn(), onError: vi.fn() });
+                html5SetCallbacks({ onEnded, onPlayStateChange: vi.fn(), onTimeUpdate: vi.fn(), onError: vi.fn() });
                 await html5Play('https://cdn.example.com/song.mp3', 0.7, 0, null);
                 const audio = ControlledMockAudio.instances[0];
 

@@ -19,7 +19,7 @@
         bottom: calc(var(--player-height, 96px) + var(--spacing-md));
         left: 50%;
         transform: translateX(-50%);
-        z-index: var(--z-toast, 1100);
+        z-index: var(--z-toast, 6000);
         display: flex;
         flex-direction: column-reverse;
         align-items: center;

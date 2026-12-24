@@ -250,7 +250,7 @@
   <div
     class="qr-dialog"
     class:mobile={$isMobile}
-    use:sheetDragDismiss={{ enabled: $isMobile, onDismiss: close }}
+    use:sheetDragDismiss={{ enabled: $isMobile, onClose: close }}
     role="dialog" use:modalLifecycle={{ trapFocus: true, restoreFocus: true }}
     aria-modal="true"
     aria-label={$_("transfer.scanQrTitle")}

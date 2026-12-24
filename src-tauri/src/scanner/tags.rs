@@ -118,11 +118,24 @@ pub fn parse_rating_stars(raw: &str, is_fmps: bool) -> Option<u8> {
 pub fn extract_genre_from_json(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
     let map = serde_json::from_str::<Map<String, Value>>(raw).ok()?;
-    map.get("Genre")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    for key in ["Genre", "genre", "genres"] {
+        if let Some(val) = map.get(key) {
+            if let Some(s) = val.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                return Some(s.to_string());
+            }
+            if let Some(arr) = val.as_array() {
+                let parts: Vec<&str> = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::trim))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !parts.is_empty() {
+                    return Some(parts.join("; "));
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Lookup a standard Lofty `ItemKey` by its canonical PascalCase name (matching `format!("{:?}", key)`).

@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { focusOnMount } from "$lib/actions/focusOnMount";
+    import { formatBytes } from "$lib/utils/format";
     import { generatePlaylistCover } from "$lib/utils/playlistCover";
     import { _ } from "svelte-i18n";
     import { onMount } from "svelte";
@@ -199,14 +201,6 @@
             // If it's streaming, it must have local_src
             return !!t.local_src;
         });
-
-    function formatBytes(bytes: number): string {
-        if (bytes === 0) return "0 B";
-        const k = 1024;
-        const sizes = ["B", "KB", "MB", "GB"];
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
-        return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-    }
 
     async function handleDownloadAll() {
         if (isDownloading) return;
@@ -632,7 +626,7 @@
                         on:keydown={handleKeyDown}
                         on:blur={handleRename}
                         class="edit-input"
-                        autofocus
+                        use:focusOnMount
                     />
                 {:else}
                     <div class="playlist-title-row">
@@ -1223,26 +1217,7 @@
         flex: 1 0 auto;
     }
 
-    .empty-state {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-        gap: var(--spacing-sm);
-        color: var(--text-subdued);
-        text-align: center;
-    }
 
-    .empty-state h3 {
-        font-size: 1.25rem;
-        font-weight: var(--font-weight-semibold);
-        color: var(--text-primary);
-    }
-
-    .empty-state p {
-        font-size: var(--font-size-base);
-    }
 
     .btn-secondary.downloaded {
         border-color: var(--accent-primary);

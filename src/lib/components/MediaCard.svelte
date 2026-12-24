@@ -404,7 +404,7 @@
     pointer-events: none;
     transition: opacity var(--transition-fast);
     box-shadow: var(--shadow-md);
-    z-index: 1000;
+    z-index: var(--z-sticky, 100);
   }
 
   .play-button:hover::after {
@@ -507,7 +507,7 @@
     pointer-events: none;
     transition: opacity var(--transition-fast);
     box-shadow: var(--shadow-md);
-    z-index: 1000;
+    z-index: var(--z-sticky, 100);
   }
 
   .pause-button-overlay:hover::after {

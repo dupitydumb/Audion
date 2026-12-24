@@ -1,11 +1,16 @@
 <script lang="ts">
-    import { tracks } from '$lib/stores/library';
+    import { tracks, loadPlaylists } from '$lib/stores/library';
     import { likedTrackIds } from '$lib/stores/liked';
-    import { smartPlaylists, evaluateSmartPlaylist } from '$lib/stores/smartPlaylists';
+    import { smartPlaylists, evaluateSmartPlaylist, isTrackOfflineReady } from '$lib/stores/smartPlaylists';
     import { playTracks, addToQueue } from '$lib/stores/player';
-    import { goToPlaylists } from '$lib/stores/view';
-    import { confirm } from '$lib/stores/dialogs';
+    import { appSettings } from '$lib/stores/settings';
+    import { goToPlaylists, goToPlaylistDetail } from '$lib/stores/view';
+    import { confirm, prompt } from '$lib/stores/dialogs';
     import { addToast } from '$lib/stores/toast';
+    import { createPlaylist } from '$lib/api/tauri';
+    import { addTracksListToPlaylist } from '$lib/menus/contextMenus';
+    import { canDownload, downloadTracks } from '$lib/services/downloadService';
+    import { shuffleArray } from '$lib/utils/folderTree';
     import TrackList from './track-list/TrackList.svelte';
     import SmartPlaylistModal from './SmartPlaylistModal.svelte';
     import Icon from '$lib/components/Icon.svelte';
@@ -14,17 +19,55 @@
     export let smartPlaylistId: string;
 
     let editOpen = false;
+    let savingStatic = false;
+    let downloadingUncached = false;
 
     $: playlist = $smartPlaylists.find((p) => p.id === smartPlaylistId) ?? null;
     $: matchedTracks = playlist ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds) : [];
+    $: downloadableTracks = matchedTracks.filter((t) => canDownload(t));
+    $: uncachedInOfflineCount = $appSettings.offlineMode
+        ? matchedTracks.filter((t) => !isTrackOfflineReady(t)).length
+        : 0;
 
     function handlePlay(shuffle = false) {
         if (!playlist || matchedTracks.length === 0) return;
-        const list = shuffle ? [...matchedTracks].sort(() => Math.random() - 0.5) : matchedTracks;
+        const list = shuffle ? shuffleArray(matchedTracks) : matchedTracks;
         playTracks(list, 0, {
             type: 'library',
             displayName: playlist.name,
         });
+    }
+
+    async function handleSaveAsStaticPlaylist() {
+        if (!playlist || matchedTracks.length === 0 || savingStatic) return;
+        const targetName = await prompt('Enter a name for the static playlist:', {
+            title: 'Save as Static Playlist',
+            initialValue: playlist.name,
+            confirmLabel: 'Create Playlist',
+        });
+        if (!targetName || !targetName.trim()) return;
+        savingStatic = true;
+        try {
+            const newId = await createPlaylist(targetName.trim());
+            await addTracksListToPlaylist(newId, matchedTracks, targetName.trim());
+            await loadPlaylists();
+            goToPlaylistDetail(newId, targetName.trim());
+        } catch (err) {
+            console.error('[SmartPlaylistDetail] Failed to save static playlist:', err);
+            addToast('Failed to create static playlist', 'error');
+        } finally {
+            savingStatic = false;
+        }
+    }
+
+    async function handleDownloadUncached() {
+        if (downloadableTracks.length === 0 || downloadingUncached) return;
+        downloadingUncached = true;
+        try {
+            await downloadTracks(downloadableTracks);
+        } finally {
+            downloadingUncached = false;
+        }
     }
 
     function handleQueue() {
@@ -102,6 +145,26 @@
                     <Icon name="queue-add" size={15} />
                     <span>Queue</span>
                 </button>
+                <button
+                    class="action-btn"
+                    on:click={handleSaveAsStaticPlaylist}
+                    disabled={matchedTracks.length === 0 || savingStatic}
+                    title="Create a regular playlist from the current matching tracks"
+                >
+                    <Icon name="playlist" size={14} />
+                    <span>{savingStatic ? 'Saving...' : 'Save as Playlist'}</span>
+                </button>
+                {#if downloadableTracks.length > 0 && !$appSettings.offlineMode}
+                    <button
+                        class="action-btn"
+                        on:click={handleDownloadUncached}
+                        disabled={downloadingUncached}
+                        title="Download uncached streaming tracks for offline playback"
+                    >
+                        <Icon name="download" size={14} />
+                        <span>Download ({downloadableTracks.length})</span>
+                    </button>
+                {/if}
                 {#if !playlist.builtin}
                     <button class="action-btn" on:click={() => (editOpen = true)}>
                         <Icon name="edit" size={14} />
@@ -114,6 +177,15 @@
                 {/if}
             </div>
         </div>
+
+        {#if uncachedInOfflineCount > 0}
+            <div class="offline-banner">
+                <Icon name="wifi-off" size={14} />
+                <span>
+                    Offline Mode active — {uncachedInOfflineCount} streaming track{uncachedInOfflineCount === 1 ? '' : 's'} in this playlist {uncachedInOfflineCount === 1 ? 'is' : 'are'} not cached locally.
+                </span>
+            </div>
+        {/if}
 
         <div class="track-wrap">
             <TrackList tracks={matchedTracks} showAlbum={true} />
@@ -226,6 +298,18 @@
         color: var(--text-secondary);
         font-size: 0.75rem;
         font-family: monospace;
+    }
+
+    .offline-banner {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 14px;
+        border-radius: 10px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+        font-size: 0.82rem;
     }
 
     .hero-actions {

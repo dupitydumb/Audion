@@ -24,6 +24,7 @@ import {
 } from '$lib/stores/ui';
 import { openLanTransferModal } from '$lib/stores/transfer';
 import type { Track, Album, Artist, Playlist } from '$lib/api/tauri';
+import { buildExternalMetadataJson, getTrackGenre, getTrackYear } from '$lib/utils/metadata';
 import type { PlaybackContext } from '$lib/stores/player';
 import {
     createPlaylist,
@@ -37,6 +38,8 @@ import {
     getPlaylistTracks,
     addExternalTrack,
     getTrackById,
+    scanFolder,
+    isTauri,
 } from '$lib/api/tauri';
 import { playTracks, playNext, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
 import { isUnsyncedSubsonicId } from '$lib/services/subsonic-track-mapper';
@@ -184,6 +187,14 @@ async function ensureTrackPersisted(track: Track): Promise<number> {
     if (track.id > 0 && !isUnsyncedSubsonicId(track.id)) return track.id;
     if (!track.source_type || !track.external_id) return track.id;
 
+    const genre = getTrackGenre(track) || undefined;
+    const year = getTrackYear(track) || undefined;
+    const metadata_json = buildExternalMetadataJson({
+        metadata_json: track.metadata_json,
+        genre: track.genre,
+        year,
+    });
+
     const dbId = await addExternalTrack({
         title: track.title || 'Unknown Title',
         artist: track.artist || 'Unknown Artist',
@@ -194,6 +205,9 @@ async function ensureTrackPersisted(track: Track): Promise<number> {
         external_id: track.external_id,
         track_number: track.track_number ?? undefined,
         disc_number: track.disc_number ?? undefined,
+        genre,
+        year,
+        metadata_json,
         stream_url: (track as any).stream_url || (track.path?.startsWith('http') ? track.path : undefined),
     });
 
@@ -330,12 +344,10 @@ function buildChangeCoverItem(
     };
 }
 
-function buildAddToPlaylistItem(
+export function buildAddToPlaylistMenuItems(
     t: Tfn,
     onSelect: (playlistId: number) => void,
-    // bulk callers pass a "(N)"-suffixed label. single-track callers omit it
-    label: string = t('contextMenu.addToPlaylist'),
-): ContextMenuItem {
+): ContextMenuItem[] {
     const createNewItem: ContextMenuItem = {
         label: t('contextMenu.createNewPlaylist', { default: 'New Playlist…' }),
         icon: 'plus',
@@ -373,12 +385,59 @@ function buildAddToPlaylistItem(
         action: () => onSelect(p.id),
     }));
 
+    return items.length > 0 ? [createNewItem, SEP, ...items] : [createNewItem];
+}
+
+export async function addTracksListToPlaylist(
+    playlistId: number,
+    tracks: Track[],
+    label?: string,
+): Promise<number> {
+    if (tracks.length === 0) {
+        addToast('No tracks available to add', 'info');
+        return 0;
+    }
+    const results = await Promise.allSettled(
+        tracks.map(async (track) => {
+            const dbId = await ensureTrackPersisted(track);
+            return addTrackToPlaylist(playlistId, dbId);
+        }),
+    );
+    const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+    if (succeeded > 0) {
+        adjustPlaylistTrackCount(playlistId, succeeded);
+        const playlistName = get(playlists).find((p) => p.id === playlistId)?.name;
+        const subject = label
+            ? `${succeeded} ${succeeded === 1 ? 'track' : 'tracks'} by ${label}`
+            : `${succeeded} ${succeeded === 1 ? 'track' : 'tracks'}`;
+        addToast(
+            playlistName ? `Added ${subject} to "${playlistName}"` : `Added ${subject} to playlist`,
+            'success',
+        );
+    }
+    const failed = results.length - succeeded;
+    if (failed > 0) {
+        console.error(
+            `[contextMenus] addTracksListToPlaylist: ${failed} of ${results.length} tracks failed to add`,
+            results.filter((r) => r.status === 'rejected'),
+        );
+        if (succeeded === 0) {
+            addToast('Failed to add tracks to playlist', 'error');
+        }
+    }
+    return succeeded;
+}
+
+function buildAddToPlaylistItem(
+    t: Tfn,
+    onSelect: (playlistId: number) => void,
+    // bulk callers pass a "(N)"-suffixed label. single-track callers omit it
+    label: string = t('contextMenu.addToPlaylist'),
+): ContextMenuItem {
     return {
         label,
         icon: 'list-music',
-        submenu: items.length > 0
-            ? [createNewItem, SEP, ...items]
-            : [createNewItem],
+        submenu: buildAddToPlaylistMenuItems(t, onSelect),
     };
 }
 
@@ -1132,7 +1191,7 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     addToast(`Downloading ${downloadableTargets.length} tracks...`, 'info');
                     try {
                         const result = await downloadTracks(downloadableTargets);
-                        addToast(`Downloaded ${result.success} of ${downloadableTargets.length} tracks`, result.failed > 0 ? 'warning' : 'success');
+                        addToast(`Downloaded ${result.success} of ${downloadableTargets.length} tracks`, result.failed.length > 0 ? 'warning' : 'success');
                     } catch (err) {
                         console.error('[contextMenus] downloadTracks failed:', err);
                         addToast('Failed to download selected tracks', 'error');
@@ -1423,26 +1482,10 @@ export function buildArtistContextMenu<A extends Artist | { name: string } = Art
     const addToPlaylistItem = buildAddToPlaylistItem(t, async (pid) => {
         try {
             const tracks = await loadArtistTracks();
-            if (tracks.length === 0) return;
-            const results = await Promise.allSettled(
-                tracks.map(async (track) => {
-                    const dbId = await ensureTrackPersisted(track);
-                    return addTrackToPlaylist(pid, dbId);
-                }),
-            );
-            const succeeded = results.filter((r) => r.status === 'fulfilled').length;
-            if (succeeded > 0) {
-                adjustPlaylistTrackCount(pid, succeeded);
-            }
-            const failed = results.length - succeeded;
-            if (failed > 0) {
-                console.error(
-                    `[contextMenus] addArtistToPlaylist: ${failed} of ${results.length} tracks failed to add`,
-                    results.filter((r) => r.status === 'rejected'),
-                );
-            }
+            await addTracksListToPlaylist(pid, tracks, artist.name);
         } catch (err) {
             console.error('[contextMenus] addArtistToPlaylist failed:', err);
+            addToast('Failed to add artist to playlist', 'error');
         }
     });
 
@@ -1675,4 +1718,104 @@ export function buildLikedSongsContextMenu(opts: LikedSongsMenuOptions): Context
         getTracks: async () => tracks,
         surface: opts.surface ?? 'library',
     });
+}
+
+export interface FolderMenuOptions {
+    name: string;
+    fsPath: string;
+    tracks: Track[];
+    onPlay: () => void;
+    onShuffle: () => void;
+    onAddToQueue: () => void;
+    onRescanned?: () => void;
+    t: (key: string, opts?: Record<string, unknown>) => string;
+}
+
+export function buildFolderContextMenu(opts: FolderMenuOptions): ContextMenuItem[] {
+    const { name, fsPath, tracks, onPlay, onShuffle, onAddToQueue, t } = opts;
+    const isEmpty = tracks.length === 0;
+    const allPlaylists = get(playlists);
+
+    const playlistSubmenu: ContextMenuItem[] = [
+        {
+            label: t('contextMenu.newPlaylist', { default: 'New Playlist...' }),
+            icon: 'plus',
+            action: async () => {
+                const plName = await prompt(
+                    t('playlists.enterName', { default: 'Enter playlist name:' }),
+                    {
+                        title: t('playlists.createNew', { default: 'Create Playlist' }),
+                        initialValue: name,
+                        confirmLabel: t('common.create', { default: 'Create' }),
+                    },
+                );
+                if (!plName || !plName.trim()) return;
+                try {
+                    const pid = await createPlaylist(plName.trim());
+                    await addTracksListToPlaylist(pid, tracks, plName.trim());
+                    await loadPlaylists();
+                } catch (err) {
+                    console.error('[FolderMenu] Create playlist failed:', err);
+                    addToast(t('playlists.createFailed', { default: 'Failed to create playlist' }), 'error');
+                }
+            },
+        },
+        ...(allPlaylists.length > 0 ? [SEP] : []),
+        ...allPlaylists.map((pl) => ({
+            label: pl.name,
+            icon: 'playlist',
+            action: async () => {
+                await addTracksListToPlaylist(pl.id, tracks, pl.name);
+            },
+        })),
+    ];
+
+    const items: ContextMenuItem[] = [
+        { label: t('contextMenu.play', { default: 'Play' }), icon: 'play', action: onPlay, disabled: isEmpty },
+        { label: t('common.shuffle', { default: 'Shuffle' }), icon: 'shuffle', action: onShuffle, disabled: isEmpty },
+        { label: t('contextMenu.addToQueue', { default: 'Add to Queue' }), icon: 'queue-add', action: onAddToQueue, disabled: isEmpty },
+        {
+            label: t('contextMenu.addToPlaylist', { default: 'Add to Playlist' }),
+            icon: 'playlist',
+            disabled: isEmpty,
+            submenu: playlistSubmenu,
+        },
+    ];
+
+    if (fsPath && isTauri()) {
+        items.push(
+            SEP,
+            {
+                label: t('folders.rescanFolder', { default: 'Rescan Folder' }),
+                icon: 'refresh',
+                action: async () => {
+                    try {
+                        addToast(t('folders.rescanning', { values: { name }, default: `Rescanning "${name}"...` }), 'info', 2000);
+                        await scanFolder(fsPath);
+                        await loadLibrary();
+                        opts.onRescanned?.();
+                        addToast(t('folders.rescanComplete', { values: { name }, default: `Rescanned "${name}"` }), 'success', 2500);
+                    } catch (err) {
+                        console.error('[FolderMenu] Rescan folder failed:', err);
+                        addToast(t('folders.rescanFailed', { default: 'Failed to rescan folder' }), 'error');
+                    }
+                },
+            },
+            {
+                label: t('folders.revealInFileManager', { default: 'Show in File Manager' }),
+                icon: 'folder',
+                action: async () => {
+                    try {
+                        const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
+                        await revealItemInDir(fsPath);
+                    } catch (err) {
+                        console.error('[FolderMenu] Reveal folder failed:', err);
+                        addToast(t('folders.revealFailed', { default: 'Could not open folder in file manager' }), 'error');
+                    }
+                },
+            },
+        );
+    }
+
+    return items;
 }

@@ -123,6 +123,49 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
     let extracted_genre = crate::scanner::tags::extract_genre_from_json(track.metadata_json.as_deref());
 
     if let Some(track_id) = existing_id {
+        // For non-local tracks (streaming/plugins/Subsonic), preserve existing SQLite-only enrichments
+        // (Rating, BPM, Label, Mood, custom tags, cover_url) instead of wiping metadata_json on re-sync.
+        let is_non_local = track
+            .source_type
+            .as_deref()
+            .map(|s| !s.is_empty() && !s.eq_ignore_ascii_case("local"))
+            .unwrap_or(false);
+
+        let merged_metadata_json: Option<String> = if is_non_local {
+            let existing_meta: Option<String> = conn
+                .query_row(
+                    "SELECT metadata_json FROM tracks WHERE id = ?1",
+                    [track_id],
+                    |r| r.get(0),
+                )
+                .ok()
+                .flatten();
+
+            match (existing_meta, track.metadata_json.as_deref()) {
+                (Some(existing_str), Some(incoming_str)) => {
+                    match (
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&existing_str),
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(incoming_str),
+                    ) {
+                        (Ok(mut existing_map), Ok(incoming_map)) => {
+                            for (k, v) in incoming_map {
+                                if k == "_tech" || !existing_map.contains_key(&k) {
+                                    existing_map.insert(k, v);
+                                }
+                            }
+                            serde_json::to_string(&existing_map).ok().or(Some(existing_str))
+                        }
+                        _ => Some(existing_str),
+                    }
+                }
+                (Some(existing_str), None) => Some(existing_str),
+                (None, Some(incoming_str)) => Some(incoming_str.to_string()),
+                (None, None) => None,
+            }
+        } else {
+            track.metadata_json.clone()
+        };
+
         // update existing track
         conn.execute(
             "UPDATE tracks SET
@@ -135,7 +178,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 format = ?7,
                 bitrate = ?8,
                 source_type = ?9,
-                cover_url = ?10,
+                cover_url = COALESCE(?10, cover_url),
                 external_id = ?11,
                 content_hash = ?12,
                 local_src = ?13,
@@ -165,7 +208,7 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 track_id, // Use existing ID
                 track.disc_number,
                 track.musicbrainz_recording_id,
-                track.metadata_json,
+                merged_metadata_json,
                 track.file_id,
                 track.mtime,
                 track.size,

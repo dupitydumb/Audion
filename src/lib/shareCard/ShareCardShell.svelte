@@ -57,13 +57,6 @@
 
   $: hasTextOverrides = fontId !== "inter" || textColor !== "auto";
 
-  function handleWindowKeydown(e: KeyboardEvent) {
-    if (open && e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    }
-  }
-
   function handleCustomColorInput(e: Event) {
     const val = (e.currentTarget as HTMLInputElement).value;
     if (val) onTextColorChange(val);
@@ -74,8 +67,6 @@
     onTextColorChange("auto");
   }
 </script>
-
-<svelte:window on:keydown={handleWindowKeydown} />
 
 {#if open}
   <div
@@ -91,7 +82,7 @@
       use:sheetDragDismiss={{ enabled: $isMobile, onClose }}
       in:responsiveModalInTransition
       out:responsiveModalOutTransition
-      role="dialog" use:modalLifecycle={{ trapFocus: false, restoreFocus: true }}
+      role="dialog" use:modalLifecycle={{ onEscape: onClose, trapFocus: false, restoreFocus: true }}
       aria-modal="true"
       aria-label={ariaLabel}
     >

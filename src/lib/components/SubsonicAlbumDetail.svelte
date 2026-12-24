@@ -89,7 +89,7 @@
     addToast(`Downloading ${tracks.length} tracks...`, 'info');
     try {
       const result = await downloadTracks(tracks);
-      addToast(`Downloaded ${result.success} of ${tracks.length} tracks`, result.failed > 0 ? 'warning' : 'success');
+      addToast(`Downloaded ${result.success} of ${tracks.length} tracks`, result.failed.length > 0 ? 'warning' : 'success');
     } catch (err) {
       console.error('[SubsonicAlbumDetail] downloadAlbum failed:', err);
       addToast('Failed to download album', 'error');
@@ -274,15 +274,6 @@
     line-height: 1.2;
   }
 
-  .meta-artist {
-    font-size: 0.9rem;
-    color: var(--text-secondary);
-    margin: 0 0 4px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
   .meta-info {
     font-size: 0.8rem;
     color: var(--text-secondary);
@@ -364,7 +355,7 @@
     flex-direction: column;
   }
 
-  .loading-msg, .empty-msg {
+  .empty-msg {
     padding: 32px 16px;
     color: var(--text-secondary);
     font-size: 0.875rem;
@@ -416,6 +407,7 @@
     white-space: normal;
     display: -webkit-box;
     -webkit-line-clamp: 2;
+    line-clamp: 2;
     -webkit-box-orient: vertical;
   }
 

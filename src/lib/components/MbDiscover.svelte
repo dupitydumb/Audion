@@ -26,9 +26,16 @@
     import { contextMenu } from "$lib/stores/ui";
     import { appSettings } from "$lib/stores/settings";
     import {
+        addTracksListToPlaylist,
+        buildAddToPlaylistMenuItems,
         buildAlbumContextMenu,
         buildArtistContextMenu,
     } from "$lib/menus/contextMenus";
+    import {
+        buildExternalMetadataJson,
+        extractYearString,
+        normalizeGenreValue,
+    } from "$lib/utils/metadata";
     import {
         goToArtistDetail,
         goToAlbumDetail,
@@ -178,6 +185,8 @@
         fallbackCover?: string,
         fallbackArtist?: string,
         silent = false,
+        fallbackYear?: string | number,
+        fallbackGenre?: string | string[],
     ) {
         const key = discoverTrackKey(track);
         if (savingId === key) return;
@@ -197,6 +206,22 @@
             const finalAlbum = track.album || fallbackAlbum || undefined;
             const finalCover = track.cover_url || fallbackCover || undefined;
             const finalArtist = track.artist || fallbackArtist || "Unknown Artist";
+            const finalGenre =
+                normalizeGenreValue(track.genre) ??
+                normalizeGenreValue(track.genres) ??
+                normalizeGenreValue(fallbackGenre) ??
+                undefined;
+            const finalYear =
+                extractYearString(track.year) ??
+                extractYearString(track.release_date ?? track.releaseDate) ??
+                extractYearString(fallbackYear) ??
+                undefined;
+            const metadataJson = buildExternalMetadataJson({
+                metadata_json: track.metadata_json,
+                genre: finalGenre,
+                year: finalYear,
+                release_date: track.release_date ?? track.releaseDate,
+            });
 
             const dbId = await addExternalTrack({
                 title: track.title,
@@ -208,6 +233,9 @@
                 external_id: track.external_id || track.id,
                 track_number: track.track_number ?? undefined,
                 disc_number: track.disc_number ?? undefined,
+                genre: finalGenre,
+                year: finalYear,
+                metadata_json: metadataJson,
                 stream_url: track.preview_url || undefined,
             });
 
@@ -225,6 +253,8 @@
                     fallbackAlbum,
                     fallbackCover,
                     fallbackArtist,
+                    fallbackYear,
+                    fallbackGenre,
                 );
                 addExternalTrackToLibrary({ ...libraryTrack, id: dbId });
             }
@@ -589,6 +619,8 @@
         fallbackAlbum?: string,
         fallbackCover?: string,
         fallbackArtist?: string,
+        fallbackYear?: string | number,
+        fallbackGenre?: string | string[],
     ): Track {
         let durationSec = track.duration || 0;
         if (durationSec > 10000) durationSec = Math.round(durationSec / 1000);
@@ -616,6 +648,23 @@
         const chosenArtist = track.artist || fallbackArtist || "Unknown Artist";
         const chosenAlbum = track.album || fallbackAlbum || "Unknown Album";
         const chosenCover = track.cover_url || fallbackCover || null;
+        const chosenGenre =
+            normalizeGenreValue(track.genre) ??
+            normalizeGenreValue(track.genres) ??
+            normalizeGenreValue(fallbackGenre) ??
+            null;
+        const chosenYear =
+            extractYearString(track.year) ??
+            extractYearString(track.release_date ?? track.releaseDate) ??
+            extractYearString(fallbackYear) ??
+            null;
+        const metadataJson =
+            buildExternalMetadataJson({
+                metadata_json: track.metadata_json,
+                genre: chosenGenre,
+                year: chosenYear,
+                release_date: track.release_date ?? track.releaseDate,
+            }) ?? null;
 
         return {
             id: safeId,
@@ -633,6 +682,8 @@
             external_id: track.external_id || track.id,
             cover_url: chosenCover,
             disc_number: track.disc_number ?? null,
+            genre: chosenGenre,
+            metadata_json: metadataJson,
             date_added: new Date().toISOString(),
         };
     }
@@ -678,6 +729,8 @@
             currentAlbumDetail?.title,
             currentAlbumDetail?.cover_url,
             currentAlbumDetail?.artist,
+            currentAlbumDetail?.year,
+            currentAlbumDetail?.genres,
         ),
     );
     $: nativeArtistTopTracks = (currentArtistDetail?.tracks || [])
@@ -688,8 +741,39 @@
                 t.album,
                 t.cover_url || currentArtistDetail?.avatar_url,
                 t.artist || currentArtistDetail?.name,
+                undefined,
+                currentArtistDetail?.genres,
             ),
         );
+
+    function openDiscoverArtistAddToPlaylist(e: MouseEvent) {
+        if (!currentArtistDetail?.tracks?.length) return;
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        const detail = currentArtistDetail;
+        const artistTracks = (detail.tracks ?? []).map((t) =>
+            toAudionTrack(
+                t,
+                t.album,
+                t.cover_url || detail.avatar_url,
+                t.artist || detail.name,
+                undefined,
+                detail.genres,
+            ),
+        );
+        contextMenu.set({
+            visible: true,
+            x: rect.left,
+            y: rect.bottom + 4,
+            items: buildAddToPlaylistMenuItems($_, async (pid) => {
+                try {
+                    await addTracksListToPlaylist(pid, artistTracks, detail.name);
+                } catch (err) {
+                    console.error("[Discover] addArtistToPlaylist failed:", err);
+                    addToast("Failed to add artist to playlist", "error");
+                }
+            }),
+        });
+    }
     $: nativeArtistDiscography = filteredDiscography.map((a) =>
         toNativeAlbum(a, currentArtistDetail?.name),
     );
@@ -1776,6 +1860,14 @@
                                             <span>Save All</span>
                                         {/if}
                                     </button>
+                                    <button
+                                        class="btn-secondary"
+                                        on:click|stopPropagation={openDiscoverArtistAddToPlaylist}
+                                        title={$_("contextMenu.addToPlaylist", { default: "Add to Playlist" })}
+                                    >
+                                        <Icon name="list-music" size={16} />
+                                        <span>{$_("contextMenu.addToPlaylist", { default: "Add to Playlist" })}</span>
+                                    </button>
                                 {/if}
                                 {#if isArtistInLibrary(currentArtistDetail.name)}
                                     <button
@@ -1993,7 +2085,7 @@
         box-shadow: 0 0 0 2px var(--accent-subtle);
     }
 
-    .search-icon {
+    .search-bar :global(.search-icon) {
         color: var(--text-secondary);
         flex-shrink: 0;
     }
@@ -2045,7 +2137,7 @@
         box-shadow: 0 0 0 2px var(--accent-subtle);
     }
 
-    .select-icon {
+    .provider-select-wrapper :global(.select-icon) {
         color: var(--accent-primary);
         margin-right: 6px;
         pointer-events: none;
@@ -2270,299 +2362,6 @@
     .view-all-link:hover,
     .filter-toggle-btn:hover {
         text-decoration: underline;
-    }
-
-    /* ── Song Table (Song > Album > Artist Navigation) ── */
-    .song-table {
-        display: flex;
-        flex-direction: column;
-        border: 1px solid var(--border-color);
-        border-radius: var(--radius-md);
-        background: var(--bg-elevated);
-        overflow: hidden;
-    }
-
-    .song-row {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 8px 14px;
-        border-bottom: 1px solid var(--border-color);
-        transition: background var(--transition-fast);
-        user-select: none;
-    }
-
-    .song-row:last-child {
-        border-bottom: none;
-    }
-
-    .song-row:hover {
-        background: var(--bg-highlight);
-    }
-
-    .song-row:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: -2px;
-        background: var(--bg-highlight);
-    }
-
-    .song-row.playing {
-        background: var(--accent-subtle);
-    }
-
-    .song-col-num {
-        width: 28px;
-        text-align: center;
-        font-size: var(--font-size-sm);
-        color: var(--text-subdued);
-    }
-
-    .song-col-play {
-        width: 32px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .play-icon-btn {
-        width: 30px;
-        height: 30px;
-        border-radius: 50%;
-        background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        color: var(--text-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        transition:
-            background var(--transition-fast),
-            transform var(--transition-fast);
-    }
-
-    .play-icon-btn:hover {
-        background: var(--accent-primary);
-        border-color: var(--accent-primary);
-        color: var(--text-on-accent, #000);
-        transform: scale(1.06);
-    }
-
-    .song-col-art {
-        width: 40px;
-        height: 40px;
-        border-radius: var(--radius-sm);
-        overflow: hidden;
-        flex-shrink: 0;
-        cursor: pointer;
-        background: none;
-        border: none;
-        padding: 0;
-        display: block;
-    }
-
-    .song-col-art:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 2px;
-    }
-
-    .song-col-art img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .art-placeholder {
-        width: 100%;
-        height: 100%;
-        background: var(--bg-surface);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--text-subdued);
-    }
-
-    .song-col-info {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-    }
-
-    .song-title {
-        font-size: var(--font-size-base);
-        font-weight: var(--font-weight-medium);
-        color: var(--text-primary);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .song-artist {
-        font-size: var(--font-size-sm);
-        color: var(--text-secondary);
-        text-align: left;
-    }
-
-    .link-btn {
-        background: none;
-        border: none;
-        padding: 0;
-        font-family: inherit;
-        color: var(--text-secondary);
-        cursor: pointer;
-        text-align: left;
-    }
-
-    .link-btn:hover {
-        color: var(--accent-primary);
-        text-decoration: underline;
-    }
-
-    .song-col-album {
-        flex: 0.8;
-        min-width: 0;
-        font-size: var(--font-size-sm);
-        color: var(--text-secondary);
-    }
-
-    .song-col-dur {
-        width: 50px;
-        text-align: right;
-        font-size: var(--font-size-sm);
-        color: var(--text-secondary);
-    }
-
-    /* ── Save-to-Library Heart Button ── */
-    .song-col-love {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 32px;
-        flex-shrink: 0;
-    }
-
-    .love-btn {
-        background: none;
-        border: none;
-        cursor: pointer;
-        color: var(--text-subdued);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 4px;
-        border-radius: var(--radius-sm);
-        transition: color var(--transition-fast), transform var(--transition-fast);
-        opacity: 0;
-    }
-
-    .song-row:hover .love-btn,
-    .song-row:focus-within .love-btn,
-    .love-btn:focus-visible {
-        opacity: 1;
-    }
-
-    .love-btn:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 1px;
-    }
-
-    .love-btn:hover {
-        color: var(--accent-primary);
-        transform: scale(1.2);
-    }
-
-    .love-btn.saved {
-        color: var(--accent-primary);
-        opacity: 1;
-    }
-
-    .truncate {
-        display: block;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-    .dim {
-        color: var(--text-subdued);
-    }
-
-    /* ── Card Grid ── */
-    .card-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-        gap: var(--spacing-lg);
-    }
-
-    .card-wrapper {
-        display: contents;
-    }
-
-    .card-wrapper > :global(*) {
-        cursor: pointer;
-    }
-
-    .release-cover {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--bg-surface);
-        color: var(--text-subdued);
-    }
-
-    .release-cover img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-    }
-
-    .artist-avatar {
-        width: 100%;
-        height: 100%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 2.5rem;
-        font-weight: var(--font-weight-bold);
-        color: var(--text-on-accent, #000);
-        background: linear-gradient(
-            135deg,
-            var(--accent-primary) 0%,
-            color-mix(in srgb, var(--accent-primary) 55%, var(--bg-elevated)) 100%
-        );
-    }
-
-    .artist-avatar img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        border-radius: 50%;
-    }
-
-    .card-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px;
-        margin-top: 4px;
-    }
-
-    .meta-chip {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 8px;
-        border-radius: var(--radius-sm);
-        font-size: var(--font-size-xs);
-        background: var(--bg-surface);
-        color: var(--text-secondary);
-    }
-
-    .type-chip {
-        background: var(--accent-subtle);
-        color: var(--accent-primary);
-        font-weight: var(--font-weight-semibold);
     }
 
     /* ── Detail Page (Album & Artist) ── */
@@ -2879,36 +2678,6 @@
         padding: 8px 10px;
     }
 
-    :global(html.layout-mobile) .song-col-play,
-    :global(html.layout-mobile) .song-col-love {
-        width: 44px;
-        min-width: 44px;
-    }
-
-    :global(html.layout-mobile) .play-icon-btn,
-    :global(html.layout-mobile) .love-btn {
-        opacity: 1;
-        min-width: 44px;
-        min-height: 44px;
-    }
-
-    :global(html.layout-mobile) .song-col-album,
-    :global(html.layout-mobile) .song-col-dur,
-    :global(html.layout-mobile) .song-col-num {
-        display: none;
-    }
-
-    :global(html.layout-mobile) .song-row {
-        gap: 8px;
-        min-height: 52px;
-        padding: 8px 10px;
-    }
-
-    :global(html.layout-mobile) .card-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
-    }
-
     :global(html.layout-mobile) .hero-header {
         flex-direction: column;
         align-items: stretch;
@@ -2966,13 +2735,6 @@
         min-height: 44px;
     }
 
-    @media (hover: none), (pointer: coarse) {
-        .play-icon-btn,
-        .love-btn {
-            opacity: 1;
-        }
-    }
-
     /* ── Focus-Visible for D-Pad & Keyboard ── */
     .tab:focus-visible {
         outline: 2px solid var(--accent-primary);
@@ -2986,17 +2748,11 @@
     .breadcrumb-item:focus-visible,
     .view-all-link:focus-visible,
     .filter-toggle-btn:focus-visible,
-    .link-btn:focus-visible,
     .artist-pill-btn:focus-visible,
     .clear-btn:focus-visible,
     .wiki-link:focus-visible {
         outline: 2px solid var(--accent-primary);
         outline-offset: 2px;
-    }
-
-    .play-icon-btn:focus-visible {
-        outline: 2px solid var(--accent-primary);
-        outline-offset: 1px;
     }
 
     /* ── Landscape Tablet & Smart TV Overrides ── */
@@ -3015,25 +2771,6 @@
     :global(html.layout-wide-mobile) .search-composite select,
     :global(html.layout-tv) .search-composite select {
         width: auto;
-    }
-
-    :global(html.layout-wide-mobile) .song-col-album,
-    :global(html.layout-wide-mobile) .song-col-dur,
-    :global(html.layout-wide-mobile) .song-col-num,
-    :global(html.layout-tv) .song-col-album,
-    :global(html.layout-tv) .song-col-dur,
-    :global(html.layout-tv) .song-col-num {
-        display: block;
-    }
-
-    :global(html.layout-wide-mobile) .card-grid {
-        grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-        gap: var(--spacing-md);
-    }
-
-    :global(html.layout-tv) .card-grid {
-        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-        gap: var(--spacing-lg);
     }
 
     :global(html.layout-wide-mobile) .hero-header,

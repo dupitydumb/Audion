@@ -732,7 +732,7 @@ fn parse_lrc_content(lrc: &str) -> Vec<LyricLineJson> {
     }
 
     // Sort by time
-    lyrics.sort_by(|a, b| a.time.partial_cmp(&b.time).unwrap());
+    lyrics.sort_by(|a, b| a.time.total_cmp(&b.time));
     lyrics
 }
 

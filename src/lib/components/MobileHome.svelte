@@ -1356,10 +1356,6 @@
         color: var(--text-secondary);
     }
 
-    .chip-icon.spinning :global(svg) {
-        animation: spin 0.85s linear infinite;
-    }
-
     .quick-chip:disabled {
         opacity: 0.55;
         cursor: wait;

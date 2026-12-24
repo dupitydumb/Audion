@@ -12,13 +12,15 @@ export interface AutoEqProfile {
     bands: EqualizerBand[];
 }
 
+let autoEqBandSeq = 0;
+
 function b(
     frequency: number,
     gain: number,
     q = 1.41,
     filterType: EqualizerBand['filterType'] = 'peaking',
 ): EqualizerBand {
-    return { frequency, gain, q, filterType, enabled: true };
+    return { id: `autoeq-${++autoEqBandSeq}`, frequency, gain, q, filterType, enabled: true };
 }
 
 /**
