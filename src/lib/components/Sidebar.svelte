@@ -603,6 +603,30 @@
         return 0;
     });
 
+    const SIDEBAR_PLAYLIST_LIMIT = 10;
+    let showAllSidebarPlaylists = false;
+
+    $: visibleSidebarPlaylists = (() => {
+        if (showAllSidebarPlaylists || sortedPlaylists.length <= SIDEBAR_PLAYLIST_LIMIT) {
+            return sortedPlaylists;
+        }
+        const mustShowIds = new Set<number>();
+        for (const pl of sortedPlaylists) {
+            if (isPinned("playlist", pl.id, $pinnedItems)) mustShowIds.add(pl.id);
+            if (currentPlaylistIdValue !== null && pl.id === currentPlaylistIdValue) mustShowIds.add(pl.id);
+            if ($currentView.type === "playlist-detail" && $currentView.id === pl.id) mustShowIds.add(pl.id);
+        }
+        const selected: typeof sortedPlaylists = [];
+        for (const pl of sortedPlaylists) {
+            if (mustShowIds.has(pl.id) || selected.length < SIDEBAR_PLAYLIST_LIMIT) {
+                selected.push(pl);
+            }
+        }
+        return selected;
+    })();
+
+    $: hiddenSidebarPlaylistCount = Math.max(0, sortedPlaylists.length - visibleSidebarPlaylists.length);
+
     function isActive(viewType: string): boolean {
         return (
             $currentView.type === viewType ||
@@ -929,7 +953,7 @@
                         <span class="nav-count">{$playlists.length}</span>
                     </button>
                 </li>
-                {#each sortedPlaylists as playlist (playlist.id)}
+                {#each visibleSidebarPlaylists as playlist (playlist.id)}
                     <li>
                         <button
                             class="nav-item playlist-item"
@@ -973,6 +997,8 @@
                                                 src={plCover}
                                                 alt=""
                                                 class="sidebar-playlist-art"
+                                                loading="lazy"
+                                                decoding="async"
                                                 on:load={() => clearImageFailed(plCover)}
                                                 on:error={() => markImageFailed(plCover)}
                                             />
@@ -981,6 +1007,8 @@
                                                 src={generateSvgCover(playlist.name || "Playlist", 512)}
                                                 alt=""
                                                 class="sidebar-playlist-art"
+                                                loading="lazy"
+                                                decoding="async"
                                             />
                                         {/if}
                                     {:else if playlist.cover_url}
@@ -990,6 +1018,8 @@
                                                 src={plCover}
                                                 alt=""
                                                 class="sidebar-playlist-art"
+                                                loading="lazy"
+                                                decoding="async"
                                                 on:load={() => clearImageFailed(plCover)}
                                                 on:error={() => markImageFailed(plCover)}
                                             />
@@ -998,6 +1028,8 @@
                                                 src={generateSvgCover(playlist.name || "Playlist", 512)}
                                                 alt=""
                                                 class="sidebar-playlist-art"
+                                                loading="lazy"
+                                                decoding="async"
                                             />
                                         {/if}
                                     {:else}
@@ -1026,6 +1058,26 @@
                         </button>
                     </li>
                 {/each}
+                {#if hiddenSidebarPlaylistCount > 0 || (showAllSidebarPlaylists && sortedPlaylists.length > SIDEBAR_PLAYLIST_LIMIT)}
+                    <li>
+                        <button
+                            type="button"
+                            class="nav-item playlist-toggle-btn"
+                            on:click={() => (showAllSidebarPlaylists = !showAllSidebarPlaylists)}
+                            aria-expanded={showAllSidebarPlaylists}
+                        >
+                            <Icon name={showAllSidebarPlaylists ? "chevron-up" : "chevron-down"} size={18} />
+                            <span>
+                                {showAllSidebarPlaylists
+                                    ? $_("sidebar.showLess", { default: "Show less" })
+                                    : $_("sidebar.showMorePlaylists", {
+                                          values: { count: hiddenSidebarPlaylistCount },
+                                          default: `Show ${hiddenSidebarPlaylistCount} more`,
+                                      })}
+                            </span>
+                        </button>
+                    </li>
+                {/if}
             </ul>
         </section>
 
@@ -1719,5 +1771,13 @@
         width: 100%;
         height: 100%;
         object-fit: cover;
+    }
+    .playlist-toggle-btn {
+        color: var(--text-secondary);
+        font-size: 0.84rem;
+        font-weight: 500;
+    }
+    .playlist-toggle-btn:hover {
+        color: var(--text-primary);
     }
 </style>
