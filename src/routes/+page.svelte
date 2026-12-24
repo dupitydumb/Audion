@@ -8,16 +8,18 @@
   import PlayerBar from "$lib/components/PlayerBar.svelte";
   import LyricsPanel from "$lib/components/LyricsPanel.svelte";
   import RightInspectorDock from "$lib/components/inspector/RightInspectorDock.svelte";
-  import FullScreenPlayer from "$lib/components/fullscreen/FullScreenPlayer.svelte";
+  import LazyComponent from "$lib/components/common/LazyComponent.svelte";
   import ContextMenu from "$lib/components/ContextMenu.svelte";
-  import LanTransferModal from "$lib/components/LanTransferModal.svelte";
-  import BatchMetadataModal from "$lib/components/BatchMetadataModal.svelte";
-  import { initLanTransferListeners, closeLanTransferModal } from "$lib/stores/transfer";
+  import { initLanTransferListeners, closeLanTransferModal, lanTransferModal } from "$lib/stores/transfer";
   import QueuePanel from "$lib/components/QueuePanel.svelte";
-  import MiniPlayer from "$lib/components/MiniPlayer.svelte";
   import KeyboardShortcuts from "$lib/components/KeyboardShortcuts.svelte";
   import KeyboardShortcutsHelp from "$lib/components/KeyboardShortcutsHelp.svelte";
-  import StatsWrapped from "$lib/components/StatsWrapped.svelte";
+  const loadFullScreenPlayer = () => import("$lib/components/fullscreen/FullScreenPlayer.svelte");
+  const loadLanTransferModal = () => import("$lib/components/LanTransferModal.svelte");
+  const loadBatchMetadataModal = () => import("$lib/components/BatchMetadataModal.svelte");
+  const loadMiniPlayer = () => import("$lib/components/MiniPlayer.svelte");
+  const loadStatsWrapped = () => import("$lib/components/StatsWrapped.svelte");
+  const loadPluginUpdateDialog = () => import("$lib/components/PluginUpdateDialog.svelte");
   import ErrorBoundary from "$lib/components/ErrorBoundary.svelte";
 
   import { loadLibrary, loadPlaylists, getTrackByIdSync } from "$lib/stores/library";
@@ -33,6 +35,7 @@
   import { theme } from "$lib/stores/theme";
   import {
     isMiniPlayer,
+    isFullScreen,
     withViewTransition,
     isStatsWrappedOpen,
     appBootTransitionActive,
@@ -48,11 +51,12 @@
   import { appSettings } from "$lib/stores/settings";
   import { isMobile } from "$lib/stores/mobile";
   import MobileBottomNav from "$lib/components/MobileBottomNav.svelte";
-  import PluginUpdateDialog from "$lib/components/PluginUpdateDialog.svelte";
   import PluginDrawer from "$lib/components/PluginDrawer.svelte";
 
   let isLoading = true;
   let notInTauri = false;
+  let fullScreenMounted = false;
+  $: if ($isFullScreen) fullScreenMounted = true;
 
   function handleContextMenu(e: MouseEvent) {
     if (!$appSettings.developerMode) {
@@ -234,7 +238,7 @@
   {:else}
     {#if $isMiniPlayer}
       <ErrorBoundary label="mini player">
-        <MiniPlayer />
+        <LazyComponent cacheKey="MiniPlayer" loader={loadMiniPlayer} />
       </ErrorBoundary>
     {:else if $isMobile}
       <!-- ========= MOBILE LAYOUT (Spotify-like) ========= -->
@@ -247,7 +251,7 @@
       <MobileBottomNav />
 
       <ErrorBoundary modal label="full screen player" onClose={closeFullScreen}>
-        <FullScreenPlayer />
+        {#if fullScreenMounted}<LazyComponent cacheKey="FullScreenPlayer" loader={loadFullScreenPlayer} />{/if}
       </ErrorBoundary>
       <ErrorBoundary
         modal
@@ -273,7 +277,7 @@
           <RightInspectorDock />
         </ErrorBoundary>
         <ErrorBoundary modal label="full screen player" onClose={closeFullScreen}>
-          <FullScreenPlayer />
+          {#if fullScreenMounted}<LazyComponent cacheKey="FullScreenPlayer" loader={loadFullScreenPlayer} />{/if}
         </ErrorBoundary>
         <ErrorBoundary
           modal
@@ -296,28 +300,36 @@
       </ErrorBoundary>
       <ToastContainer />
       <ErrorBoundary modal label="LAN transfer" onClose={closeLanTransferModal}>
-        <LanTransferModal />
+        {#if $lanTransferModal.open}<LazyComponent cacheKey="LanTransferModal" loader={loadLanTransferModal} />{/if}
       </ErrorBoundary>
       <ErrorBoundary modal label="batch metadata" onClose={closeBatchMetadataModal}>
-        <BatchMetadataModal
-          open={$batchMetadataModal.open}
-          selectedTracks={$batchMetadataModal.tracks}
-          on:close={closeBatchMetadataModal}
-        />
+        {#if $batchMetadataModal.open}
+          <LazyComponent
+            cacheKey="BatchMetadataModal"
+            loader={loadBatchMetadataModal}
+            props={{ open: $batchMetadataModal.open, selectedTracks: $batchMetadataModal.tracks }}
+            on:close={closeBatchMetadataModal}
+          />
+        {/if}
       </ErrorBoundary>
       {#if $pluginStore.pendingUpdates.length > 0}
         <ErrorBoundary modal label="plugin updates" onClose={() => pluginStore.clearPendingUpdates()}>
-          <PluginUpdateDialog
+          <LazyComponent
+            cacheKey="PluginUpdateDialog"
+            loader={loadPluginUpdateDialog}
             on:close={() => pluginStore.clearPendingUpdates()}
           />
         </ErrorBoundary>
       {/if}
 
       <ErrorBoundary modal label="recap" onClose={() => isStatsWrappedOpen.set(false)}>
-        <StatsWrapped
-          show={$isStatsWrappedOpen}
-          onClose={() => isStatsWrappedOpen.set(false)}
-        />
+        {#if $isStatsWrappedOpen}
+          <LazyComponent
+            cacheKey="StatsWrapped"
+            loader={loadStatsWrapped}
+            props={{ show: $isStatsWrappedOpen, onClose: () => isStatsWrappedOpen.set(false) }}
+          />
+        {/if}
       </ErrorBoundary>
     {/if}
   {/if}

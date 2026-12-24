@@ -71,18 +71,21 @@
   import { pluginStore } from "$lib/stores/plugin-store";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import PromptDialog from "$lib/components/PromptDialog.svelte";
-  import StatsForNerdsModal from "$lib/components/StatsForNerdsModal.svelte";
-  import SongCardModal from "$lib/components/SongCardModal.svelte";
-  import CollectionCardModal from "$lib/components/CollectionCardModal.svelte";
-  import EntityInfoModal from "$lib/components/EntityInfoModal.svelte";
+  import LazyComponent from "$lib/components/common/LazyComponent.svelte";
+  import { showLoginModal } from "$lib/stores/sync";
+  const loadStatsForNerdsModal = () => import("$lib/components/StatsForNerdsModal.svelte");
+  const loadSongCardModal = () => import("$lib/components/SongCardModal.svelte");
+  const loadCollectionCardModal = () => import("$lib/components/CollectionCardModal.svelte");
+  const loadEntityInfoModal = () => import("$lib/components/EntityInfoModal.svelte");
+  const loadLoginModal = () => import("$lib/components/LoginModal.svelte");
+  const loadSkinStudioModal = () => import("$lib/components/settings/SkinStudioModal.svelte");
   import ErrorBoundary from "$lib/components/ErrorBoundary.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
   import LinuxResizeHandles from "$lib/components/LinuxResizeHandles.svelte";
   import ProgressiveScanStatus from "$lib/components/ProgressiveScanStatus.svelte";
   import SyncProgressOverlay from "$lib/components/SyncProgressOverlay.svelte";
   import TrialStatusStrip from "$lib/components/TrialStatusStrip.svelte";
-  import LoginModal from "$lib/components/LoginModal.svelte";
-  import SkinStudioModal from "$lib/components/settings/SkinStudioModal.svelte";
+
   import { initSync, destroySync } from "$lib/stores/sync";
   import { initSubsonic } from "$lib/stores/subsonic";
   import { browser } from "$app/environment";
@@ -555,8 +558,8 @@
 <ProgressiveScanStatus />
 <SyncProgressOverlay />
 <TrialStatusStrip />
-<LoginModal />
-<SkinStudioModal />
+{#if $showLoginModal}<LazyComponent cacheKey="LoginModal" loader={loadLoginModal} />{/if}
+{#if $isSkinStudioOpen}<LazyComponent cacheKey="SkinStudioModal" loader={loadSkinStudioModal} />{/if}
 
 {#if showMigrationBanner}
   <div class="migration-banner" class:with-titlebar={$useDesktopTitleBar && !$isMiniPlayer}>
@@ -627,18 +630,42 @@
   </ErrorBoundary>
 {/if}
 
-<ErrorBoundary modal label="stats modal" onClose={() => isStatsForNerdsOpen.set(false)}>
-  <StatsForNerdsModal open={$isStatsForNerdsOpen} onClose={() => isStatsForNerdsOpen.set(false)} />
-</ErrorBoundary>
-<ErrorBoundary modal label="share song modal" onClose={closeShareSongModal}>
-  <SongCardModal open={$shareSongTrack !== null} track={$shareSongTrack} onClose={closeShareSongModal} />
-</ErrorBoundary>
-<ErrorBoundary modal label="share collection modal" onClose={closeShareCollectionModal}>
-  <CollectionCardModal target={$shareCollectionTarget} onClose={closeShareCollectionModal} />
-</ErrorBoundary>
-<ErrorBoundary modal label="entity info modal" onClose={closeEntityInfoModal}>
-  <EntityInfoModal target={$entityInfoTarget} onClose={closeEntityInfoModal} />
-</ErrorBoundary>
+{#if $isStatsForNerdsOpen}
+  <ErrorBoundary modal label="stats modal" onClose={() => isStatsForNerdsOpen.set(false)}>
+    <LazyComponent
+      cacheKey="StatsForNerdsModal"
+      loader={loadStatsForNerdsModal}
+      props={{ open: $isStatsForNerdsOpen, onClose: () => isStatsForNerdsOpen.set(false) }}
+    />
+  </ErrorBoundary>
+{/if}
+{#if $shareSongTrack !== null}
+  <ErrorBoundary modal label="share song modal" onClose={closeShareSongModal}>
+    <LazyComponent
+      cacheKey="SongCardModal"
+      loader={loadSongCardModal}
+      props={{ open: true, track: $shareSongTrack, onClose: closeShareSongModal }}
+    />
+  </ErrorBoundary>
+{/if}
+{#if $shareCollectionTarget !== null}
+  <ErrorBoundary modal label="share collection modal" onClose={closeShareCollectionModal}>
+    <LazyComponent
+      cacheKey="CollectionCardModal"
+      loader={loadCollectionCardModal}
+      props={{ target: $shareCollectionTarget, onClose: closeShareCollectionModal }}
+    />
+  </ErrorBoundary>
+{/if}
+{#if $entityInfoTarget !== null}
+  <ErrorBoundary modal label="entity info modal" onClose={closeEntityInfoModal}>
+    <LazyComponent
+      cacheKey="EntityInfoModal"
+      loader={loadEntityInfoModal}
+      props={{ target: $entityInfoTarget, onClose: closeEntityInfoModal }}
+    />
+  </ErrorBoundary>
+{/if}
 {/if}
 
 <style>

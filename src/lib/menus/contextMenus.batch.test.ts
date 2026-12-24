@@ -59,8 +59,8 @@ describe('Batch Edit Metadata context menu integration', () => {
         expect(cmSrc).toContain('openBatchMetadataModal(artistTracks)');
         expect(cmSrc).toContain('openBatchMetadataModal(editable)');
 
-        expect(pageSrc).toContain('import BatchMetadataModal from "$lib/components/BatchMetadataModal.svelte"');
-        expect(pageSrc).toContain('open={$batchMetadataModal.open}');
-        expect(pageSrc).toContain('selectedTracks={$batchMetadataModal.tracks}');
+        expect(pageSrc).toContain('import("$lib/components/BatchMetadataModal.svelte")');
+        expect(pageSrc).toContain('open: $batchMetadataModal.open');
+        expect(pageSrc).toContain('selectedTracks: $batchMetadataModal.tracks');
     });
 });

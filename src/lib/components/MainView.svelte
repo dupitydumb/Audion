@@ -53,17 +53,18 @@
     import MultiSelectTrackView from "./MultiSelectTrackView.svelte";
     import SearchResults from "./SearchResults.svelte";
 
-    import PluginManager from "./PluginManager.svelte";
-    import Settings from "./Settings.svelte";
-    import Recommendations from "./Recommendations.svelte";
-    import MbDiscover from "./MbDiscover.svelte";
-    import SubsonicHome from "./SubsonicHome.svelte";
-    import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
-    import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
-    import FolderBrowser from "./FolderBrowser.svelte";
-    import GenreBrowser from "./GenreBrowser.svelte";
-    import SmartPlaylistDetail from "./SmartPlaylistDetail.svelte";
-    import RadioBrowser from "./RadioBrowser.svelte";
+    import LazyComponent from "./common/LazyComponent.svelte";
+    const loadPluginManager = () => import("./PluginManager.svelte");
+    const loadSettings = () => import("./Settings.svelte");
+    const loadRecommendations = () => import("./Recommendations.svelte");
+    const loadMbDiscover = () => import("./MbDiscover.svelte");
+    const loadSubsonicHome = () => import("./SubsonicHome.svelte");
+    const loadSubsonicAlbumDetail = () => import("./SubsonicAlbumDetail.svelte");
+    const loadSubsonicArtistDetail = () => import("./SubsonicArtistDetail.svelte");
+    const loadFolderBrowser = () => import("./FolderBrowser.svelte");
+    const loadGenreBrowser = () => import("./GenreBrowser.svelte");
+    const loadSmartPlaylistDetail = () => import("./SmartPlaylistDetail.svelte");
+    const loadRadioBrowser = () => import("./RadioBrowser.svelte");
     import { appSettings } from "$lib/stores/settings";
     $: if ($currentView.type === "radio" && !$appSettings.radioEnabled) {
         goToHome();
@@ -1266,11 +1267,11 @@
                     </div>
                 {:else if $currentView.type === "plugins"}
                     <div class="view-container no-padding">
-                        <PluginManager />
+                        <LazyComponent cacheKey="PluginManager" loader={loadPluginManager} />
                     </div>
                 {:else if $currentView.type === "settings"}
                     <div class="view-container no-padding">
-                        <Settings />
+                        <LazyComponent cacheKey="Settings" loader={loadSettings} />
                     </div>
                 {:else if $currentView.type === "home"}
                     <div class="view-container no-padding">
@@ -1286,39 +1287,39 @@
                     </div>
                 {:else if $currentView.type === "listenbrainz"}
                     <div class="view-container no-padding">
-                        <Recommendations />
+                        <LazyComponent cacheKey="Recommendations" loader={loadRecommendations} />
                     </div>
                 {:else if $currentView.type === "discover"}
                     <div class="view-container no-padding">
-                        <MbDiscover />
+                        <LazyComponent cacheKey="MbDiscover" loader={loadMbDiscover} />
                     </div>
                 {:else if $currentView.type === "subsonic"}
                     <div class="view-container no-padding">
-                        <SubsonicHome />
+                        <LazyComponent cacheKey="SubsonicHome" loader={loadSubsonicHome} />
                     </div>
                 {:else if $currentView.type === "subsonic-album"}
                     <div class="view-container no-padding">
-                        <SubsonicAlbumDetail id={$currentView.subsonicId ?? ''} name={$currentView.subsonicName ?? ''} />
+                        <LazyComponent cacheKey="SubsonicAlbumDetail" loader={loadSubsonicAlbumDetail} props={{ id: $currentView.subsonicId ?? '', name: $currentView.subsonicName ?? '' }} />
                     </div>
                 {:else if $currentView.type === "subsonic-artist"}
                     <div class="view-container no-padding">
-                        <SubsonicArtistDetail id={$currentView.subsonicId ?? ''} name={$currentView.subsonicName ?? ''} />
+                        <LazyComponent cacheKey="SubsonicArtistDetail" loader={loadSubsonicArtistDetail} props={{ id: $currentView.subsonicId ?? '', name: $currentView.subsonicName ?? '' }} />
                     </div>
                 {:else if $currentView.type === "folders"}
                     <div class="view-container no-padding">
-                        <FolderBrowser />
+                        <LazyComponent cacheKey="FolderBrowser" loader={loadFolderBrowser} />
                     </div>
                 {:else if $currentView.type === "genres"}
                     <div class="view-container no-padding">
-                        <GenreBrowser />
+                        <LazyComponent cacheKey="GenreBrowser" loader={loadGenreBrowser} />
                     </div>
                 {:else if $currentView.type === "smart-playlist-detail" && $currentView.smartPlaylistId}
                     <div class="view-container no-padding">
-                        <SmartPlaylistDetail smartPlaylistId={$currentView.smartPlaylistId} />
+                        <LazyComponent cacheKey="SmartPlaylistDetail" loader={loadSmartPlaylistDetail} props={{ smartPlaylistId: $currentView.smartPlaylistId }} />
                     </div>
                 {:else if $currentView.type === "radio" && $appSettings.radioEnabled}
                     <div class="view-container no-padding">
-                        <RadioBrowser />
+                        <LazyComponent cacheKey="RadioBrowser" loader={loadRadioBrowser} />
                     </div>
                 {:else}
                     <div class="view-container">
