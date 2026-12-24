@@ -1,8 +1,12 @@
 <script lang="ts">
+    import { _ } from 'svelte-i18n';
     import { tracks } from '$lib/stores/library';
     import { playTracks, addToQueue } from '$lib/stores/player';
     import { extractTrackYear } from '$lib/stores/smartPlaylists';
     import { addToast } from '$lib/stores/toast';
+    import { contextMenu } from '$lib/stores/ui';
+    import { generatePlaylistCover } from '$lib/utils/playlistCover';
+    import MediaCard from './MediaCard.svelte';
     import TrackList from './track-list/TrackList.svelte';
     import Icon from '$lib/components/Icon.svelte';
     import EmptyState from './EmptyState.svelte';
@@ -17,13 +21,6 @@
         key: string;
         label: string;
         tracks: Track[];
-        color: string;
-    }
-
-    function bucketColor(label: string): string {
-        let h = 0;
-        for (let i = 0; i < label.length; i++) h = (h << 5) - h + label.charCodeAt(i);
-        return `hsl(${Math.abs(h) % 360} 42% 28%)`;
     }
 
     $: genreBuckets = mode !== 'genres' ? [] : (() => {
@@ -44,7 +41,7 @@
             }
         }
         return Array.from(map.entries())
-            .map(([key, list]): Bucket => ({ key, label: key, tracks: list, color: bucketColor(key) }))
+            .map(([key, list]): Bucket => ({ key, label: key, tracks: list }))
             .sort((a, b) => b.tracks.length - a.tracks.length || a.label.localeCompare(b.label));
     })();
 
@@ -58,7 +55,7 @@
             map.set(key, list);
         }
         return Array.from(map.entries())
-            .map(([key, list]): Bucket => ({ key, label: key, tracks: list, color: bucketColor(key) }))
+            .map(([key, list]): Bucket => ({ key, label: key, tracks: list }))
             .sort((a, b) => {
                 if (a.key === 'Unknown Year') return 1;
                 if (b.key === 'Unknown Year') return -1;
@@ -94,6 +91,32 @@
         addToQueue(bucket.tracks);
         addToast(`Added ${bucket.tracks.length} tracks from ${bucket.label} to queue`, 'success');
     }
+
+    function handleBucketContextMenu(bucket: Bucket, e: MouseEvent) {
+        e.preventDefault();
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: [
+                {
+                    label: $_('common.play', { default: 'Play' }),
+                    icon: 'play',
+                    action: () => playBucket(bucket, false),
+                },
+                {
+                    label: $_('common.shuffle', { default: 'Shuffle' }),
+                    icon: 'shuffle',
+                    action: () => playBucket(bucket, true),
+                },
+                {
+                    label: $_('common.addToQueue', { default: 'Add to Queue' }),
+                    icon: 'queue-add',
+                    action: () => queueBucket(bucket),
+                },
+            ],
+        });
+    }
 </script>
 
 <div class="genre-browser">
@@ -104,8 +127,18 @@
                     <Icon name="arrow-left" size={16} />
                     <span>All {mode === 'genres' ? 'Genres' : 'Years'}</span>
                 </button>
-                <h1>{currentBucket.label}</h1>
-                <span class="subtitle">{currentBucket.tracks.length} track{currentBucket.tracks.length === 1 ? '' : 's'}</span>
+                <img
+                    class="detail-cover"
+                    src={generatePlaylistCover(currentBucket.label, { seed: `${mode}:${currentBucket.key}`, size: 256 })}
+                    alt={currentBucket.label}
+                />
+                <div class="detail-title-wrap">
+                    <h1>{currentBucket.label}</h1>
+                    <span class="subtitle">
+                        {currentBucket.tracks.length}
+                        {currentBucket.tracks.length === 1 ? $_('common.song', { default: 'song' }) : $_('common.songs', { default: 'songs' })}
+                    </span>
+                </div>
             {:else}
                 <h1>Genres & Years</h1>
                 <div class="mode-pills" role="tablist">
@@ -117,7 +150,7 @@
                         aria-selected={mode === 'genres'}
                     >
                         <Icon name="tag" size={14} />
-                        <span>Genres ({genreBuckets.length})</span>
+                        <span>{mode === 'genres' ? `Genres (${genreBuckets.length})` : 'Genres'}</span>
                     </button>
                     <button
                         class="mode-pill"
@@ -127,7 +160,7 @@
                         aria-selected={mode === 'years'}
                     >
                         <Icon name="clock" size={14} />
-                        <span>Years ({yearBuckets.length})</span>
+                        <span>{mode === 'years' ? `Years (${yearBuckets.length})` : 'Years'}</span>
                     </button>
                 </div>
             {/if}
@@ -174,25 +207,30 @@
     {:else}
         <div class="bucket-grid">
             {#each activeBuckets as bucket (bucket.key)}
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <div
-                    class="bucket-card"
-                    style="--bucket-bg: {bucket.color}"
-                    role="button"
-                    tabindex="0"
-                    on:click={() => (selectedBucket = bucket.key)}
-                    on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedBucket = bucket.key; } }}
+                    class="bucket-card-slot"
+                    on:contextmenu={(e) => handleBucketContextMenu(bucket, e)}
                 >
-                    <div class="bucket-body">
-                        <span class="bucket-title">{bucket.label}</span>
-                        <span class="bucket-count">{bucket.tracks.length} track{bucket.tracks.length === 1 ? '' : 's'}</span>
-                    </div>
-                    <button
-                        class="bucket-play"
-                        title="Play {bucket.label}"
-                        on:click|stopPropagation={() => playBucket(bucket, false)}
+                    <MediaCard
+                        playTooltip={`Play ${bucket.label}`}
+                        resumeTooltip={`Resume ${bucket.label}`}
+                        pauseTooltip={$_('common.pause', { default: 'Pause' })}
+                        ariaLabel={bucket.label}
+                        primaryText={bucket.label}
+                        secondaryText={`${bucket.tracks.length} ${bucket.tracks.length === 1 ? $_('common.song', { default: 'song' }) : $_('common.songs', { default: 'songs' })}`}
+                        on:click={() => (selectedBucket = bucket.key)}
+                        on:play={() => playBucket(bucket, false)}
                     >
-                        <Icon name="play" size={15} />
-                    </button>
+                        <svelte:fragment slot="cover">
+                            <img
+                                src={generatePlaylistCover(bucket.label, { seed: `${mode}:${bucket.key}`, size: 512 })}
+                                alt={bucket.label}
+                                loading="lazy"
+                                decoding="async"
+                            />
+                        </svelte:fragment>
+                    </MediaCard>
                 </div>
             {/each}
         </div>
@@ -208,6 +246,7 @@
         padding: 16px 24px 24px;
         gap: 18px;
         overflow-y: auto;
+        overflow-x: hidden;
     }
 
     .browser-header {
@@ -216,6 +255,7 @@
         justify-content: space-between;
         gap: 12px;
         flex-wrap: wrap;
+        flex-shrink: 0;
     }
 
     .header-left {
@@ -230,6 +270,21 @@
         font-size: 1.6rem;
         font-weight: 700;
         color: var(--text-primary);
+    }
+
+    .detail-cover {
+        width: 56px;
+        height: 56px;
+        border-radius: var(--radius-sm, 8px);
+        object-fit: cover;
+        box-shadow: var(--shadow-md);
+        flex-shrink: 0;
+    }
+
+    .detail-title-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
     }
 
     .subtitle {
@@ -327,67 +382,14 @@
 
     .bucket-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-        gap: 12px;
+        grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+        gap: 24px;
     }
 
-    .bucket-card {
-        content-visibility: auto;
-        contain-intrinsic-size: 185px 92px;
-        position: relative;
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        min-height: 92px;
-        padding: 14px 16px;
-        border-radius: 12px;
-        background: linear-gradient(135deg, var(--bucket-bg), rgba(18, 18, 22, 0.92));
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        cursor: pointer;
-        transition: transform 0.15s ease, border-color 0.15s ease;
-    }
-
-    .bucket-card:hover {
-        transform: translateY(-2px);
-        border-color: rgba(255, 255, 255, 0.25);
-    }
-
-    .bucket-body {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
+    .bucket-card-slot {
         min-width: 0;
-    }
-
-    .bucket-title {
-        font-size: 1rem;
-        font-weight: 700;
-        color: #fff;
-        word-break: break-word;
-    }
-
-    .bucket-count {
-        font-size: 0.78rem;
-        color: rgba(255, 255, 255, 0.75);
-    }
-
-    .bucket-play {
-        width: 34px;
-        height: 34px;
-        border-radius: 50%;
-        border: none;
-        background: rgba(0, 0, 0, 0.45);
-        color: #fff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        flex-shrink: 0;
-    }
-
-    .bucket-play:hover {
-        background: var(--accent-primary);
-        color: var(--text-on-accent, #ffffff);
+        content-visibility: auto;
+        contain-intrinsic-size: 180px 260px;
     }
 
     .track-wrap {
@@ -395,12 +397,22 @@
         min-height: 0;
     }
 
+    :global(html.layout-mobile) .bucket-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+    }
+
+    :global(html.layout-mobile) .bucket-card-slot {
+        contain-intrinsic-size: 150px 210px;
+    }
+
     @media (max-width: 768px) {
         .genre-browser {
             padding: 12px 14px 96px;
         }
         .bucket-grid {
-            grid-template-columns: repeat(2, 1fr);
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
         }
     }
 </style>
