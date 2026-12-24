@@ -11,6 +11,7 @@
     import { isMobile, registerBackHandler } from "$lib/stores/mobile";
     import { searchQuery, clearSearch } from "$lib/stores/search";
     import Icon from "$lib/components/Icon.svelte";
+    import BatchMetadataModal from "./BatchMetadataModal.svelte";
 
     export let playlistId: number;
 
@@ -18,6 +19,8 @@
     $: selectedCount = $multiSelect.selectedTrackIds.size;
 
     let isAdding = false;
+    let batchEditOpen = false;
+    $: selectedTrackObjects = $allTracks.filter((t) => $multiSelect.selectedTrackIds.has(t.id));
 
     // Mobile search for filtering tracks
     let filterInput = '';
@@ -217,6 +220,15 @@
             <div class="action-buttons">
                 <button 
                     class="btn-secondary" 
+                    on:click={() => (batchEditOpen = true)}
+                    disabled={selectedCount === 0 || isAdding}
+                    title="Batch edit tags or auto-organize files for selected tracks"
+                >
+                    <Icon name="tag" size={16} />
+                    Batch Edit / Organize
+                </button>
+                <button 
+                    class="btn-secondary" 
                     on:click={handleCancel}
                     disabled={isAdding}
                 >
@@ -239,6 +251,12 @@
         </div>
     </div>
     {/if}
+
+    <BatchMetadataModal
+        open={batchEditOpen}
+        selectedTracks={selectedTrackObjects}
+        on:close={() => (batchEditOpen = false)}
+    />
 
     <!-- Mobile: floating add button -->
     {#if $isMobile}

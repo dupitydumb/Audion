@@ -1,0 +1,152 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { get } from 'svelte/store';
+import type { Track } from '$lib/api/tauri';
+
+function makeLocalStorage() {
+    const data = new Map<string, string>();
+    return {
+        get length() { return data.size; },
+        key(i: number) { return Array.from(data.keys())[i] ?? null; },
+        getItem(k: string) { return data.has(k) ? data.get(k)! : null; },
+        setItem(k: string, v: string) { data.set(k, String(v)); },
+        removeItem(k: string) { data.delete(k); },
+        clear() { data.clear(); },
+    };
+}
+
+function makeTrack(overrides: Partial<Track> & { id: number; path: string }): Track {
+    return {
+        title: `Track ${overrides.id}`,
+        artist: 'Default Artist',
+        album: 'Default Album',
+        track_number: 1,
+        duration: 210,
+        album_id: 1,
+        format: 'mp3',
+        bitrate: 320,
+        source_type: 'local',
+        genre: 'Electronic',
+        date_added: '2026-01-01T00:00:00Z',
+        metadata_json: JSON.stringify({ year: 2024 }),
+        ...overrides,
+    };
+}
+
+describe('smartPlaylists store & rule evaluation (Wave 1)', () => {
+    beforeEach(() => {
+        vi.resetModules();
+        const ls = makeLocalStorage();
+        vi.stubGlobal('window', { localStorage: ls });
+        vi.stubGlobal('localStorage', ls);
+    });
+
+    it('extracts track years from numeric, string, and ISO dates and handles malformed JSON', async () => {
+        const { extractTrackYear } = await import('./smartPlaylists');
+
+        expect(extractTrackYear(makeTrack({ id: 1, path: '/a.flac', metadata_json: JSON.stringify({ year: 1997 }) }))).toBe(1997);
+        expect(extractTrackYear(makeTrack({ id: 2, path: '/b.flac', metadata_json: JSON.stringify({ date: '2022-05-14' }) }))).toBe(2022);
+        expect(extractTrackYear(makeTrack({ id: 3, path: '/c.flac', metadata_json: JSON.stringify({ originaldate: 'Recorded 1979' }) }))).toBe(1979);
+        expect(extractTrackYear(makeTrack({ id: 4, path: '/d.flac', metadata_json: '{bad-json' }))).toBeNull();
+        expect(extractTrackYear(makeTrack({ id: 5, path: '/e.flac', metadata_json: null }))).toBeNull();
+    });
+
+    it('detects lossless tracks from format or file extension', async () => {
+        const { isTrackLossless } = await import('./smartPlaylists');
+
+        expect(isTrackLossless(makeTrack({ id: 1, path: '/a.bin', format: 'FLAC' }))).toBe(true);
+        expect(isTrackLossless(makeTrack({ id: 2, path: '/b.wav', format: null }))).toBe(true);
+        expect(isTrackLossless(makeTrack({ id: 3, path: '/c.alac', format: '' }))).toBe(true);
+        expect(isTrackLossless(makeTrack({ id: 4, path: '/d.mp3', format: 'mp3' }))).toBe(false);
+        expect(isTrackLossless(makeTrack({ id: 5, path: '/e.opus', format: 'opus' }))).toBe(false);
+    });
+
+    it('evaluates text, numeric, boolean rules with matchMode all/any, sorting, and limit', async () => {
+        const { evaluateSmartPlaylist, BUILTIN_SMART_PLAYLISTS } = await import('./smartPlaylists');
+
+        const library: Track[] = [
+            makeTrack({ id: 1, path: '/Music/Jazz/a.flac', title: 'Blue', artist: 'Miles', genre: 'Jazz', format: 'flac', duration: 720, bitrate: 1050, date_added: '2026-03-01', metadata_json: JSON.stringify({ year: 1959 }) }),
+            makeTrack({ id: 2, path: '/Music/Rock/b.mp3', title: 'Alpha', artist: 'Zeppelin', genre: 'Rock', format: 'mp3', duration: 150, bitrate: 320, date_added: '2026-04-01', metadata_json: JSON.stringify({ year: 1971 }) }),
+            makeTrack({ id: 3, path: '/Music/Jazz/c.wav', title: 'Gamma', artist: 'Coltrane', genre: 'Jazz', format: 'wav', duration: 90, bitrate: 1411, date_added: '2026-02-01', metadata_json: JSON.stringify({ year: 1965 }) }),
+            makeTrack({ id: 4, path: '/Music/Ambient/d.opus', title: 'Delta', artist: 'Eno', genre: 'Ambient', format: 'opus', duration: 900, bitrate: 160, date_added: '2026-05-01', metadata_json: JSON.stringify({ year: 1978 }) }),
+        ];
+        const liked = new Set([1, 2]);
+
+        // Built-in: Liked Lossless -> only track 1
+        const likedLossless = BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-liked-lossless')!;
+        expect(evaluateSmartPlaylist(likedLossless, library, liked).map((t) => t.id)).toEqual([1]);
+
+        // Built-in: Long Tracks (>= 600s) sorted desc by duration -> [4, 1]
+        const longMixes = BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-long-mixes')!;
+        expect(evaluateSmartPlaylist(longMixes, library, liked).map((t) => t.id)).toEqual([4, 1]);
+
+        // Built-in: Quick Hits (> 30s and <= 180s) sorted asc by title -> [2 (Alpha), 3 (Gamma)]
+        const quickHits = BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-quick-hits')!;
+        expect(evaluateSmartPlaylist(quickHits, library, liked).map((t) => t.id)).toEqual([2, 3]);
+
+        // Custom OR rule: genre equals Ambient OR year < 1960, sorted by year asc, limit 1
+        const customOr = {
+            id: 'sp_test',
+            name: 'Custom OR',
+            matchMode: 'any' as const,
+            rules: [
+                { id: 'r1', field: 'genre' as const, operator: 'equals' as const, value: 'ambient' },
+                { id: 'r2', field: 'year' as const, operator: 'lt' as const, value: '1960' },
+            ],
+            sortBy: 'year' as const,
+            sortDir: 'asc' as const,
+            limit: 1,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        expect(evaluateSmartPlaylist(customOr, library, liked).map((t) => t.id)).toEqual([1]);
+
+        // Custom AND rule: path contains /Jazz/ AND not_contains Coltrane
+        const customAnd = {
+            ...customOr,
+            matchMode: 'all' as const,
+            limit: null,
+            rules: [
+                { id: 'r1', field: 'path' as const, operator: 'contains' as const, value: '/jazz/' },
+                { id: 'r2', field: 'artist' as const, operator: 'not_contains' as const, value: 'coltrane' },
+            ],
+        };
+        expect(evaluateSmartPlaylist(customAnd, library, liked).map((t) => t.id)).toEqual([1]);
+    });
+
+    it('creates, updates, removes, exports, imports, and persists custom smart playlists while protecting builtins', async () => {
+        const { smartPlaylists, BUILTIN_SMART_PLAYLISTS } = await import('./smartPlaylists');
+
+        const created = smartPlaylists.create({
+            name: 'High Bitrate Jazz',
+            matchMode: 'all',
+            rules: [
+                { id: 'r1', field: 'genre', operator: 'contains', value: 'jazz' },
+                { id: 'r2', field: 'bitrate', operator: 'gte', value: '500' },
+            ],
+            sortBy: 'title',
+            sortDir: 'asc',
+            limit: 25,
+        });
+
+        expect(smartPlaylists.getById(created.id)?.name).toBe('High Bitrate Jazz');
+        expect(smartPlaylists.exportCustom()).toHaveLength(1);
+
+        smartPlaylists.update(created.id, { name: 'HD Jazz' });
+        expect(smartPlaylists.getById(created.id)?.name).toBe('HD Jazz');
+
+        // Builtin cannot be deleted or mutated
+        const builtinId = BUILTIN_SMART_PLAYLISTS[0].id;
+        smartPlaylists.update(builtinId, { name: 'Hacked' });
+        smartPlaylists.remove(builtinId);
+        expect(smartPlaylists.getById(builtinId)?.name).toBe(BUILTIN_SMART_PLAYLISTS[0].name);
+
+        // Export -> clear -> import round-trip
+        const exported = smartPlaylists.exportCustom();
+        smartPlaylists.remove(created.id);
+        expect(smartPlaylists.exportCustom()).toHaveLength(0);
+
+        const importedCount = smartPlaylists.importCustom(exported, false);
+        expect(importedCount).toBe(1);
+        expect(get(smartPlaylists).some((p) => p.name === 'HD Jazz')).toBe(true);
+    });
+});

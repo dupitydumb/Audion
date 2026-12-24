@@ -60,6 +60,10 @@
     import SubsonicHome from "./SubsonicHome.svelte";
     import SubsonicAlbumDetail from "./SubsonicAlbumDetail.svelte";
     import SubsonicArtistDetail from "./SubsonicArtistDetail.svelte";
+    import FolderBrowser from "./FolderBrowser.svelte";
+    import GenreBrowser from "./GenreBrowser.svelte";
+    import SmartPlaylistDetail from "./SmartPlaylistDetail.svelte";
+    import RadioBrowser from "./RadioBrowser.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import {
         subsonicConnected,
@@ -85,7 +89,7 @@
 
     import { tick, onMount } from "svelte";
     import { fade, fly, slide } from "svelte/transition";
-    import { appleSheetEase, isReducedMotion } from "$lib/motion";
+    import { applePageIn, applePageOut, scaleDuration } from "$lib/motion";
     import { cubicOut } from "svelte/easing";
     import { hapticSelection } from "$lib/utils/haptics";
 
@@ -118,83 +122,21 @@
         lastViewType = next;
     }
 
-    function desktopDepth(
-        _node: Element,
-        { duration, isOut, back }: { duration: number; isOut: boolean; back: boolean }
-    ) {
-        return {
-            duration,
-            easing: cubicOut,
-            css: (t: number) => {
-                // t goes 0 -> 1 on in, 1 -> 0 on out
-                const progress = isOut ? 1 - t : t;
-                const y = isOut
-                    ? (back ? 8 * progress : 0)
-                    : (back ? 0 : 10 * (1 - t));
-                const s = isOut
-                    ? (back ? 1 - 0.015 * progress : 1 - 0.01 * progress)
-                    : (back ? 1 + 0.012 * (1 - t) : 0.985 + 0.015 * t);
-                return `opacity: ${t}; transform: translate3d(0, ${y}px, 0) scale(${s});`;
-            },
-        };
-    }
-
-    function mobileSlide(
-        _node: Element,
-        { duration, x, minOpacity = 0 }: { duration: number; x: number; minOpacity?: number }
-    ) {
-        return {
-            duration,
-            easing: appleSheetEase,
-            css: (t: number) => {
-                const op = minOpacity + (1 - minOpacity) * t;
-                return `opacity: ${op.toFixed(3)}; transform: translate3d(${((1 - t) * x).toFixed(1)}px, 0, 0);`;
-            },
-        };
-    }
-
-    function getMobilePushDistance(): number {
-        if (typeof window === "undefined") return 110;
-        return Math.round(Math.min(160, Math.max(88, window.innerWidth * 0.3)));
-    }
-
     function pageIn(node: Element) {
-        if (isReducedMotion()) return { duration: 0 };
-        if (!$isMobile) {
-            return desktopDepth(node, { duration: 220, isOut: false, back: $navDirection === "back" });
-        }
-        if (mobileTransitionMode === "peer") {
-            return mobileSlide(node, { x: peerDelta > 0 ? 28 : -28, duration: 220 });
-        }
-        if (mobileTransitionMode === "subtab") {
-            return mobileSlide(node, { x: subtabDelta > 0 ? 40 : -40, duration: 210 });
-        }
-        const pushDist = getMobilePushDistance();
-        const parallaxDist = Math.round(pushDist * 0.38);
-        return mobileSlide(node, {
-            x: $navDirection === "back" ? -parallaxDist : pushDist,
-            duration: $navDirection === "back" ? 270 : 300,
-            minOpacity: $navDirection === "back" ? 0.45 : 0.15,
+        return applePageIn(node, {
+            isMobile: $isMobile,
+            direction: $navDirection,
+            kind: mobileTransitionMode,
+            delta: mobileTransitionMode === "subtab" ? subtabDelta : peerDelta,
         });
     }
 
     function pageOut(node: Element) {
-        if (isReducedMotion()) return { duration: 0 };
-        if (!$isMobile) {
-            return desktopDepth(node, { duration: 140, isOut: true, back: $navDirection === "back" });
-        }
-        if (mobileTransitionMode === "peer") {
-            return mobileSlide(node, { x: peerDelta > 0 ? -18 : 18, duration: 170 });
-        }
-        if (mobileTransitionMode === "subtab") {
-            return mobileSlide(node, { x: subtabDelta > 0 ? -24 : 24, duration: 160 });
-        }
-        const pushDist = getMobilePushDistance();
-        const parallaxDist = Math.round(pushDist * 0.38);
-        return mobileSlide(node, {
-            x: $navDirection === "back" ? pushDist : -parallaxDist,
-            duration: $navDirection === "back" ? 260 : 240,
-            minOpacity: $navDirection === "back" ? 0 : 0.4,
+        return applePageOut(node, {
+            isMobile: $isMobile,
+            direction: $navDirection,
+            kind: mobileTransitionMode,
+            delta: mobileTransitionMode === "subtab" ? subtabDelta : peerDelta,
         });
     }
     import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -971,7 +913,7 @@
         <header
             class="mobile-top-bar"
             class:search-active={$mobileSearchOpen || isSearching}
-            transition:slide={{ duration: isReducedMotion() ? 0 : 180, easing: cubicOut }}
+            transition:slide={{ duration: scaleDuration(180), easing: cubicOut }}
         >
             {#if $mobileSearchOpen || isSearching}
                 <div
@@ -1080,7 +1022,7 @@
     {#if $isMobile && isLibraryView && !isSearching}
         <div
             class="mobile-library-tabs-wrapper"
-            transition:slide={{ duration: isReducedMotion() ? 0 : 180, easing: cubicOut }}
+            transition:slide={{ duration: scaleDuration(180), easing: cubicOut }}
         >
             <div class="mobile-library-tabs">
                 <button
@@ -1127,7 +1069,7 @@
         on:touchstart|passive={handleLibrarySwipeStart}
         on:touchend|passive={handleLibrarySwipeEnd}
     >
-        {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${isSearching}`}
+        {#key `${$currentView.type}:${$currentView.id ?? ""}:${$currentView.name ?? ""}:${$currentView.subsonicId ?? ""}:${$currentView.smartPlaylistId ?? ""}:${isSearching}`}
             <div
                 class="transition-wrapper"
                 in:pageIn
@@ -1355,6 +1297,22 @@
                     <div class="view-container no-padding">
                         <SubsonicArtistDetail id={$currentView.subsonicId ?? ''} name={$currentView.subsonicName ?? ''} />
                     </div>
+                {:else if $currentView.type === "folders"}
+                    <div class="view-container no-padding">
+                        <FolderBrowser />
+                    </div>
+                {:else if $currentView.type === "genres"}
+                    <div class="view-container no-padding">
+                        <GenreBrowser />
+                    </div>
+                {:else if $currentView.type === "smart-playlist-detail" && $currentView.smartPlaylistId}
+                    <div class="view-container no-padding">
+                        <SmartPlaylistDetail smartPlaylistId={$currentView.smartPlaylistId} />
+                    </div>
+                {:else if $currentView.type === "radio"}
+                    <div class="view-container no-padding">
+                        <RadioBrowser />
+                    </div>
                 {:else}
                     <div class="view-container">
                         <EmptyState icon="music" title={$_("main.selectView")} />
@@ -1387,6 +1345,7 @@
 
     :global(html.layout-mobile) .transition-wrapper {
         will-change: transform, opacity;
+        background-color: var(--bg-base);
     }
 
     .main-view {

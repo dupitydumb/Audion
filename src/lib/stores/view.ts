@@ -20,7 +20,11 @@ export type ViewType =
     | 'discover'
     | 'subsonic'
     | 'subsonic-album'
-    | 'subsonic-artist';
+    | 'subsonic-artist'
+    | 'folders'
+    | 'genres'
+    | 'smart-playlist-detail'
+    | 'radio';
 
 export interface ViewState {
     type: ViewType;
@@ -29,6 +33,7 @@ export interface ViewState {
     query?: string;    // For discovery search
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
+    smartPlaylistId?: string; // For rule-based smart playlist detail views
 }
 
 export const navDirection = writable<'forward' | 'back'>('forward');
@@ -63,6 +68,10 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'subsonic',
     'subsonic-album',
     'subsonic-artist',
+    'folders',
+    'genres',
+    'smart-playlist-detail',
+    'radio',
 ]);
 
 function isValidViewState(value: unknown): value is ViewState {
@@ -149,7 +158,8 @@ currentView.subscribe(view => {
         current.type === view.type &&
         current.id === view.id &&
         current.name === view.name &&
-        current.subsonicId === view.subsonicId) {
+        current.subsonicId === view.subsonicId &&
+        current.smartPlaylistId === view.smartPlaylistId) {
         return;
     }
 
@@ -261,4 +271,19 @@ export function goToSubsonicAlbum(id: string, name?: string): void {
 
 export function goToSubsonicArtist(id: string, name?: string): void {
     currentView.set({ type: 'subsonic-artist', subsonicId: id, subsonicName: name });
+}
+export function goToFolders(): void {
+    currentView.set({ type: 'folders' });
+}
+
+export function goToGenres(): void {
+    currentView.set({ type: 'genres' });
+}
+
+export function goToSmartPlaylistDetail(smartPlaylistId: string): void {
+    currentView.set({ type: 'smart-playlist-detail', smartPlaylistId });
+}
+
+export function goToRadio(): void {
+    currentView.set({ type: 'radio' });
 }

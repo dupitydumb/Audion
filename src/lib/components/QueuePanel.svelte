@@ -39,7 +39,13 @@
         shuffle,
         shuffledIndices,
         shuffledIndex,
+        savedQueues,
+        saveCurrentQueueAs,
+        deleteSavedQueue,
+        playTracks,
+        type SavedQueueSlot,
     } from "$lib/stores/player";
+    import { addToast } from "$lib/stores/toast";
     import { albums, resolveTrackCover } from "$lib/stores/library";
     import { customArtworks } from "$lib/stores/customArtwork";
     import { formatDuration } from "$lib/api/tauri";
@@ -72,6 +78,27 @@
     let mobileContentScrollTop = 0;
     let mobileContentHeight = 600;
     let isAndroid = false;
+    let showSavedQueues = false;
+    let newQueueName = "";
+
+    function handleSaveCurrentQueue() {
+        const slot = saveCurrentQueueAs(newQueueName);
+        if (slot) {
+            newQueueName = "";
+            addToast(`Saved queue "${slot.name}" (${slot.tracks.length} tracks)`, "success", 2500);
+        } else {
+            addToast("Current queue is empty", "info", 2000);
+        }
+    }
+
+    function handleLoadSavedQueue(slot: SavedQueueSlot) {
+        if (!slot.tracks.length) return;
+        playTracks(slot.tracks, slot.queueIndex, {
+            type: "library",
+            displayName: slot.name,
+        });
+        addToast(`Loaded queue "${slot.name}"`, "success", 2200);
+    }
 
     // Create album map for art lookup
     $: albumMap = new Map($albums.map((a) => [a.id, a]));
@@ -524,6 +551,13 @@
         <header class="queue-header">
             <h3>{$_('player.queue')}</h3>
             <div class="header-actions">
+                <button
+                    class="clear-btn"
+                    on:click={() => (showSavedQueues = !showSavedQueues)}
+                    title="Saved Queues ({$savedQueues.length})"
+                >
+                    Slots ({$savedQueues.length})
+                </button>
                 {#if hasUpcoming}
                     <button
                         class="clear-btn"
@@ -544,6 +578,40 @@
             </div>
         </header>
     {/if}
+
+        {#if showSavedQueues}
+            <div class="saved-queues-panel">
+                <form class="saved-queue-form" on:submit|preventDefault={handleSaveCurrentQueue}>
+                    <input
+                        type="text"
+                        placeholder="Save current queue as..."
+                        bind:value={newQueueName}
+                    />
+                    <button type="submit" disabled={$queue.length === 0}>Save</button>
+                </form>
+                {#if $savedQueues.length === 0}
+                    <div class="saved-queue-empty">No saved queues yet.</div>
+                {:else}
+                    <div class="saved-queue-list">
+                        {#each $savedQueues as slot (slot.id)}
+                            <div class="saved-queue-row">
+                                <button class="saved-queue-load" on:click={() => handleLoadSavedQueue(slot)}>
+                                    <span class="sq-name">{slot.name}</span>
+                                    <span class="sq-meta">{slot.tracks.length} tracks</span>
+                                </button>
+                                <button
+                                    class="saved-queue-del"
+                                    on:click={() => deleteSavedQueue(slot.id)}
+                                    aria-label="Delete saved queue"
+                                >
+                                    <Icon name="trash" size={13} />
+                                </button>
+                            </div>
+                        {/each}
+                    </div>
+                {/if}
+            </div>
+        {/if}
 
         <div
             class="queue-content"
@@ -1397,5 +1465,98 @@
     .more-btn:active {
         background: var(--bg-highlight);
         color: var(--text-primary);
+    }
+    .saved-queues-panel {
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface, rgba(255, 255, 255, 0.03));
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .saved-queue-form {
+        display: flex;
+        gap: 6px;
+    }
+    .saved-queue-form input {
+        flex: 1;
+        min-width: 0;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+        background: var(--bg-elevated, rgba(255, 255, 255, 0.05));
+        color: var(--text-primary);
+        font-size: 0.8rem;
+    }
+    .saved-queue-form button {
+        padding: 6px 10px;
+        border-radius: 6px;
+        border: none;
+        background: var(--accent-primary, #1db954);
+        color: #000;
+        font-size: 0.78rem;
+        font-weight: 700;
+        cursor: pointer;
+    }
+    .saved-queue-form button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+    .saved-queue-empty {
+        font-size: 0.78rem;
+        color: var(--text-secondary);
+    }
+    .saved-queue-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        max-height: 150px;
+        overflow-y: auto;
+    }
+    .saved-queue-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .saved-queue-load {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text-primary);
+        cursor: pointer;
+        text-align: left;
+    }
+    .saved-queue-load:hover {
+        border-color: var(--accent-primary, #1db954);
+    }
+    .sq-name {
+        font-size: 0.82rem;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .sq-meta {
+        font-size: 0.72rem;
+        color: var(--text-secondary);
+        flex-shrink: 0;
+    }
+    .saved-queue-del {
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        cursor: pointer;
+        padding: 5px;
+        display: inline-flex;
+    }
+    .saved-queue-del:hover {
+        color: #f87171;
     }
 </style>

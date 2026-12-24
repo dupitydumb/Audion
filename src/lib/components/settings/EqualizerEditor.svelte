@@ -21,6 +21,7 @@
   import { addToast } from '$lib/stores/toast';
   import { portal } from '$lib/actions/portal';
   import { isTauri } from '$lib/api/tauri';
+  import { searchAutoEqProfiles, type AutoEqProfile, type HeadphoneFormFactor } from '$lib/data/autoeq-presets';
 
   let autoEqInput: HTMLInputElement | null = null;
 
@@ -91,6 +92,34 @@
   let selectedBandIndex: number | null = null;
   let savePresetOpen = false;
   let savePresetName = '';
+  let autoEqBrowserOpen = false;
+  let autoEqQuery = '';
+  let autoEqTypeFilter: HeadphoneFormFactor | 'All' = 'All';
+  const AUTOEQ_TYPES: (HeadphoneFormFactor | 'All')[] = ['All', 'IEM', 'Over-Ear', 'TWS', 'On-Ear'];
+
+  $: filteredAutoEq = autoEqBrowserOpen ? searchAutoEqProfiles(autoEqQuery, autoEqTypeFilter) : [];
+
+  function applyBundledAutoEq(profile: AutoEqProfile) {
+    const typeMap: Record<string, string> = {
+      peaking: 'PK',
+      lowShelf: 'LSC',
+      highShelf: 'HSC',
+      lowPass: 'LP',
+      highPass: 'HP',
+      bandPass: 'BP',
+      notch: 'NO',
+      allPass: 'AP',
+    };
+    const lines = [`Preamp: ${profile.preampDb.toFixed(1)} dB`];
+    profile.bands.forEach((band, idx) => {
+      const code = typeMap[band.filterType] || 'PK';
+      lines.push(`Filter ${idx + 1}: ON ${code} Fc ${Math.round(band.frequency)} Hz Gain ${band.gain.toFixed(1)} dB Q ${band.q.toFixed(2)}`);
+    });
+    const label = `${profile.brand} ${profile.model}`;
+    const res = equalizer.importAutoEqText(lines.join('\n'), label);
+    selectedBandIndex = null;
+    addToast(`Applied AutoEQ "${res.name}" (${res.appliedBands} bands, preamp ${res.preampDb.toFixed(1)} dB)`, 'success', 3500);
+  }
 
   $: FILTER_TYPE_LABELS = {
     peaking: $_('settings.eqFilterPeak'),
@@ -196,6 +225,14 @@
           <Icon name="plus" size={13} />
           <span>{$_('settings.eqAddBand')}</span>
         </button>
+        <button
+          class="btn-secondary-small"
+          class:active={autoEqBrowserOpen}
+          on:click={() => (autoEqBrowserOpen = !autoEqBrowserOpen)}
+        >
+          <Icon name="headphones" size={13} />
+          <span>AutoEQ DB</span>
+        </button>
         <button class="btn-secondary-small" on:click={() => autoEqInput?.click()}>
           <Icon name="upload" size={13} />
           <span>Import AutoEQ (.txt)</span>
@@ -214,6 +251,56 @@
       />
       <span class="eq-band-count">{$_('settings.eqBandSlash', { values: { count: $equalizer.bands.length, max: MAX_BANDS } })}</span>
     </div>
+
+    {#if autoEqBrowserOpen}
+      <div class="autoeq-db-panel" role="region" aria-label="Headphone AutoEQ Database">
+        <div class="autoeq-db-top">
+          <div class="autoeq-search">
+            <Icon name="search" size={14} />
+            <input
+              type="text"
+              placeholder="Search headphone or IEM (e.g. HD 600, XM5, Chu II, AirPods)..."
+              bind:value={autoEqQuery}
+              spellcheck="false"
+            />
+            {#if autoEqQuery}
+              <button type="button" class="btn-text-small" on:click={() => (autoEqQuery = '')} aria-label="Clear">
+                <Icon name="x" size={13} />
+              </button>
+            {/if}
+          </div>
+          <div class="autoeq-type-chips">
+            {#each AUTOEQ_TYPES as t}
+              <button
+                type="button"
+                class="preset-pill"
+                class:active={autoEqTypeFilter === t}
+                on:click={() => (autoEqTypeFilter = t)}
+              >
+                {t}
+              </button>
+            {/each}
+          </div>
+        </div>
+        <div class="autoeq-list">
+          {#if filteredAutoEq.length === 0}
+            <span class="eq-preamp-hint">No matching headphone profiles found.</span>
+          {:else}
+            {#each filteredAutoEq as prof (prof.id)}
+              <div class="autoeq-row">
+                <div class="autoeq-row-info">
+                  <span class="autoeq-row-name">{prof.brand} {prof.model}</span>
+                  <span class="autoeq-row-meta">{prof.type} · {prof.target} · {prof.bands.length} bands · {prof.preampDb.toFixed(1)} dB</span>
+                </div>
+                <button type="button" class="btn-secondary-small" on:click={() => applyBundledAutoEq(prof)}>
+                  Apply
+                </button>
+              </div>
+            {/each}
+          {/if}
+        </div>
+      </div>
+    {/if}
 
     {#if selectedBandIndex !== null && $equalizer.bands[selectedBandIndex]}
       {@const selBand = $equalizer.bands[selectedBandIndex]}
@@ -407,3 +494,75 @@
     </div>
   </div>
 {/if}
+<style>
+  .autoeq-db-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--bg-surface, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+    margin-bottom: 10px;
+  }
+  .autoeq-db-top {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .autoeq-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--bg-elevated, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+    color: var(--text-secondary);
+  }
+  .autoeq-search input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--text-primary);
+    font-size: 0.84rem;
+  }
+  .autoeq-type-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .autoeq-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .autoeq-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .autoeq-row-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .autoeq-row-name {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .autoeq-row-meta {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+  }
+</style>

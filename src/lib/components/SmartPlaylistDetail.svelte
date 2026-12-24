@@ -1,0 +1,272 @@
+<script lang="ts">
+    import { tracks } from '$lib/stores/library';
+    import { likedTrackIds } from '$lib/stores/liked';
+    import { smartPlaylists, evaluateSmartPlaylist } from '$lib/stores/smartPlaylists';
+    import { playTracks, addToQueue } from '$lib/stores/player';
+    import { goToPlaylists } from '$lib/stores/view';
+    import { confirm } from '$lib/stores/dialogs';
+    import { addToast } from '$lib/stores/toast';
+    import TrackList from './track-list/TrackList.svelte';
+    import SmartPlaylistModal from './SmartPlaylistModal.svelte';
+    import Icon from '$lib/components/Icon.svelte';
+
+    export let smartPlaylistId: string;
+
+    let editOpen = false;
+
+    $: playlist = $smartPlaylists.find((p) => p.id === smartPlaylistId) ?? null;
+    $: matchedTracks = playlist ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds) : [];
+
+    function handlePlay(shuffle = false) {
+        if (!playlist || matchedTracks.length === 0) return;
+        const list = shuffle ? [...matchedTracks].sort(() => Math.random() - 0.5) : matchedTracks;
+        playTracks(list, 0, {
+            type: 'library',
+            displayName: playlist.name,
+        });
+    }
+
+    function handleQueue() {
+        if (!playlist || matchedTracks.length === 0) return;
+        addToQueue(matchedTracks);
+        addToast(`Added ${matchedTracks.length} tracks to queue`, 'success');
+    }
+
+    async function handleDelete() {
+        if (!playlist || playlist.builtin) return;
+        const ok = await confirm(`Delete smart playlist "${playlist.name}"?`, {
+            title: 'Delete Smart Playlist',
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (!ok) return;
+        smartPlaylists.remove(playlist.id);
+        goToPlaylists();
+    }
+</script>
+
+<div class="smart-detail">
+    {#if !playlist}
+        <div class="not-found">
+            <p>Smart playlist not found.</p>
+            <button class="action-btn" on:click={goToPlaylists}>Back to Playlists</button>
+        </div>
+    {:else}
+        <div class="detail-hero">
+            <button class="back-btn" on:click={goToPlaylists}>
+                <Icon name="arrow-left" size={15} />
+                <span>Playlists</span>
+            </button>
+
+            <div class="hero-main">
+                <div class="hero-icon">
+                    <Icon name={playlist.icon || 'sparkles'} size={34} />
+                </div>
+                <div class="hero-meta">
+                    <span class="badge">SMART PLAYLIST · {playlist.matchMode === 'all' ? 'MATCH ALL' : 'MATCH ANY'}</span>
+                    <h1>{playlist.name}</h1>
+                    {#if playlist.description}
+                        <p class="desc">{playlist.description}</p>
+                    {/if}
+                    <div class="rule-pills">
+                        {#if playlist.rules.length === 0}
+                            <span class="rule-pill">All Library Tracks</span>
+                        {:else}
+                            {#each playlist.rules as r (r.id)}
+                                <span class="rule-pill">
+                                    {r.field} {r.operator.replace('_', ' ')} {r.value}
+                                </span>
+                            {/each}
+                        {/if}
+                        {#if playlist.limit}
+                            <span class="rule-pill">Limit: {playlist.limit}</span>
+                        {/if}
+                    </div>
+                </div>
+            </div>
+
+            <div class="hero-actions">
+                <button class="action-btn primary" on:click={() => handlePlay(false)} disabled={matchedTracks.length === 0}>
+                    <Icon name="play" size={15} />
+                    <span>Play ({matchedTracks.length})</span>
+                </button>
+                <button class="action-btn" on:click={() => handlePlay(true)} disabled={matchedTracks.length === 0}>
+                    <Icon name="shuffle" size={15} />
+                    <span>Shuffle</span>
+                </button>
+                <button class="action-btn" on:click={handleQueue} disabled={matchedTracks.length === 0}>
+                    <Icon name="queue-add" size={15} />
+                    <span>Queue</span>
+                </button>
+                {#if !playlist.builtin}
+                    <button class="action-btn" on:click={() => (editOpen = true)}>
+                        <Icon name="edit" size={14} />
+                        <span>Edit Rules</span>
+                    </button>
+                    <button class="action-btn danger" on:click={handleDelete}>
+                        <Icon name="trash" size={14} />
+                        <span>Delete</span>
+                    </button>
+                {/if}
+            </div>
+        </div>
+
+        <div class="track-wrap">
+            <TrackList tracks={matchedTracks} showAlbum={true} />
+        </div>
+
+        <SmartPlaylistModal
+            open={editOpen}
+            editing={playlist}
+            on:close={() => (editOpen = false)}
+        />
+    {/if}
+</div>
+
+<style>
+    .smart-detail {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        min-height: 0;
+        padding: 16px 24px 24px;
+        gap: 18px;
+        overflow-y: auto;
+    }
+
+    .detail-hero {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        padding: 18px;
+        border-radius: 14px;
+        background: linear-gradient(135deg, rgba(29, 185, 84, 0.14), rgba(255, 255, 255, 0.03));
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+    }
+
+    .back-btn {
+        align-self: flex-start;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 0.82rem;
+        cursor: pointer;
+    }
+
+    .hero-main {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        flex-wrap: wrap;
+    }
+
+    .hero-icon {
+        width: 72px;
+        height: 72px;
+        border-radius: 14px;
+        background: rgba(29, 185, 84, 0.2);
+        color: var(--accent-primary, #1db954);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .hero-meta {
+        flex: 1;
+        min-width: 200px;
+    }
+
+    .badge {
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        color: var(--accent-primary, #1db954);
+    }
+
+    .hero-meta h1 {
+        margin: 4px 0 4px;
+        font-size: 1.55rem;
+        color: var(--text-primary);
+    }
+
+    .desc {
+        margin: 0 0 8px;
+        font-size: 0.86rem;
+        color: var(--text-secondary);
+    }
+
+    .rule-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .rule-pill {
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+        color: var(--text-secondary);
+        font-size: 0.75rem;
+        font-family: monospace;
+    }
+
+    .hero-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    .action-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 15px;
+        border-radius: 999px;
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+        background: var(--bg-surface, rgba(255, 255, 255, 0.06));
+        color: var(--text-primary);
+        font-size: 0.84rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .action-btn.primary {
+        background: var(--accent-primary, #1db954);
+        border-color: transparent;
+        color: #000;
+    }
+
+    .action-btn.danger:hover {
+        border-color: #f87171;
+        color: #f87171;
+    }
+
+    .action-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .track-wrap {
+        flex: 1;
+        min-height: 0;
+    }
+
+    .not-found {
+        padding: 40px;
+        text-align: center;
+        color: var(--text-secondary);
+    }
+
+    @media (max-width: 768px) {
+        .smart-detail {
+            padding: 12px 14px 96px;
+        }
+    }
+</style>

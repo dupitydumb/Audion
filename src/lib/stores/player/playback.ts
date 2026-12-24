@@ -12,6 +12,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { addToast } from '$lib/stores/toast';
 import { resolveTrackReplayGainDb } from '$lib/stores/replayGain';
 import { appSettings } from '$lib/stores/settings';
+import { resumePosition } from '$lib/stores/resumePosition';
+import { abLoop } from './abLoop';
 import { equalizer, toNativeBands } from '$lib/stores/equalizer';
 import { hasCustomArtworkForTrack } from '$lib/stores/customArtwork';
 import { tracks as libraryTracks, getFullTrack, updateTrackCover, updateTrackAudioInfoInMemory, resolveTrackCover } from '$lib/stores/library';
@@ -734,6 +736,22 @@ export async function playTrack(
     if (_crossfadeRetryTimer) {
         clearTimeout(_crossfadeRetryTimer);
         _crossfadeRetryTimer = null;
+    }
+
+    // Clear A-B loop when switching to a different track
+    if (previousTrackObj && previousTrackObj.id !== track.id) {
+        abLoop.clear();
+    }
+
+    // Long-track auto-resume: if startTime is 0 and we have a saved position, resume from it
+    if (startTime === 0) {
+        const savedPos = resumePosition.getSavedPosition(track.path || track.id, track.duration);
+        if (savedPos > 0) {
+            startTime = savedPos;
+            const mins = Math.floor(savedPos / 60);
+            const secs = String(Math.floor(savedPos % 60)).padStart(2, '0');
+            addToast(`Resumed from ${mins}:${secs}`, 'info', 2400);
+        }
     }
 
     // Optimistic UI update so stream clicks show immediate feedback while resolving/buffering
@@ -2841,4 +2859,30 @@ export function stripFetchedCoversFromPlayer(trackIds: number[]): void {
     if (get(queue).some(t => idSet.has(t.id) && t.cover_url)) {
         queue.update(q => q.map(t => (idSet.has(t.id) ? { ...t, cover_url: null } : t)));
     }
+}
+// ─── Long-Track Auto-Resume & A-B Loop Watcher ───────────────────────────────
+let _abLoopSeekCooldown = 0;
+if (typeof window !== 'undefined') {
+    currentTime.subscribe((pos) => {
+        const tr = get(currentTrack);
+        if (!tr) return;
+        const dur = get(duration) || tr.duration || 0;
+        if (dur > 0 && pos > 0) {
+            resumePosition.record(tr.path || tr.id, pos, dur);
+        }
+        const loop = get(abLoop);
+        if (
+            loop.active &&
+            loop.pointA !== null &&
+            loop.pointB !== null &&
+            loop.trackId === tr.id &&
+            pos >= loop.pointB
+        ) {
+            const now = Date.now();
+            if (now - _abLoopSeekCooldown > 400) {
+                _abLoopSeekCooldown = now;
+                seek(loop.pointA);
+            }
+        }
+    });
 }

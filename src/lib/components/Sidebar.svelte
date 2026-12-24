@@ -20,6 +20,9 @@
         goToAlbums,
         goToArtists,
         goToPlaylists,
+        goToFolders,
+        goToGenres,
+        goToRadio,
         goToPlaylistDetail,
         goToPlugins,
         goToSettings,
@@ -869,6 +872,39 @@
                         <Icon name="users" size={24} />
                         <span>{$_('sidebar.artists')}</span>
                         <span class="nav-count">{$artistCount}</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("folders")}
+                        title="Folders"
+                        on:click={() => navigateAndClose(goToFolders)}
+                    >
+                        <Icon name="folder" size={24} />
+                        <span>Folders</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("genres")}
+                        title="Genres & Years"
+                        on:click={() => navigateAndClose(goToGenres)}
+                    >
+                        <Icon name="tag" size={24} />
+                        <span>Genres &amp; Years</span>
+                    </button>
+                </li>
+                <li>
+                    <button
+                        class="nav-item"
+                        class:active={isActive("radio")}
+                        title="Internet Radio"
+                        on:click={() => navigateAndClose(goToRadio)}
+                    >
+                        <Icon name="radio" size={24} />
+                        <span>Internet Radio</span>
                     </button>
                 </li>
             </ul>

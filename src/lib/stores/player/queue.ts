@@ -1,6 +1,6 @@
 // Queue slot helpers and context predicates. No playback logic.
 import { get } from 'svelte/store';
-import { derived } from 'svelte/store';
+import { derived, writable } from 'svelte/store';
 import {
     queue, queueIndex, userQueueCount,
     shuffle, shuffledIndices, shuffledIndex,
@@ -388,4 +388,68 @@ export function isAlbumPlaying(albumId: number): boolean {
 export function isArtistPlaying(artistName: string): boolean {
     const ctx = get(playbackContext);
     return ctx?.type === 'artist' && ctx.artistName === artistName;
+}
+
+// ─── Multiple Saved Queues ────────────────────────────────────────────────────
+
+export interface SavedQueueSlot {
+    id: string;
+    name: string;
+    tracks: Track[];
+    queueIndex: number;
+    position: number;
+    savedAt: number;
+}
+
+const SAVED_QUEUES_KEY = 'audion_saved_queues_v1';
+
+function loadSavedQueues(): SavedQueueSlot[] {
+    if (typeof window === 'undefined') return [];
+    try {
+        const raw = localStorage.getItem(SAVED_QUEUES_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+function persistSavedQueues(slots: SavedQueueSlot[]): void {
+    if (typeof window === 'undefined') return;
+    try {
+        localStorage.setItem(SAVED_QUEUES_KEY, JSON.stringify(slots));
+    } catch (err) {
+        console.warn('[Queue] Failed to persist saved queues:', err);
+    }
+}
+
+export const savedQueues = writable<SavedQueueSlot[]>(loadSavedQueues());
+
+export function saveCurrentQueueAs(name: string): SavedQueueSlot | null {
+    const q = get(queue);
+    if (q.length === 0) return null;
+    const trimmed = name.trim() || `Queue ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    const slot: SavedQueueSlot = {
+        id: `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        tracks: q.map((t) => ({ ...t })),
+        queueIndex: Math.max(0, Math.min(get(queueIndex), q.length - 1)),
+        position: Math.floor(get(currentTime) || 0),
+        savedAt: Date.now(),
+    };
+    savedQueues.update((list) => {
+        const next = [slot, ...list.filter((s) => s.name.toLowerCase() !== trimmed.toLowerCase())].slice(0, 12);
+        persistSavedQueues(next);
+        return next;
+    });
+    return slot;
+}
+
+export function deleteSavedQueue(id: string): void {
+    savedQueues.update((list) => {
+        const next = list.filter((s) => s.id !== id);
+        persistSavedQueues(next);
+        return next;
+    });
 }

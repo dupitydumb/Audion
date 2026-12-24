@@ -15,6 +15,8 @@
   import { confirm } from "$lib/stores/dialogs";
   import SettingRow from "./SettingRow.svelte";
   import SettingToggle from "./SettingToggle.svelte";
+  import { audioEffects } from "$lib/stores/audioEffects";
+  import { resumePosition } from "$lib/stores/resumePosition";
 
   export let open: boolean = true;
 
@@ -236,6 +238,117 @@
         </div>
       </SettingRow>
       {/if}
+    {/if}
+
+    <SettingRow
+      id="setting-playback-speed"
+      label="Playback Speed"
+      description="Adjust playback tempo from 0.5x to 2.0x (HTML5 / WebAudio backend)."
+      controlLayout="stack"
+    >
+      <div class="setting-slider-row">
+        <input
+          type="range"
+          min="0.5"
+          max="2.0"
+          step="0.05"
+          class="setting-slider"
+          value={$audioEffects.speed}
+          on:input={(e) => audioEffects.setSpeed(parseFloat(e.currentTarget.value))}
+          aria-label="Playback speed"
+        />
+        <span class="slider-value-display">{$audioEffects.speed.toFixed(2)}x</span>
+        {#if $audioEffects.speed !== 1.0}
+          <button class="btn-outline-compact" on:click={() => audioEffects.setSpeed(1.0)}>1.0x</button>
+        {/if}
+      </div>
+    </SettingRow>
+
+    <SettingRow
+      id="setting-preserve-pitch"
+      label="Preserve Pitch"
+      description="Keep vocal and instrument pitch natural when changing playback speed."
+    >
+      <SettingToggle
+        checked={$audioEffects.preservePitch}
+        label="Toggle Preserve Pitch"
+        on:change={(e) => audioEffects.setPreservePitch(e.detail)}
+      />
+    </SettingRow>
+
+    <SettingRow
+      id="setting-channel-balance"
+      label="L / R Channel Balance"
+      description="Shift stereo balance left or right to compensate for ear or driver imbalance."
+      controlLayout="stack"
+    >
+      <div class="setting-slider-row">
+        <input
+          type="range"
+          min="-1"
+          max="1"
+          step="0.05"
+          class="setting-slider"
+          value={$audioEffects.balance}
+          on:input={(e) => audioEffects.setBalance(parseFloat(e.currentTarget.value))}
+          aria-label="Left right channel balance"
+        />
+        <span class="slider-value-display">
+          {$audioEffects.balance === 0
+            ? 'Center'
+            : $audioEffects.balance < 0
+              ? `L ${Math.round(Math.abs($audioEffects.balance) * 100)}%`
+              : `R ${Math.round($audioEffects.balance * 100)}%`}
+        </span>
+        {#if $audioEffects.balance !== 0}
+          <button class="btn-outline-compact" on:click={() => audioEffects.setBalance(0)}>Center</button>
+        {/if}
+      </div>
+    </SettingRow>
+
+    <SettingRow
+      id="setting-mono-downmix"
+      label="Mono Downmix"
+      description="Combine left and right stereo channels into mono (useful for single-earbud listening or accessibility)."
+    >
+      <SettingToggle
+        checked={$audioEffects.monoDownmix}
+        label="Toggle Mono Downmix"
+        on:change={(e) => audioEffects.setMonoDownmix(e.detail)}
+      />
+    </SettingRow>
+
+    <SettingRow
+      id="setting-long-track-resume"
+      label="Long-Track Auto-Resume"
+      description="Automatically remember and restore playback position for long tracks, DJ sets, and podcasts."
+    >
+      <SettingToggle
+        checked={$resumePosition.enabled}
+        label="Toggle Long-Track Auto-Resume"
+        on:change={(e) => resumePosition.setEnabled(e.detail)}
+      />
+    </SettingRow>
+
+    {#if $resumePosition.enabled}
+      <SettingRow
+        id="setting-long-track-threshold"
+        label="Resume Duration Threshold"
+        description="Tracks longer than this duration will automatically save their playback position."
+        controlLayout="stack"
+      >
+        <select
+          class="setting-select"
+          value={$resumePosition.minDurationSeconds}
+          on:change={(e) => resumePosition.setMinDurationSeconds(Number(e.currentTarget.value))}
+          aria-label="Long track resume threshold"
+        >
+          <option value={300}>5 minutes</option>
+          <option value={600}>10 minutes</option>
+          <option value={900}>15 minutes (default)</option>
+          <option value={1800}>30 minutes</option>
+        </select>
+      </SettingRow>
     {/if}
 
     <SettingRow

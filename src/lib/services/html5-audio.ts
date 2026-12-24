@@ -3,6 +3,7 @@
 
 import { get } from 'svelte/store';
 import { equalizer, type EqualizerState, type FilterType } from '$lib/stores/equalizer';
+import { audioEffects, type AudioEffectsState } from '$lib/stores/audioEffects';
 import { addToast } from '$lib/stores/toast';
 import { appSettings } from '$lib/stores/settings';
 import { isTauri } from '$lib/api/tauri';
@@ -41,6 +42,46 @@ let stallWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
 const STALL_TIMEOUT_MS = 20000;
 let hlsMseCleanup: (() => void) | null = null;
 let hlsMseAudioElement: HTMLAudioElement | null = null;
+let html5PannerNode: StereoPannerNode | null = null;
+
+function applyHtml5AudioEffectsToElement(audio: HTMLAudioElement | null, fx: AudioEffectsState): void {
+    if (!audio) return;
+    try {
+        audio.playbackRate = fx.speed;
+        const anyAudio = audio as HTMLAudioElement & {
+            preservesPitch?: boolean;
+            mozPreservesPitch?: boolean;
+            webkitPreservesPitch?: boolean;
+        };
+        if ('preservesPitch' in anyAudio) anyAudio.preservesPitch = fx.preservePitch;
+        if ('mozPreservesPitch' in anyAudio) anyAudio.mozPreservesPitch = fx.preservePitch;
+        if ('webkitPreservesPitch' in anyAudio) anyAudio.webkitPreservesPitch = fx.preservePitch;
+    } catch { /* ignore unsupported browser props */ }
+}
+
+function applyHtml5AudioEffectsGraph(fx: AudioEffectsState): void {
+    if (html5EqGainNode) {
+        try {
+            if (fx.monoDownmix) {
+                html5EqGainNode.channelCount = 1;
+                html5EqGainNode.channelCountMode = 'explicit';
+                html5EqGainNode.channelInterpretation = 'speakers';
+            } else {
+                html5EqGainNode.channelCount = 2;
+                html5EqGainNode.channelCountMode = 'max';
+                html5EqGainNode.channelInterpretation = 'speakers';
+            }
+        } catch { /* ignore */ }
+    }
+    if (html5PannerNode && html5AudioContext) {
+        try {
+            html5PannerNode.pan.setValueAtTime(fx.balance, html5AudioContext.currentTime);
+        } catch {
+            html5PannerNode.pan.value = fx.balance;
+        }
+    }
+}
+
 
 function cleanupHlsMseSession(): void {
     if (hlsMseCleanup) {
@@ -179,6 +220,7 @@ export async function html5Play(path: string, volume: number, startTime = 0, rep
 
         audio.src = resolvedPath;
         audio.volume = volume;
+        applyHtml5AudioEffectsToElement(audio, get(audioEffects));
 
         // Apply startTime safely once metadata is loaded (or immediately if already ready) (FE-15)
         if (startTime > 0) {
@@ -1315,17 +1357,33 @@ function ensureHtml5EqGraph(audio: HTMLAudioElement): void {
         }
         html5ReplayGainNode.connect(html5EqGainNode);
 
-        // Analyser sits after EQ gain, before destination — tap full-chain signal
+        // Stereo panner sits after EQ gain (supports L/R balance & mono downmix)
+        if (typeof ctx.createStereoPanner === 'function') {
+            if (!html5PannerNode || html5PannerNode.context !== ctx) {
+                html5PannerNode = ctx.createStereoPanner();
+            }
+            try { html5PannerNode.disconnect(); } catch (_) { }
+        } else {
+            html5PannerNode = null;
+        }
+
+        // Analyser sits before destination — tap full-chain signal
         if (!html5AnalyserNode || html5AnalyserNode.context !== ctx) {
             html5AnalyserNode = ctx.createAnalyser();
             html5AnalyserNode.fftSize = 256;
             html5AnalyserNode.smoothingTimeConstant = 0.8;
         }
-        html5EqGainNode.connect(html5AnalyserNode);
+        if (html5PannerNode) {
+            html5EqGainNode.connect(html5PannerNode);
+            html5PannerNode.connect(html5AnalyserNode);
+        } else {
+            html5EqGainNode.connect(html5AnalyserNode);
+        }
         html5AnalyserNode.connect(ctx.destination);
 
         applyHtml5EqState(get(equalizer));
         applyHtml5ReplayGain();
+        applyHtml5AudioEffectsGraph(get(audioEffects));
     } catch (err) {
         console.error('[Html5Audio] Failed to initialize EQ graph:', err);
         html5AudioSourceNode = null;
@@ -1476,6 +1534,13 @@ async function resumeHtml5AudioContext(): Promise<void> {
 // not because they are logically coupled.
 
 let _html5EqTimer: ReturnType<typeof setTimeout> | null = null;
+if (typeof window !== 'undefined') {
+    audioEffects.subscribe((fx) => {
+        applyHtml5AudioEffectsToElement(html5Audio, fx);
+        applyHtml5AudioEffectsGraph(fx);
+    });
+}
+
 equalizer.subscribe((state) => {
     if (_html5EqTimer) clearTimeout(_html5EqTimer);
     _html5EqTimer = setTimeout(() => {

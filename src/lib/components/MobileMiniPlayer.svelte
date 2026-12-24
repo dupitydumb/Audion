@@ -4,7 +4,7 @@
   import { get } from "svelte/store";
   import { cubicOut } from "svelte/easing";
   import { fly, type TransitionConfig } from "svelte/transition";
-  import { isReducedMotion } from "$lib/motion";
+  import { isReducedMotion, scaleDuration, appleSheetEase } from "$lib/motion";
   import { appleSpring } from "$lib/stores/mobile";
   import {
     computeTouchVelocity,
@@ -322,8 +322,8 @@
     const width = miniPlayerEl?.clientWidth ? Math.min(220, miniPlayerEl.clientWidth * 0.45) : 140;
     const startX = slideDir < 0 ? width : -width;
     return {
-      duration: 280,
-      easing: appleSpring,
+      duration: scaleDuration(280),
+      easing: appleSheetEase,
       css: (t) => {
         const x = (1 - t) * startX;
         const opacity = Math.min(1, t * 1.45);
@@ -343,8 +343,8 @@
       node.style.transform = "";
     }
     return {
-      duration: 185,
-      easing: cubicOut,
+      duration: scaleDuration(185),
+      easing: appleSheetEase,
       css: (t) => {
         const progress = 1 - t;
         const x = startX + (endX - startX) * progress;
@@ -681,8 +681,8 @@
     role="button"
     tabindex="0"
     aria-label={$_('player.openFullPlayer')}
-    in:fly={{ y: 50, duration: isReducedMotion() ? 0 : 250 }}
-    out:fly={{ y: dismissedByDrag ? 0 : 50, duration: (dismissedByDrag || isReducedMotion()) ? 0 : 200 }}
+    in:fly={{ y: 50, duration: scaleDuration(250), easing: appleSheetEase }}
+    out:fly={{ y: dismissedByDrag ? 0 : 50, duration: dismissedByDrag ? 0 : scaleDuration(200), easing: appleSheetEase }}
   >
     <FeatureHint
       id="mobile-mini-gestures"

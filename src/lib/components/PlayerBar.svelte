@@ -24,6 +24,7 @@
         setVolume,
         toggleShuffle,
         cycleRepeat,
+        abLoop,
         isStreaming,
         activeBackend,
     } from "$lib/stores/player";
@@ -53,6 +54,20 @@
     import type { Album } from "$lib/api/tauri";
     import ArtistLinks from "$lib/components/ArtistLinks.svelte";
     import { likedTrackIds, toggleLike } from "$lib/stores/liked";
+    import { addToast } from "$lib/stores/toast";
+
+    function handleAbLoopClick() {
+        if (!$currentTrack) return;
+        const action = abLoop.cycle($currentTime, $currentTrack.id);
+        const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+        if (action === 'set-a') {
+            addToast(`A-B Loop: Point A set at ${fmt($currentTime)}`, 'info', 2000);
+        } else if (action === 'set-b' && $abLoop.pointA !== null && $abLoop.pointB !== null) {
+            addToast(`A-B Loop active: ${fmt($abLoop.pointA)} -> ${fmt($abLoop.pointB)}`, 'success', 2400);
+        } else {
+            addToast('A-B Loop cleared', 'info', 1800);
+        }
+    }
     import {
         sleepTimerActive,
         sleepTimerLastDurationMinutes,
@@ -622,6 +637,20 @@
                             <Icon name={$repeat === "one" ? "repeat-1" : "repeat"} size={20} />
                         </span>
                     {/key}
+                </button>
+                <button
+                    class="icon-btn btn-ab-loop"
+                    class:active={$abLoop.pointA !== null}
+                    on:click={handleAbLoopClick}
+                    disabled={!$currentTrack}
+                    title={$abLoop.active
+                        ? 'A-B Loop active (click to clear)'
+                        : $abLoop.pointA !== null
+                          ? 'Point A set (click to set Point B)'
+                          : 'Set A-B Loop Point A'}
+                    aria-label="A-B Loop"
+                >
+                    <span class="ab-label">{$abLoop.active ? 'A↔B' : $abLoop.pointA !== null ? 'A→' : 'A-B'}</span>
                 </button>
             </div>
 
@@ -2252,5 +2281,15 @@
         border-radius: var(--radius-full, 9999px);
         background: var(--accent-primary);
         flex-shrink: 0;
+    }
+    .btn-ab-loop {
+        min-width: 32px;
+        padding: 0 5px;
+    }
+    .ab-label {
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        line-height: 1;
     }
 </style>

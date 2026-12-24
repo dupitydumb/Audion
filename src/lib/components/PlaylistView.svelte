@@ -2,7 +2,11 @@
     import { _ } from "svelte-i18n";
     import { playlists, playlistTrackCounts, loadPlaylists } from "$lib/stores/library";
     import { isMobile } from "$lib/stores/mobile";
-    import { goToPlaylistDetail, activeHeroKey } from "$lib/stores/view";
+    import { goToPlaylistDetail, goToSmartPlaylistDetail, activeHeroKey } from "$lib/stores/view";
+    import { tracks as libraryTracks } from "$lib/stores/library";
+    import { likedTrackIds } from "$lib/stores/liked";
+    import { smartPlaylists, evaluateSmartPlaylist } from "$lib/stores/smartPlaylists";
+    import SmartPlaylistModal from "./SmartPlaylistModal.svelte";
     import type { Playlist } from "$lib/api/tauri";
     import {
         createPlaylist,
@@ -212,6 +216,7 @@
     let newPlaylistName = "";
     let isCreating = false;
     let showCreateForm = false;
+    let showSmartModal = false;
 
     async function handleCreatePlaylist() {
         if (!newPlaylistName.trim()) return;
@@ -371,6 +376,14 @@
                     {$_("playlists.importFolder")}
                 </button>
                 <button
+                    class="btn-secondary"
+                    on:click={() => (showSmartModal = true)}
+                    title="Create a dynamic rule-based smart playlist"
+                >
+                    <Icon name="sparkles" size={18} />
+                    Smart Playlist
+                </button>
+                <button
                     class="btn-primary"
                     on:click={() => (showCreateForm = !showCreateForm)}
                     aria-expanded={showCreateForm}
@@ -382,6 +395,43 @@
             {/if}
         </div>
     </header>
+
+    {#if $smartPlaylists.length > 0}
+        <section class="smart-shelf" aria-label="Smart Playlists">
+            <div class="smart-shelf-header">
+                <span class="smart-shelf-title">
+                    <Icon name="sparkles" size={15} />
+                    <span>Smart Playlists</span>
+                </span>
+                <button class="smart-new-btn" on:click={() => (showSmartModal = true)}>
+                    <Icon name="plus" size={13} />
+                    <span>New Rule</span>
+                </button>
+            </div>
+            <div class="smart-cards-row">
+                {#each $smartPlaylists as sp (sp.id)}
+                    {@const count = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds).length}
+                    <button
+                        type="button"
+                        class="smart-card"
+                        on:click={() => goToSmartPlaylistDetail(sp.id)}
+                    >
+                        <span class="smart-card-icon"><Icon name={sp.icon || 'sparkles'} size={18} /></span>
+                        <span class="smart-card-info">
+                            <span class="smart-card-name">{sp.name}</span>
+                            <span class="smart-card-count">{count} track{count === 1 ? '' : 's'}</span>
+                        </span>
+                    </button>
+                {/each}
+            </div>
+        </section>
+    {/if}
+
+    <SmartPlaylistModal
+        open={showSmartModal}
+        on:close={() => (showSmartModal = false)}
+        on:saved={(e) => goToSmartPlaylistDetail(e.detail.id)}
+    />
 
     {#if showCreateForm}
         <div
@@ -623,5 +673,91 @@
 
     :global(html.layout-mobile) .rename-label {
         display: none;
+    }
+    .smart-shelf {
+        margin: 0 0 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .smart-shelf-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .smart-shelf-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.82rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-secondary);
+    }
+    .smart-new-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+        color: var(--text-primary);
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .smart-cards-row {
+        display: flex;
+        gap: 10px;
+        overflow-x: auto;
+        padding-bottom: 4px;
+    }
+    .smart-card {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface, rgba(255, 255, 255, 0.04));
+        color: var(--text-primary);
+        cursor: pointer;
+        flex-shrink: 0;
+        min-width: 180px;
+        text-align: left;
+    }
+    .smart-card:hover {
+        border-color: var(--accent-primary, #1db954);
+        background: var(--bg-highlight, rgba(255, 255, 255, 0.08));
+    }
+    .smart-card-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 8px;
+        background: rgba(29, 185, 84, 0.16);
+        color: var(--accent-primary, #1db954);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+    .smart-card-info {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+    .smart-card-name {
+        font-size: 0.88rem;
+        font-weight: 600;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .smart-card-count {
+        font-size: 0.75rem;
+        color: var(--text-secondary);
     }
 </style>

@@ -27,6 +27,9 @@
         goToAlbums,
         goToArtists,
         goToPlaylists,
+        goToFolders,
+        goToGenres,
+        goToRadio,
         goToLikedSongs,
         goToAlbumDetail,
         goToArtistDetail,
@@ -361,6 +364,30 @@
                 <span class="row-meta">
                     <span class="row-title">{$_("sidebar.playlists")}</span>
                     <span class="row-sub">{$playlists.length}</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            <button type="button" class="collection-row" on:click={goToFolders}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="folder" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">Folders</span>
+                    <span class="row-sub">Browse directory hierarchy</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            <button type="button" class="collection-row" on:click={goToGenres}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="tag" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">Genres &amp; Years</span>
+                    <span class="row-sub">Browse by tag &amp; release year</span>
+                </span>
+                <Icon name="chevron-right" size={18} className="row-chevron" />
+            </button>
+            <button type="button" class="collection-row" on:click={goToRadio}>
+                <span class="row-thumb" aria-hidden="true"><Icon name="radio" size={20} /></span>
+                <span class="row-meta">
+                    <span class="row-title">Internet Radio</span>
+                    <span class="row-sub">Live stations directory</span>
                 </span>
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>

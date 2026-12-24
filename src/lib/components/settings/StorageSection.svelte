@@ -30,6 +30,84 @@
   import SettingToggle from "./SettingToggle.svelte";
   import AdvancedGroup from "./AdvancedGroup.svelte";
   import { openLanTransferModal } from "$lib/stores/transfer";
+  import { addToast } from "$lib/stores/toast";
+  import { isMobile } from "$lib/stores/mobile";
+  import {
+    exportBackupToFile,
+    parseBackupText,
+    restoreBackupPayload,
+    type AudionBackupPayload,
+    type BackupPreview,
+  } from "$lib/services/backup";
+
+  let backupInputEl: HTMLInputElement | null = null;
+  let isExportingBackup = false;
+  let isRestoringBackup = false;
+  let pendingBackupPayload: AudionBackupPayload | null = null;
+  let pendingBackupPreview: BackupPreview | null = null;
+  let restoreSettingsAndDsp = true;
+  let restoreSmartPlaylists = true;
+  let restorePlaylistsAndLikes = true;
+
+  async function handleExportBackup() {
+    if (isExportingBackup) return;
+    isExportingBackup = true;
+    try {
+      const res = await exportBackupToFile($isMobile);
+      if (res) {
+        const kb = (res.sizeBytes / 1024).toFixed(1);
+        addToast(`Exported backup "${res.fileName}" (${kb} KB)`, "success", 4000);
+      }
+    } catch (err) {
+      addToast(`Backup export failed: ${err instanceof Error ? err.message : String(err)}`, "error", 4500);
+    } finally {
+      isExportingBackup = false;
+    }
+  }
+
+  async function handleBackupFileChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const { payload, preview } = parseBackupText(text);
+      pendingBackupPayload = payload;
+      pendingBackupPreview = preview;
+      restoreSettingsAndDsp = true;
+      restoreSmartPlaylists = true;
+      restorePlaylistsAndLikes = true;
+    } catch (err) {
+      addToast(`Invalid backup file: ${err instanceof Error ? err.message : String(err)}`, "error", 4500);
+      pendingBackupPayload = null;
+      pendingBackupPreview = null;
+    } finally {
+      input.value = "";
+    }
+  }
+
+  async function handleConfirmRestore() {
+    if (!pendingBackupPayload || isRestoringBackup) return;
+    isRestoringBackup = true;
+    try {
+      const res = await restoreBackupPayload(pendingBackupPayload, {
+        restoreSettingsAndDsp,
+        restoreSmartPlaylists,
+        restorePlaylistsAndLikes,
+      });
+      pendingBackupPayload = null;
+      pendingBackupPreview = null;
+      addToast(
+        `Restored ${res.restoredKeys} setting keys, ${res.restoredSmartPlaylists} smart playlists, ${res.restoredPlaylists} playlists, ${res.restoredLikes} likes. Reload app to apply all UI settings.`,
+        "success",
+        5500,
+      );
+    } catch (err) {
+      addToast(`Restore failed: ${err instanceof Error ? err.message : String(err)}`, "error", 4500);
+    } finally {
+      isRestoringBackup = false;
+    }
+  }
 
   export let open: boolean = false;
   export let sectionFilter: "all" | "folders" | "metadata" = "all";
@@ -820,6 +898,68 @@
         {/if}
         </AdvancedGroup>
         {/if}
+
+        {#if sectionFilter !== 'metadata'}
+          <div class="divider"></div>
+          <div class="card-title-group compact" id="setting-local-backup">
+            <h3 class="setting-title">Local Backup &amp; Restore</h3>
+            <span class="setting-description">
+              Export or restore a versioned .audionbackup.json snapshot containing your settings, EQ presets, device profiles, smart playlists, saved queues, radio favorites, playlists, and likes.
+            </span>
+          </div>
+
+          <div class="button-group-row">
+            <button class="btn-outline-compact" on:click={handleExportBackup} disabled={isExportingBackup}>
+              <Icon name="download" size={14} />
+              <span>{isExportingBackup ? 'Exporting...' : 'Export Backup (.json)'}</span>
+            </button>
+            <button class="btn-outline-compact" on:click={() => backupInputEl?.click()} disabled={isRestoringBackup}>
+              <Icon name="upload" size={14} />
+              <span>Restore from Backup...</span>
+            </button>
+            <input
+              bind:this={backupInputEl}
+              type="file"
+              accept=".json,application/json"
+              style="display: none;"
+              on:change={handleBackupFileChange}
+            />
+          </div>
+
+          {#if pendingBackupPreview}
+            <div class="backup-preview-box">
+              <div class="backup-preview-header">
+                <strong>Backup Dry-Run Preview (Schema v{pendingBackupPreview.schemaVersion})</strong>
+                <span class="setting-description">Created {new Date(pendingBackupPreview.createdAt).toLocaleString()}</span>
+              </div>
+              <div class="backup-stats-grid">
+                <span>{pendingBackupPreview.settingsKeysCount} setting/DSP keys</span>
+                <span>{pendingBackupPreview.deviceProfilesCount} device profiles</span>
+                <span>{pendingBackupPreview.smartPlaylistsCount} smart playlists</span>
+                <span>{pendingBackupPreview.savedQueuesCount} saved queues</span>
+                <span>{pendingBackupPreview.radioFavoritesCount} radio favorites</span>
+                <span>{pendingBackupPreview.playlistsCount} playlists · {pendingBackupPreview.likedTracksCount} likes</span>
+              </div>
+              <div class="backup-checkboxes">
+                <label><input type="checkbox" bind:checked={restoreSettingsAndDsp} /> Restore Settings, EQ &amp; Device Profiles</label>
+                <label><input type="checkbox" bind:checked={restoreSmartPlaylists} /> Restore Smart Playlists</label>
+                <label><input type="checkbox" bind:checked={restorePlaylistsAndLikes} /> Restore Playlists &amp; Liked Songs (matched by path)</label>
+              </div>
+              <div class="button-group-row">
+                <button class="btn-folder-action primary" on:click={handleConfirmRestore} disabled={isRestoringBackup}>
+                  {isRestoringBackup ? 'Restoring...' : 'Restore Selected'}
+                </button>
+                <button
+                  class="btn-outline-compact"
+                  on:click={() => { pendingBackupPayload = null; pendingBackupPreview = null; }}
+                  disabled={isRestoringBackup}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          {/if}
+        {/if}
       </div>
     </div>
 </section>
@@ -879,5 +1019,40 @@
     font-size: 0.85rem;
     font-weight: var(--font-weight-semibold);
     color: var(--text-primary);
+  }
+  .backup-preview-box {
+    margin-top: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+    border: 1px solid var(--accent-primary, #1db954);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .backup-preview-header {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .backup-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 6px;
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+  }
+  .backup-checkboxes {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+  }
+  .backup-checkboxes label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
   }
 </style>

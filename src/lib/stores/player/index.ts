@@ -27,7 +27,10 @@ export {
     playNext, addToQueue, appendToQueue, removeFromQueue, reorderQueue, clearUpcoming,
     isPlaylistPlaying, isAlbumPlaying, isArtistPlaying,
     progress,
+    savedQueues, saveCurrentQueueAs, deleteSavedQueue,
+    type SavedQueueSlot,
 } from './queue';
+export { abLoop, type AbLoopState } from './abLoop';
 
 // Backend lifecycle
 export { initAudioBackend, cleanupPlayer, shutdownPlayer, openAssociatedFile } from './backend';

@@ -7,7 +7,7 @@
   import { isLoggedIn } from "$lib/stores/sync";
   import { appSettings } from "$lib/stores/settings";
   import { isMobile, isMobilePlatform, useDesktopTitleBar, registerBackHandler } from "$lib/stores/mobile";
-  import { popoverInTransition, popoverOutTransition } from "$lib/motion";
+  import { popoverInTransition, popoverOutTransition, applePageIn, applePageOut } from "$lib/motion";
   import { goBack } from "$lib/stores/view";
   import { pendingSettingsTarget, type SettingsDeepLinkTarget } from "$lib/stores/settingsNavigation";
   import "./settings/styles.css";
@@ -169,6 +169,35 @@
 
   // Mobile drill-down state (null = category list, string = active category detail view)
   let mobileDetailTab: string | null = null;
+  let lastMobileSettingsDepth = 0;
+  let mobileSettingsDir: "forward" | "back" = "forward";
+
+  $: mobileSettingsDepth = showEqEditor ? 2 : mobileSubpage !== null ? 2 : mobileDetailTab !== null ? 1 : 0;
+  $: mobileSettingsKey = showEqEditor
+    ? "eq"
+    : mobileDetailTab === null
+      ? "root"
+      : `${mobileDetailTab}:${mobileSubpage ?? "index"}`;
+  $: if (mobileSettingsDepth !== lastMobileSettingsDepth) {
+    mobileSettingsDir = mobileSettingsDepth >= lastMobileSettingsDepth ? "forward" : "back";
+    lastMobileSettingsDepth = mobileSettingsDepth;
+  }
+
+  function settingsMobileIn(node: Element) {
+    return applePageIn(node, { isMobile: true, direction: mobileSettingsDir, kind: "push" });
+  }
+
+  function settingsMobileOut(node: Element) {
+    return applePageOut(node, { isMobile: true, direction: mobileSettingsDir, kind: "push" });
+  }
+
+  function settingsDesktopIn(node: Element) {
+    return applePageIn(node, { isMobile: false, direction: "forward", kind: "push" });
+  }
+
+  function settingsDesktopOut(node: Element) {
+    return applePageOut(node, { isMobile: false, direction: "forward", kind: "push" });
+  }
   let unregisterBackHandler: (() => void) | null = null;
 
   $: isDesktopView = !$isMobile;
@@ -1572,8 +1601,8 @@
         {#if showEqEditor}
           <div
             class="settings-pane content-column eq-content-column"
-            in:fly={{ y: 12, duration: 220, easing: cubicOut }}
-            out:fly={{ y: -8, duration: 120, easing: cubicOut }}
+            in:settingsDesktopIn
+            out:settingsDesktopOut
           >
             <EqualizerEditor on:back={() => (showEqEditor = false)} />
           </div>
@@ -1584,8 +1613,8 @@
             id={`panel-${activeTab}`}
             role="tabpanel"
             aria-labelledby={`tab-${activeTab}`}
-            in:fly={{ y: 12, duration: 220, easing: cubicOut }}
-            out:fly={{ y: -8, duration: 120, easing: cubicOut }}
+            in:settingsDesktopIn
+            out:settingsDesktopOut
           >
             {#if currentTabInfo}
               <header class="category-header">
@@ -1794,23 +1823,21 @@
         </div>
       {/if}
 
-      <!-- Mobile View Body: Drill-Down List vs Detail View -->
+      <!-- Mobile View Body: Drill-Down List vs Detail View vs Subpage (Apple Music iOS push/pop) -->
       <div class="mobile-body-container">
-        {#if showEqEditor}
+        {#key mobileSettingsKey}
           <div
-            class="settings-pane mobile-detail-pane eq-detail-pane"
-            in:fly={{ x: 64, duration: 300, easing: cubicOut }}
-            out:fly={{ x: 64, duration: 240, easing: cubicOut }}
+            class="mobile-settings-stage"
+            in:settingsMobileIn
+            out:settingsMobileOut
           >
+        {#if showEqEditor}
+          <div class="settings-pane mobile-detail-pane eq-detail-pane">
             <EqualizerEditor on:back={() => (showEqEditor = false)} />
           </div>
         {:else if mobileDetailTab === null}
           <!-- Drill-down Grouped Category List -->
-          <div
-            class="mobile-categories-list"
-            in:fly={{ x: -36, duration: 280, easing: cubicOut }}
-            out:fly={{ x: -36, duration: 220, easing: cubicOut }}
-          >
+          <div class="mobile-categories-list">
             {#each groupedTabs as group (group.id)}
               <div class="mobile-category-group">
                 <div class="mobile-category-group-label" id={`group-${group.id}`}>
@@ -1854,8 +1881,6 @@
             class="settings-pane mobile-detail-pane"
             id={`panel-${mobileDetailTab}`}
             role="tabpanel"
-            in:fly={{ x: 64, duration: 300, easing: cubicOut }}
-            out:fly={{ x: 64, duration: 240, easing: cubicOut }}
           >
             <div class="category-sections">
               {#if mobileDetailTab === "general"}
@@ -2014,6 +2039,8 @@
             </div>
           </div>
         {/if}
+          </div>
+        {/key}
       </div>
     </div>
   {/if}
@@ -2432,9 +2459,23 @@
     grid-template-rows: 1fr;
   }
 
+  .mobile-settings-stage {
+    grid-area: 1 / 1;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-base);
+    will-change: transform, opacity;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+
   .mobile-categories-list,
   .mobile-detail-pane {
-    grid-area: 1 / 1;
+    flex: 1;
     width: 100%;
     height: 100%;
     min-height: 0;

@@ -1,3 +1,4 @@
+import { syncMotionSettings } from '$lib/motion';
 // Theme store - manages app theming and customization
 import { writable, derived, get } from 'svelte/store';
 import { applyEffect } from '$lib/services/effect-overlay';
@@ -139,7 +140,7 @@ export type SkinState = ThemeState;
 
 const defaultAnimation: AnimationConfig = {
     reducedMotion: false,
-    pageTransition: 'fade',
+    pageTransition: 'slide',
     playerVisualization: 'bars',
     hoverScale: true,
     accentPulse: true,
@@ -1016,26 +1017,47 @@ const speedMultiplier: Record<TransitionSpeed, number> = {
 };
 
 export function applyAnimationVars(cfg: AnimationConfig): void {
+    syncMotionSettings({
+        reducedMotion: cfg.reducedMotion,
+        pageTransition: cfg.pageTransition,
+        transitionSpeed: cfg.transitionSpeed,
+    });
     if (typeof document === 'undefined') return;
     const root = document.documentElement;
 
-    if (cfg.reducedMotion || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const osReduced = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isReduced = Boolean(cfg.reducedMotion || osReduced);
+
+    root.setAttribute('data-reduced-motion', isReduced ? 'true' : 'false');
+    root.setAttribute('data-transition-speed', cfg.transitionSpeed);
+
+    if (isReduced) {
         root.style.setProperty('--transition-fast', '0ms');
         root.style.setProperty('--transition-normal', '0ms');
         root.style.setProperty('--transition-slow', '0ms');
+        root.style.setProperty('--dur-instant', '0ms');
+        root.style.setProperty('--dur-enter', '0ms');
+        root.style.setProperty('--dur-exit', '0ms');
+        root.style.setProperty('--dur-large', '0ms');
     } else {
-        const m = speedMultiplier[cfg.transitionSpeed];
-        root.style.setProperty('--transition-fast',   `${Math.round(150 * m)}ms var(--ease-in-out)`);
-        root.style.setProperty('--transition-normal',  `${Math.round(250 * m)}ms var(--ease-in-out)`);
-        root.style.setProperty('--transition-slow',    `${Math.round(400 * m)}ms var(--ease-out-expo)`);
+        const m = speedMultiplier[cfg.transitionSpeed] ?? 1;
+        root.style.setProperty('--transition-fast',   `${Math.round(150 * m)}ms var(--ease-apple-sheet)`);
+        root.style.setProperty('--transition-normal',  `${Math.round(240 * m)}ms var(--ease-apple-sheet)`);
+        root.style.setProperty('--transition-slow',    `${Math.round(380 * m)}ms var(--ease-apple-sheet)`);
+        root.style.setProperty('--dur-instant', `${Math.round(100 * m)}ms`);
+        root.style.setProperty('--dur-enter', `${Math.round(320 * m)}ms`);
+        root.style.setProperty('--dur-exit', `${Math.round(200 * m)}ms`);
+        root.style.setProperty('--dur-large', `${Math.round(380 * m)}ms`);
     }
 
     // Hover scale toggle — components read this and conditionally apply transform
-    root.style.setProperty('--hover-scale-enabled', cfg.hoverScale && !cfg.reducedMotion ? '1' : '0');
+    root.style.setProperty('--hover-scale-enabled', cfg.hoverScale && !isReduced ? '1' : '0');
     // Accent pulse toggle
-    root.style.setProperty('--accent-pulse-enabled', cfg.accentPulse && !cfg.reducedMotion ? '1' : '0');
-    // Page transition type — read by onNavigate handler in +layout.svelte
-    root.setAttribute('data-page-transition', cfg.reducedMotion ? 'none' : cfg.pageTransition);
+    root.style.setProperty('--accent-pulse-enabled', cfg.accentPulse && !isReduced ? '1' : '0');
+    // Page transition type — read by onNavigate handler & CSS view transitions
+    root.setAttribute('data-page-transition', isReduced ? 'none' : cfg.pageTransition);
 }
 
 function resolveFontStack(
