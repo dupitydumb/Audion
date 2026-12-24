@@ -368,7 +368,8 @@
     .bm-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.68);
+        background: var(--backdrop-modal, rgba(0, 0, 0, 0.6));
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
         backdrop-filter: blur(6px);
         display: flex;
         align-items: center;
@@ -382,8 +383,8 @@
         max-height: 90vh;
         display: flex;
         flex-direction: column;
-        background: var(--bg-elevated, #18181c);
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
         border-radius: 14px;
         overflow: hidden;
         color: var(--text-primary);
@@ -394,14 +395,14 @@
         align-items: center;
         justify-content: space-between;
         padding: 16px 20px;
-        border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        border-bottom: 1px solid var(--border-color);
     }
 
     .bm-title {
         display: flex;
         align-items: center;
         gap: 8px;
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
     }
 
     .bm-title h2 {
@@ -414,7 +415,7 @@
         display: flex;
         gap: 6px;
         padding: 10px 20px 0;
-        border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        border-bottom: 1px solid var(--border-color);
     }
 
     .bm-tab {
@@ -432,8 +433,8 @@
     }
 
     .bm-tab.active {
-        color: var(--accent-primary, #1db954);
-        border-bottom-color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
+        border-bottom-color: var(--accent-primary);
     }
 
     .bm-body {
@@ -475,8 +476,8 @@
     input {
         padding: 8px 10px;
         border-radius: 8px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-primary);
         font-size: 0.86rem;
     }
@@ -491,8 +492,8 @@
     .chip {
         padding: 4px 9px;
         border-radius: 999px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-secondary);
         font-size: 0.74rem;
         cursor: pointer;
@@ -500,11 +501,11 @@
 
     .chip:hover {
         color: var(--text-primary);
-        border-color: var(--accent-primary, #1db954);
+        border-color: var(--accent-primary);
     }
 
     .diff-list {
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        border: 1px solid var(--border-color);
         border-radius: 10px;
         overflow: hidden;
         max-height: 220px;
@@ -515,7 +516,7 @@
 
     .diff-header {
         padding: 8px 12px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+        background: var(--bg-surface);
         font-family: inherit;
         font-weight: 600;
         color: var(--text-secondary);
@@ -523,7 +524,7 @@
 
     .diff-row {
         padding: 7px 12px;
-        border-top: 1px solid rgba(255, 255, 255, 0.05);
+        border-top: 1px solid var(--border-color);
         display: flex;
         flex-direction: column;
         gap: 2px;
@@ -556,13 +557,13 @@
     .progress-bar-wrap {
         height: 6px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.1);
+        background: var(--surface-subtle);
         overflow: hidden;
     }
 
     .progress-bar-fill {
         height: 100%;
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary);
         transition: width 0.15s ease;
     }
 
@@ -576,7 +577,7 @@
         justify-content: flex-end;
         gap: 10px;
         padding: 14px 20px;
-        border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        border-top: 1px solid var(--border-color);
     }
 
     .icon-btn {
@@ -602,13 +603,13 @@
     }
 
     .btn-secondary {
-        background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
         color: var(--text-primary);
     }
 
     .btn-primary {
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .btn-primary:disabled {

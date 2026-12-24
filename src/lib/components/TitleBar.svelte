@@ -431,8 +431,8 @@
     .titlebar {
         height: 48px;
         background: color-mix(in srgb, var(--bg-base) 82%, transparent);
-        backdrop-filter: blur(28px) saturate(180%);
-        -webkit-backdrop-filter: blur(28px) saturate(180%);
+        backdrop-filter: var(--chrome-blur, blur(18px) saturate(160%));
+        -webkit-backdrop-filter: var(--chrome-blur, blur(18px) saturate(160%));
         display: grid;
         grid-template-columns: 1fr auto 1fr;
         align-items: center;

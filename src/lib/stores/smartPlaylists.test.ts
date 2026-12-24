@@ -149,4 +149,30 @@ describe('smartPlaylists store & rule evaluation (Wave 1)', () => {
         expect(importedCount).toBe(1);
         expect(get(smartPlaylists).some((p) => p.name === 'HD Jazz')).toBe(true);
     });
+
+    it('countSmartPlaylist matches evaluateSmartPlaylist length without sorting and respects limit', async () => {
+        const { evaluateSmartPlaylist, countSmartPlaylist } = await import('./smartPlaylists');
+        const tracks = [
+            makeTrack({ id: 1, format: 'FLAC', duration: 200, metadata_json: '{"year": 2022}' }),
+            makeTrack({ id: 2, format: 'MP3', duration: 150, metadata_json: '{"year": 2020}' }),
+            makeTrack({ id: 3, format: 'WAV', duration: 300, metadata_json: '{"year": 2023}' }),
+            makeTrack({ id: 4, format: 'FLAC', duration: 240, metadata_json: '{"year": 2024}' }),
+        ];
+        const rulePlaylist = {
+            id: 'test-count',
+            name: 'Lossless Cap 2',
+            matchMode: 'all' as const,
+            rules: [{ field: 'lossless' as const, operator: 'is_true' as const, value: '' }],
+            sortBy: 'year' as const,
+            sortDir: 'desc' as const,
+            limit: 2,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const liked = new Set<number>([1, 3]);
+        expect(countSmartPlaylist(rulePlaylist, tracks, liked)).toBe(2);
+        expect(countSmartPlaylist(rulePlaylist, tracks, liked)).toBe(
+            evaluateSmartPlaylist(rulePlaylist, tracks, liked).length,
+        );
+    });
 });

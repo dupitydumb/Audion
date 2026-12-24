@@ -1200,7 +1200,7 @@
                   class="progress-fill"
                   style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                 >
-                  <div class="progress-shimmer"></div>
+                  {#if $isPlaying}<div class="progress-shimmer"></div>{/if}
                 </div>
                 {#if $duration > 15 && $appSettings?.crossfadeSeconds > 0}
                   {@const automixPct = Math.min(30, ($appSettings.crossfadeSeconds / $duration) * 100)}
@@ -1339,7 +1339,7 @@
                     class="progress-fill"
                     style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                   >
-                    <div class="progress-shimmer"></div>
+                    {#if $isPlaying}<div class="progress-shimmer"></div>{/if}
                   </div>
                   {#if $duration > 15 && $appSettings?.crossfadeSeconds > 0}
                     {@const automixPct = Math.min(30, ($appSettings.crossfadeSeconds / $duration) * 100)}
@@ -2167,8 +2167,6 @@
     background: rgba(255, 255, 255, 0.1);
     border-color: rgba(255, 255, 255, 0.16);
     color: rgba(255, 255, 255, 0.86);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
   }
 
   .mobile-quality-badge :global(.audio-quality-badge.clickable:hover) {

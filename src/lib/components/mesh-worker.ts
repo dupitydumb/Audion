@@ -103,7 +103,7 @@ function draw(time: number) {
 self.onmessage = (e: MessageEvent) => {
   if (e.data.type === "init") {
     canvas = e.data.canvas;
-    if (typeof e.data.quality === "number") SIZE = e.data.quality;
+    if (typeof e.data.quality === "number") SIZE = maxFps > 0 && maxFps <= 15 ? Math.min(e.data.quality, 32) : Math.min(e.data.quality, 64);
     if (typeof e.data.speed === "number") speed = e.data.speed;
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
@@ -144,8 +144,9 @@ self.onmessage = (e: MessageEvent) => {
     }
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
-    if (typeof e.data.quality === "number" && e.data.quality !== SIZE) {
-      SIZE = e.data.quality;
+    const cappedQuality = typeof e.data.quality === "number" ? (maxFps > 0 && maxFps <= 15 ? Math.min(e.data.quality, 32) : Math.min(e.data.quality, 64)) : SIZE;
+    if (cappedQuality !== SIZE) {
+      SIZE = cappedQuality;
       canvas.width = SIZE;
       canvas.height = SIZE;
     }

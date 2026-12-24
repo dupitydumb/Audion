@@ -315,8 +315,8 @@
         gap: 6px;
         padding: 6px 10px;
         border-radius: var(--radius-md, 8px);
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
         color: var(--text-secondary);
     }
 
@@ -344,8 +344,8 @@
         gap: 6px;
         padding: 7px 14px;
         border-radius: 999px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.06));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-primary);
         font-size: 0.84rem;
         font-weight: 600;
@@ -353,9 +353,9 @@
     }
 
     .action-btn.primary {
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary);
         border-color: transparent;
-        color: #000;
+        color: var(--text-on-accent, #ffffff);
     }
 
     .breadcrumbs {
@@ -365,8 +365,8 @@
         gap: 4px;
         padding: 6px 10px;
         border-radius: var(--radius-md, 8px);
-        background: var(--bg-surface, rgba(255, 255, 255, 0.04));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.06));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
     }
 
     .crumb {
@@ -385,12 +385,12 @@
     .crumb:hover,
     .crumb.active {
         color: var(--text-primary);
-        background: var(--bg-highlight, rgba(255, 255, 255, 0.08));
+        background: var(--bg-highlight);
         font-weight: 600;
     }
 
     .crumb-sep {
-        color: var(--text-subdued, rgba(255, 255, 255, 0.4));
+        color: var(--text-subdued);
         display: inline-flex;
     }
 
@@ -407,28 +407,30 @@
     }
 
     .folder-card {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 66px;
         display: flex;
         align-items: center;
         gap: 12px;
         padding: 12px 14px;
         border-radius: var(--radius-md, 10px);
-        background: var(--bg-surface, rgba(255, 255, 255, 0.04));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.07));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
         cursor: pointer;
         transition: background 0.15s ease, border-color 0.15s ease;
     }
 
     .folder-card:hover {
-        background: var(--bg-highlight, rgba(255, 255, 255, 0.08));
-        border-color: var(--accent-primary, #1db954);
+        background: var(--bg-highlight);
+        border-color: var(--accent-primary);
     }
 
     .folder-icon {
         width: 40px;
         height: 40px;
         border-radius: 8px;
-        background: rgba(29, 185, 84, 0.14);
-        color: var(--accent-primary, #1db954);
+        background: var(--accent-subtle);
+        color: var(--accent-primary);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -467,7 +469,7 @@
         height: 28px;
         border-radius: 50%;
         border: none;
-        background: var(--bg-elevated, rgba(255, 255, 255, 0.08));
+        background: var(--bg-elevated);
         color: var(--text-primary);
         display: flex;
         align-items: center;
@@ -476,8 +478,8 @@
     }
 
     .icon-pill:hover {
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .section-label {

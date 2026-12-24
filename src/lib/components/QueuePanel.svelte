@@ -178,13 +178,22 @@
     };
 
     $: useUnifiedMobileScroll = $isMobile && !forceVisible;
+    let cachedUpcomingOffsetTop = 0;
+    let cachedHistoryOffsetTop = 0;
+
+    $: if (useUnifiedMobileScroll && (upcomingTracks.length >= 0 || mobileContentHeight >= 0)) {
+        cachedUpcomingOffsetTop = upcomingContainerElement?.offsetTop ?? 0;
+    }
+    $: if (useUnifiedMobileScroll && (historyTracks.length >= 0 || mobileContentHeight >= 0)) {
+        cachedHistoryOffsetTop = historyContainerElement?.offsetTop ?? 0;
+    }
 
     $: {
         const totalHeight = upcomingTracks.length * TRACK_ROW_HEIGHT;
         let startIndex: number;
         let endIndex: number;
         if (useUnifiedMobileScroll) {
-            const offsetTop = upcomingContainerElement?.offsetTop ?? 0;
+            const offsetTop = cachedUpcomingOffsetTop;
             const relStart = mobileContentScrollTop - offsetTop;
             const relEnd = relStart + mobileContentHeight;
             startIndex = Math.max(0, Math.floor(relStart / TRACK_ROW_HEIGHT) - OVERSCAN);
@@ -218,7 +227,7 @@
         let startIndex: number;
         let endIndex: number;
         if (useUnifiedMobileScroll) {
-            const offsetTop = historyContainerElement?.offsetTop ?? 0;
+            const offsetTop = cachedHistoryOffsetTop;
             const relStart = mobileContentScrollTop - offsetTop;
             const relEnd = relStart + mobileContentHeight;
             startIndex = Math.max(0, Math.floor(relStart / TRACK_ROW_HEIGHT) - OVERSCAN);
@@ -1233,7 +1242,8 @@
 
     .playing-indicator .bar {
         width: 3px;
-        height: 12px;
+        height: 14px;
+        transform-origin: bottom;
         background-color: var(--accent-primary);
         animation: equalizer 0.8s ease-in-out infinite;
     }
@@ -1249,10 +1259,10 @@
     @keyframes equalizer {
         0%,
         100% {
-            height: 4px;
+            transform: scaleY(0.28);
         }
         50% {
-            height: 14px;
+            transform: scaleY(1);
         }
     }
 
@@ -1468,8 +1478,8 @@
     }
     .saved-queues-panel {
         padding: 10px 14px;
-        border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.03));
+        border-bottom: 1px solid var(--border-color);
+        background: var(--bg-surface);
         display: flex;
         flex-direction: column;
         gap: 8px;
@@ -1483,8 +1493,8 @@
         min-width: 0;
         padding: 6px 8px;
         border-radius: 6px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-        background: var(--bg-elevated, rgba(255, 255, 255, 0.05));
+        border: 1px solid var(--border-color);
+        background: var(--bg-elevated);
         color: var(--text-primary);
         font-size: 0.8rem;
     }
@@ -1492,8 +1502,8 @@
         padding: 6px 10px;
         border-radius: 6px;
         border: none;
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
         font-size: 0.78rem;
         font-weight: 700;
         cursor: pointer;
@@ -1527,14 +1537,14 @@
         gap: 8px;
         padding: 6px 8px;
         border-radius: 6px;
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        border: 1px solid var(--border-color);
         background: rgba(255, 255, 255, 0.04);
         color: var(--text-primary);
         cursor: pointer;
         text-align: left;
     }
     .saved-queue-load:hover {
-        border-color: var(--accent-primary, #1db954);
+        border-color: var(--accent-primary);
     }
     .sq-name {
         font-size: 0.82rem;

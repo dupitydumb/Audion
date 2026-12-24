@@ -154,7 +154,8 @@ describe('Apple Music Motion Engine & Settings Integration', () => {
         expect(pushIn.duration).toBe(360);
         expect(pushIn.css!(0, 1)).toContain('z-index: 2');
         expect(pushIn.css!(0, 1)).toContain('translate3d(100.00%, 0, 0)');
-        expect(pushIn.css!(0, 1)).toContain('box-shadow:');
+        expect(pushIn.css!(0, 1)).not.toContain('box-shadow:');
+        expect(pushIn.css!(0, 1)).not.toContain('filter:');
         expect(pushIn.css!(1, 0)).toContain('translate3d(0.00%, 0, 0)');
 
         // Forward Push: outgoing parent recedes 0% -> -30% underneath (z-index: 1) with dimming
@@ -162,9 +163,9 @@ describe('Apple Music Motion Engine & Settings Integration', () => {
         expect(pushOut.duration).toBe(360);
         expect(pushOut.css!(1, 0)).toContain('z-index: 1');
         expect(pushOut.css!(1, 0)).toContain('translate3d(0.00%, 0, 0)');
-        expect(pushOut.css!(1, 0)).toContain('brightness(1.000)');
+        expect(pushOut.css!(1, 0)).toContain('opacity: 1.000');
         expect(pushOut.css!(0, 1)).toContain('translate3d(-30.00%, 0, 0)');
-        expect(pushOut.css!(0, 1)).toContain('brightness(0.840)');
+        expect(pushOut.css!(0, 1)).toContain('opacity: 0.840');
 
         // Back Pop: outgoing top view glides 0% -> 100% on top (z-index: 2)
         const popOut = applePageOut(dummyNode, { isMobile: true, direction: 'back', kind: 'push' });
@@ -178,9 +179,9 @@ describe('Apple Music Motion Engine & Settings Integration', () => {
         expect(popIn.duration).toBe(340);
         expect(popIn.css!(0, 1)).toContain('z-index: 1');
         expect(popIn.css!(0, 1)).toContain('translate3d(-30.00%, 0, 0)');
-        expect(popIn.css!(0, 1)).toContain('brightness(0.840)');
+        expect(popIn.css!(0, 1)).toContain('opacity: 0.840');
         expect(popIn.css!(1, 0)).toContain('translate3d(0.00%, 0, 0)');
-        expect(popIn.css!(1, 0)).toContain('brightness(1.000)');
+        expect(popIn.css!(1, 0)).toContain('opacity: 1.000');
     });
 
     it('uses crisp cross-dissolve for mobile peer tabs and directional glide for library subtabs', async () => {

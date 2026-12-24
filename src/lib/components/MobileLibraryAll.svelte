@@ -184,7 +184,7 @@
                                 <img
                                     src={cover}
                                     alt={playlist.name}
-                                    loading="lazy"
+                                    loading="lazy" decoding="async"
                                     on:load={() => clearImageFailed(cover)}
                                     on:error={() => markImageFailed(cover)}
                                 />
@@ -214,7 +214,7 @@
                                 <img
                                     src={cover}
                                     alt={album.name}
-                                    loading="lazy"
+                                    loading="lazy" decoding="async"
                                     on:load={() => clearImageFailed(cover)}
                                     on:error={() => markImageFailed(cover)}
                                 />
@@ -244,7 +244,7 @@
                                 <img
                                     src={artistPic}
                                     alt={artist.name}
-                                    loading="lazy"
+                                    loading="lazy" decoding="async"
                                     on:error={() => markImageFailed(artistPic)}
                                 />
                             {:else}
@@ -283,7 +283,7 @@
                                     <img
                                         src={item.cover}
                                         alt={item.title}
-                                        loading="lazy"
+                                        loading="lazy" decoding="async"
                                         on:error={() => markImageFailed(item.cover)}
                                     />
                                 {:else if item.type === "artist"}
@@ -314,7 +314,7 @@
                                     <img
                                         src={cover}
                                         alt={track.title}
-                                        loading="lazy"
+                                        loading="lazy" decoding="async"
                                         on:load={() => clearImageFailed(cover)}
                                         on:error={() => markImageFailed(cover)}
                                     />

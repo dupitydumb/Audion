@@ -154,7 +154,7 @@
   function getCachedUnavailable(track: Track): boolean {
     if (availabilityCache.has(track.id)) return availabilityCache.get(track.id)!;
     const result = isTrackUnavailable(track);
-    availabilityCache.set(track.id, result);
+    if (availabilityCache.size >= 500) availabilityCache.clear(); availabilityCache.set(track.id, result);
     return result;
   }
 
@@ -424,7 +424,7 @@
     if (!dateAdded) return $_('common.unknown');
     if (dateFormatCache.has(dateAdded)) return dateFormatCache.get(dateAdded)!;
     const result = formatDateAdded(dateAdded);
-    dateFormatCache.set(dateAdded, result);
+    if (dateFormatCache.size >= 500) dateFormatCache.clear(); dateFormatCache.set(dateAdded, result);
     return result;
   }
 
@@ -458,6 +458,15 @@
       cur = cur.parentElement;
     }
     return null;
+  }
+
+  let externalMetricsRaf: number | null = null;
+  function scheduleExternalMetrics() {
+    if (externalMetricsRaf !== null) return;
+    externalMetricsRaf = requestAnimationFrame(() => {
+      externalMetricsRaf = null;
+      updateExternalMetrics();
+    });
   }
 
   function updateExternalMetrics() {
@@ -515,7 +524,7 @@
 
       if (externalScroll) {
         scrollParent = findScrollParent(containerElement);
-        scrollParent?.addEventListener("scroll", updateExternalMetrics, { passive: true });
+        scrollParent?.addEventListener("scroll", scheduleExternalMetrics, { passive: true });
       }
 
       updateHeight();
@@ -561,7 +570,8 @@
     if (scrollKey) {
       saveScroll(scrollKey, externalScroll && scrollParent ? scrollParent.scrollTop : scrollTop);
     }
-    scrollParent?.removeEventListener("scroll", updateExternalMetrics);
+    scrollParent?.removeEventListener("scroll", scheduleExternalMetrics);
+      if (externalMetricsRaf !== null) { cancelAnimationFrame(externalMetricsRaf); externalMetricsRaf = null; }
     scrollParent = null;
     trackAlbumArtCache.clear();
     albumMap.clear();
@@ -594,7 +604,7 @@
     const album = track.album_id ? albumMap.get(track.album_id) : null;
     const result = resolveTrackCover(track, album);
 
-    trackAlbumArtCache.set(track.id, result);
+    if (trackAlbumArtCache.size >= 500) trackAlbumArtCache.clear(); trackAlbumArtCache.set(track.id, result);
     return result;
   }
 
@@ -1848,7 +1858,7 @@
       >
         <div
           class="virtual-content"
-          style="top: {Math.round(virtualScrollState.offsetY)}px;"
+          style="top: 0; transform: translate3d(0, {Math.round(virtualScrollState.offsetY)}px, 0);"
         >
           {#each visibleTracksWithMetadata as { track, albumArt, unavailable, formattedDate }, index (`${track.id}-${virtualScrollState.startIndex + index}`)}
             {@const actualIndex = virtualScrollState.startIndex + index}

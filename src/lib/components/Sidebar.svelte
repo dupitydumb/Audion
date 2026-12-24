@@ -1003,13 +1003,11 @@
                                                 on:error={() => markImageFailed(plCover)}
                                             />
                                         {:else}
-                                            <img
-                                                src={generateSvgCover(playlist.name || "Playlist", 512)}
-                                                alt=""
-                                                class="sidebar-playlist-art"
-                                                loading="lazy"
-                                                decoding="async"
-                                            />
+                                            <span
+                                                class="sidebar-playlist-initials"
+                                                style="background-color: {hashToColor(playlist.name || 'playlist')}"
+                                                aria-hidden="true"
+                                            >{initialsFromName(playlist.name || "Playlist")}</span>
                                         {/if}
                                     {:else if playlist.cover_url}
                                         {@const plCover = playlist.cover_url}
@@ -1024,13 +1022,11 @@
                                                 on:error={() => markImageFailed(plCover)}
                                             />
                                         {:else}
-                                            <img
-                                                src={generateSvgCover(playlist.name || "Playlist", 512)}
-                                                alt=""
-                                                class="sidebar-playlist-art"
-                                                loading="lazy"
-                                                decoding="async"
-                                            />
+                                            <span
+                                                class="sidebar-playlist-initials"
+                                                style="background-color: {hashToColor(playlist.name || 'playlist')}"
+                                                aria-hidden="true"
+                                            >{initialsFromName(playlist.name || "Playlist")}</span>
                                         {/if}
                                     {:else}
                                         <Icon name="list-music" size={24} />
@@ -1779,5 +1775,21 @@
     }
     .playlist-toggle-btn:hover {
         color: var(--text-primary);
+    }
+    .playlist-item {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 44px;
+    }
+    .sidebar-playlist-initials {
+        width: 24px;
+        height: 24px;
+        border-radius: 4px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: #ffffff;
+        font-size: 0.68rem;
+        font-weight: 700;
+        flex-shrink: 0;
     }
 </style>

@@ -252,6 +252,15 @@
         return null;
     }
 
+    let externalMetricsRaf: number | null = null;
+    function scheduleExternalMetrics() {
+        if (externalMetricsRaf !== null) return;
+        externalMetricsRaf = requestAnimationFrame(() => {
+            externalMetricsRaf = null;
+            updateExternalMetrics();
+        });
+    }
+
     function updateExternalMetrics() {
         if (!externalScroll || !containerElement) return;
         if (!scrollParent) {
@@ -297,9 +306,10 @@
     let resizeObserver: ResizeObserver | undefined;
 
     let allowStagger = true;
+    let staggerTimer: ReturnType<typeof setTimeout> | null = null;
 
     onMount(() => {
-        const staggerTimer = setTimeout(() => {
+        staggerTimer = setTimeout(() => {
             allowStagger = false;
         }, 550);
         if (!containerElement) return;
@@ -319,7 +329,7 @@
 
         if (externalScroll) {
             scrollParent = findScrollParent(containerElement);
-            scrollParent?.addEventListener('scroll', updateExternalMetrics, { passive: true });
+            scrollParent?.addEventListener('scroll', scheduleExternalMetrics, { passive: true });
         }
 
         update();
@@ -347,8 +357,10 @@
     });
 
     onDestroy(() => {
-        scrollParent?.removeEventListener('scroll', updateExternalMetrics);
+        scrollParent?.removeEventListener('scroll', scheduleExternalMetrics);
+        if (externalMetricsRaf !== null) { cancelAnimationFrame(externalMetricsRaf); externalMetricsRaf = null; }
         scrollParent = null;
+        if (staggerTimer) { clearTimeout(staggerTimer); staggerTimer = null; }
         resizeObserver?.disconnect();
         resizeObserver = undefined;
         itemIndexMap.clear();
@@ -468,7 +480,6 @@
         top: 0;
         left: 0;
         right: 0;
-        will-change: transform;
     }
 
     .grid-card {

@@ -140,8 +140,8 @@
         gap: 14px;
         padding: 18px;
         border-radius: 14px;
-        background: linear-gradient(135deg, rgba(29, 185, 84, 0.14), rgba(255, 255, 255, 0.03));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: linear-gradient(135deg, var(--accent-subtle), var(--bg-elevated));
+        border: 1px solid var(--border-color);
     }
 
     .back-btn {
@@ -151,7 +151,7 @@
         gap: 6px;
         padding: 5px 10px;
         border-radius: 8px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+        border: 1px solid var(--border-color);
         background: transparent;
         color: var(--text-secondary);
         font-size: 0.82rem;
@@ -169,8 +169,8 @@
         width: 72px;
         height: 72px;
         border-radius: 14px;
-        background: rgba(29, 185, 84, 0.2);
-        color: var(--accent-primary, #1db954);
+        background: var(--accent-subtle);
+        color: var(--accent-primary);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -186,7 +186,7 @@
         font-size: 0.7rem;
         font-weight: 700;
         letter-spacing: 0.08em;
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
     }
 
     .hero-meta h1 {
@@ -210,7 +210,7 @@
     .rule-pill {
         padding: 3px 9px;
         border-radius: 999px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
         color: var(--text-secondary);
         font-size: 0.75rem;
         font-family: monospace;
@@ -229,8 +229,8 @@
         gap: 6px;
         padding: 8px 15px;
         border-radius: 999px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.06));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-primary);
         font-size: 0.84rem;
         font-weight: 600;
@@ -238,9 +238,9 @@
     }
 
     .action-btn.primary {
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary);
         border-color: transparent;
-        color: #000;
+        color: var(--text-on-accent, #ffffff);
     }
 
     .action-btn.danger:hover {

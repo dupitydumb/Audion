@@ -276,8 +276,9 @@
     .sp-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.65);
-        backdrop-filter: blur(6px);
+        background: var(--backdrop-modal, rgba(0, 0, 0, 0.6));
+        backdrop-filter: var(--modal-backdrop-blur, blur(6px));
+        -webkit-backdrop-filter: var(--modal-backdrop-blur, blur(6px));
         display: flex;
         align-items: center;
         justify-content: center;
@@ -290,8 +291,8 @@
         max-height: 88vh;
         display: flex;
         flex-direction: column;
-        background: var(--bg-elevated, #18181c);
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-color);
         border-radius: 14px;
         overflow: hidden;
         color: var(--text-primary);
@@ -302,14 +303,14 @@
         align-items: center;
         justify-content: space-between;
         padding: 16px 20px;
-        border-bottom: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        border-bottom: 1px solid var(--border-color);
     }
 
     .sp-title-row {
         display: flex;
         align-items: center;
         gap: 8px;
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
     }
 
     .sp-title-row h2 {
@@ -343,8 +344,8 @@
     select {
         padding: 8px 10px;
         border-radius: 8px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-primary);
         font-size: 0.86rem;
     }
@@ -361,8 +362,8 @@
         margin-left: auto;
         padding: 4px 10px;
         border-radius: 999px;
-        background: rgba(29, 185, 84, 0.16);
-        color: var(--accent-primary, #1db954);
+        background: var(--accent-subtle);
+        color: var(--accent-primary);
         font-size: 0.78rem;
         font-weight: 700;
     }
@@ -405,7 +406,7 @@
         justify-content: flex-end;
         gap: 10px;
         padding: 14px 20px;
-        border-top: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        border-top: 1px solid var(--border-color);
     }
 
     .icon-btn {
@@ -436,13 +437,13 @@
     }
 
     .btn-secondary {
-        background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
         color: var(--text-primary);
     }
 
     .btn-primary {
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .btn-primary:disabled {

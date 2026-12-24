@@ -240,8 +240,8 @@ export function applePageIn(
       easing: appleSheetEase,
       css: (t) => {
         const x = -30 * (1 - t);
-        const bright = 0.84 + 0.16 * t;
-        return `z-index: 1; transform: translate3d(${x.toFixed(2)}%, 0, 0); filter: brightness(${bright.toFixed(3)});`;
+        const opacity = 0.84 + 0.16 * t;
+        return `z-index: 1; transform: translate3d(${x.toFixed(2)}%, 0, 0); opacity: ${opacity.toFixed(3)};`;
       },
     };
   }
@@ -251,8 +251,7 @@ export function applePageIn(
     easing: appleSheetEase,
     css: (t) => {
       const x = 100 * (1 - t);
-      const shadowAlpha = 0.34 * (1 - t * 0.65);
-      return `z-index: 2; transform: translate3d(${x.toFixed(2)}%, 0, 0); box-shadow: -14px 0 36px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)});`;
+      return `z-index: 2; transform: translate3d(${x.toFixed(2)}%, 0, 0);`;
     },
   };
 }
@@ -336,8 +335,7 @@ export function applePageOut(
       easing: appleSheetEase,
       css: (t) => {
         const x = 100 * (1 - t);
-        const shadowAlpha = 0.34 * t;
-        return `z-index: 2; transform: translate3d(${x.toFixed(2)}%, 0, 0); box-shadow: -14px 0 36px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)});`;
+        return `z-index: 2; transform: translate3d(${x.toFixed(2)}%, 0, 0);`;
       },
     };
   }
@@ -347,8 +345,8 @@ export function applePageOut(
     easing: appleSheetEase,
     css: (t) => {
       const x = -30 * (1 - t);
-      const bright = 0.84 + 0.16 * t;
-      return `z-index: 1; transform: translate3d(${x.toFixed(2)}%, 0, 0); filter: brightness(${bright.toFixed(3)});`;
+      const opacity = 0.84 + 0.16 * t;
+      return `z-index: 1; transform: translate3d(${x.toFixed(2)}%, 0, 0); opacity: ${opacity.toFixed(3)};`;
     },
   };
 }

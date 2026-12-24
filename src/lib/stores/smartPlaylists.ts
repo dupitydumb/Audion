@@ -137,20 +137,29 @@ export const BUILTIN_SMART_PLAYLISTS: SmartPlaylist[] = [
     },
 ];
 
+const _trackYearCache = new WeakMap<Track, number | null>();
+
 export function extractTrackYear(track: Track): number | null {
-    if (!track.metadata_json) return null;
-    try {
-        const meta = JSON.parse(track.metadata_json) as Record<string, unknown>;
-        const raw = meta.year ?? meta.date ?? meta.YEAR ?? meta.DATE ?? meta.originaldate;
-        if (typeof raw === 'number' && raw >= 1000 && raw <= 2999) return raw;
-        if (typeof raw === 'string') {
-            const match = raw.match(/\b(19\d{2}|20\d{2}|21\d{2})\b/);
-            if (match) return parseInt(match[1], 10);
-        }
-    } catch {
-        // Ignore malformed metadata_json
+    if (_trackYearCache.has(track)) {
+        return _trackYearCache.get(track) ?? null;
     }
-    return null;
+    let result: number | null = null;
+    if (track.metadata_json) {
+        try {
+            const meta = JSON.parse(track.metadata_json) as Record<string, unknown>;
+            const raw = meta.year ?? meta.date ?? meta.YEAR ?? meta.DATE ?? meta.originaldate;
+            if (typeof raw === 'number' && raw >= 1000 && raw <= 2999) {
+                result = raw;
+            } else if (typeof raw === 'string') {
+                const match = raw.match(/\b(19\d{2}|20\d{2}|21\d{2})\b/);
+                if (match) result = parseInt(match[1], 10);
+            }
+        } catch {
+            // Ignore malformed metadata_json
+        }
+    }
+    _trackYearCache.set(track, result);
+    return result;
 }
 
 export function isTrackLossless(track: Track): boolean {
@@ -257,6 +266,32 @@ export function evaluateSmartPlaylist(
         return sorted.slice(0, playlist.limit);
     }
     return sorted;
+}
+
+/** Allocation-free track count for Smart Playlist shelves (skips array copy & sorting). */
+export function countSmartPlaylist(
+    playlist: SmartPlaylist,
+    allTracks: Track[],
+    likedIds: Set<number>,
+): number {
+    const limit = playlist.limit && playlist.limit > 0 ? playlist.limit : Infinity;
+    const rules = playlist.rules;
+    if (!rules || rules.length === 0) {
+        return Math.min(allTracks.length, limit);
+    }
+    let count = 0;
+    const anyMode = playlist.matchMode === 'any';
+    for (let i = 0; i < allTracks.length; i++) {
+        const track = allTracks[i];
+        const matched = anyMode
+            ? rules.some((r) => matchRule(track, r, likedIds))
+            : rules.every((r) => matchRule(track, r, likedIds));
+        if (matched) {
+            count++;
+            if (count >= limit) return limit;
+        }
+    }
+    return count;
 }
 
 function loadCustomPlaylists(): SmartPlaylist[] {

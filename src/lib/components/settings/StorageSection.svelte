@@ -1031,7 +1031,7 @@
     padding: 12px 14px;
     border-radius: var(--radius-md);
     background: var(--bg-surface);
-    border: 1px solid var(--accent-primary, #1db954);
+    border: 1px solid var(--accent-primary);
     display: flex;
     flex-direction: column;
     gap: 10px;

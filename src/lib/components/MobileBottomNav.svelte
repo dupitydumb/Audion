@@ -293,7 +293,6 @@
         pointer-events: none;
         transform: translate3d(calc(var(--active-tab-idx, 0) * 100%), 0, 0);
         transition: transform 0.30s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
-        will-change: transform;
     }
 
     :global(html.layout-wide-mobile) .bottom-nav,

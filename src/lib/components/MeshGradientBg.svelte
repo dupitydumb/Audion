@@ -40,7 +40,7 @@
       worker.postMessage(
         {
           type: "init",
-          maxFps: $isMobilePlatform ? (lite ? 15 : 24) : 0,
+          maxFps: $isMobilePlatform ? (lite ? 12 : 15) : 20,
           canvas: offscreen,
           colors: $meshColors,
           speed: s.speed,
@@ -108,8 +108,12 @@
     ? `--c0:${$meshColors[0]};--c1:${$meshColors[1]};--c2:${$meshColors[2]};--c3:${$meshColors[3]}`
     : "";
 
+  $: effectiveBlur = $isMobilePlatform
+    ? Math.min($meshSettings.blur, 32)
+    : Math.min($meshSettings.blur, 60);
+
   $: canvasStyle = $meshSettings.enabled
-    ? `filter: blur(${$meshSettings.blur}px) saturate(${$meshSettings.saturation}); opacity: ${$meshSettings.opacity};`
+    ? `filter: blur(${effectiveBlur}px) saturate(${$meshSettings.saturation}); opacity: ${$meshSettings.opacity};`
     : `opacity: 0;`;
 </script>
 
@@ -124,9 +128,9 @@
 <style>
   .mesh-canvas {
     position: absolute;
-    inset: -20%;
-    width: 140%;
-    height: 140%;
+    inset: -12%;
+    width: 124%;
+    height: 124%;
     image-rendering: auto;
   }
 

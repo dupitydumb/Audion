@@ -69,16 +69,21 @@ export function initWindowVisibilityTracking(): () => void {
           // ignore
         }
         try {
-          _unlistenTauriResize = await win.onResized(async () => {
-            try {
-              const minimized = await win.isMinimized();
-              if (minimized !== _winMinimized) {
-                _winMinimized = minimized;
-                updateHiddenState();
+          let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+          _unlistenTauriResize = await win.onResized(() => {
+            if (resizeTimer !== null) clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(async () => {
+              resizeTimer = null;
+              try {
+                const minimized = await win.isMinimized();
+                if (minimized !== _winMinimized) {
+                  _winMinimized = minimized;
+                  updateHiddenState();
+                }
+              } catch {
+                // ignore
               }
-            } catch {
-              // ignore
-            }
+            }, 150);
           });
         } catch {
           // ignore

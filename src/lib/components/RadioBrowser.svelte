@@ -156,7 +156,7 @@
                 <div class="station-card" class:playing={isCurrent}>
                     <div class="station-art">
                         {#if station.favicon}
-                            <img src={station.favicon} alt="" loading="lazy" on:error={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
+                            <img src={station.favicon} alt="" width="44" height="44" loading="lazy" decoding="async" on:error={(e) => ((e.currentTarget as HTMLImageElement).style.display = 'none')} />
                         {/if}
                         <Icon name="radio" size={20} />
                     </div>
@@ -215,7 +215,7 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
     }
 
     .title-row h1 {
@@ -229,8 +229,8 @@
         gap: 4px;
         padding: 4px;
         border-radius: 999px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
     }
 
     .pill {
@@ -248,8 +248,8 @@
     }
 
     .pill.active {
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .search-form {
@@ -258,8 +258,8 @@
         gap: 8px;
         padding: 5px 6px 5px 12px;
         border-radius: 999px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.06));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
         color: var(--text-secondary);
     }
 
@@ -276,8 +276,8 @@
         padding: 6px 12px;
         border-radius: 999px;
         border: none;
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
         font-size: 0.8rem;
         font-weight: 700;
         cursor: pointer;
@@ -293,7 +293,7 @@
         padding: 5px 11px;
         border-radius: 999px;
         border: 1px solid var(--border-color, rgba(255, 255, 255, 0.09));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.04));
+        background: var(--bg-surface);
         color: var(--text-secondary);
         font-size: 0.78rem;
         cursor: pointer;
@@ -301,8 +301,8 @@
 
     .tag-chip.active,
     .tag-chip:hover {
-        background: rgba(29, 185, 84, 0.16);
-        border-color: var(--accent-primary, #1db954);
+        background: var(--accent-subtle);
+        border-color: var(--accent-primary);
         color: var(--text-primary);
     }
 
@@ -313,18 +313,20 @@
     }
 
     .station-card {
+        content-visibility: auto;
+        contain-intrinsic-size: 260px 68px;
         display: flex;
         align-items: center;
         gap: 12px;
         padding: 12px;
         border-radius: 12px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.04));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.07));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
     }
 
     .station-card.playing {
-        border-color: var(--accent-primary, #1db954);
-        background: rgba(29, 185, 84, 0.1);
+        border-color: var(--accent-primary);
+        background: var(--accent-subtle);
     }
 
     .station-art {
@@ -391,7 +393,7 @@
     }
 
     .icon-btn.fav {
-        color: var(--accent-primary, #1db954);
+        color: var(--accent-primary);
     }
 
     .play-btn {
@@ -399,8 +401,8 @@
         height: 34px;
         border-radius: 50%;
         border: none;
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -425,7 +427,7 @@
         padding: 6px 14px;
         border-radius: 999px;
         border: 1px solid var(--border-color, rgba(255, 255, 255, 0.15));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
         color: var(--text-primary);
         cursor: pointer;
     }

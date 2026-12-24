@@ -71,13 +71,21 @@ function loadShuffleState(): { shuffledIndices: number[]; shuffledIndex: number 
     return { shuffledIndices: [], shuffledIndex: 0 };
 }
 
+let _shuffleSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
 function saveShuffleState(shuffledIndices: number[], shuffledIndex: number): void {
     if (typeof window === 'undefined') return;
-    try {
-        localStorage.setItem(SHUFFLE_STORAGE_KEY, JSON.stringify({ shuffledIndices, shuffledIndex }));
-    } catch (error) {
-        console.error('[Player] Failed to save shuffle state:', error);
+    if (_shuffleSaveTimer !== null) {
+        clearTimeout(_shuffleSaveTimer);
     }
+    _shuffleSaveTimer = setTimeout(() => {
+        _shuffleSaveTimer = null;
+        try {
+            localStorage.setItem(SHUFFLE_STORAGE_KEY, JSON.stringify({ shuffledIndices, shuffledIndex }));
+        } catch (error) {
+            console.error('[Player] Failed to save shuffle state:', error);
+        }
+    }, 150);
 }
 
 const initialShuffleState = loadShuffleState();

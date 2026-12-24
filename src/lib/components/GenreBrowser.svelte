@@ -26,7 +26,7 @@
         return `hsl(${Math.abs(h) % 360} 42% 28%)`;
     }
 
-    $: genreBuckets = (() => {
+    $: genreBuckets = mode !== 'genres' ? [] : (() => {
         const map = new Map<string, Track[]>();
         for (const t of $tracks) {
             const raw = (t.genre || '').trim();
@@ -48,7 +48,7 @@
             .sort((a, b) => b.tracks.length - a.tracks.length || a.label.localeCompare(b.label));
     })();
 
-    $: yearBuckets = (() => {
+    $: yearBuckets = mode !== 'years' ? [] : (() => {
         const map = new Map<string, Track[]>();
         for (const t of $tracks) {
             const y = extractTrackYear(t);
@@ -242,8 +242,8 @@
         gap: 6px;
         padding: 4px;
         border-radius: 999px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
     }
 
     .mode-pill {
@@ -261,8 +261,8 @@
     }
 
     .mode-pill.active {
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .back-btn {
@@ -271,8 +271,8 @@
         gap: 6px;
         padding: 6px 10px;
         border-radius: 8px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-primary);
         font-size: 0.82rem;
         cursor: pointer;
@@ -291,8 +291,8 @@
         gap: 6px;
         padding: 6px 10px;
         border-radius: 8px;
-        background: var(--bg-surface, rgba(255, 255, 255, 0.05));
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.08));
+        background: var(--bg-surface);
+        border: 1px solid var(--border-color);
         color: var(--text-secondary);
     }
 
@@ -311,8 +311,8 @@
         gap: 6px;
         padding: 7px 14px;
         border-radius: 999px;
-        border: 1px solid var(--border-color, rgba(255, 255, 255, 0.1));
-        background: var(--bg-surface, rgba(255, 255, 255, 0.06));
+        border: 1px solid var(--border-color);
+        background: var(--bg-surface);
         color: var(--text-primary);
         font-size: 0.84rem;
         font-weight: 600;
@@ -320,9 +320,9 @@
     }
 
     .action-btn.primary {
-        background: var(--accent-primary, #1db954);
+        background: var(--accent-primary);
         border-color: transparent;
-        color: #000;
+        color: var(--text-on-accent, #ffffff);
     }
 
     .bucket-grid {
@@ -332,6 +332,8 @@
     }
 
     .bucket-card {
+        content-visibility: auto;
+        contain-intrinsic-size: 185px 92px;
         position: relative;
         display: flex;
         align-items: flex-end;
@@ -384,8 +386,8 @@
     }
 
     .bucket-play:hover {
-        background: var(--accent-primary, #1db954);
-        color: #000;
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
     }
 
     .track-wrap {

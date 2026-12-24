@@ -3,6 +3,7 @@
   import { theme } from '$lib/stores/theme';
   import { isPlaying, volume, getHtml5Analyser } from '$lib/stores/player';
   import { isBackgroundFrozen } from '$lib/stores/offstage';
+  import { isMobilePlatform } from '$lib/stores/mobile';
 
   /** Width of the canvas in CSS px — parent should constrain this */
   export let width = 120;
@@ -10,6 +11,7 @@
 
   let canvas: HTMLCanvasElement;
   let rafId: number | null = null;
+  let lastDrawTs = 0;
   let ctx2d: CanvasRenderingContext2D | null = null;
 
   // Cached accent color from CSS var
@@ -290,6 +292,12 @@
 
     rafId = requestAnimationFrame(draw);
 
+    const nowTs = timestamp || performance.now();
+    if ($isMobilePlatform && nowTs - lastDrawTs < 32) {
+      return;
+    }
+    lastDrawTs = nowTs;
+
     const analyser = getHtml5Analyser();
     const w = width;
     const h = height;
@@ -339,7 +347,7 @@
 
   // Sync canvas resolution to CSS size
   $: if (canvas) {
-    const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     ctx2d = canvas.getContext('2d');

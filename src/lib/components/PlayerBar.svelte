@@ -676,7 +676,7 @@
                                 class="progress-fill"
                                 style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                             >
-                                <div class="progress-shimmer"></div>
+                                {#if $isPlaying}<div class="progress-shimmer"></div>{/if}
                             </div>
                             {#if $duration > 15 && $appSettings?.crossfadeSeconds > 0}
                                 {@const automixPct = Math.min(30, ($appSettings.crossfadeSeconds / $duration) * 100)}
@@ -1112,8 +1112,8 @@
         height: var(--player-height);
         background-color: var(--player-bg, var(--bg-elevated));
         background: color-mix(in srgb, var(--player-bg, var(--bg-elevated)) 90%, transparent);
-        backdrop-filter: blur(24px) saturate(180%);
-        -webkit-backdrop-filter: blur(24px) saturate(180%);
+        backdrop-filter: var(--chrome-blur, blur(18px) saturate(160%));
+        -webkit-backdrop-filter: var(--chrome-blur, blur(18px) saturate(160%));
         transition: background-color var(--transition-slow, 400ms ease), color var(--transition-slow, 400ms ease);
         border-top: 1px solid rgba(255, 255, 255, 0.06);
         box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.25);
@@ -1652,8 +1652,6 @@
         transform: translateX(-50%);
         padding: 3px 8px;
         background: color-mix(in srgb, var(--bg-elevated, #18181b) 80%, transparent);
-        backdrop-filter: blur(16px) saturate(180%);
-        -webkit-backdrop-filter: blur(16px) saturate(180%);
         border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
         border-radius: 9999px;
         color: var(--text-primary, #ffffff);
@@ -1674,8 +1672,6 @@
         transform: translateX(-50%);
         padding: 2px 7px;
         background: color-mix(in srgb, var(--bg-elevated, #18181b) 80%, transparent);
-        backdrop-filter: blur(16px) saturate(180%);
-        -webkit-backdrop-filter: blur(16px) saturate(180%);
         border: 1px solid var(--border-color, rgba(255, 255, 255, 0.12));
         border-radius: 9999px;
         color: var(--text-primary, #ffffff);
