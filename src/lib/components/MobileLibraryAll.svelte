@@ -22,6 +22,7 @@
     } from "$lib/plugins/artist-picture";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
     import { playTracks, currentTrack } from "$lib/stores/player";
+    import { appSettings } from "$lib/stores/settings";
     import {
         goToTracks,
         goToAlbums,
@@ -383,6 +384,7 @@
                 </span>
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>
+            {#if $appSettings.radioEnabled}
             <button type="button" class="collection-row" on:click={goToRadio}>
                 <span class="row-thumb" aria-hidden="true"><Icon name="radio" size={20} /></span>
                 <span class="row-meta">
@@ -391,6 +393,7 @@
                 </span>
                 <Icon name="chevron-right" size={18} className="row-chevron" />
             </button>
+            {/if}
         </section>
     {/if}
 </div>

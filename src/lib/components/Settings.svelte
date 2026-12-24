@@ -361,6 +361,22 @@
         "volume down",
       ],
     },
+    {
+      sectionId: "general",
+      targetElementId: "setting-radio-enabled",
+      tab: "general",
+      tabLabel: "General",
+      title: "Internet Radio",
+      subtitle: "Show the Internet Radio directory in navigation to browse and stream live stations",
+      keywords: [
+        "radio",
+        "internet radio",
+        "stations",
+        "live",
+        "stream",
+        "broadcast",
+      ],
+    },
 
     // Sound Tab
     {

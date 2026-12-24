@@ -64,6 +64,10 @@
     import GenreBrowser from "./GenreBrowser.svelte";
     import SmartPlaylistDetail from "./SmartPlaylistDetail.svelte";
     import RadioBrowser from "./RadioBrowser.svelte";
+    import { appSettings } from "$lib/stores/settings";
+    $: if ($currentView.type === "radio" && !$appSettings.radioEnabled) {
+        goToHome();
+    }
     import Icon from "$lib/components/Icon.svelte";
     import {
         subsonicConnected,
@@ -1309,7 +1313,7 @@
                     <div class="view-container no-padding">
                         <SmartPlaylistDetail smartPlaylistId={$currentView.smartPlaylistId} />
                     </div>
-                {:else if $currentView.type === "radio"}
+                {:else if $currentView.type === "radio" && $appSettings.radioEnabled}
                     <div class="view-container no-padding">
                         <RadioBrowser />
                     </div>

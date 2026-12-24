@@ -112,6 +112,8 @@ export interface AppSettings {
     cascadeErrorRateThreshold: number;
     /** Continue metadata cascade even after finding results (merge from multiple providers) */
     cascadeContinueMetadataOnSuccess: boolean;
+    /** Opt-in toggle for showing the Internet Radio directory in navigation */
+    radioEnabled: boolean;
 }
 
 const SETTINGS_STORAGE_KEY = 'audion_settings';
@@ -179,6 +181,7 @@ const defaultSettings: AppSettings = {
     cascadeSkipOfflineProviders: true,
     cascadeErrorRateThreshold: 0.4,
     cascadeContinueMetadataOnSuccess: false,
+    radioEnabled: false,
 };
 
 // Load settings from localStorage
@@ -510,6 +513,18 @@ function createSettingsStore() {
         setShortcutsEnabled(enabled: boolean) {
             update(state => {
                 const newState = { ...state, shortcutsEnabled: enabled };
+                saveSettings(newState);
+                return newState;
+            });
+        },
+
+        setRadioEnabled(enabled: boolean) {
+            update(state => {
+                const newState: AppSettings = {
+                    ...state,
+                    radioEnabled: enabled,
+                    startupPage: !enabled && state.startupPage === 'radio' ? 'home' : state.startupPage,
+                };
                 saveSettings(newState);
                 return newState;
             });

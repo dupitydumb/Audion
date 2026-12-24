@@ -157,4 +157,22 @@ describe('radio platform compatibility', () => {
         const sorted = sortStationsByCompatibility([httpMp3, httpsOgg, httpsAac], { httpsPage: true, isIOS: true });
         expect(sorted[0].stationuuid).toBe('u-aac');
     });
+
+    it('gates Internet Radio behind appSettings.radioEnabled (disabled by default)', async () => {
+        const { readFileSync } = await import('node:fs');
+        const { resolve } = await import('node:path');
+        const settingsSrc = readFileSync(resolve(process.cwd(), 'src/lib/stores/settings.ts'), 'utf8');
+        const generalSrc = readFileSync(resolve(process.cwd(), 'src/lib/components/settings/GeneralSection.svelte'), 'utf8');
+        const sidebarSrc = readFileSync(resolve(process.cwd(), 'src/lib/components/Sidebar.svelte'), 'utf8');
+        const mobileLibSrc = readFileSync(resolve(process.cwd(), 'src/lib/components/MobileLibraryAll.svelte'), 'utf8');
+        const mainViewSrc = readFileSync(resolve(process.cwd(), 'src/lib/components/MainView.svelte'), 'utf8');
+
+        expect(settingsSrc).toContain('radioEnabled: false');
+        expect(settingsSrc).toContain('setRadioEnabled(enabled: boolean)');
+        expect(generalSrc).toContain('id="setting-radio-enabled"');
+        expect(generalSrc).toContain('appSettings.setRadioEnabled');
+        expect(sidebarSrc).toContain('{#if $appSettings.radioEnabled}');
+        expect(mobileLibSrc).toContain('{#if $appSettings.radioEnabled}');
+        expect(mainViewSrc).toContain('$currentView.type === "radio" && $appSettings.radioEnabled');
+    });
 });

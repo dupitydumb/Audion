@@ -273,6 +273,19 @@
         </div>
       </SettingRow>
     {/if}
+
+    <!-- 5. Internet Radio -->
+    <SettingRow
+      id="setting-radio-enabled"
+      label={$_('settings.internetRadio', { default: 'Internet Radio' })}
+      description={$_('settings.internetRadioDesc', { default: 'Show the Internet Radio directory in navigation to browse and stream live stations.' })}
+    >
+      <SettingToggle
+        checked={$appSettings.radioEnabled}
+        label={$_('settings.internetRadio', { default: 'Internet Radio' })}
+        on:change={(e) => appSettings.setRadioEnabled(e.detail)}
+      />
+    </SettingRow>
   </div>
 </section>
 

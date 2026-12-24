@@ -896,6 +896,7 @@
                         <span>Genres &amp; Years</span>
                     </button>
                 </li>
+                {#if $appSettings.radioEnabled}
                 <li>
                     <button
                         class="nav-item"
@@ -907,6 +908,7 @@
                         <span>Internet Radio</span>
                     </button>
                 </li>
+                {/if}
             </ul>
         </section>
 
