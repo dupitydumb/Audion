@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use std::num::NonZero;
 use crossbeam::channel::{unbounded, Receiver, Sender};
 
-use super::dsp::{EqSettings, LIMITER_ENABLED_DEFAULT};
+use super::dsp::{AudioEffectsHandle, AudioEffectsSettings, AudioEffectsSource, EqSettings, LIMITER_ENABLED_DEFAULT};
 use super::mod_types::{AudioEvent, AudioTelemetry, DeviceList, AudioDeviceInfo, ExclusiveStatus};
 use super::output::{self, OutputSink};
 use super::sources::{ClockAdvancingSource, EqSource, LimiterSource};
@@ -66,6 +66,8 @@ pub struct AudioEngine {
     pub volume: f32,
     pub eq_tx: Sender<EqSettings>,
     pub eq_settings: EqSettings,
+    pub audio_effects: AudioEffectsHandle,
+    pub audio_effects_settings: AudioEffectsSettings,
     pub event_tx: Sender<AudioEvent>,
     pub device_sample_rate: NonZero<u32>,
     pub device_channels: NonZero<u16>,
@@ -173,6 +175,8 @@ fn attach_chain(
         OutputSink::Wasapi(sink) => sink.attach(Box::new(source)),
         #[cfg(target_os = "android")]
         OutputSink::Android(sink) => sink.attach(Box::new(source)),
+        #[cfg(target_os = "macos")]
+        OutputSink::CoreAudio(sink) => sink.attach(Box::new(source)),
         OutputSink::Closed => Err("Audio output is closed".to_string()),
     }
 }
@@ -354,7 +358,41 @@ fn open_exclusive(
     })
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios")))]
+#[cfg(target_os = "macos")]
+fn open_exclusive(
+    host: &cpal::Host,
+    preferred_device_id: Option<&str>,
+    sample_rate: u32,
+    channels: u16,
+    all_devices: &[cpal::Device],
+) -> Result<ExclusiveOpenResult, String> {
+    let (sink, device_id) = output::coreaudio::CoreAudioExclusiveSink::open(
+        host,
+        preferred_device_id,
+        sample_rate,
+        channels,
+        all_devices,
+    )?;
+    let actual_rate = sink.format().sample_rate;
+    let actual_channels = sink.format().channels;
+    let label = format_label(
+        actual_rate,
+        actual_channels,
+        &sink.format().sample_format,
+    );
+    Ok(ExclusiveOpenResult {
+        sink: OutputSink::CoreAudio(sink),
+        device_id,
+        sample_rate: actual_rate,
+        channels: actual_channels,
+        backend: "coreaudio-hog",
+        format_label: label,
+        is_rate_match: false,
+        rate_match_matched: false,
+    })
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios", target_os = "macos")))]
 fn open_exclusive(
     _host: &cpal::Host,
     _preferred_device_id: Option<&str>,
@@ -537,6 +575,8 @@ impl AudioEngine {
 
         let (eq_tx, eq_rx) = unbounded::<EqSettings>();
         let (event_tx, event_rx) = unbounded::<AudioEvent>();
+        let audio_effects_settings = AudioEffectsSettings::default();
+        let audio_effects = AudioEffectsHandle::new(audio_effects_settings);
 
         // dual-source gated pipeline, the only playback path
         // starting_at, not plain new() => see SharedClock::starting_at's docs: seek()'s
@@ -574,10 +614,11 @@ impl AudioEngine {
         // exactly once per pull
         let clocked_src = ClockAdvancingSource::new(gated_mixer_output, Arc::clone(&gated_clock));
         if exclusive_active || rate_match_active {
-            // no EQ, no limiter, no resampling: the chain goes straight to the sink
+            // no EQ, no audio effects, no limiter, no resampling: the chain goes straight to the sink
             attach_chain(&output, clocked_src)?;
         } else {
-            let eq_src = EqSource::new(clocked_src, eq_settings, eq_rx);
+            let fx_src = AudioEffectsSource::new(clocked_src, audio_effects.clone());
+            let eq_src = EqSource::new(fx_src, eq_settings, eq_rx);
             let limited_src = LimiterSource::new(eq_src, Arc::clone(&limiter_enabled));
             attach_chain(&output, limited_src)?;
         }
@@ -589,6 +630,8 @@ impl AudioEngine {
                 volume: 0.7,
                 eq_tx,
                 eq_settings: eq_settings.clone(),
+                audio_effects,
+                audio_effects_settings,
                 event_tx,
                 device_sample_rate,
                 device_channels,
@@ -701,6 +744,15 @@ impl AudioEngine {
     }
 
     pub fn play(&mut self, path: &str, replay_gain_db: Option<f32>) {
+        self.play_with_seek(path, replay_gain_db, None);
+    }
+
+    pub fn play_with_seek(
+        &mut self,
+        path: &str,
+        replay_gain_db: Option<f32>,
+        initial_seek: Option<Duration>,
+    ) {
         // a play() supersedes anything mid-flight on the gated pipeline
         // there's no way to remove a source from rodio::mixer::Mixer once .add()ed
         // (see gated.rs/dual_track.rs module docs)
@@ -711,11 +763,12 @@ impl AudioEngine {
             slot.handle.retire();
         }
 
+        let offset = initial_seek.unwrap_or(Duration::ZERO);
         self.current_info = Some(TrackInfo {
             path: path.to_string(),
             duration: None,
             started: Instant::now(),
-            offset: Duration::ZERO,
+            offset,
         });
         self.paused_flag.store(false, Ordering::Relaxed);
         self.paused_at = None;
@@ -733,10 +786,15 @@ impl AudioEngine {
         let new_play_abort = Arc::new(AtomicBool::new(false));
         self.play_abort = Arc::clone(&new_play_abort);
 
-        let generation = self.dispatch_gated_open(path, replay_gain_db, new_play_abort, None);
+        let generation = self.dispatch_gated_open(path, replay_gain_db, new_play_abort, initial_seek);
         self.current_generation = generation;
 
-        tracing::info!("[AUDIO] Play dispatched via gated pipeline (gen {}): {}", generation, path);
+        tracing::info!(
+            "[AUDIO] Play dispatched via gated pipeline (gen {}, seek={:?}): {}",
+            generation,
+            initial_seek,
+            path
+        );
     }
 
     pub fn preload(&mut self, path: &str, replay_gain_db: Option<f32>, _crossfade_seconds: u32) -> Result<(), String> {
@@ -803,7 +861,7 @@ impl AudioEngine {
         }
         let pos = Duration::from_secs_f64(target_secs);
 
-        let _ = current.handle.seek_tx.send(pos);
+        current.handle.send_seek(pos);
 
         let seek_frames = (pos.as_secs_f64() * self.device_sample_rate.get() as f64).round() as u64;
         let clock_now = self.gated_clock.now();
@@ -964,6 +1022,57 @@ impl AudioEngine {
         tracing::info!("[AUDIO] Stopped");
     }
 
+    pub fn has_active_track(&self) -> bool {
+        self.current_info.is_some()
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.current_info.is_some() && !self.paused_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn current_is_http_stream(&self) -> bool {
+        self.current_info
+            .as_ref()
+            .is_some_and(|i| super::stream_source::is_http_url(&i.path))
+    }
+
+    pub fn current_position_secs(&self) -> f64 {
+        self.current_info
+            .as_ref()
+            .map(|i| {
+                if self.paused_flag.load(Ordering::Relaxed) {
+                    i.offset.as_secs_f64()
+                } else {
+                    i.position_secs()
+                }
+            })
+            .unwrap_or(0.0)
+    }
+
+    pub fn current_decoded_frames(&self) -> u64 {
+        self.decision
+            .current()
+            .map(|slot| slot.handle.decoded_frames.load(Ordering::Acquire))
+            .unwrap_or(0)
+    }
+
+    /// Reopens the shared output stream on the active/default device while preserving
+    /// the current track, playback position, pause state, and any active crossfade.
+    pub fn reopen_shared_output_preserving_playback(
+        &mut self,
+        event_rx_slot: &mut Receiver<AudioEvent>,
+        gated_open_result_rx_slot: &mut Receiver<GatedOpenResult>,
+    ) -> Result<DeviceList, String> {
+        let _ = super::output::shared::take_stream_error_flag();
+        let target_device = self.requested_device_id.clone();
+        self.switch_output(
+            target_device,
+            OutputMode::Shared,
+            event_rx_slot,
+            gated_open_result_rx_slot,
+        )
+    }
+
     /// true when the shared output stream can't be trusted anymore: the backend reported
     /// a stream error, or playback sat paused long enough for the OS to have reclaimed the
     /// device (sleep/wake, Bluetooth idle, iOS session deactivation, WASAPI endpoint reset)
@@ -989,6 +1098,18 @@ impl AudioEngine {
     pub fn set_eq(&mut self, settings: &EqSettings) {
         self.eq_settings = settings.clone();
         let _ = self.eq_tx.send(settings.clone());
+    }
+
+    pub fn set_audio_effects(&mut self, settings: AudioEffectsSettings) {
+        let sanitized = settings.sanitized();
+        self.audio_effects_settings = sanitized;
+        self.audio_effects.update(sanitized);
+        tracing::info!(
+            "[AUDIO] Audio effects updated: speed={:.2}x, balance={:+.2}, mono={}",
+            sanitized.speed,
+            sanitized.balance,
+            sanitized.mono_downmix
+        );
     }
 
     pub fn set_replay_gain_enabled(&mut self, enabled: bool) {
@@ -1079,6 +1200,10 @@ impl AudioEngine {
         };
         t.eq_active = t.eq_enabled
             && (self.eq_settings.preamp_db.abs() > 0.01 || active_bands > 0);
+        t.audio_effects_active = !dsp_bypassed && self.audio_effects_settings.is_active();
+        t.playback_speed = if dsp_bypassed { 1.0 } else { self.audio_effects_settings.speed };
+        t.stereo_balance = if dsp_bypassed { 0.0 } else { self.audio_effects_settings.balance };
+        t.mono_downmix = !dsp_bypassed && self.audio_effects_settings.mono_downmix;
         if t.channel_layout.is_none() {
             t.channel_layout = Some(super::mod_types::format_channel_layout(t.channels));
         }
@@ -1161,6 +1286,18 @@ impl AudioEngine {
                         sink.health()
                             .reason()
                             .unwrap_or_else(|| "USB DAC exclusive stream stopped".to_string()),
+                    )
+                }
+            }
+            #[cfg(target_os = "macos")]
+            OutputSink::CoreAudio(sink) => {
+                if sink.health().is_active() {
+                    None
+                } else {
+                    Some(
+                        sink.health()
+                            .reason()
+                            .unwrap_or_else(|| "CoreAudio exclusive stream stopped".to_string()),
                     )
                 }
             }
@@ -1370,6 +1507,7 @@ impl AudioEngine {
         let replay_gain_enabled = self.replay_gain_enabled.load(Ordering::Relaxed);
         let limiter_enabled = self.limiter_enabled.load(Ordering::Relaxed);
         let eq_settings = self.eq_settings.clone();
+        let audio_effects_settings = self.audio_effects_settings;
         // AudioEngine::new() always constructs a fresh DecisionThread with crossfade_seconds
         // hardcoded to 0 (disabled), nothing about a device switch carries the live setting
         // over on its own, so without this a switch silently disables crossfade until
@@ -1465,6 +1603,7 @@ impl AudioEngine {
         );
 
         new_engine.set_volume(volume);
+        new_engine.set_audio_effects(audio_effects_settings);
         new_engine.replay_gain_enabled.store(replay_gain_enabled, Ordering::Relaxed);
         new_engine.limiter_enabled.store(limiter_enabled, Ordering::Relaxed);
         new_engine.skip_silence_enabled.store(self.skip_silence_enabled.load(Ordering::Relaxed), Ordering::Relaxed);

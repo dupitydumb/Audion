@@ -167,6 +167,7 @@ symphonia = { version = "0.6", default-features = false, features = [
 
 cpal = "0.17"
 rubato = "3.0.0"
+ringbuf = "0.4"
 tauri-plugin-autostart = "2.5.1"
 md5 = "0.7"
 urlencoding = "2"
@@ -198,6 +199,7 @@ gtk = { version = "0.18", features = ["v3_24"] }
 # notify_rust's windows backend does not support hero image. calling winrt for that
 [target.'cfg(target_os = "windows")'.dependencies]
 tauri-winrt-notification = "0.7"
+windows-core = "0.61.2"
 windows = { version = "0.61.3", features = [
     "Win32_Foundation",
     "Win32_System_Com",

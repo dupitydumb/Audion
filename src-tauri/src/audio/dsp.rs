@@ -59,6 +59,412 @@ impl Default for EqSettings {
 /// upper bound on bands per EQ chain. a safety cap against unbounded input
 pub const MAX_EQ_BANDS: usize = 24;
 
+fn default_effect_speed() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioEffectsSettings {
+    #[serde(default = "default_effect_speed")]
+    pub speed: f32,         // 0.5 ..= 2.0 (default 1.0)
+    #[serde(default)]
+    pub balance: f32,       // -1.0 (L) ..= 1.0 (R) (default 0.0)
+    #[serde(default)]
+    pub mono_downmix: bool, // default false
+}
+
+impl Default for AudioEffectsSettings {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            balance: 0.0,
+            mono_downmix: false,
+        }
+    }
+}
+
+impl AudioEffectsSettings {
+    pub fn sanitized(self) -> Self {
+        let speed = if self.speed.is_finite() {
+            self.speed.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        let balance = if self.balance.is_finite() {
+            self.balance.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        Self {
+            speed,
+            balance,
+            mono_downmix: self.mono_downmix,
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        (self.speed - 1.0).abs() > 0.005 || self.balance.abs() > 0.005 || self.mono_downmix
+    }
+}
+
+/// Lock-free atomic handle shared between the audio command thread and `AudioEffectsSource`.
+#[derive(Clone)]
+pub struct AudioEffectsHandle {
+    speed_bits: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    balance_bits: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    mono: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Default for AudioEffectsHandle {
+    fn default() -> Self {
+        Self::new(AudioEffectsSettings::default())
+    }
+}
+
+impl AudioEffectsHandle {
+    pub fn new(settings: AudioEffectsSettings) -> Self {
+        let s = settings.sanitized();
+        Self {
+            speed_bits: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(s.speed.to_bits())),
+            balance_bits: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(s.balance.to_bits())),
+            mono: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(s.mono_downmix)),
+        }
+    }
+
+    pub fn update(&self, settings: AudioEffectsSettings) {
+        use std::sync::atomic::Ordering;
+        let s = settings.sanitized();
+        self.speed_bits.store(s.speed.to_bits(), Ordering::Release);
+        self.balance_bits.store(s.balance.to_bits(), Ordering::Release);
+        self.mono.store(s.mono_downmix, Ordering::Release);
+    }
+
+    pub fn snapshot(&self) -> AudioEffectsSettings {
+        use std::sync::atomic::Ordering;
+        AudioEffectsSettings {
+            speed: f32::from_bits(self.speed_bits.load(Ordering::Acquire)),
+            balance: f32::from_bits(self.balance_bits.load(Ordering::Acquire)),
+            mono_downmix: self.mono.load(Ordering::Acquire),
+        }
+        .sanitized()
+    }
+}
+
+const EFFECTS_RAMP_FRAMES: f32 = 64.0;
+const EFFECTS_SPEED_CHUNK: usize = 256;
+
+/// Native Rust DSP stage applying mono downmix, smoothed stereo balance, and
+/// real-time `rubato` variable playback speed (`0.5x`..`2.0x`) with zero stream restarts.
+pub struct AudioEffectsSource<S: rodio::Source<Item = f32>> {
+    inner: S,
+    handle: AudioEffectsHandle,
+    channels: usize,
+    sample_rate: NonZero<u32>,
+    cur_left_gain: f32,
+    cur_right_gain: f32,
+    frame_buf: Vec<f32>,
+    frame_pos: usize,
+    frame_len: usize,
+    // Lazy-initialized async resampler for variable playback speed
+    speed_resampler: Option<rubato::Async<f32>>,
+    applied_speed: f32,
+    rs_in: Vec<Vec<f32>>,
+    rs_out: Vec<Vec<f32>>,
+    rs_interleaved: Vec<f32>,
+    rs_pos: usize,
+    inner_exhausted: bool,
+}
+
+impl<S: rodio::Source<Item = f32>> AudioEffectsSource<S> {
+    pub fn new(inner: S, handle: AudioEffectsHandle) -> Self {
+        let channels = inner.channels().get() as usize;
+        let sample_rate = inner.sample_rate();
+        let initial = handle.snapshot();
+        let (init_l, init_r) = Self::balance_gains(initial.balance);
+        Self {
+            inner,
+            handle,
+            channels: channels.max(1),
+            sample_rate,
+            cur_left_gain: init_l,
+            cur_right_gain: init_r,
+            frame_buf: vec![0.0; channels.max(1)],
+            frame_pos: 0,
+            frame_len: 0,
+            speed_resampler: None,
+            applied_speed: 1.0,
+            rs_in: Vec::new(),
+            rs_out: Vec::new(),
+            rs_interleaved: Vec::new(),
+            rs_pos: 0,
+            inner_exhausted: false,
+        }
+    }
+
+    #[inline]
+    fn balance_gains(balance: f32) -> (f32, f32) {
+        let b = balance.clamp(-1.0, 1.0);
+        if b < 0.0 {
+            (1.0, (1.0 + b).clamp(0.0, 1.0))
+        } else if b > 0.0 {
+            ((1.0 - b).clamp(0.0, 1.0), 1.0)
+        } else {
+            (1.0, 1.0)
+        }
+    }
+
+    fn pull_raw_frame(&mut self) -> Option<Vec<f32>> {
+        let mut frame = vec![0.0f32; self.channels];
+        for slot in frame.iter_mut() {
+            let s = self.inner.next()?;
+            *slot = if s.is_finite() { s } else { 0.0 };
+        }
+        Some(frame)
+    }
+
+    fn apply_mono_and_balance(&mut self, frame: &mut [f32], settings: AudioEffectsSettings) {
+        let ch = frame.len();
+        if settings.mono_downmix && ch >= 2 {
+            if ch == 2 {
+                let m = 0.5 * (frame[0] + frame[1]);
+                frame[0] = m;
+                frame[1] = m;
+            } else {
+                let sum: f32 = frame.iter().copied().sum();
+                let m = sum / ch as f32;
+                frame.fill(m);
+            }
+        }
+
+        let (target_l, target_r) = Self::balance_gains(settings.balance);
+        let step = 1.0 / EFFECTS_RAMP_FRAMES;
+        if (self.cur_left_gain - target_l).abs() <= step {
+            self.cur_left_gain = target_l;
+        } else if self.cur_left_gain < target_l {
+            self.cur_left_gain += step;
+        } else {
+            self.cur_left_gain -= step;
+        }
+        if (self.cur_right_gain - target_r).abs() <= step {
+            self.cur_right_gain = target_r;
+        } else if self.cur_right_gain < target_r {
+            self.cur_right_gain += step;
+        } else {
+            self.cur_right_gain -= step;
+        }
+
+        if ch >= 2 {
+            frame[0] *= self.cur_left_gain;
+            frame[1] *= self.cur_right_gain;
+        } else if ch == 1 {
+            frame[0] *= 0.5 * (self.cur_left_gain + self.cur_right_gain);
+        }
+
+        for s in frame.iter_mut() {
+            if !s.is_finite() {
+                *s = 0.0;
+            }
+        }
+    }
+
+    fn ensure_speed_resampler(&mut self, speed: f32) -> bool {
+        use rubato::{Async, FixedAsync, PolynomialDegree, Resampler};
+
+        let ratio = (1.0 / speed as f64).clamp(0.5, 2.0);
+        if self.speed_resampler.is_none() {
+            match Async::<f32>::new_poly(
+                ratio,
+                2.5,
+                PolynomialDegree::Cubic,
+                EFFECTS_SPEED_CHUNK,
+                self.channels,
+                FixedAsync::Input,
+            ) {
+                Ok(r) => {
+                    let in_len = r.input_frames_max();
+                    let out_len = r.output_frames_max();
+                    self.rs_in = vec![vec![0.0f32; in_len]; self.channels];
+                    self.rs_out = vec![vec![0.0f32; out_len]; self.channels];
+                    self.rs_interleaved = Vec::with_capacity(out_len * self.channels);
+                    self.rs_pos = 0;
+                    self.applied_speed = speed;
+                    self.speed_resampler = Some(r);
+                }
+                Err(e) => {
+                    tracing::warn!("[AUDIO] Failed to create speed resampler: {}", e);
+                    return false;
+                }
+            }
+        } else if (self.applied_speed - speed).abs() > 0.002 {
+            if let Some(ref mut r) = self.speed_resampler {
+                let _ = r.set_resample_ratio(ratio, true);
+            }
+            self.applied_speed = speed;
+        }
+        true
+    }
+
+    fn refill_speed_chunk(&mut self, settings: AudioEffectsSettings) -> bool {
+        use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
+        use rubato::{Indexing, Resampler};
+
+        if self.inner_exhausted {
+            return false;
+        }
+        if !self.ensure_speed_resampler(settings.speed) {
+            return false;
+        }
+
+        let needed = self
+            .speed_resampler
+            .as_ref()
+            .map(|r| r.input_frames_next())
+            .unwrap_or(EFFECTS_SPEED_CHUNK);
+
+        let mut frames_read = 0usize;
+        for f in 0..needed {
+            let mut frame = match self.pull_raw_frame() {
+                Some(fr) => fr,
+                None => {
+                    self.inner_exhausted = true;
+                    break;
+                }
+            };
+            self.apply_mono_and_balance(&mut frame, settings);
+            for ch in 0..self.channels {
+                self.rs_in[ch][f] = frame[ch];
+            }
+            frames_read += 1;
+        }
+
+        if frames_read == 0 {
+            return false;
+        }
+
+        for ch in 0..self.channels {
+            for f in frames_read..needed {
+                self.rs_in[ch][f] = 0.0;
+            }
+        }
+
+        let r = self.speed_resampler.as_mut().unwrap();
+        let out_max = r.output_frames_max();
+        for ch_buf in &mut self.rs_out {
+            if ch_buf.len() < out_max {
+                ch_buf.resize(out_max, 0.0);
+            }
+            ch_buf.fill(0.0);
+        }
+
+        let is_partial = frames_read < needed;
+        let inp = match SequentialSliceOfVecs::new(&self.rs_in, self.channels, needed) {
+            Ok(a) => a,
+            Err(_) => return false,
+        };
+        let mut out = match SequentialSliceOfVecs::new_mut(&mut self.rs_out, self.channels, out_max) {
+            Ok(a) => a,
+            Err(_) => return false,
+        };
+        let indexing = is_partial.then_some(Indexing {
+            input_offset: 0,
+            output_offset: 0,
+            active_channels_mask: None,
+            partial_len: Some(frames_read),
+        });
+
+        match r.process_into_buffer(&inp, &mut out, indexing.as_ref()) {
+            Ok((_, out_frames)) => {
+                self.rs_interleaved.clear();
+                for f in 0..out_frames {
+                    for ch in 0..self.channels {
+                        let s = self.rs_out[ch][f];
+                        self.rs_interleaved.push(if s.is_finite() { s } else { 0.0 });
+                    }
+                }
+                self.rs_pos = 0;
+                !self.rs_interleaved.is_empty()
+            }
+            Err(e) => {
+                tracing::warn!("[AUDIO] Speed resampler process error: {}", e);
+                false
+            }
+        }
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> Iterator for AudioEffectsSource<S> {
+    type Item = f32;
+
+    #[inline]
+    fn next(&mut self) -> Option<f32> {
+        let ch_now = self.inner.channels().get() as usize;
+        let rate_now = self.inner.sample_rate();
+        if ch_now != self.channels || rate_now != self.sample_rate {
+            self.channels = ch_now.max(1);
+            self.sample_rate = rate_now;
+            self.frame_buf = vec![0.0; self.channels];
+            self.frame_pos = 0;
+            self.frame_len = 0;
+            self.speed_resampler = None;
+            self.rs_interleaved.clear();
+            self.rs_pos = 0;
+        }
+
+        // Drain any pending speed-resampled samples first
+        if self.rs_pos < self.rs_interleaved.len() {
+            let s = self.rs_interleaved[self.rs_pos];
+            self.rs_pos += 1;
+            return Some(s);
+        }
+
+        // Drain any pending per-frame processed samples
+        if self.frame_pos < self.frame_len {
+            let s = self.frame_buf[self.frame_pos];
+            self.frame_pos += 1;
+            return Some(s);
+        }
+
+        let settings = self.handle.snapshot();
+        if (settings.speed - 1.0).abs() > 0.005 {
+            if self.refill_speed_chunk(settings) && self.rs_pos < self.rs_interleaved.len() {
+                let s = self.rs_interleaved[self.rs_pos];
+                self.rs_pos += 1;
+                return Some(s);
+            }
+            return None;
+        }
+
+        // Speed == 1.0: reset lazy resampler state if previously used
+        if self.speed_resampler.is_some() {
+            self.speed_resampler = None;
+            self.applied_speed = 1.0;
+        }
+
+        let mut frame = self.pull_raw_frame()?;
+        self.apply_mono_and_balance(&mut frame, settings);
+        self.frame_buf = frame;
+        self.frame_len = self.frame_buf.len();
+        self.frame_pos = 1;
+        Some(self.frame_buf[0])
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> rodio::Source for AudioEffectsSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+    fn channels(&self) -> NonZero<u16> {
+        self.inner.channels()
+    }
+    fn sample_rate(&self) -> NonZero<u32> {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+}
+
 pub fn db_to_linear(db: f32) -> f32 {
     if !db.is_finite() {
         return 1.0;

@@ -88,6 +88,10 @@ pub struct ChainInput {
     pub eq_active: bool,
     pub eq_active_band_count: usize,
     pub eq_preamp_db: f32,
+    pub audio_effects_active: bool,
+    pub playback_speed: f32,
+    pub stereo_balance: f32,
+    pub mono_downmix: bool,
     pub replay_gain_enabled: bool,
     pub replay_gain_db: Option<f32>,
     pub limiter_enabled: bool,
@@ -282,6 +286,19 @@ pub fn compute_verdict_and_reasons(
         ));
     }
 
+    if input.audio_effects_active {
+        reasons.push("Audio effects active (speed/balance/mono)".to_string());
+        structured.push(make_reason(
+            "dsp_effects_active",
+            ReasonSeverity::Info,
+            vec![
+                ("speed", json!((input.playback_speed * 100.0).round() / 100.0)),
+                ("balance", json!((input.stereo_balance * 100.0).round() / 100.0)),
+                ("mono_downmix", json!(input.mono_downmix)),
+            ],
+        ));
+    }
+
     let rg_active = input.replay_gain_enabled && input.replay_gain_db.is_some();
     if rg_active {
         if let Some(db) = input.replay_gain_db {
@@ -394,6 +411,7 @@ pub fn compute_verdict_and_reasons(
         && !input.resampler_active
         && input.source_sample_rate == input.output_sample_rate
         && !input.eq_active
+        && !input.audio_effects_active
         && !rg_active
         && !input.limiter_enabled
         && !input.crossfade_active
@@ -448,6 +466,10 @@ impl AudionChain {
             eq_active: t.eq_active,
             eq_active_band_count: t.eq_active_band_count,
             eq_preamp_db: t.eq_preamp_db,
+            audio_effects_active: t.audio_effects_active,
+            playback_speed: t.playback_speed,
+            stereo_balance: t.stereo_balance,
+            mono_downmix: t.mono_downmix,
             replay_gain_enabled: t.replay_gain_enabled,
             replay_gain_db: t.replay_gain_db,
             limiter_enabled: t.limiter_enabled,
@@ -551,6 +573,7 @@ impl AudionChain {
         let rg_applied = t.replay_gain_enabled && t.replay_gain_db.is_some();
         let any_dsp = t.resampler_active
             || t.eq_active
+            || t.audio_effects_active
             || rg_applied
             || t.limiter_enabled
             || t.crossfade_active
@@ -564,6 +587,9 @@ impl AudionChain {
                 format_hz(t.sample_rate),
                 format_hz(t.device_sample_rate)
             ));
+        }
+        if t.audio_effects_active {
+            proc_parts.push("DSP Effects".to_string());
         }
         if t.eq_active {
             proc_parts.push("EQ".to_string());
@@ -775,6 +801,10 @@ mod tests {
             eq_active: false,
             eq_active_band_count: 0,
             eq_preamp_db: 0.0,
+            audio_effects_active: false,
+            playback_speed: 1.0,
+            stereo_balance: 0.0,
+            mono_downmix: false,
             replay_gain_enabled: false,
             replay_gain_db: None,
             limiter_enabled: false,

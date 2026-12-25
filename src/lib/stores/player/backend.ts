@@ -8,6 +8,7 @@ import {
 } from './stores';
 import { appSettings } from '$lib/stores/settings';
 import { equalizer, deviceProfiles, toNativeBands } from '$lib/stores/equalizer';
+import { audioEffects } from '$lib/stores/audioEffects';
 import { initReplayGainListeners } from '$lib/stores/replayGain';
 import { addToast } from '$lib/stores/toast';
 import { isWindows } from '$lib/api/tauri';
@@ -16,7 +17,7 @@ import { activeRemoteDevice } from '$lib/stores/websocket';
 import { isWindowHidden } from '$lib/stores/offstage';
 import {
     shouldUseNativeAudio, nativeAudioStop, nativeAudioSetVolume,
-    nativeAudioSetEq, nativeAudioSetRepeatOne, nativeAudioSetReplayGainEnabled, nativeAudioSetLimiterEnabled,
+    nativeAudioSetEq, nativeAudioSetEffects, nativeAudioSetRepeatOne, nativeAudioSetReplayGainEnabled, nativeAudioSetLimiterEnabled,
     nativeAudioSetCrossfadeSeconds, nativeAudioSetOutputDevice,
     type AudioEventType,
 } from '$lib/services/native-audio';
@@ -44,7 +45,7 @@ import {
     PLAYER_NATIVE_ERROR_FALLBACK_THRESHOLD, fallbackCurrentTrackToHtml5, syncPlayerQueue,
     trySkipOnPlaybackError, resetPlaybackErrorSkipCount,
     isAwaitingNativeStreamReady, clearNativeStreamAwaiting, onNativeStreamReady,
-    retryCurrentStreamTrackOnNative, recordStreamFallback,
+    retryCurrentStreamTrackOnNative, refreshCurrentStreamAtPosition, recordStreamFallback,
 } from './playback';
 import { initPlayerBridge } from './player';
 import { handleRemoteCommand, handleRemotePlayerState, transferPlayback, exitRemoteSession } from './remote';
@@ -281,19 +282,69 @@ export async function initAudioBackend(): Promise<void> {
                 if (Number.isFinite(ratio)) {
                     bufferedProgress.set(Math.max(0, Math.min(1, ratio)));
                 }
+            } else if (event.type === 'Buffering') {
+                if (get(activeBackend) !== 'native') return;
+                const buffering = Boolean(event.data?.buffering);
+                isTrackLoading.set(buffering);
+                if (buffering) {
+                    _stopReckoning(get(currentTime));
+                } else if (get(isPlaying)) {
+                    _startReckoning(get(currentTime));
+                }
+            } else if (event.type === 'StreamNeedsRefresh') {
+                if (get(activeBackend) !== 'native') return;
+                const track = get(currentTrack);
+                if (!track) return;
+                const pos = Number(event.data?.position_secs ?? get(currentTime));
+                const reason = String(event.data?.reason ?? 'stream_needs_refresh');
+                isTrackLoading.set(true);
+                refreshCurrentStreamAtPosition(track, Number.isFinite(pos) ? pos : 0, reason).then((recovered) => {
+                    if (recovered || get(currentTrack)?.id !== track.id) return;
+                    isPlaying.set(false);
+                    isTrackLoading.set(false);
+                    updateMediaSessionPlaybackState('paused');
+                    updateSmtcPlaybackState('paused');
+                    trySkipOnPlaybackError(`Stream refresh failed (${reason})`);
+                });
+            } else if (event.type === 'StreamMetadata') {
+                if (get(activeBackend) !== 'native') return;
+                const title = String(event.data?.title ?? '').trim();
+                if (title) {
+                    const cur = get(currentTrack);
+                    if (cur && (cur.source_type === 'radio' || isStreaming(cur))) {
+                        currentTrack.update((t) => (t && t.id === cur.id ? { ...t, title } : t));
+                    }
+                    pluginEvents.emit('streamMetadata', { title });
+                }
             } else if (event.type === 'Error') {
                 if (get(activeBackend) !== 'native') return;
                 clearNativeStreamAwaiting();
                 console.error('[Player] Backend error event:', JSON.stringify(event));
                 console.error('[Player] Backend error:', event.data.message);
                 const msg = String(event.data?.message ?? '');
+                const recoverable = event.data?.recoverable !== false;
                 const track = get(currentTrack);
                 const streamingTrack = !!(track && !track.local_src && isStreaming(track));
-                if (track && streamingTrack && /http|stream|probe|timeout|network/i.test(msg)) {
+                if (track && streamingTrack && recoverable && /http|stream|probe|timeout|network/i.test(msg)) {
                     _stopReckoning(get(currentTime));
                     retryCurrentStreamTrackOnNative(track, msg).then((recovered) => {
                         if (recovered || get(currentTrack)?.id !== track.id) return;
-                        recordStreamFallback('native-http-error', track, (track as any).stream_url || track.path, msg);
+                        isPlaying.set(false);
+                        isTrackLoading.set(false);
+                        updateMediaSessionPlaybackState('paused');
+                        updateSmtcPlaybackState('paused');
+                        trySkipOnPlaybackError(msg);
+                    });
+                    return;
+                }
+                if (track && (!recoverable || /decoder|unsupported|aac|complex|no audio track/i.test(msg))) {
+                    const isCodecUnsupported = /decoder|unsupported|aac|complex|no audio track/i.test(msg);
+                    if (isCodecUnsupported) {
+                        _stopReckoning(get(currentTime));
+                        if (streamingTrack) {
+                            recordStreamFallback('native-decoder-error', track, (track as any).stream_url || track.path, msg);
+                        }
+                        console.warn('[Player] Unsupported native codec, falling back to HTML5/AVPlayer for track:', track.title);
                         fallbackCurrentTrackToHtml5(track).then((ok) => {
                             if (!ok && get(currentTrack)?.id === track.id) {
                                 isPlaying.set(false);
@@ -303,25 +354,8 @@ export async function initAudioBackend(): Promise<void> {
                                 trySkipOnPlaybackError(msg);
                             }
                         });
-                    });
-                    return;
-                }
-                if (track && /decoder|unsupported|aac|complex|no audio track/i.test(msg)) {
-                    _stopReckoning(get(currentTime));
-                    if (streamingTrack) {
-                        recordStreamFallback('native-decoder-error', track, (track as any).stream_url || track.path, msg);
+                        return;
                     }
-                    console.warn('[Player] Unsupported native codec, falling back to HTML5/AVPlayer for track:', track.title);
-                    fallbackCurrentTrackToHtml5(track).then((ok) => {
-                        if (!ok && get(currentTrack)?.id === track.id) {
-                            isPlaying.set(false);
-                            isTrackLoading.set(false);
-                            updateMediaSessionPlaybackState('paused');
-                            updateSmtcPlaybackState('paused');
-                            trySkipOnPlaybackError(msg);
-                        }
-                    });
-                    return;
                 }
                 const isStreamOrDecodeError = /http|stream|probe|decoder|unsupported|aac|complex|no audio track|timeout|network/i.test(msg);
                 const errCount = isStreamOrDecodeError ? 0 : incrementPlayerNativeErrorCount();
@@ -415,6 +449,14 @@ export async function initAudioBackend(): Promise<void> {
                 enabled: state.enabled,
                 bands: toNativeBands(state.bands),
                 preamp_db: state.preampDb,
+            });
+            const fx = get(audioEffects);
+            nativeAudioSetEffects({
+                speed: fx.speed,
+                balance: fx.balance,
+                monoDownmix: fx.monoDownmix,
+            }).catch((err) => {
+                console.warn('[Player] Failed to apply initial audio effects:', err);
             });
             nativeAudioSetReplayGainEnabled(get(appSettings).replayGainEnabled).catch(console.error);
             nativeAudioSetLimiterEnabled(get(appSettings).limiterEnabled).catch(console.error);

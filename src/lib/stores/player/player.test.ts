@@ -327,7 +327,7 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         expect(get(isPlaying)).toBe(false);
     });
 
-    it('routes progressive HTTP/HTTPS streams to nativeAudioPlay while keeping radio and .m3u8 on html5Play', async () => {
+    it('routes progressive HTTP, live radio, and HLS .m3u8 streams to nativeAudioPlay while keeping DASH .mpd and blob on html5Play', async () => {
         const httpTrack: Track = {
             id: 30,
             path: 'https://cdn.example.com/tracks/30.m4a',
@@ -361,9 +361,13 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
             source_type: 'radio',
         };
         await playTrack(radioTrack);
-        expect(mocks.html5Play).toHaveBeenCalled();
-        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
-        expect(get(activeBackend)).toBe('html5');
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(
+            'https://radio.example.com/live',
+            31,
+            null,
+        );
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('native');
 
         mocks.nativeAudioPlay.mockClear();
         mocks.html5Play.mockClear();
@@ -374,20 +378,24 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
             path: 'https://cdn.example.com/stream/playlist.m3u8',
         };
         await playTrack(hlsTrack);
-        expect(mocks.html5Play).toHaveBeenCalled();
-        expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
-        expect(get(activeBackend)).toBe('html5');
+        expect(mocks.nativeAudioPlay).toHaveBeenCalledWith(
+            'https://cdn.example.com/stream/playlist.m3u8',
+            32,
+            null,
+        );
+        expect(mocks.html5Play).not.toHaveBeenCalled();
+        expect(get(activeBackend)).toBe('native');
 
         mocks.nativeAudioPlay.mockClear();
         mocks.html5Play.mockClear();
 
-        const extensionlessHlsTrack: Track = {
+        const dashTrack: Track = {
             ...httpTrack,
             id: 33,
-            path: 'https://cf-hls-media.sndcdn.com/playlist/track-123/manifest',
-            format: 'HLS',
+            path: 'https://cdn.example.com/stream/manifest.mpd',
+            format: 'DASH',
         };
-        await playTrack(extensionlessHlsTrack);
+        await playTrack(dashTrack);
         expect(mocks.html5Play).toHaveBeenCalled();
         expect(mocks.nativeAudioPlay).not.toHaveBeenCalled();
         expect(get(activeBackend)).toBe('html5');
@@ -465,10 +473,10 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
         setPlayerNativeAudioUsed(true);
         mocks.html5Preload.mockClear();
 
-        const currentHlsTrack: Track = {
+        const currentDashTrack: Track = {
             ...makeTrack({ id: 60 }),
-            path: 'https://playback.media-streaming.soundcloud.cloud/t1/aac_96k/playlist.m3u8',
-            format: 'HLS',
+            path: 'https://playback.media-streaming.example.com/t1/manifest.mpd',
+            format: 'DASH',
             source_type: 'soundcloud',
         };
         const nextUnplayableTrack: Track = {
@@ -478,10 +486,10 @@ describe('playback: rapid skipping, mixed routing & stale local_src recovery', (
             external_id: '760294024',
         };
 
-        queue.set([currentHlsTrack, nextUnplayableTrack]);
+        queue.set([currentDashTrack, nextUnplayableTrack]);
         queueIndex.set(0);
 
-        await playTrack(currentHlsTrack);
+        await playTrack(currentDashTrack);
         await new Promise(resolve => setTimeout(resolve, 25));
 
         expect(get(activeBackend)).toBe('html5');

@@ -351,6 +351,51 @@ pub fn stat_identity(path: &Path) -> (Option<String>, Option<i64>, Option<i64>) 
 /// extract tags/duration/etc. for a file,
 /// then stamp on its current file_id/mtime/size in one place regardles of fallback path
 pub fn extract_metadata(path: &str) -> Option<TrackInsert> {
+    // Handle `.cue` sheet virtual tracks (`<real_path>#cue=<start_ms>-<end_ms>`)
+    let (real_path, cue_start, cue_end) = crate::audio::symphonia::parse_cue_path(path);
+    if let Some(start_dur) = cue_start {
+        let mut base = extract_metadata_inner(real_path)?;
+        let parent_dur_ms = base.duration.unwrap_or(0).max(0) as u64 * 1000;
+        let start_ms = start_dur.as_millis() as u64;
+        let end_ms = cue_end.map(|d| d.as_millis() as u64);
+        let virtual_dur_secs = match end_ms {
+            Some(end) if end >= start_ms => ((end - start_ms) / 1000) as i32,
+            _ => (parent_dur_ms.saturating_sub(start_ms) / 1000) as i32,
+        };
+
+        if let Some(cue) = super::cue::get_cached_cue_track(path) {
+            if cue.title.is_some() {
+                base.title = cue.title;
+            }
+            if cue.performer.is_some() {
+                base.artist = cue.performer;
+            }
+            if cue.album.is_some() {
+                base.album = cue.album;
+            }
+            if cue.album_artist.is_some() {
+                base.album_artist = cue.album_artist;
+            }
+            base.track_number = Some(cue.track_number as i32);
+        }
+
+        base.path = path.to_string();
+        base.duration = Some(virtual_dur_secs);
+        base.content_hash = Some(generate_content_hash(
+            base.title.as_deref(),
+            base.artist.as_deref(),
+            base.album.as_deref(),
+            Some(virtual_dur_secs),
+        ));
+        // Multiple virtual tracks share one parent file, so leave `file_id` NULL
+        // to avoid colliding on `idx_tracks_file_id` UNIQUE index.
+        let (_, mtime, size) = stat_identity(Path::new(real_path));
+        base.file_id = None;
+        base.mtime = mtime;
+        base.size = size;
+        return Some(base);
+    }
+
     let path_ref = Path::new(path);
     let mut track = extract_metadata_inner(path);
     if let Some(track) = track.as_mut() {

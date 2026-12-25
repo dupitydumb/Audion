@@ -17,6 +17,7 @@ use crossbeam::channel::{unbounded, Receiver, Sender};
 use super::dual_track::{open_gated_track, GatedTrackHandle};
 use super::gated::{GatedSource, SharedClock};
 use super::mod_types::{AudioEvent, ReadySource};
+use super::ring_buffer::BufferedAudioSource;
 
 /// mirrors worker::OpenTask's shape and fields
 /// difference is 'clock' (this pipeline's shared sample clock, not needed by the queue based path)
@@ -47,7 +48,7 @@ pub struct GatedOpenTask {
 
 pub struct GatedOpenResult {
     pub generation: u64,
-    pub result: Result<(GatedSource<ReadySource>, GatedTrackHandle), String>,
+    pub result: Result<(GatedSource<BufferedAudioSource<ReadySource>>, GatedTrackHandle), String>,
 }
 
 /// spawns the background thread and returns the task sender / result receiver pair

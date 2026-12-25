@@ -275,6 +275,7 @@ pub struct StreamDiagnosticsHandle {
     inner: Arc<Mutex<Option<StreamDiagnostics>>>,
     bytes_streamed: Arc<AtomicU64>,
     chunks_completed: Arc<AtomicU64>,
+    url_expired: Arc<AtomicBool>,
 }
 
 impl StreamDiagnosticsHandle {
@@ -283,6 +284,7 @@ impl StreamDiagnosticsHandle {
             inner: Arc::new(Mutex::new(None)),
             bytes_streamed: Arc::new(AtomicU64::new(0)),
             chunks_completed: Arc::new(AtomicU64::new(0)),
+            url_expired: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -296,8 +298,20 @@ impl StreamDiagnosticsHandle {
         self.bytes_streamed.fetch_add(n, Ordering::Relaxed);
     }
 
+    pub fn bytes_streamed(&self) -> u64 {
+        self.bytes_streamed.load(Ordering::Relaxed)
+    }
+
     pub fn inc_chunks_completed(&self) {
         self.chunks_completed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn mark_url_expired(&self) {
+        self.url_expired.store(true, Ordering::Release);
+    }
+
+    pub fn is_url_expired(&self) -> bool {
+        self.url_expired.load(Ordering::Acquire)
     }
 
     pub fn has_runtime_error(&self) -> bool {
@@ -364,6 +378,9 @@ fn is_rejected_media_content_type(headers: &HeaderMap) -> bool {
         .and_then(|v| v.to_str().ok())
         .map(|ct| {
             let ct = ct.trim().to_ascii_lowercase();
+            if super::hls_source::is_hls_content_type(Some(&ct)) {
+                return false;
+            }
             ct.starts_with("text/")
                 || ct.starts_with("application/json")
                 || ct.starts_with("application/xml")
@@ -819,6 +836,9 @@ impl ClientResponse for AudionHttpResponse {
                                             offset, end_inclusive, summary
                                         ));
                                         if let Some(resp) = last_resp {
+                                            if matches!(resp.status().as_u16(), 401 | 403 | 410) {
+                                                diagnostics.mark_url_expired();
+                                            }
                                             if let Err(e) = resp.error_for_status() {
                                                 return Some((Err(e), ChunkStreamState::Done));
                                             }
@@ -942,6 +962,7 @@ struct AudionHttpClient {
     use_query_range: Arc<AtomicBool>,
     force_googlevideo: bool,
     diagnostics: StreamDiagnosticsHandle,
+    initial_response: Arc<Mutex<Option<ReqwestResponse>>>,
 }
 
 impl AudionHttpClient {
@@ -954,11 +975,19 @@ impl AudionHttpClient {
             use_query_range: Arc::new(AtomicBool::new(false)),
             force_googlevideo: false,
             diagnostics: StreamDiagnosticsHandle::new(),
+            initial_response: Arc::new(Mutex::new(None)),
         }
     }
 
     fn with_diagnostics(mut self, diagnostics: StreamDiagnosticsHandle) -> Self {
         self.diagnostics = diagnostics;
+        self
+    }
+
+    fn with_initial_response(self, resp: ReqwestResponse) -> Self {
+        if let Ok(mut guard) = self.initial_response.lock() {
+            *guard = Some(resp);
+        }
         self
     }
 
@@ -1279,7 +1308,16 @@ impl StreamHttpClient for AudionHttpClient {
 
         let host = url.host_str().unwrap_or("-");
         let mut used_range = false;
-        let mut resp = self.primary.get(url.clone()).send().await?;
+        let mut resp = if let Some(prefetched) = self
+            .initial_response
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+        {
+            prefetched
+        } else {
+            self.primary.get(url.clone()).send().await?
+        };
         if resp.status() == reqwest::StatusCode::FORBIDDEN {
             used_range = true;
             resp = self
@@ -1398,6 +1436,9 @@ impl StreamHttpClient for AudionHttpClient {
                                 start, end_incl, summary
                             ));
                             if let Some(resp) = last_resp {
+                                if matches!(resp.status().as_u16(), 401 | 403 | 410) {
+                                    self.diagnostics.mark_url_expired();
+                                }
                                 if !resp.status().is_success() {
                                     return Ok(AudionHttpResponse {
                                         inner: AudionResponseInner::Raw {
@@ -1494,6 +1535,9 @@ impl StreamHttpClient for AudionHttpClient {
                         start, end_incl, summary
                     ));
                     if let Some(last) = last_resp {
+                        if matches!(last.status().as_u16(), 401 | 403 | 410) {
+                            self.diagnostics.mark_url_expired();
+                        }
                         return Ok(AudionHttpResponse {
                             inner: AudionResponseInner::Raw {
                                 response: last,
@@ -1508,6 +1552,9 @@ impl StreamHttpClient for AudionHttpClient {
         }
 
         if !resp.status().is_success() {
+            if matches!(resp.status().as_u16(), 401 | 403 | 410) {
+                self.diagnostics.mark_url_expired();
+            }
             self.diagnostics.record_runtime_error(format!(
                 "range({}-{})={}",
                 start,
@@ -1685,13 +1732,26 @@ impl Read for HttpMediaSource {
 
 impl Seek for HttpMediaSource {
     fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        // Symphonia demuxers (notably isomp4) probe stream length via
-        // `seek(SeekFrom::End(0))` + `seek(SeekFrom::Start(pos))`. Forwarding
-        // `End(0)` or a no-op `Start(cursor_pos)` / `Current(0)` to
-        // `StreamDownload` while prefetching causes `HttpStream` to replace
-        // the live stream with `stream::empty()` and issue a new range request.
-        if let (SeekFrom::End(0), Some(len)) = (pos, self.byte_len) {
-            if !self.download_complete.load(Ordering::Acquire) {
+        // Symphonia demuxers (notably isomp4 and wav) probe stream length or
+        // trailing chunks via `seek(SeekFrom::End(0))`, `seek(SeekFrom::Start(len))`,
+        // or `seek(SeekFrom::Current(delta))` reaching `>= len`. Forwarding these to
+        // `StreamDownload` while prefetching causes `HttpStream` to block waiting for
+        // the whole file or issue a range request at EOF.
+        let effective_eof_target = match pos {
+            SeekFrom::End(0) => self.byte_len,
+            SeekFrom::Start(target) => Some(target),
+            SeekFrom::Current(delta) if delta > 0 => {
+                let base = if self.pending_eof {
+                    self.byte_len.unwrap_or(self.cursor_pos)
+                } else {
+                    self.cursor_pos
+                };
+                Some(base.saturating_add(delta as u64))
+            }
+            _ => None,
+        };
+        if let (Some(target), Some(len)) = (effective_eof_target, self.byte_len) {
+            if target >= len && !self.download_complete.load(Ordering::Acquire) {
                 self.pending_eof = true;
                 return Ok(len);
             }
@@ -1906,71 +1966,179 @@ fn open_media_source_ex(
     );
 
     let (ua, extra_headers) = resolve_effective_headers(path_or_url, &parsed);
+
+    let build_primary_and_plain = |parsed: &reqwest::Url,
+                                   ua: &Option<String>,
+                                   extra_headers: &HeaderMap|
+     -> Result<(ReqwestClient, ReqwestClient), String> {
+        let mut default_headers = HeaderMap::new();
+        default_headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
+        default_headers.insert(
+            header::ACCEPT_LANGUAGE,
+            HeaderValue::from_static("en-US,en;q=0.9"),
+        );
+        default_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        for (k, v) in infer_stream_extra_headers(parsed) {
+            if let (Ok(name), Ok(val)) = (
+                HeaderName::from_bytes(k.as_bytes()),
+                HeaderValue::from_str(v),
+            ) {
+                default_headers.insert(name, val);
+            }
+        }
+        for (k, v) in extra_headers.iter() {
+            default_headers.insert(k.clone(), v.clone());
+        }
+
+        let mut plain_headers = HeaderMap::new();
+        plain_headers.insert(
+            header::ACCEPT,
+            HeaderValue::from_static("application/json, text/plain, */*"),
+        );
+        plain_headers.insert(
+            header::ACCEPT_LANGUAGE,
+            HeaderValue::from_static("en-US,en;q=0.9"),
+        );
+        plain_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        for (k, v) in extra_headers.iter() {
+            if k != header::ORIGIN && k != header::REFERER {
+                plain_headers.insert(k.clone(), v.clone());
+            }
+        }
+
+        let mut builder = ReqwestClient::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(15))
+            .default_headers(default_headers);
+        if let Some(local_addr) = extract_bound_local_addr(parsed) {
+            builder = builder.local_address(local_addr);
+        }
+        if let Some(user_agent) = ua {
+            builder = builder.user_agent(user_agent);
+        }
+        let primary_client = builder
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+
+        let mut plain_builder = ReqwestClient::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(15))
+            .default_headers(plain_headers);
+        if let Some(local_addr) = extract_bound_local_addr(parsed) {
+            plain_builder = plain_builder.local_address(local_addr);
+        }
+        if let Some(user_agent) = ua {
+            plain_builder = plain_builder.user_agent(user_agent);
+        }
+        let plain_client = plain_builder
+            .build()
+            .map_err(|e| format!("Failed to build plain HTTP client: {}", e))?;
+
+        Ok((primary_client, plain_client))
+    };
+
+    let (primary_client, plain_client) = build_primary_and_plain(&parsed, &ua, &extra_headers)?;
+
+    // Phase 2C: Native Rust HLS (.m3u8) segment fetcher
+    if super::hls_source::is_hls_url(path_or_url) {
+        let (hls_src, inferred_ext) = super::hls_source::HlsMediaSource::open(
+            primary_client,
+            parsed,
+            rt,
+            diagnostics.clone(),
+            event_tx,
+            generation,
+        )?;
+        return Ok(OpenedMediaSource {
+            source: Box::new(hls_src),
+            seek_gate: None,
+            diagnostics: Some(diagnostics),
+            content_type_ext: inferred_ext,
+        });
+    }
+
+    // Phase 2B & 2C: Perform a single GET on non-googlevideo URLs and inspect its
+    // response headers to route extensionless HLS manifests or live ICY radio streams
+    // without an extra HEAD round-trip. Normal streams reuse this exact response.
+    let mut initial_resp: Option<ReqwestResponse> = None;
+    if !is_googlevideo_url(&parsed) {
+        let first_resp = {
+            let client_c = primary_client.clone();
+            let url_c = parsed.clone();
+            rt.block_on(async move {
+                client_c
+                    .get(url_c)
+                    .header("Icy-MetaData", HeaderValue::from_static("1"))
+                    .send()
+                    .await
+            })
+        };
+
+        if let Ok(resp) = first_resp {
+            if resp.status().is_success() {
+                let ct = header_content_type(resp.headers());
+                if super::hls_source::is_hls_content_type(ct.as_deref()) {
+                    drop(resp);
+                    let (hls_src, inferred_ext) = super::hls_source::HlsMediaSource::open(
+                        primary_client,
+                        parsed,
+                        rt,
+                        diagnostics.clone(),
+                        event_tx,
+                        generation,
+                    )?;
+                    return Ok(OpenedMediaSource {
+                        source: Box::new(hls_src),
+                        seek_gate: None,
+                        diagnostics: Some(diagnostics),
+                        content_type_ext: inferred_ext,
+                    });
+                }
+
+                if super::radio_source::is_live_radio_headers(resp.headers()) {
+                    let content_type_ext = ct.as_deref().and_then(|raw| {
+                        let base = raw.split(';').next().unwrap_or(raw).trim().to_ascii_lowercase();
+                        if base.contains("mpeg") {
+                            Some("mp3".to_string())
+                        } else if base.contains("aac") {
+                            Some("aac".to_string())
+                        } else if base.contains("ogg") {
+                            Some("ogg".to_string())
+                        } else if base.contains("flac") {
+                            Some("flac".to_string())
+                        } else if base.contains("mp4") {
+                            Some("m4a".to_string())
+                        } else {
+                            None
+                        }
+                    });
+                    let radio_src = super::radio_source::LiveRadioSource::open_http(
+                        primary_client,
+                        parsed,
+                        resp,
+                        rt,
+                        event_tx,
+                        generation,
+                    );
+                    return Ok(OpenedMediaSource {
+                        source: Box::new(radio_src),
+                        seek_gate: None,
+                        diagnostics: Some(diagnostics),
+                        content_type_ext,
+                    });
+                }
+            }
+            initial_resp = Some(resp);
+        }
+    }
+
     let reader = rt
         .block_on(async move {
-            let mut default_headers = HeaderMap::new();
-            default_headers.insert(header::ACCEPT, HeaderValue::from_static("*/*"));
-            default_headers.insert(
-                header::ACCEPT_LANGUAGE,
-                HeaderValue::from_static("en-US,en;q=0.9"),
-            );
-            default_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-            for (k, v) in infer_stream_extra_headers(&parsed) {
-                if let (Ok(name), Ok(val)) = (
-                    HeaderName::from_bytes(k.as_bytes()),
-                    HeaderValue::from_str(v),
-                ) {
-                    default_headers.insert(name, val);
-                }
-            }
-            for (k, v) in extra_headers.iter() {
-                default_headers.insert(k.clone(), v.clone());
-            }
-
-            let mut plain_headers = HeaderMap::new();
-            plain_headers.insert(
-                header::ACCEPT,
-                HeaderValue::from_static("application/json, text/plain, */*"),
-            );
-            plain_headers.insert(
-                header::ACCEPT_LANGUAGE,
-                HeaderValue::from_static("en-US,en;q=0.9"),
-            );
-            plain_headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-            for (k, v) in extra_headers.iter() {
-                if k != header::ORIGIN && k != header::REFERER {
-                    plain_headers.insert(k.clone(), v.clone());
-                }
-            }
-
-            let mut builder = ReqwestClient::builder()
-                .connect_timeout(Duration::from_secs(10))
-                .default_headers(default_headers);
-            if let Some(local_addr) = extract_bound_local_addr(&parsed) {
-                builder = builder.local_address(local_addr);
-            }
-            if let Some(ref user_agent) = ua {
-                builder = builder.user_agent(user_agent);
-            }
-            let primary_client = builder
-                .build()
-                .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-
-            let mut plain_builder = ReqwestClient::builder()
-                .connect_timeout(Duration::from_secs(10))
-                .default_headers(plain_headers);
-            if let Some(local_addr) = extract_bound_local_addr(&parsed) {
-                plain_builder = plain_builder.local_address(local_addr);
-            }
-            if let Some(ref user_agent) = ua {
-                plain_builder = plain_builder.user_agent(user_agent);
-            }
-            let plain_client = plain_builder
-                .build()
-                .map_err(|e| format!("Failed to build plain HTTP client: {}", e))?;
-
-            let client = AudionHttpClient::new(primary_client, plain_client)
+            let mut client = AudionHttpClient::new(primary_client, plain_client)
                 .with_diagnostics(diag_clone);
+            if let Some(resp) = initial_resp {
+                client = client.with_initial_response(resp);
+            }
             let stream = HttpStream::new(client, parsed)
                 .await
                 .map_err(|e| format!("Failed to open HTTP stream: {}", e))?;

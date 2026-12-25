@@ -19,6 +19,7 @@ use super::gated::{GatedSource, SharedClock, UNSCHEDULED};
 use super::mod_types::{AudioEvent, AudioTelemetry, DecodedSource, ReadySource};
 use super::opus::OpusSource;
 use super::resampler::RubatoResampler;
+use super::ring_buffer::BufferedAudioSource;
 use super::symphonia::SymphoniaSource;
 
 /// picks SymphoniaSource or OpusSource for 'path' based on file extension
@@ -130,15 +131,24 @@ pub struct GatedTrackHandle {
     /// kept even though this track is silent/unscheduled,
     /// since the whole point of preloading ahead of time is that transport commands (seek included) can still reach it before it's actually audible
     pub seek_tx: Sender<Duration>,
+    pub ring_flush: Arc<AtomicBool>,
     pub repeat_one_tx: Sender<bool>,
+    pub decoded_frames: Arc<AtomicU64>,
     pub telemetry: AudioTelemetry,
 }
 
 impl GatedTrackHandle {
+    /// Sends a seek to the decoder and flushes any buffered pre-seek PCM in the ring buffer.
+    pub fn send_seek(&self, pos: Duration) {
+        self.ring_flush.store(true, Ordering::Release);
+        let _ = self.seek_tx.send(pos);
+    }
+
     /// Retire this source so rodio::mixer::Mixer drops it (closing the file handle, decoder, and resampler)
     pub fn retire(&self) {
         self.retired.store(true, Ordering::Release);
         self.target_frame.store(UNSCHEDULED, Ordering::Release);
+        self.ring_flush.store(true, Ordering::Release);
         let _ = self.seek_tx.send(Duration::MAX);
     }
 
@@ -187,7 +197,7 @@ pub fn open_gated_track(
     initial_seek: Option<Duration>,
     event_tx: Sender<AudioEvent>,
     clock: Arc<SharedClock>,
-) -> Result<(GatedSource<ReadySource>, GatedTrackHandle), String> {
+) -> Result<(GatedSource<BufferedAudioSource<ReadySource>>, GatedTrackHandle), String> {
     let (seek_tx, seek_rx) = crossbeam::channel::unbounded::<Duration>();
     let (repeat_one_tx, repeat_one_rx) = crossbeam::channel::unbounded::<bool>();
 
@@ -196,7 +206,7 @@ pub fn open_gated_track(
         replay_gain_db,
         seek_rx,
         repeat_one_rx,
-        event_tx,
+        event_tx.clone(),
         generation,
         volume,
         replay_gain_enabled,
@@ -208,6 +218,7 @@ pub fn open_gated_track(
         src.seek(pos);
     }
 
+    let decoded_frames = src.decoded_frames_handle();
     let duration = src.duration();
     let codec = src.codec_name();
     let bit_depth = src.bits_per_sample();
@@ -269,10 +280,18 @@ pub fn open_gated_track(
         }
     };
 
+    let ring_flush = Arc::new(AtomicBool::new(false));
+    let buffered = BufferedAudioSource::with_flush_flag(
+        ready,
+        Some(event_tx),
+        generation,
+        Arc::clone(&ring_flush),
+    );
+
     let target_frame = Arc::new(AtomicU64::new(UNSCHEDULED));
     let paused = Arc::new(AtomicBool::new(false));
 
-    let gated = GatedSource::new(ready, clock, Arc::clone(&target_frame))
+    let gated = GatedSource::new(buffered, clock, Arc::clone(&target_frame))
         .with_pause(Arc::clone(&paused))
         .with_automix(automix_enabled)
         .with_automix_intensity(automix_intensity);
@@ -291,7 +310,9 @@ pub fn open_gated_track(
         fade_out_at,
         fade_out_frames,
         seek_tx,
+        ring_flush,
         repeat_one_tx,
+        decoded_frames,
         telemetry,
     };
 

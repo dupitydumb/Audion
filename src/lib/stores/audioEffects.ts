@@ -1,4 +1,5 @@
 import { writable } from 'svelte/store';
+import { shouldUseNativeAudio, nativeAudioSetEffects } from '$lib/services/native-audio';
 
 export interface AudioEffectsState {
     speed: number;          // 0.5 .. 2.0 (default 1.0)
@@ -46,6 +47,21 @@ function saveState(state: AudioEffectsState): void {
     }
 }
 
+function syncNativeAudioEffects(state: AudioEffectsState): void {
+    shouldUseNativeAudio()
+        .then((useNative) => {
+            if (!useNative) return;
+            return nativeAudioSetEffects({
+                speed: state.speed,
+                balance: state.balance,
+                monoDownmix: state.monoDownmix,
+            });
+        })
+        .catch(() => {
+            // ignore non-Tauri or startup races
+        });
+}
+
 function createAudioEffectsStore() {
     const { subscribe, set, update } = writable<AudioEffectsState>(loadState());
 
@@ -53,6 +69,7 @@ function createAudioEffectsStore() {
         update((cur) => {
             const next = fn(cur);
             saveState(next);
+            syncNativeAudioEffects(next);
             return next;
         });
     }
@@ -77,6 +94,7 @@ function createAudioEffectsStore() {
             const next = { ...DEFAULT_AUDIO_EFFECTS };
             saveState(next);
             set(next);
+            syncNativeAudioEffects(next);
         },
     };
 }

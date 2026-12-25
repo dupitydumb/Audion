@@ -12,6 +12,8 @@
 // it sends PlayerCommand, it applies whatever PlayerDirective comes back to the existing stores, and it still emits the exact same pluginEvents / store updates
 // =============================================================================
 
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Arc;
 use crossbeam::channel::{unbounded, Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use tauri::{State, Emitter};
@@ -23,6 +25,44 @@ use super::worker::{AudioCommand, PlaybackStateSync};
 // =============================================================================
 // Wire types
 // =============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaybackPhase {
+    Idle,
+    Loading,
+    Buffering,
+    Playing,
+    Paused,
+    Recovering,
+    Error,
+}
+
+impl PlaybackPhase {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Idle => 0,
+            Self::Loading => 1,
+            Self::Buffering => 2,
+            Self::Playing => 3,
+            Self::Paused => 4,
+            Self::Recovering => 5,
+            Self::Error => 6,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Loading,
+            2 => Self::Buffering,
+            3 => Self::Playing,
+            4 => Self::Paused,
+            5 => Self::Recovering,
+            6 => Self::Error,
+            _ => Self::Idle,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackRef {
@@ -68,6 +108,8 @@ pub enum AdvanceReason {
 pub enum PlayerDirective {
     Advance {
         generation: u64,
+        session_id: u64,
+        phase: PlaybackPhase,
         reason: AdvanceReason,
         track: TrackRef,
         queue_index: usize,
@@ -77,7 +119,18 @@ pub enum PlayerDirective {
     /// nothing left to advance to (end of queue, repeat off)
     /// player.ts decides what to do with this
     /// (stop, or hand off to autoplay-from-library, which needs DB access player.rs doesn't have)
-    QueueExhausted { generation: u64 },
+    QueueExhausted {
+        generation: u64,
+        session_id: u64,
+        phase: PlaybackPhase,
+    },
+    /// Authoritative lifecycle phase transition emitted by the playback FSM.
+    PhaseChanged {
+        session_id: u64,
+        phase: PlaybackPhase,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,6 +172,14 @@ pub enum PlayerCommand {
     /// HTML5 side equivalents, reported by player.ts since only it can observe them
     Html5CrossfadeCommitted,
     Html5Ended,
+    /// Stop playback and transition FSM to Idle with a fresh session_id
+    Stop,
+    /// Guarded event injection for FSM tests / explicit session-scoped transitions
+    SessionEvent {
+        session_id: u64,
+        phase: PlaybackPhase,
+        reason: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -132,22 +193,27 @@ pub enum AdvanceDirection {
 // Internal state => lives entirely on the player actor thread
 // =============================================================================
 
-struct PlayerState {
-    tracks: Vec<TrackRef>,
-    index: usize,
-    repeat: RepeatMode,
-    shuffle: bool,
-    shuffled_indices: Vec<usize>,
-    shuffled_index: usize,
-    generation: u64,
+pub(crate) struct PlayerState {
+    pub tracks: Vec<TrackRef>,
+    pub index: usize,
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+    pub shuffled_indices: Vec<usize>,
+    pub shuffled_index: usize,
+    pub generation: u64,
+    /// Monotonic playback session identifier incremented on every Play / Advance / Stop.
+    pub session_id: u64,
+    pub phase: PlaybackPhase,
+    /// Native engine generation last correlated with the active session.
+    pub active_engine_generation: Option<u64>,
     /// Track id that generation 'generation' refers to, once player.ts has acked it started
     /// only for debug logging
-    /// the real staleness guard is the generation counter itself
-    current_track_id: Option<i64>,
+    /// the real staleness guard is the generation/session_id counter itself
+    pub current_track_id: Option<i64>,
 }
 
 impl PlayerState {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             tracks: Vec::new(),
             index: 0,
@@ -156,7 +222,91 @@ impl PlayerState {
             shuffled_indices: Vec::new(),
             shuffled_index: 0,
             generation: 0,
+            session_id: 0,
+            phase: PlaybackPhase::Idle,
+            active_engine_generation: None,
             current_track_id: None,
+        }
+    }
+
+    pub(crate) fn bump_session(&mut self, phase: PlaybackPhase) -> u64 {
+        self.session_id += 1;
+        self.generation = self.session_id;
+        self.phase = phase;
+        self.active_engine_generation = None;
+        self.session_id
+    }
+
+    /// Rejects any incoming event whose `event_session_id` does not match the active `session_id`.
+    pub(crate) fn apply_session_event(
+        &mut self,
+        event_session_id: u64,
+        evt: &AudioEvent,
+    ) -> Option<PlayerDirective> {
+        if event_session_id != self.session_id {
+            tracing::debug!(
+                "[PLAYER] Dropping stale event for session {} (current {})",
+                event_session_id,
+                self.session_id
+            );
+            return None;
+        }
+        match evt {
+            AudioEvent::TrackFinished { .. } => {
+                match self.advance(true) {
+                    Some((idx, track)) => {
+                        let sid = self.bump_session(PlaybackPhase::Loading);
+                        self.current_track_id = Some(track.id);
+                        Some(PlayerDirective::Advance {
+                            generation: self.generation,
+                            session_id: sid,
+                            phase: self.phase,
+                            reason: AdvanceReason::NativeNaturalEnd,
+                            track,
+                            queue_index: idx,
+                            shuffled_index: if self.shuffle { Some(self.shuffled_index) } else { None },
+                        })
+                    }
+                    None => {
+                        let sid = self.bump_session(PlaybackPhase::Idle);
+                        self.current_track_id = None;
+                        Some(PlayerDirective::QueueExhausted {
+                            generation: self.generation,
+                            session_id: sid,
+                            phase: self.phase,
+                        })
+                    }
+                }
+            }
+            AudioEvent::Buffering { buffering, .. } => {
+                self.phase = if *buffering {
+                    PlaybackPhase::Buffering
+                } else {
+                    PlaybackPhase::Playing
+                };
+                Some(PlayerDirective::PhaseChanged {
+                    session_id: self.session_id,
+                    phase: self.phase,
+                    reason: None,
+                })
+            }
+            AudioEvent::StreamNeedsRefresh { reason, .. } => {
+                self.phase = PlaybackPhase::Recovering;
+                Some(PlayerDirective::PhaseChanged {
+                    session_id: self.session_id,
+                    phase: self.phase,
+                    reason: Some(reason.clone()),
+                })
+            }
+            AudioEvent::Error { message, .. } => {
+                self.phase = PlaybackPhase::Error;
+                Some(PlayerDirective::PhaseChanged {
+                    session_id: self.session_id,
+                    phase: self.phase,
+                    reason: Some(message.clone()),
+                })
+            }
+            _ => None,
         }
     }
 
@@ -267,11 +417,26 @@ impl PlayerState {
 #[derive(Clone)]
 pub struct PlayerStateSync {
     command_tx: Sender<PlayerCommand>,
+    session_id: Arc<AtomicU64>,
+    phase: Arc<AtomicU8>,
+    index: Arc<AtomicUsize>,
 }
 
 impl PlayerStateSync {
     pub fn send(&self, cmd: PlayerCommand) -> Result<(), String> {
         self.command_tx.send(cmd).map_err(|e| e.to_string())
+    }
+
+    pub fn session_id(&self) -> u64 {
+        self.session_id.load(Ordering::Acquire)
+    }
+
+    pub fn phase(&self) -> PlaybackPhase {
+        PlaybackPhase::from_u8(self.phase.load(Ordering::Acquire))
+    }
+
+    pub fn current_index(&self) -> usize {
+        self.index.load(Ordering::Acquire)
     }
 
     /// spawns the actor thread
@@ -286,9 +451,22 @@ impl PlayerStateSync {
     /// so android_auto's jni bridge can cold start both actors together with no AppHandle
     pub fn new(engine_events: Receiver<AudioEvent>, playback: PlaybackStateSync) -> Self {
         let (command_tx, command_rx) = unbounded::<PlayerCommand>();
+        let session_id_atomic = Arc::new(AtomicU64::new(0));
+        let phase_atomic = Arc::new(AtomicU8::new(PlaybackPhase::Idle.to_u8()));
+        let index_atomic = Arc::new(AtomicUsize::new(0));
+
+        let sid_bg = Arc::clone(&session_id_atomic);
+        let phase_bg = Arc::clone(&phase_atomic);
+        let idx_bg = Arc::clone(&index_atomic);
 
         std::thread::spawn(move || {
             let mut state = PlayerState::new();
+
+            let publish_fsm = |state: &PlayerState| {
+                sid_bg.store(state.session_id, Ordering::Release);
+                phase_bg.store(state.phase.to_u8(), Ordering::Release);
+                idx_bg.store(state.index, Ordering::Release);
+            };
 
             let emit_directive = |directive: &PlayerDirective| {
                 // no handle yet (android cold start, webview not up) => 
@@ -302,8 +480,15 @@ impl PlayerStateSync {
             let do_advance = |state: &mut PlayerState, forward: bool, reason: AdvanceReason, also_play_natively: bool| {
                 match state.advance(forward) {
                     Some((idx, track)) => {
-                        state.generation += 1;
+                        let next_phase = match reason {
+                            AdvanceReason::NativeAutoAdvance | AdvanceReason::Html5AutoAdvance => {
+                                PlaybackPhase::Playing
+                            }
+                            _ => PlaybackPhase::Loading,
+                        };
+                        let sid = state.bump_session(next_phase);
                         state.current_track_id = Some(track.id);
+                        publish_fsm(state);
                         if also_play_natively
                             && (!track.is_streaming || event_bridge::get_app_handle().is_none())
                         {
@@ -330,6 +515,8 @@ impl PlayerStateSync {
                         }
                         emit_directive(&PlayerDirective::Advance {
                             generation: state.generation,
+                            session_id: sid,
+                            phase: state.phase,
                             reason,
                             track,
                             queue_index: idx,
@@ -337,10 +524,13 @@ impl PlayerStateSync {
                         });
                     }
                     None => {
-                        state.generation += 1;
+                        let sid = state.bump_session(PlaybackPhase::Idle);
                         state.current_track_id = None;
+                        publish_fsm(state);
                         emit_directive(&PlayerDirective::QueueExhausted {
                             generation: state.generation,
+                            session_id: sid,
+                            phase: state.phase,
                         });
                     }
                 }
@@ -410,16 +600,43 @@ impl PlayerStateSync {
                                             state.shuffled_index = pos;
                                         }
                                     }
-                                    state.generation += 1;
+                                    let sid = state.bump_session(PlaybackPhase::Loading);
                                     state.current_track_id = Some(track.id);
+                                    publish_fsm(&state);
                                     emit_directive(&PlayerDirective::Advance {
                                         generation: state.generation,
+                                        session_id: sid,
+                                        phase: state.phase,
                                         reason: AdvanceReason::UserDirectSelect,
                                         track,
                                         queue_index: index,
                                         shuffled_index: if state.shuffle { Some(state.shuffled_index) } else { None },
                                     });
                                 }
+                            }
+
+                            PlayerCommand::Stop => {
+                                let sid = state.bump_session(PlaybackPhase::Idle);
+                                state.current_track_id = None;
+                                publish_fsm(&state);
+                                emit_directive(&PlayerDirective::PhaseChanged {
+                                    session_id: sid,
+                                    phase: PlaybackPhase::Idle,
+                                    reason: None,
+                                });
+                            }
+
+                            PlayerCommand::SessionEvent { session_id, phase, reason } => {
+                                if session_id != state.session_id {
+                                    continue;
+                                }
+                                state.phase = phase;
+                                publish_fsm(&state);
+                                emit_directive(&PlayerDirective::PhaseChanged {
+                                    session_id,
+                                    phase,
+                                    reason,
+                                });
                             }
 
                             PlayerCommand::NativeStarted { generation, track_id } => {
@@ -431,6 +648,13 @@ impl PlayerStateSync {
                                     continue;
                                 }
                                 state.current_track_id = Some(track_id);
+                                state.phase = PlaybackPhase::Playing;
+                                publish_fsm(&state);
+                                emit_directive(&PlayerDirective::PhaseChanged {
+                                    session_id: state.session_id,
+                                    phase: PlaybackPhase::Playing,
+                                    reason: None,
+                                });
                             }
 
                             PlayerCommand::NativeAdvanced => {
@@ -463,18 +687,57 @@ impl PlayerStateSync {
                         // everything else (StateChanged, Error, DeviceListChanged) is still forwarded to the frontend via audio://event by the worker thread itself
                         // player.rs doesn't need to see those to make advance decisions, so it doesn't re-emit them
                         match evt {
-                            AudioEvent::TrackAdvanced { .. } => {
-                                // the engine already decided "when" 
-                                // (sample-accurate, via maybe_auto_crossfade)
-                                // player.rs only decides "what's next"
+                            AudioEvent::TrackAdvanced { generation, .. } => {
+                                if let Some(active_gen) = state.active_engine_generation {
+                                    if generation < active_gen {
+                                        continue;
+                                    }
+                                }
+                                state.active_engine_generation = Some(generation);
                                 do_advance(&mut state, true, AdvanceReason::NativeAutoAdvance, false);
                             }
-                            AudioEvent::TrackFinished { .. } => {
-                                // unlike TrackAdvanced (engine already promoted + scheduled the next source),
-                                // a plain natural end needs player.rs to actually start the next track => 
-                                // emit_directive silently no-ops with no AppHandle (android auto cold start),
-                                // so the native fallback must run here or playback just stops
+                            AudioEvent::TrackFinished { generation } => {
+                                if let Some(active_gen) = state.active_engine_generation {
+                                    if generation < active_gen {
+                                        continue;
+                                    }
+                                }
+                                state.active_engine_generation = Some(generation);
                                 do_advance(&mut state, true, AdvanceReason::NativeNaturalEnd, true);
+                            }
+                            AudioEvent::Buffering { generation, buffering } => {
+                                if let Some(active_gen) = state.active_engine_generation {
+                                    if generation < active_gen {
+                                        continue;
+                                    }
+                                }
+                                state.active_engine_generation = Some(generation);
+                                state.phase = if buffering {
+                                    PlaybackPhase::Buffering
+                                } else {
+                                    PlaybackPhase::Playing
+                                };
+                                publish_fsm(&state);
+                                emit_directive(&PlayerDirective::PhaseChanged {
+                                    session_id: state.session_id,
+                                    phase: state.phase,
+                                    reason: None,
+                                });
+                            }
+                            AudioEvent::StreamNeedsRefresh { generation, reason, .. } => {
+                                if let Some(active_gen) = state.active_engine_generation {
+                                    if generation < active_gen {
+                                        continue;
+                                    }
+                                }
+                                state.active_engine_generation = Some(generation);
+                                state.phase = PlaybackPhase::Recovering;
+                                publish_fsm(&state);
+                                emit_directive(&PlayerDirective::PhaseChanged {
+                                    session_id: state.session_id,
+                                    phase: PlaybackPhase::Recovering,
+                                    reason: Some(reason),
+                                });
                             }
                             _ => {}
                         }
@@ -483,7 +746,12 @@ impl PlayerStateSync {
             }
         });
 
-        Self { command_tx }
+        Self {
+            command_tx,
+            session_id: session_id_atomic,
+            phase: phase_atomic,
+            index: index_atomic,
+        }
     }
 }
 

@@ -5,7 +5,7 @@ use crossbeam::channel::{unbounded, Receiver, Sender};
 use tauri::Emitter;
 
 use super::chain::AudionChain;
-use super::dsp::EqSettings;
+use super::dsp::{AudioEffectsSettings, EqSettings};
 use super::event_bridge;
 use super::mod_types::{AudioEvent, AudioTelemetry, DeviceList, ExclusiveStatus};
 use super::engine::{AudioEngine, TrackInfo};
@@ -18,6 +18,7 @@ use super::directive;
 
 pub enum AudioCommand {
     Play(String, Option<f32>),
+    PlayAt(String, Option<f32>, f64),
     Preload(String, Option<f32>, u32),
     Pause,
     Resume,
@@ -28,6 +29,7 @@ pub enum AudioCommand {
     SeekAbsolute(f64),
     SetVolume(f32),
     SetEq(EqSettings),
+    SetAudioEffects(AudioEffectsSettings),
     SetRepeatOne(bool),
     SetReplayGainEnabled(bool),
     SetLimiterEnabled(bool),
@@ -122,6 +124,7 @@ impl PlaybackStateSync {
             'restart: loop {
             let mut engine_opt: Option<AudioEngine> = None;
             let mut eq_settings = EqSettings::default();
+            let mut audio_effects_settings = AudioEffectsSettings::default();
 
             let mut event_rx: Receiver<AudioEvent> = crossbeam::channel::never();
             // carries both play()- and preload()-generation results from the gated pipeline
@@ -188,6 +191,17 @@ impl PlaybackStateSync {
 
             let mut buffer_ratios: std::collections::HashMap<u64, f32> =
                 std::collections::HashMap::new();
+
+            // Phase 1B: Native HTTP stream stall watchdog state
+            let mut stall_last_gen: u64 = u64::MAX;
+            let mut stall_last_frames: u64 = 0;
+            let mut stall_last_progress_at: Instant = Instant::now();
+            let mut refresh_emitted_for_gen: Option<u64> = None;
+            let mut refresh_track_key: Option<String> = None;
+            let mut refresh_attempts: u32 = 0;
+
+            // Phase 1C: Rate-limit shared-mode hotplug auto-reopen (at most once per 2s)
+            let mut last_shared_reopen_at: Option<Instant> = None;
 
             let poll_and_apply = |engine: &mut AudioEngine,
                                   emit: &dyn Fn(AudioEvent),
@@ -348,6 +362,88 @@ impl PlaybackStateSync {
                                 engine.suspend_shared();
                             }
 
+                            // Phase 1C: Live shared-mode device hotplug / stream error auto-reopen
+                            if !engine.exclusive_active
+                                && !engine.rate_match_active
+                                && super::output::shared::stream_error_flagged()
+                                && engine.has_active_track()
+                            {
+                                let can_reopen = last_shared_reopen_at
+                                    .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+                                if can_reopen {
+                                    last_shared_reopen_at = Some(Instant::now());
+                                    tracing::info!("[AUDIO] Shared stream error / default device change detected while active; auto-reopening");
+                                    match engine.reopen_shared_output_preserving_playback(
+                                        &mut event_rx,
+                                        &mut gated_open_result_rx,
+                                    ) {
+                                        Ok(new_device_list) => {
+                                            if let Ok(mut cached) = device_list_clone.lock() {
+                                                *cached = new_device_list;
+                                            }
+                                            publish_engine_telemetry(engine, &buffer_ratios);
+                                            emit(AudioEvent::ActiveDeviceChanged {
+                                                device_id: engine.selected_device_id.clone(),
+                                                device_name: engine.output_label.clone(),
+                                            });
+                                        }
+                                        Err(e) => {
+                                            tracing::error!("[AUDIO] Live shared reopen failed: {}", e);
+                                            emit(AudioEvent::error(e));
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Phase 1B: Native HTTP stream stall watchdog (12s zero decoded-frame progress)
+                            if engine.is_playing()
+                                && engine.current_is_http_stream()
+                                && engine.decision.current().is_some()
+                            {
+                                let cur_gen = engine.current_generation;
+                                let cur_frames = engine.current_decoded_frames();
+                                if cur_gen != stall_last_gen || cur_frames > stall_last_frames {
+                                    stall_last_gen = cur_gen;
+                                    stall_last_frames = cur_frames;
+                                    stall_last_progress_at = Instant::now();
+                                } else if stall_last_progress_at.elapsed() >= Duration::from_secs(12)
+                                    && refresh_emitted_for_gen != Some(cur_gen)
+                                {
+                                    let pos = engine.current_position_secs();
+                                    let track_key = engine
+                                        .current_info
+                                        .as_ref()
+                                        .map(|i| i.path.clone());
+                                    if refresh_track_key != track_key {
+                                        refresh_track_key = track_key;
+                                        refresh_attempts = 0;
+                                    }
+                                    refresh_emitted_for_gen = Some(cur_gen);
+                                    if refresh_attempts < 2 {
+                                        refresh_attempts += 1;
+                                        tracing::warn!(
+                                            "[AUDIO] HTTP stream stalled 12s at {:.2}s (gen {}, attempt {}/2); requesting refresh",
+                                            pos, cur_gen, refresh_attempts
+                                        );
+                                        emit(AudioEvent::StreamNeedsRefresh {
+                                            generation: cur_gen,
+                                            position_secs: pos,
+                                            reason: "stream_stalled_12s".to_string(),
+                                        });
+                                    } else {
+                                        tracing::error!(
+                                            "[AUDIO] HTTP stream stalled repeatedly at {:.2}s (gen {}); giving up",
+                                            pos, cur_gen
+                                        );
+                                        emit(AudioEvent::error(
+                                            "Stream stalled repeatedly after refresh attempts",
+                                        ));
+                                    }
+                                }
+                            } else {
+                                stall_last_progress_at = Instant::now();
+                            }
+
                             if engine.exclusive_active || engine.rate_match_active {
                                 let reason = engine.exclusive_health_failure().or_else(|| {
                                     engine.exclusive_release_due()
@@ -365,7 +461,7 @@ impl PlaybackStateSync {
                                                 status: engine.exclusive_status(),
                                             });
                                         }
-                                        Err(e) => emit(AudioEvent::Error { message: e }),
+                                        Err(e) => emit(AudioEvent::error(e)),
                                     }
                                 }
                             }
@@ -387,7 +483,8 @@ impl PlaybackStateSync {
                             };
                             for attempt in 0..8u32 {
                                 match AudioEngine::new(&eq_settings, init_device.clone()) {
-                                    Ok((e, evt_rx, gated_open_rx, dl)) => {
+                                    Ok((mut e, evt_rx, gated_open_rx, dl)) => {
+                                        e.set_audio_effects(audio_effects_settings);
                                         event_rx = evt_rx;
                                         gated_open_result_rx = gated_open_rx;
                                         engine_opt = Some(e);
@@ -406,7 +503,7 @@ impl PlaybackStateSync {
                             }
                             if !last_err.is_empty() {
                                 tracing::error!("[AUDIO] Engine init failed after retries: {}", last_err);
-                                emit(AudioEvent::Error { message: last_err });
+                                emit(AudioEvent::error(last_err));
                                 continue;
                             }
                         }
@@ -441,6 +538,38 @@ impl PlaybackStateSync {
                                     &emit,
                                 );
                                 engine.play(&path, rg);
+                                refresh_emitted_for_gen = None;
+                                stall_last_progress_at = Instant::now();
+                                buffer_ratios.retain(|&g, _| g == engine.current_generation);
+                            }
+                            AudioCommand::PlayAt(path, rg, seek_secs) => {
+                                if !engine.exclusive_requested
+                                    && matches!(engine.output, super::output::OutputSink::Closed)
+                                {
+                                    #[cfg(target_os = "ios")]
+                                    crate::integrations::ios_audio::ensure_session_active();
+                                    let device = engine.selected_device_id.clone();
+                                    if let Err(e) = engine.set_output_device(
+                                        device,
+                                        &mut event_rx,
+                                        &mut gated_open_result_rx,
+                                    ) {
+                                        tracing::error!("[AUDIO] PlayAt: failed to reopen parked output: {}", e);
+                                    } else {
+                                        publish_engine_telemetry(engine, &buffer_ratios);
+                                    }
+                                }
+                                ensure_exclusive_format(
+                                    engine,
+                                    &path,
+                                    &mut event_rx,
+                                    &mut gated_open_result_rx,
+                                    &emit,
+                                );
+                                let initial = Duration::from_secs_f64(seek_secs.max(0.0));
+                                engine.play_with_seek(&path, rg, Some(initial));
+                                refresh_emitted_for_gen = None;
+                                stall_last_progress_at = Instant::now();
                                 buffer_ratios.retain(|&g, _| g == engine.current_generation);
                             }
                             AudioCommand::Preload(path, rg, crossfade_seconds) => {
@@ -484,7 +613,7 @@ impl PlaybackStateSync {
                                         }
                                         Err(e) => {
                                             tracing::error!("[AUDIO] Resume: output reopen failed: {}", e);
-                                            emit(AudioEvent::Error { message: e });
+                                            emit(AudioEvent::error(e));
                                         }
                                     }
                                 }
@@ -522,6 +651,11 @@ impl PlaybackStateSync {
                             AudioCommand::SetEq(s) => {
                                 eq_settings = s.clone();
                                 engine.set_eq(&s);
+                                publish_engine_telemetry(engine, &buffer_ratios);
+                            }
+                            AudioCommand::SetAudioEffects(fx) => {
+                                audio_effects_settings = fx.sanitized();
+                                engine.set_audio_effects(audio_effects_settings);
                                 publish_engine_telemetry(engine, &buffer_ratios);
                             }
                             AudioCommand::SetRepeatOne(v) => engine.set_repeat_one(v),
@@ -621,7 +755,7 @@ impl PlaybackStateSync {
                                                 status: engine.exclusive_status(),
                                             });
                                         }
-                                        Err(e) => emit(AudioEvent::Error { message: e }),
+                                        Err(e) => emit(AudioEvent::error(e)),
                                     }
                                 } else if is_usb_dac && engine.exclusive_requested && engine.exclusive_suspended {
                                     if let Some(path) = engine.current_info.as_ref().map(|i| i.path.clone()) {
@@ -654,7 +788,7 @@ impl PlaybackStateSync {
                                     }
                                     Err(e) => {
                                         tracing::error!("[AUDIO] Device switch failed: {}", e);
-                                        emit(AudioEvent::Error { message: e });
+                                        emit(AudioEvent::error(e));
                                     }
                                 }
                             }
@@ -740,7 +874,7 @@ impl PlaybackStateSync {
                                             if is_incoming { "incoming" } else { "outgoing" }, e
                                         );
                                         if is_incoming {
-                                            emit(AudioEvent::Error { message: e });
+                                            emit(AudioEvent::error(e));
                                             engine.current_info = None;
                                         }
                                     }
@@ -840,7 +974,7 @@ impl PlaybackStateSync {
                                     tracing::error!("[AUDIO] gated open error (gen {}): {}", result.generation, e);
                                     engine.current_info = None;
                                     engine.pending_track_advanced = false;
-                                    emit(AudioEvent::Error { message: e });
+                                    emit(AudioEvent::error(e));
                                 } else {
                                     // Preload failure must never abort or restart the currently playing track;
                                     // clearing gated_preload_generation above lets natural-end transition via PlainFinish.
@@ -919,7 +1053,7 @@ impl PlaybackStateSync {
                                                 if target_secs.is_finite() && target_secs >= 0.0 {
                                                     let pos = std::time::Duration::from_secs_f64(target_secs);
                                                     initial_pos_secs = pos.as_secs_f64();
-                                                    let _ = slot.handle.seek_tx.send(pos);
+                                                    slot.handle.send_seek(pos);
                                                     let seek_frames = (initial_pos_secs
                                                         * engine.device_sample_rate.get() as f64)
                                                         .round() as u64;
@@ -1076,6 +1210,21 @@ impl PlaybackStateSync {
                                         emit(AudioEvent::BufferProgress { generation, ratio });
                                     }
 
+                                    AudioEvent::StreamNeedsRefresh { generation, position_secs, reason } => {
+                                        if generation != engine.current_generation {
+                                            continue;
+                                        }
+                                        if refresh_emitted_for_gen == Some(generation) {
+                                            continue;
+                                        }
+                                        refresh_emitted_for_gen = Some(generation);
+                                        emit(AudioEvent::StreamNeedsRefresh {
+                                            generation,
+                                            position_secs,
+                                            reason,
+                                        });
+                                    }
+
                                     other => emit(other),
                                 }
                             }
@@ -1107,12 +1256,12 @@ impl PlaybackStateSync {
                             restarts
                         );
                         if let Some(app_handle) = event_bridge::get_app_handle() {
-                            if let Err(e) = app_handle.emit("audio://event", &AudioEvent::Error {
-                                message: format!(
+                            if let Err(e) = app_handle.emit("audio://event", &AudioEvent::fatal_error(
+                                format!(
                                     "Audio engine crashed repeatedly and could not recover: {}",
                                     msg
                                 ),
-                            }) {
+                            )) {
                                 tracing::warn!("[AUDIO] Failed to emit panic error event: {}", e);
                             }
                         }
@@ -1120,9 +1269,9 @@ impl PlaybackStateSync {
                     }
 
                     if let Some(app_handle) = event_bridge::get_app_handle() {
-                        if let Err(e) = app_handle.emit("audio://event", &AudioEvent::Error {
-                            message: format!("Audio engine crashed, recovering: {}", msg),
-                        }) {
+                        if let Err(e) = app_handle.emit("audio://event", &AudioEvent::error(
+                            format!("Audio engine crashed, recovering: {}", msg),
+                        )) {
                             tracing::warn!("[AUDIO] Failed to emit panic error event: {}", e);
                         }
                     }

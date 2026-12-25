@@ -19,7 +19,8 @@ pub struct TrackFormat {
 const OPUS_RATE: u32 = 48_000;
 
 pub fn probe_audio_format(path: &str) -> Result<TrackFormat, String> {
-    let ext = PathBuf::from(path)
+    let (real_path, _, _) = super::symphonia::parse_cue_path(path);
+    let ext = PathBuf::from(real_path)
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_lowercase());
@@ -32,7 +33,7 @@ pub fn probe_audio_format(path: &str) -> Result<TrackFormat, String> {
         });
     }
 
-    let file = File::open(path).map_err(|e| format!("Failed to open {}: {}", path, e))?;
+    let file = File::open(real_path).map_err(|e| format!("Failed to open {}: {}", real_path, e))?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
 
     let mut hint = Hint::new();
@@ -40,8 +41,8 @@ pub fn probe_audio_format(path: &str) -> Result<TrackFormat, String> {
         hint.with_extension(&ext);
     }
 
-    let format = probe_with_fallback(path, mss, &hint, None, 0)
-        .map_err(|e| format!("Failed to probe {}: {}", path, e))?;
+    let format = probe_with_fallback(real_path, mss, &hint, None, 0)
+        .map_err(|e| format!("Failed to probe {}: {}", real_path, e))?;
     let track = format
         .default_track(TrackType::Audio)
         .ok_or_else(|| format!("No audio track found in {}", path))?;

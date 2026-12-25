@@ -69,6 +69,18 @@ pub struct AudioTelemetry {
     pub eq_preamp_db: f32,
     #[serde(default)]
     pub channel_layout: Option<String>,
+    #[serde(default)]
+    pub audio_effects_active: bool,
+    #[serde(default = "default_playback_speed")]
+    pub playback_speed: f32,
+    #[serde(default)]
+    pub stereo_balance: f32,
+    #[serde(default)]
+    pub mono_downmix: bool,
+}
+
+fn default_playback_speed() -> f32 {
+    1.0
 }
 
 impl Default for AudioTelemetry {
@@ -120,6 +132,10 @@ impl Default for AudioTelemetry {
             eq_active_band_count: 0,
             eq_preamp_db: 0.0,
             channel_layout: None,
+            audio_effects_active: false,
+            playback_speed: 1.0,
+            stereo_balance: 0.0,
+            mono_downmix: false,
         }
     }
 }
@@ -317,7 +333,26 @@ pub enum AudioEvent {
     ActiveDeviceChanged { device_id: Option<String>, device_name: String },
     ExclusiveStateChanged { status: ExclusiveStatus },
     BufferProgress { generation: u64, ratio: f32 },
-    Error { message: String },
+    Buffering { generation: u64, buffering: bool },
+    StreamNeedsRefresh { generation: u64, position_secs: f64, reason: String },
+    StreamMetadata { generation: u64, title: String },
+    Error { message: String, recoverable: bool },
+}
+
+impl AudioEvent {
+    pub fn error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            recoverable: true,
+        }
+    }
+
+    pub fn fatal_error(message: impl Into<String>) -> Self {
+        Self::Error {
+            message: message.into(),
+            recoverable: false,
+        }
+    }
 }
 
 /// the decoded but not yet resampled stage:
@@ -379,6 +414,13 @@ impl DecodedSource {
         match self {
             Self::Symphonia(s) => std::mem::take(&mut s.seek_flushed),
             Self::Opus(o) => std::mem::take(&mut o.seek_flushed),
+        }
+    }
+
+    pub fn decoded_frames_handle(&self) -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        match self {
+            Self::Symphonia(s) => s.decoded_frames_handle(),
+            Self::Opus(o) => o.decoded_frames_handle(),
         }
     }
 }

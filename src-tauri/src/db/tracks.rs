@@ -121,6 +121,9 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
     };
 
     let extracted_genre = crate::scanner::tags::extract_genre_from_json(track.metadata_json.as_deref());
+    let (_, cue_start_dur, cue_end_dur) = crate::audio::symphonia::parse_cue_path(&track.path);
+    let cue_start_ms: Option<i64> = cue_start_dur.map(|d| d.as_millis() as i64);
+    let cue_end_ms: Option<i64> = cue_end_dur.map(|d| d.as_millis() as i64);
 
     if let Some(track_id) = existing_id {
         // For non-local tracks (streaming/plugins/Subsonic), preserve existing SQLite-only enrichments
@@ -189,6 +192,8 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 mtime = ?19,
                 size = ?20,
                 genre = COALESCE(?21, genre),
+                cue_start_ms = ?22,
+                cue_end_ms = ?23,
                 date_added = COALESCE(date_added, CURRENT_TIMESTAMP)
              WHERE id = ?14",
             params![
@@ -213,6 +218,8 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 track.mtime,
                 track.size,
                 extracted_genre,
+                cue_start_ms,
+                cue_end_ms,
             ],
         )?;
 
@@ -222,8 +229,8 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
     } else {
         // insert new track
         conn.execute(
-            "INSERT INTO tracks (path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, content_hash, local_src, disc_number, musicbrainz_recording_id, metadata_json, file_id, mtime, size, genre, date_added)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, CURRENT_TIMESTAMP)",
+            "INSERT INTO tracks (path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, content_hash, local_src, disc_number, musicbrainz_recording_id, metadata_json, file_id, mtime, size, genre, cue_start_ms, cue_end_ms, date_added)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, CURRENT_TIMESTAMP)",
             params![
                 track.path,
                 track.title,
@@ -246,6 +253,8 @@ pub fn insert_or_update_track(conn: &Connection, track: &TrackInsert) -> Result<
                 track.mtime,
                 track.size,
                 extracted_genre,
+                cue_start_ms,
+                cue_end_ms,
             ],
         )?;
 

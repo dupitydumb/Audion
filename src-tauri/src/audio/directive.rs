@@ -148,7 +148,7 @@ mod tests {
         generation: u64,
         sample_rate: u32,
         clock: &Arc<SharedClock>,
-    ) -> (GatedSource<ReadySource>, TrackSlot) {
+    ) -> (GatedSource<crate::audio::ring_buffer::BufferedAudioSource<ReadySource>>, TrackSlot) {
         let volume = Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits()));
         let rg = Arc::new(AtomicBool::new(false));
         let (event_tx, _event_rx) = crossbeam::channel::unbounded::<AudioEvent>();

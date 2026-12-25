@@ -7,13 +7,16 @@ pub mod engine;
 pub mod event_bridge;
 pub mod gated;
 pub mod gated_worker;
+pub mod hls_source;
 pub mod mod_types;
 pub mod opus;
 pub mod output;
 pub mod player;
 pub mod probe;
+pub mod radio_source;
 pub mod replaygain;
 pub mod resampler;
+pub mod ring_buffer;
 pub mod sources;
 pub mod stream_source;
 pub mod symphonia;
@@ -26,7 +29,7 @@ mod tests_playback_audit;
 
 // Re-export key types that lib.rs / other modules use
 pub use chain::AudionChain;
-pub use dsp::EqSettings;
+pub use dsp::{AudioEffectsSettings, EqSettings};
 pub use mod_types::{AudioDeviceInfo, AudioEvent, AudioTelemetry, DeviceList};
 pub use player::PlayerStateSync;
 pub use worker::PlaybackStateSync;
@@ -487,6 +490,7 @@ pub async fn audio_play(
     path: String,
     track_id: Option<i64>,
     replay_gain_db: Option<f32>,
+    initial_seek_secs: Option<f64>,
     state: State<'_, PlaybackStateSync>,
     db: State<'_, Database>,
     sync_state: State<'_, SyncState>,
@@ -517,7 +521,11 @@ pub async fn audio_play(
         crate::integrations::ios_audio::end_bg_task();
         return Ok(());
     }
-    let res = state.send(AudioCommand::Play(resolved_path, replay_gain_db));
+    let cmd = match initial_seek_secs.filter(|s| s.is_finite() && *s > 0.0) {
+        Some(secs) => AudioCommand::PlayAt(resolved_path, replay_gain_db, secs),
+        None => AudioCommand::Play(resolved_path, replay_gain_db),
+    };
+    let res = state.send(cmd);
     #[cfg(target_os = "ios")]
     crate::integrations::ios_audio::end_bg_task();
     res
@@ -613,6 +621,14 @@ pub fn audio_set_eq(
     state: State<'_, PlaybackStateSync>,
 ) -> Result<(), String> {
     state.send(AudioCommand::SetEq(settings))
+}
+
+#[tauri::command]
+pub fn native_audio_set_effects(
+    effects: AudioEffectsSettings,
+    state: State<'_, PlaybackStateSync>,
+) -> Result<(), String> {
+    state.send(AudioCommand::SetAudioEffects(effects))
 }
 
 #[tauri::command]

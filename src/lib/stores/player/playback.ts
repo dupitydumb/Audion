@@ -34,6 +34,7 @@ import {
     nativeAudioStop, nativeAudioSetVolume, nativeAudioSeek, nativeAudioSetRepeatOne,
     nativeAudioSetEq, nativeAudioRegisterStreamHeaders,
 } from '$lib/services/native-audio';
+import { resolvePlayableStream } from '$lib/services/stream-resolver';
 import {
     html5Play, html5Pause, html5Resume, html5Stop, html5Seek,
     html5SetVolume, html5SwapPreload, html5Preload, html5StartCrossfade,
@@ -83,8 +84,12 @@ let _nativeErrCount = 0;
 let _autoSkipCount = 0;
 let _errorSkipCount = 0;
 let _skippingFromError = false;
+let _html5FallbackSessionId: number | null = null;
+let _streamRefreshCountForSession = 0;
+let _streamRefreshSessionId = -1;
 
 const MAX_CONSECUTIVE_ERROR_SKIPS = 2;
+const MAX_STREAM_REFRESHES_PER_SESSION = 2;
 
 const STREAM_RESOLVE_TIMEOUT_MS = 15000;
 
@@ -290,7 +295,17 @@ function _stopAtQueueEnd(): void {
 }
 
 registerPlayerDirectiveHandler((directive: PlayerDirective) => {
+    if (directive.type === 'PhaseChanged') {
+        if (get(activeBackend) === 'native') {
+            applyPlaybackPhase(directive.data.phase, directive.data.session_id);
+        }
+        return;
+    }
+
     if (directive.type === 'QueueExhausted') {
+        if (directive.data?.phase) {
+            applyPlaybackPhase(directive.data.phase, directive.data.session_id);
+        }
         const lastTrack = get(currentTrack);
         pluginEvents.emit('queueExhausted', { lastTrack });
 
@@ -419,21 +434,31 @@ registerReorderCallback(() => {
 // ─── Catalog → full-stream handoff ────────────────────────────────────────────
 
 const PREVIEW_URL_RE = /apple\.com|itunes|\/preview\/|cdn[st]?-preview|\.dzcdn\.net\/api\/|mp3-preview|[?&]preview=/i;
-const MANIFEST_FORMATS = new Set(['hls', 'dash', 'm3u8', 'm3u', 'pls', 'mpd']);
+const NATIVE_SUPPORTED_MANIFESTS = new Set(['hls', 'm3u8']);
+const HTML5_ONLY_MANIFESTS = new Set(['dash', 'mpd', 'm3u', 'pls']);
+
+function _isHlsManifestStream(audioPath: string, format?: string | null): boolean {
+    const normalizedFormat = format?.trim().toLowerCase();
+    if (normalizedFormat && NATIVE_SUPPORTED_MANIFESTS.has(normalizedFormat)) return true;
+    const cleanPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
+    return (
+        cleanPath.endsWith('.m3u8') ||
+        cleanPath.includes('.sndcdn.com/playlist/') ||
+        cleanPath.includes('/api/manifest/hls') ||
+        cleanPath.includes('/hls_playlist/')
+    );
+}
 
 function _isManifestOrBlobStream(audioPath: string, format?: string | null): boolean {
     if (audioPath.startsWith('blob:')) return true;
     const normalizedFormat = format?.trim().toLowerCase();
-    if (normalizedFormat && MANIFEST_FORMATS.has(normalizedFormat)) return true;
+    if (normalizedFormat && HTML5_ONLY_MANIFESTS.has(normalizedFormat)) return true;
+    if (!_nativeAudioUsed && _isHlsManifestStream(audioPath, format)) return true;
     const cleanPath = audioPath.toLowerCase().split('?')[0].split('#')[0];
     return (
         cleanPath.endsWith('.m3u') ||
-        cleanPath.endsWith('.m3u8') ||
         cleanPath.endsWith('.pls') ||
-        cleanPath.endsWith('.mpd') ||
-        cleanPath.includes('.sndcdn.com/playlist/') ||
-        cleanPath.includes('/api/manifest/hls') ||
-        cleanPath.includes('/hls_playlist/')
+        cleanPath.endsWith('.mpd')
     );
 }
 
@@ -996,75 +1021,27 @@ export async function playTrack(
 
                 let resolvedMeta: Partial<StreamSourceResult> | null = null;
                 if (classifyAudioPath(audioPath) === 'custom-scheme') {
-                    const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, track);
-                    let resolved: string | null = null;
-                    if (runtime && sourceType && externalId) {
-                        console.log(`[Player] Resolving custom scheme via runtime: ${audioPath}`);
-                        const preferHttp = _nativeAudioUsed || (await detectIsIOS());
-                        if (typeof (runtime as any).resolveStreamInfo === 'function') {
-                            const info = await _withTimeout(
-                                (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins, preferHttp }) as Promise<Partial<StreamSourceResult> | null>,
-                                STREAM_RESOLVE_TIMEOUT_MS,
-                                `Stream resolver (${sourceType})`,
-                            );
-                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                            if (info?.url) {
-                                const isHttpUrl = info.url.startsWith('http://') || info.url.startsWith('https://');
-                                resolved = (preferHttp && isHttpUrl) ? info.url : (info.rawBlobUrl || info.url);
-                                resolvedMeta = info;
-                            }
-                        } else {
-                            resolved = await _withTimeout(
-                                runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins, preferHttp }),
-                                STREAM_RESOLVE_TIMEOUT_MS,
-                                `Stream resolver (${sourceType})`,
-                            );
-                            if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                    const { sourceType } = _extractCustomSchemeIdentity(audioPath, track);
+                    const preferHttp = _nativeAudioUsed || (await detectIsIOS());
+                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                    const resolvedStream = await resolvePlayableStream(trackForPlugins, {
+                        preferHttp,
+                        audioPath,
+                        signal: loadAbort.signal,
+                        timeoutMs: STREAM_RESOLVE_TIMEOUT_MS,
+                        registerHeaders: false,
+                    });
+                    if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
+                    if (resolvedStream?.url) {
+                        resolvedMeta = resolvedStream.meta;
+                        _applyInferredStreamAudioInfo(trackForPlugins, resolvedMeta?.url || resolvedStream.url, resolvedMeta);
+                        (track as any).stream_url = resolvedStream.url;
+                        if (resolvedStream.headers) {
+                            (track as any).stream_headers = resolvedStream.headers;
+                            (trackForPlugins as any).stream_headers = resolvedStream.headers;
                         }
-                    }
-                    if (!resolved && sourceType && externalId) {
-                        console.log(`[Player] Resolving custom scheme via globalProviders: ${audioPath}`);
-                        const streamRes = await _withTimeout(
-                            globalProviders.resolveStream(sourceType, externalId),
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            `Provider stream (${sourceType})`,
-                        );
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        if (streamRes) {
-                            if (typeof streamRes === 'string') {
-                                resolved = streamRes;
-                            } else {
-                                const preferHttp = _nativeAudioUsed || (await detectIsIOS());
-                                const isHttpUrl = !!streamRes.url && (streamRes.url.startsWith('http://') || streamRes.url.startsWith('https://'));
-                                resolved = (preferHttp && isHttpUrl) ? streamRes.url! : (streamRes.rawBlobUrl || streamRes.url);
-                                resolvedMeta = streamRes;
-                            }
-                        }
-                    }
-                    if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
-                        console.log(`[Player] Resolving custom scheme via query handoff: ${audioPath}`);
-                        const queryStream = await _withTimeout(
-                            globalProviders.resolveTrackStream(track as any),
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            'Query stream handoff',
-                        );
-                        if (sessionId !== _currentSessionId || loadAbort.signal.aborted) return;
-                        if (queryStream && queryStream.isFullStream && queryStream.url) {
-                            const preferHttp = _nativeAudioUsed || (await detectIsIOS());
-                            const isHttpUrl = queryStream.url.startsWith('http://') || queryStream.url.startsWith('https://');
-                            resolved = (preferHttp && isHttpUrl) ? queryStream.url : (queryStream.rawBlobUrl || queryStream.url);
-                            resolvedMeta = queryStream;
-                        }
-                    }
-                    if (resolved) {
-                        _applyInferredStreamAudioInfo(trackForPlugins, resolvedMeta?.url || resolved, resolvedMeta);
-                        (track as any).stream_url = resolved;
-                        if (resolvedMeta?.headers) {
-                            (track as any).stream_headers = resolvedMeta.headers;
-                            (trackForPlugins as any).stream_headers = resolvedMeta.headers;
-                        }
-                        _syncCurrentTrackStream(track.id, resolved, trackForPlugins);
-                        audioPath = resolved;
+                        _syncCurrentTrackStream(track.id, resolvedStream.url, trackForPlugins);
+                        audioPath = resolvedStream.url;
                     } else {
                         throw new Error(`Failed to resolve stream URL for ${sourceType}`);
                     }
@@ -1135,7 +1112,7 @@ export async function playTrack(
                     (track as any).stream_headers;
                 let playedViaNative = false;
                 let recordedNativeThrowFallback = false;
-                if (_nativeAudioUsed && isHttpStream && !isRadio && !isManifestOrBlob && !isNativeUnsupported) {
+                if (_nativeAudioUsed && isHttpStream && !isManifestOrBlob && !isNativeUnsupported && _html5FallbackSessionId !== sessionId) {
                     let refreshFallbackAttempted = false;
                     const tryRefreshAndRetryNative = async () => {
                         refreshFallbackAttempted = true;
@@ -2204,71 +2181,23 @@ export function _schedulePreload(): void {
 
             let resolvedFormat: string | null | undefined = nextTrackObj.format;
             if (classifyAudioPath(audioPath) === 'custom-scheme') {
-                const runtime = pluginStore.getRuntime();
-                const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, nextTrackObj);
                 const fullTrack = await getFullTrack(nextTrackObj.id, true);
                 if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
                 const trackForPlugins = fullTrack || nextTrackObj;
-                let resolved: string | null = null;
-                let preloadMeta: Partial<StreamSourceResult> | null = null;
-                if (runtime && sourceType && externalId) {
-                    if (typeof (runtime as any).resolveStreamInfo === 'function') {
-                        const info = await _withTimeout(
-                            (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins, preferHttp: true }) as Promise<Partial<StreamSourceResult> | null>,
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            `Preload stream resolver (${sourceType})`,
-                        );
-                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
-                        if (info?.url) {
-                            resolved = info.url;
-                            preloadMeta = info;
-                            if (info.format) resolvedFormat = info.format;
-                        }
-                    } else {
-                        resolved = await _withTimeout(
-                            runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins, preferHttp: true }),
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            `Preload stream resolver (${sourceType})`,
-                        );
-                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                const resolvedStream = await resolvePlayableStream(trackForPlugins, {
+                    preferHttp: true,
+                    audioPath,
+                    timeoutMs: STREAM_RESOLVE_TIMEOUT_MS,
+                    registerHeaders: false,
+                });
+                if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
+                if (resolvedStream?.url) {
+                    if (resolvedStream.meta?.format) resolvedFormat = resolvedStream.meta.format;
+                    _applyInferredStreamAudioInfo(nextTrackObj, resolvedStream.meta?.url || resolvedStream.url, resolvedStream.meta);
+                    if (resolvedStream.headers) {
+                        (nextTrackObj as any).stream_headers = resolvedStream.headers;
                     }
-                }
-                if (!resolved && sourceType && externalId) {
-                    const streamRes = await _withTimeout(
-                        globalProviders.resolveStream(sourceType, externalId),
-                        STREAM_RESOLVE_TIMEOUT_MS,
-                        `Preload provider stream (${sourceType})`,
-                    );
-                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
-                    if (streamRes) {
-                        if (typeof streamRes === 'string') {
-                            resolved = streamRes;
-                        } else {
-                            resolved = streamRes.url;
-                            preloadMeta = streamRes;
-                            if (streamRes.format) resolvedFormat = streamRes.format;
-                        }
-                    }
-                }
-                if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
-                    const queryStream = await _withTimeout(
-                        globalProviders.resolveTrackStream(nextTrackObj as any),
-                        STREAM_RESOLVE_TIMEOUT_MS,
-                        'Preload query stream handoff',
-                    );
-                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'native') return;
-                    if (queryStream?.isFullStream && queryStream.url) {
-                        resolved = queryStream.url;
-                        preloadMeta = queryStream;
-                        if (queryStream.format) resolvedFormat = queryStream.format;
-                    }
-                }
-                if (resolved) {
-                    _applyInferredStreamAudioInfo(nextTrackObj, preloadMeta?.url || resolved, preloadMeta);
-                    if (preloadMeta?.headers) {
-                        (nextTrackObj as any).stream_headers = preloadMeta.headers;
-                    }
-                    audioPath = resolved;
+                    audioPath = resolvedStream.url;
                 }
             }
 
@@ -2379,73 +2308,26 @@ async function _scheduleHtml5Preload(): Promise<void> {
 
     let resolvedFormat: string | null | undefined = nextTrackObj.format;
     if (classifyAudioPath(audioPath) === 'custom-scheme') {
-        const runtime = pluginStore.getRuntime();
-        const { sourceType, externalId } = _extractCustomSchemeIdentity(audioPath, nextTrackObj);
         let resolved: string | null = null;
         let preloadMeta: Partial<StreamSourceResult> | null = null;
-        if (sourceType && externalId) {
-            try {
-                const fullTrack = await getFullTrack(nextTrackObj.id, true);
-                if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
-                const trackForPlugins = fullTrack || nextTrackObj;
-                if (runtime) {
-                    if (typeof (runtime as any).resolveStreamInfo === 'function') {
-                        const info = await _withTimeout(
-                            (runtime as any).resolveStreamInfo(sourceType, externalId, { track: trackForPlugins, preferHttp }) as Promise<Partial<StreamSourceResult> | null>,
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            `Preload stream resolver (${sourceType})`,
-                        );
-                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
-                        if (info?.url || info?.rawBlobUrl) {
-                            const isHttpUrl = !!info.url && (info.url.startsWith('http://') || info.url.startsWith('https://'));
-                            resolved = (preferHttp && isHttpUrl) ? info.url! : (info.rawBlobUrl || info.url || null);
-                            preloadMeta = info;
-                            if (info.format) resolvedFormat = info.format;
-                        }
-                    } else {
-                        resolved = await _withTimeout(
-                            runtime.resolveStreamUrl(sourceType, externalId, { track: trackForPlugins, preferHttp }),
-                            STREAM_RESOLVE_TIMEOUT_MS,
-                            `Preload stream resolver (${sourceType})`,
-                        );
-                        if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
-                    }
-                }
-                if (!resolved) {
-                    const streamRes = await _withTimeout(
-                        globalProviders.resolveStream(sourceType, externalId),
-                        STREAM_RESOLVE_TIMEOUT_MS,
-                        `Preload provider stream (${sourceType})`,
-                    );
-                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
-                    if (streamRes) {
-                        if (typeof streamRes === 'string') {
-                            resolved = streamRes;
-                        } else {
-                            const isHttpUrl = !!streamRes.url && (streamRes.url.startsWith('http://') || streamRes.url.startsWith('https://'));
-                            resolved = (preferHttp && isHttpUrl) ? streamRes.url! : (streamRes.rawBlobUrl || streamRes.url);
-                            preloadMeta = streamRes;
-                            if (streamRes.format) resolvedFormat = streamRes.format;
-                        }
-                    }
-                }
-                if (!resolved && globalProviders.getAllStreamProviders().length > 0) {
-                    const fullStream = await _withTimeout(
-                        globalProviders.resolveTrackStream(nextTrackObj as any),
-                        STREAM_RESOLVE_TIMEOUT_MS,
-                        'Preload query stream handoff',
-                    );
-                    if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
-                    if (fullStream && fullStream.isFullStream && fullStream.url) {
-                        const isHttpUrl = fullStream.url.startsWith('http://') || fullStream.url.startsWith('https://');
-                        resolved = (preferHttp && isHttpUrl) ? fullStream.url : (fullStream.rawBlobUrl || fullStream.url);
-                        preloadMeta = fullStream;
-                        if (fullStream.format) resolvedFormat = fullStream.format;
-                    }
-                }
-            } catch (e) {
-                console.error('[Player] Failed to resolve custom scheme for preload:', e);
+        try {
+            const fullTrack = await getFullTrack(nextTrackObj.id, true);
+            if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+            const trackForPlugins = fullTrack || nextTrackObj;
+            const resolvedStream = await resolvePlayableStream(trackForPlugins, {
+                preferHttp,
+                audioPath,
+                timeoutMs: STREAM_RESOLVE_TIMEOUT_MS,
+                registerHeaders: false,
+            });
+            if (preloadSessionId !== _currentSessionId || get(activeBackend) !== 'html5') return;
+            if (resolvedStream?.url) {
+                resolved = resolvedStream.url;
+                preloadMeta = resolvedStream.meta;
+                if (resolvedStream.meta?.format) resolvedFormat = resolvedStream.meta.format;
             }
+        } catch (e) {
+            console.error('[Player] Failed to resolve custom scheme for preload:', e);
         }
         if (!resolved || classifyAudioPath(resolved) === 'custom-scheme') {
             console.log('[Player] Skipping HTML5 preload for unresolved custom-scheme track:', nextTrackObj.title);
@@ -2606,89 +2488,150 @@ async function _refreshStreamForNativeRetry(
     currentUrl: string | null | undefined,
 ): Promise<{ url: string; headers?: Record<string, string>; meta?: Partial<StreamSourceResult> | null } | null> {
     if (track.local_src || !isStreaming(track)) return null;
-    const { sourceType, externalId } = _extractCustomSchemeIdentity(track.path || '', track);
-    const runtime = pluginStore.getRuntime();
-    let excludeClient: string | undefined;
-    if (currentUrl) {
-        try {
-            excludeClient = new URL(currentUrl).searchParams.get('c') || undefined;
-        } catch {
-            // ignore malformed URL
-        }
-    }
-    const retryOpts = {
-        track,
-        preferHttp: true,
-        forceRefresh: true,
-        failedUrl: currentUrl || undefined,
-        excludeClient,
-    };
-
     try {
-        if (runtime && sourceType && externalId) {
-            if (typeof (runtime as any).resolveStreamInfo === 'function') {
-                const info = await _withTimeout(
-                    (runtime as any).resolveStreamInfo(sourceType, externalId, retryOpts) as Promise<Partial<StreamSourceResult> | null>,
-                    STREAM_RESOLVE_TIMEOUT_MS,
-                    `Native retry stream resolver (${sourceType})`,
-                );
-                if (info?.url) {
-                    if (info.headers) (track as any).stream_headers = info.headers;
-                    _applyInferredStreamAudioInfo(track, info.url, info);
-                    _syncCurrentTrackStream(track.id, info.url, track);
-                    return { url: info.url, headers: info.headers, meta: info };
-                }
-            } else if (typeof runtime.resolveStreamUrl === 'function') {
-                const url = await _withTimeout(
-                    runtime.resolveStreamUrl(sourceType, externalId, retryOpts),
-                    STREAM_RESOLVE_TIMEOUT_MS,
-                    `Native retry stream resolver (${sourceType})`,
-                );
-                if (url) {
-                    _applyInferredStreamAudioInfo(track, url, null);
-                    _syncCurrentTrackStream(track.id, url, track);
-                    return { url };
-                }
-            }
-        }
-
-        if (sourceType && externalId) {
-            const provider = globalProviders.getStreamProvider(sourceType);
-            if (provider && typeof (provider as any).getStream === 'function') {
-                const res = await _withTimeout(
-                    (provider as any).getStream(externalId, undefined, retryOpts) as Promise<Partial<StreamSourceResult> | string | null>,
-                    STREAM_RESOLVE_TIMEOUT_MS,
-                    `Native retry provider (${sourceType})`,
-                );
-                if (res) {
-                    const meta = typeof res === 'string' ? { url: res } : res;
-                    if (meta.url) {
-                        if (meta.headers) (track as any).stream_headers = meta.headers;
-                        _applyInferredStreamAudioInfo(track, meta.url, meta);
-                        _syncCurrentTrackStream(track.id, meta.url, track);
-                        return { url: meta.url, headers: meta.headers, meta };
-                    }
-                }
-            }
-        }
-
-        if (globalProviders.getAllStreamProviders().length > 0) {
-            const queryStream = await _withTimeout(
-                globalProviders.resolveTrackStream(track as any, undefined, retryOpts),
-                STREAM_RESOLVE_TIMEOUT_MS,
-                'Native retry query stream handoff',
-            );
-            if (queryStream?.isFullStream && queryStream.url && queryStream.url !== currentUrl) {
-                if (queryStream.headers) (track as any).stream_headers = queryStream.headers;
-                _applyInferredStreamAudioInfo(track, queryStream.url, queryStream);
-                _syncCurrentTrackStream(track.id, queryStream.url, track);
-                return { url: queryStream.url, headers: queryStream.headers, meta: queryStream };
-            }
-        }
+        const resolved = await resolvePlayableStream(track, {
+            preferHttp: true,
+            bypassCache: true,
+            failedUrl: currentUrl || undefined,
+            timeoutMs: STREAM_RESOLVE_TIMEOUT_MS,
+            registerHeaders: false,
+        });
+        if (!resolved?.url) return null;
+        if (resolved.headers) (track as any).stream_headers = resolved.headers;
+        _applyInferredStreamAudioInfo(track, resolved.url, resolved.meta);
+        _syncCurrentTrackStream(track.id, resolved.url, track);
+        return { url: resolved.url, headers: resolved.headers, meta: resolved.meta };
     } catch (err) {
         console.warn('[Player] Stream refresh for native retry failed:', err);
+        return null;
     }
-    return null;
+}
+
+/**
+ * Seamlessly re-resolves an expired or stalled streaming URL (`bypassCache: true`)
+ * and resumes native playback at `positionSecs`.
+ */
+export async function refreshCurrentStreamAtPosition(
+    track: Track,
+    positionSecs: number,
+    reason: string,
+): Promise<boolean> {
+    if (!_nativeAudioUsed || track.local_src || !isStreaming(track)) return false;
+
+    const refreshSessionId = _currentSessionId;
+    if (_streamRefreshSessionId !== refreshSessionId) {
+        _streamRefreshSessionId = refreshSessionId;
+        _streamRefreshCountForSession = 0;
+    }
+    if (_streamRefreshCountForSession >= MAX_STREAM_REFRESHES_PER_SESSION) {
+        console.warn(`[Player] Max stream refresh attempts reached for "${track.title}" (${reason})`);
+        return false;
+    }
+    _streamRefreshCountForSession += 1;
+
+    const prevUrl = (track as any).stream_url || track.path;
+    console.warn(
+        `[Player] Refreshing stream URL for "${track.title}" at ${positionSecs.toFixed(1)}s (${reason}, attempt ${_streamRefreshCountForSession}/${MAX_STREAM_REFRESHES_PER_SESSION})`,
+    );
+
+    isTrackLoading.set(true);
+    _stopReckoning(positionSecs);
+
+    const refreshed = await _refreshStreamForNativeRetry(track, prevUrl);
+    if (refreshSessionId !== _currentSessionId || get(currentTrack)?.id !== track.id) return false;
+    if (!refreshed?.url) {
+        isTrackLoading.set(false);
+        return false;
+    }
+
+    const url = refreshed.url;
+    const isHttp = url.startsWith('http://') || url.startsWith('https://');
+    const isManifestOrBlob = _isManifestOrBlobStream(url, refreshed.meta?.format || track.format);
+    const isUnsupported = _isNativeUnsupportedStream(url);
+    if (!isHttp || isManifestOrBlob || isUnsupported) {
+        (track as any).stream_url = url;
+        isTrackLoading.set(false);
+        return false;
+    }
+
+    try {
+        (track as any).stream_url = url;
+        await _registerTrackStreamHeaders(url, refreshed.headers);
+        const rgDb = resolveTrackReplayGainDb(track.id, (track as any).replay_gain_db ?? null);
+        if (positionSecs > 0.25) {
+            await nativeAudioPlay(url, track.id, rgDb, positionSecs);
+        } else {
+            await nativeAudioPlay(url, track.id, rgDb);
+        }
+        if (refreshSessionId !== _currentSessionId || get(currentTrack)?.id !== track.id) {
+            nativeAudioStop().catch(() => { });
+            return false;
+        }
+        activeBackend.set('native');
+        isTrackLoading.set(true);
+        isPlaying.set(true);
+        _awaitingNativeStreamReady = true;
+
+        const eqState = get(equalizer);
+        nativeAudioSetEq({
+            enabled: eqState.enabled,
+            bands: toNativeBands(eqState.bands),
+            preamp_db: eqState.preampDb,
+        }).catch(() => { });
+        await nativeAudioSetVolume(sliderToAudioVolume(get(volume)));
+
+        updateMediaSessionPlaybackState('playing');
+        updateSmtcPlaybackState('playing');
+        return true;
+    } catch (err) {
+        console.warn('[Player] Mid-track stream refresh failed:', err);
+        isTrackLoading.set(false);
+        return false;
+    }
+}
+
+export type PlaybackPhaseState =
+    | 'idle'
+    | 'loading'
+    | 'buffering'
+    | 'playing'
+    | 'paused'
+    | 'recovering'
+    | 'error';
+
+let _lastAppliedFsmSession = 0;
+
+/**
+ * Single authoritative UI reducer for playback lifecycle phases emitted by `player.rs`.
+ * Rejects stale session snapshots automatically.
+ */
+export function applyPlaybackPhase(phase: PlaybackPhaseState, sessionId?: number): void {
+    if (typeof sessionId === 'number') {
+        if (sessionId < _lastAppliedFsmSession) {
+            return;
+        }
+        _lastAppliedFsmSession = sessionId;
+    }
+    switch (phase) {
+        case 'idle':
+            isPlaying.set(false);
+            isTrackLoading.set(false);
+            break;
+        case 'loading':
+        case 'buffering':
+        case 'recovering':
+            isTrackLoading.set(true);
+            break;
+        case 'playing':
+            isTrackLoading.set(false);
+            isPlaying.set(true);
+            break;
+        case 'paused':
+        case 'error':
+            isTrackLoading.set(false);
+            isPlaying.set(false);
+            break;
+    }
 }
 
 /**
@@ -2773,6 +2716,7 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
 
     try {
         if (isStale()) return false;
+        _html5FallbackSessionId = sessionId;
         nativeAudioStop().catch(() => { });
         await _registerTrackStreamHeaders(playUrl, (track as any).stream_headers);
         if (isStale()) return false;
@@ -2795,49 +2739,44 @@ export async function fallbackCurrentTrackToHtml5(track: Track): Promise<boolean
         return true;
     } catch (err) {
         // If direct HTTP stream playback failed in HTML5 (e.g. CDN User-Agent / CORS / codec),
-        // attempt one fresh proxy/alternate resolution via the stream plugin before giving up.
+        // attempt one fresh proxy/alternate resolution via the unified stream resolver before giving up.
         if (!track.local_src && track.source_type && track.external_id) {
             try {
-                const runtime = pluginStore.getRuntime();
-                if (runtime && typeof (runtime as any).resolveStreamInfo === 'function') {
-                    const isIOS = await detectIsIOS();
-                    const altInfo = await _withTimeout(
-                        (runtime as any).resolveStreamInfo(track.source_type, track.external_id, {
-                            track,
-                            preferHttp: isIOS,
-                            forceRefresh: isIOS,
-                        }) as Promise<Partial<StreamSourceResult> | null>,
-                        STREAM_RESOLVE_TIMEOUT_MS,
-                        `Fallback stream resolver (${track.source_type})`,
-                    );
-                    const isAltHttp = !!altInfo?.url && (altInfo.url.startsWith('http://') || altInfo.url.startsWith('https://'));
-                    const altUrl = (isIOS && isAltHttp) ? altInfo!.url! : (altInfo?.rawBlobUrl || altInfo?.url);
-                    if (altUrl && altUrl !== playUrl && !isStale()) {
-                        (track as any).stream_url = altUrl;
-                        if (altInfo?.headers) {
-                            (track as any).stream_headers = altInfo.headers;
-                        }
-                        _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
-                        _syncCurrentTrackStream(track.id, altUrl, track);
-                        await _registerTrackStreamHeaders(altUrl, altInfo?.headers);
-                        if (isStale()) return false;
-                        await html5Play(altUrl, vol, 0, rgDb);
-                        if (isStale()) {
-                            html5Stop();
-                            return false;
-                        }
-                        isTrackLoading.set(false);
-                        isPlaying.set(true);
-                        _playStartTime = Date.now();
-                        _startHtml5Ticker();
-                        updateMediaSessionMetadata(track).catch(() => { });
-                        updateSmtcMetadata(track).catch(() => { });
-                        updateMediaSessionPlaybackState('playing');
-                        updateMediaSessionPosition();
-                        updateSmtcPlaybackState('playing');
-                        _scheduleHtml5Preload();
-                        return true;
+                const isIOS = await detectIsIOS();
+                const altResolved = await resolvePlayableStream(track, {
+                    preferHttp: isIOS,
+                    bypassCache: isIOS,
+                    failedUrl: playUrl,
+                    timeoutMs: STREAM_RESOLVE_TIMEOUT_MS,
+                    registerHeaders: false,
+                });
+                const altUrl = altResolved?.url;
+                const altInfo = altResolved?.meta;
+                if (altUrl && altUrl !== playUrl && !isStale()) {
+                    (track as any).stream_url = altUrl;
+                    if (altResolved?.headers) {
+                        (track as any).stream_headers = altResolved.headers;
                     }
+                    _applyInferredStreamAudioInfo(track, altInfo?.url || altUrl, altInfo);
+                    _syncCurrentTrackStream(track.id, altUrl, track);
+                    await _registerTrackStreamHeaders(altUrl, altResolved?.headers);
+                    if (isStale()) return false;
+                    await html5Play(altUrl, vol, 0, rgDb);
+                    if (isStale()) {
+                        html5Stop();
+                        return false;
+                    }
+                    isTrackLoading.set(false);
+                    isPlaying.set(true);
+                    _playStartTime = Date.now();
+                    _startHtml5Ticker();
+                    updateMediaSessionMetadata(track).catch(() => { });
+                    updateSmtcMetadata(track).catch(() => { });
+                    updateMediaSessionPlaybackState('playing');
+                    updateMediaSessionPosition();
+                    updateSmtcPlaybackState('playing');
+                    _scheduleHtml5Preload();
+                    return true;
                 }
             } catch (retryErr) {
                 console.warn('[Player] HTML5 stream fallback retry failed:', retryErr);

@@ -38,6 +38,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             track_cover_path TEXT,
             metadata_json TEXT,
             date_added TEXT DEFAULT CURRENT_TIMESTAMP,
+            cue_start_ms INTEGER,
+            cue_end_ms INTEGER,
             FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
         );
 
@@ -193,6 +195,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         ("replay_gain_track_peak", "REAL"),
         ("replay_gain_album_db", "REAL"),
         ("replay_gain_album_peak", "REAL"),
+        ("cue_start_ms", "INTEGER"),
+        ("cue_end_ms", "INTEGER"),
     ];
 
     for (col_name, col_def) in tracks_columns {

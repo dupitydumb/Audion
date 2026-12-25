@@ -121,10 +121,15 @@ export async function nativeAudioRegisterStreamHeaders(
  *                       Pass null to fall back to reading the tag from the file.
  *                       Once DB integration is complete, always pass track.replay_gain_db.
  */
-export async function nativeAudioPlay(path: string, trackId: number | null = null, replayGainDb: number | null = null): Promise<void> {
+export async function nativeAudioPlay(
+    path: string,
+    trackId: number | null = null,
+    replayGainDb: number | null = null,
+    initialSeekSecs: number | null = null,
+): Promise<void> {
     console.log('[AUDIO] Native play invoked, path:', path, 'trackId:', trackId);
     try {
-        await invoke('audio_play', { path, trackId, replayGainDb });
+        await invoke('audio_play', { path, trackId, replayGainDb, initialSeekSecs });
         console.log('[AUDIO] audio_play invoke resolved');
     } catch (err) {
         console.error('[AUDIO] audio_play invoke rejected:', err);
@@ -190,7 +195,30 @@ export type AudioEventType =
     | { type: 'ActiveDeviceChanged'; data: { device_id: string | null; device_name: string } }
     | { type: 'ExclusiveStateChanged'; data: ExclusiveStatus }
     | { type: 'BufferProgress'; data: { generation: number; ratio: number } }
-    | { type: 'Error'; data: { message: string } };
+    | { type: 'Buffering'; data: { generation: number; buffering: boolean } }
+    | { type: 'StreamNeedsRefresh'; data: { generation: number; position_secs: number; reason: string } }
+    | { type: 'StreamMetadata'; data: { generation: number; title: string } }
+    | { type: 'Error'; data: { message: string; recoverable?: boolean } };
+
+export interface NativeAudioEffects {
+    speed: number;
+    balance: number;
+    monoDownmix: boolean;
+}
+
+/**
+ * Push real-time DSP audio effects (playback speed, stereo balance, mono downmix)
+ * to the native Rust audio engine.
+ */
+export async function nativeAudioSetEffects(effects: NativeAudioEffects): Promise<void> {
+    await invoke('native_audio_set_effects', {
+        effects: {
+            speed: effects.speed,
+            balance: effects.balance,
+            monoDownmix: effects.monoDownmix,
+        },
+    });
+}
 
 /**
  * Preload the next track for gapless playback.

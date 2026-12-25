@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::mod_types::ExclusiveCapability;
 
 pub mod android;
+pub mod coreaudio;
 pub mod shared;
 
 #[cfg(target_os = "linux")]
@@ -37,6 +38,9 @@ pub enum OutputSink {
     /// Android 14+ bit-perfect USB AudioTrack sink with its own render thread
     #[cfg(target_os = "android")]
     Android(android::AndroidExclusiveSink),
+    /// macOS CoreAudio Exclusive (Hog Mode) sink
+    #[cfg(target_os = "macos")]
+    CoreAudio(coreaudio::CoreAudioExclusiveSink),
     /// transient state while the engine is being rebuilt
     Closed,
 }
@@ -48,6 +52,8 @@ impl OutputSink {
             OutputSink::Wasapi(_) => true,
             #[cfg(target_os = "android")]
             OutputSink::Android(_) => true,
+            #[cfg(target_os = "macos")]
+            OutputSink::CoreAudio(_) => true,
             _ => false,
         }
     }
@@ -100,7 +106,16 @@ pub fn exclusive_capability() -> ExclusiveCapability {
             reason: Some("Non-exclusive: matches USB DAC sample rate while iOS system mixer stays active.".to_string()),
         }
     }
-    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios")))]
+    #[cfg(target_os = "macos")]
+    {
+        ExclusiveCapability {
+            supported: true,
+            mode: "exclusive".to_string(),
+            backend: Some("coreaudio-hog".to_string()),
+            reason: None,
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "ios", target_os = "macos")))]
     {
         ExclusiveCapability {
             supported: false,

@@ -156,6 +156,15 @@ fn probe_opus(
         })
 }
 
+pub const MAX_CONSECUTIVE_OPUS_DECODE_ERRORS: u32 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OpusRefillResult {
+    Filled,
+    Eof,
+    Error,
+}
+
 pub struct OpusSource {
     pub format: Box<dyn FormatReader>,
     pub decoder: AnyOpusDecoder,
@@ -184,6 +193,10 @@ pub struct OpusSource {
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub seek_flushed: bool,
+    pub consecutive_decode_errors: u32,
+    pub consecutive_reset_errors: u32,
+    pub decoded_frames: u64,
+    pub decoded_frames_atomic: Arc<std::sync::atomic::AtomicU64>,
     pub byte_len: Option<u64>,
     pub container_format: Option<String>,
 }
@@ -314,9 +327,17 @@ impl OpusSource {
             event_tx,
             generation,
             seek_flushed: false,
+            consecutive_decode_errors: 0,
+            consecutive_reset_errors: 0,
+            decoded_frames: 0,
+            decoded_frames_atomic: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             byte_len,
             container_format,
         })
+    }
+
+    pub fn decoded_frames_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
+        Arc::clone(&self.decoded_frames_atomic)
     }
 
     pub fn seek(&mut self, pos: Duration) {
@@ -361,13 +382,23 @@ impl OpusSource {
         }
     }
 
-    fn refill(&mut self) -> bool {
+    fn refill(&mut self) -> OpusRefillResult {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
-                Ok(None) => return false,
-                Err(SymphoniaError::IoError(_)) => return false,
+                Ok(None) => return OpusRefillResult::Eof,
+                Err(SymphoniaError::IoError(_)) => return OpusRefillResult::Eof,
                 Err(SymphoniaError::ResetRequired) => {
+                    self.consecutive_reset_errors += 1;
+                    if self.consecutive_reset_errors >= MAX_CONSECUTIVE_OPUS_DECODE_ERRORS {
+                        let msg = format!(
+                            "Aborting Opus track after {} consecutive demux resets",
+                            self.consecutive_reset_errors
+                        );
+                        tracing::error!("[AUDIO] {}", msg);
+                        let _ = self.event_tx.try_send(AudioEvent::fatal_error(msg));
+                        return OpusRefillResult::Error;
+                    }
                     // mirrors symphonia.rs's refill():
                     // a new internal decoder state (e.g. a chained Ogg stream) 
                     // doesn't end the track, it just means the next packet needs a fresh decoder
@@ -382,12 +413,14 @@ impl OpusSource {
                             continue;
                         }
                         Err(e) => {
-                            tracing::error!("[AUDIO] opus decoder rebuild after ResetRequired failed: {}", e);
-                            return false;
+                            let msg = format!("opus decoder rebuild after ResetRequired failed: {}", e);
+                            tracing::error!("[AUDIO] {}", msg);
+                            let _ = self.event_tx.try_send(AudioEvent::fatal_error(msg));
+                            return OpusRefillResult::Error;
                         }
                     }
                 }
-                Err(_) => return false,
+                Err(_) => return OpusRefillResult::Eof,
             };
             if packet.track_id != self.track_id {
                 continue;
@@ -408,6 +441,8 @@ impl OpusSource {
 
             match self.decoder.decode(packet_data, frame_size, &mut self.sample_buf) {
                 Ok(frames_decoded) => {
+                    self.consecutive_decode_errors = 0;
+                    self.consecutive_reset_errors = 0;
                     self.sample_buf.truncate(frames_decoded * ch);
 
                     if self.pre_skip_remaining > 0 {
@@ -417,14 +452,28 @@ impl OpusSource {
                         self.sample_buf.drain(0..skip_frames * ch);
                     }
 
+                    let kept_frames = (self.sample_buf.len() / ch) as u64;
+                    self.decoded_frames = self.decoded_frames.saturating_add(kept_frames);
+                    self.decoded_frames_atomic.store(self.decoded_frames, Ordering::Release);
+
                     self.sample_pos = 0;
                     if self.sample_buf.is_empty() {
                         // entire packet was pre-skip => keep pulling packets
                         continue;
                     }
-                    return true;
+                    return OpusRefillResult::Filled;
                 }
                 Err(e) => {
+                    self.consecutive_decode_errors += 1;
+                    if self.consecutive_decode_errors >= MAX_CONSECUTIVE_OPUS_DECODE_ERRORS {
+                        let msg = format!(
+                            "Aborting Opus track after {} consecutive decode errors: {}",
+                            self.consecutive_decode_errors, e
+                        );
+                        tracing::error!("[AUDIO] {}", msg);
+                        let _ = self.event_tx.try_send(AudioEvent::fatal_error(msg));
+                        return OpusRefillResult::Error;
+                    }
                     tracing::debug!("[AUDIO] opus decode error, skipping packet: {}", e);
                     continue;
                 }
@@ -481,19 +530,26 @@ impl Iterator for OpusSource {
                 let vol = f32::from_bits(self.volume.load(Ordering::Relaxed));
                 return Some(s * vol);
             }
-            if !self.refill() {
-                if self.repeat_one {
-                    self.seek(Duration::ZERO);
-                    let _ = self
-                        .event_tx
-                        .try_send(AudioEvent::StateChanged { position: 0.0 });
-                    continue;
+            match self.refill() {
+                OpusRefillResult::Filled => {}
+                OpusRefillResult::Error => {
+                    self.done = true;
+                    return None;
                 }
-                self.done = true;
-                let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
-                    generation: self.generation,
-                });
-                return None;
+                OpusRefillResult::Eof => {
+                    if self.repeat_one {
+                        self.seek(Duration::ZERO);
+                        let _ = self
+                            .event_tx
+                            .try_send(AudioEvent::StateChanged { position: 0.0 });
+                        continue;
+                    }
+                    self.done = true;
+                    let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
+                        generation: self.generation,
+                    });
+                    return None;
+                }
             }
         }
     }

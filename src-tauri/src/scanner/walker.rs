@@ -26,7 +26,10 @@ pub struct ScanResult {
 }
 
 pub fn scan_directory(path: &str) -> ScanResult {
-    let mut audio_files = Vec::new();
+    use std::collections::HashSet;
+
+    let mut raw_audio_files = Vec::new();
+    let mut cue_files = Vec::new();
     let mut errors = Vec::new();
     let mut total_scanned = 0;
 
@@ -44,15 +47,66 @@ pub fn scan_directory(path: &str) -> ScanResult {
         
         if path.is_file() {
             total_scanned += 1;
-            
-            if is_supported_audio_file(path) {
+
+            let is_cue = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("cue"))
+                .unwrap_or(false);
+
+            if is_cue {
+                cue_files.push(path.to_path_buf());
+            } else if is_supported_audio_file(path) {
                 match path.to_str() {
-                    Some(path_str) => audio_files.push(path_str.to_string()),
+                    Some(path_str) => raw_audio_files.push(path_str.to_string()),
                     None => errors.push(format!("Invalid path encoding: {:?}", path)),
                 }
             }
         }
     }
+
+    // Expand `.cue` sheets into virtual tracks and hide the monolithic parent image files
+    // from duplicate indexing.
+    let mut cue_covered_parents: HashSet<String> = HashSet::new();
+    let mut cue_virtual_paths: Vec<String> = Vec::new();
+    for cue_path in cue_files {
+        match super::cue::parse_cue_file(&cue_path) {
+            Ok(tracks) if !tracks.is_empty() => {
+                for t in tracks {
+                    let parent_key = t
+                        .audio_file
+                        .canonicalize()
+                        .unwrap_or_else(|_| t.audio_file.clone())
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    cue_covered_parents.insert(parent_key);
+                    cue_virtual_paths.push(t.virtual_path.clone());
+                    super::cue::cache_cue_track(t);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!("[SCAN] CUE parse error for {:?}: {}", cue_path, e);
+            }
+        }
+    }
+
+    let mut audio_files: Vec<String> = if cue_covered_parents.is_empty() {
+        raw_audio_files
+    } else {
+        raw_audio_files
+            .into_iter()
+            .filter(|f| {
+                let key = Path::new(f)
+                    .canonicalize()
+                    .unwrap_or_else(|_| Path::new(f).to_path_buf())
+                    .to_string_lossy()
+                    .to_ascii_lowercase();
+                !cue_covered_parents.contains(&key)
+            })
+            .collect()
+    };
+    audio_files.extend(cue_virtual_paths);
 
     ScanResult {
         audio_files,

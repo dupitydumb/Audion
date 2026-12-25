@@ -161,7 +161,7 @@ fn native_backend_actually_produces_audio() {
 
     let mut pipeline_errors = Vec::new();
     while let Ok(evt) = event_rx_probe.try_recv() {
-        if let AudioEvent::Error { message } = evt {
+        if let AudioEvent::Error { message, .. } = evt {
             pipeline_errors.push(message);
         }
     }
@@ -571,5 +571,58 @@ fn native_crossfade_still_fires_after_a_seek() {
         saw_real_overlap,
         "crossfade was scheduled before the post-seek natural end but no overlap window was \
          observed — see the sibling test's identical assertion for what this usually means."
+    );
+}
+
+#[test]
+fn chaos_06_shared_sink_error_flag_triggers_live_reopen() {
+    let _guard = DEVICE_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    unsafe { std::env::set_var("RUST_BACKTRACE", "full"); }
+
+    let eq_settings = EqSettings::default();
+    let (mut engine, mut event_rx, mut gated_open_rx, _device_list) =
+        AudioEngine::new(&eq_settings, None).unwrap_or_else(|e| {
+            panic!("AudioEngine::new() failed: {e}");
+        });
+
+    let sample_rate = engine.device_sample_rate.get();
+    let path = write_test_wav(5, sample_rate);
+
+    engine.play(path.to_str().unwrap(), None);
+    let play_gen = engine.current_generation;
+    wait_for_gated_result(&mut engine, &gated_open_rx, play_gen, true);
+
+    std::thread::sleep(Duration::from_millis(300));
+    let pos_before = engine.current_position_secs();
+    assert!(pos_before > 0.1, "track should be actively advancing before disconnect");
+
+    // Simulate a live Bluetooth/WASAPI shared stream error mid-playback
+    super::output::shared::flag_stream_error_for_test();
+    assert!(engine.output_needs_refresh(), "stream_error_flagged must trigger output_needs_refresh()");
+
+    engine
+        .reopen_shared_output_preserving_playback(&mut event_rx, &mut gated_open_rx)
+        .expect("reopen_shared_output_preserving_playback must succeed");
+
+    assert!(!super::output::shared::stream_error_flagged(), "error flag must be cleared on reopen");
+    let resumed_gen = engine.current_generation;
+    wait_for_gated_result(&mut engine, &gated_open_rx, resumed_gen, true);
+
+    let clock_after_reopen = engine.gated_clock.now();
+    std::thread::sleep(Duration::from_millis(400));
+    let clock_later = engine.gated_clock.now();
+    let pos_after = engine.current_position_secs();
+
+    let _ = std::fs::remove_file(&path);
+
+    assert!(
+        clock_later > clock_after_reopen,
+        "clock must keep advancing on reopened shared sink without manual Resume"
+    );
+    assert!(
+        pos_after > pos_before,
+        "playback position must continue past disconnect timestamp ({:.2}s -> {:.2}s)",
+        pos_before,
+        pos_after
     );
 }

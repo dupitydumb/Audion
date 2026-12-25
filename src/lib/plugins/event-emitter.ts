@@ -10,6 +10,7 @@ export interface PluginEvents {
     queueChange: { queue: any[]; index: number };
     seeked: { currentTime: number; duration: number };
     queueExhausted: { lastTrack: any | null };
+    streamMetadata: { title: string };
 }
 
 export class EventEmitter<EventMap extends Record<string, any>> {
