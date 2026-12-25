@@ -1,7 +1,5 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { fly } from "svelte/transition";
-    import { cubicOut } from "svelte/easing";
     import { get } from "svelte/store";
     import { appSettings } from "$lib/stores/settings";
     import { globalProviders, type MetadataArtistItem } from "$lib/plugins/providers";
@@ -68,13 +66,7 @@
     let loading = true;
     let loadError: string | null = null;
     type ArtistTab = "albums" | "tracks" | "about";
-    const TAB_ORDER: Record<ArtistTab, number> = {
-        albums: 0,
-        tracks: 1,
-        about: 2,
-    };
     let activeTab: ArtistTab = "albums";
-    let tabDirection = 1;
 
     // External/plugin artist metadata (complements MusicBrainz + local library metadata)
     let externalArtistMeta: MetadataArtistItem | null = null;
@@ -352,7 +344,6 @@
 
     function selectTab(next: ArtistTab) {
         if (next === activeTab) return;
-        tabDirection = TAB_ORDER[next] > TAB_ORDER[activeTab] ? 1 : -1;
         activeTab = next;
         if (next === "about") {
             loadMbInfo();
@@ -934,10 +925,7 @@
 
         <div class="artist-content">
             {#if activeTab === "albums"}
-                <div
-                    class="artist-tab-pane"
-                    in:fly={{ x: tabDirection * 24, duration: 200, easing: cubicOut }}
-                >
+                <div class="artist-tab-pane">
                     {#if albums.length === 0}
                         <EmptyState
                             icon="disc"
@@ -948,10 +936,7 @@
                     {/if}
                 </div>
             {:else if activeTab === "tracks"}
-                <div
-                    class="artist-tab-pane"
-                    in:fly={{ x: tabDirection * 24, duration: 200, easing: cubicOut }}
-                >
+                <div class="artist-tab-pane">
                     {#if tracks.length === 0}
                         <EmptyState
                             icon="music"
@@ -972,10 +957,7 @@
                 </div>
             {:else}
                 <!-- About tab: Local + External/Stream + MusicBrainz metadata -->
-                <div
-                    class="about-panel artist-tab-pane"
-                    in:fly={{ x: tabDirection * 24, duration: 200, easing: cubicOut }}
-                >
+                <div class="about-panel artist-tab-pane">
                     {#if hasAnyAboutOverview}
                         <section class="about-section">
                             <h3 class="about-heading">{$_('artist.overview', { default: 'Overview' })}</h3>
