@@ -491,7 +491,7 @@ pub fn search_tracks(conn: &Connection, query: &str, limit: i32, offset: i32) ->
                 disc_number, metadata_json, date_added
          FROM tracks
          WHERE id IN (SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH ?1)
-         ORDER BY artist, album, disc_number, track_number, title
+         ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title COLLATE NOCASE
          LIMIT {} OFFSET {}",
         limit, offset
     );
@@ -635,7 +635,7 @@ pub fn get_tracks_paginated(conn: &Connection, limit: i32, offset: i32) -> Resul
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover_path, disc_number, metadata_json, date_added 
          FROM tracks 
-         ORDER BY artist, album, disc_number, track_number, title
+         ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title COLLATE NOCASE
          LIMIT ?1 OFFSET ?2",
     )?;
 
@@ -723,7 +723,7 @@ pub fn get_all_tracks(conn: &Connection) -> Result<Vec<Track>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover, track_cover_path, disc_number, metadata_json, date_added 
-         FROM tracks ORDER BY artist, album, disc_number, track_number, title",
+         FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title COLLATE NOCASE",
     )?;
 
     let prepare_time = query_start.elapsed();
@@ -777,7 +777,7 @@ pub fn get_all_tracks_lightweight(conn: &Connection) -> Result<Vec<Track>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, disc_number, metadata_json, date_added 
-         FROM tracks ORDER BY artist, album, disc_number, track_number, title",
+         FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title COLLATE NOCASE",
     )?;
 
     let prepare_time = query_start.elapsed();
@@ -845,7 +845,7 @@ pub fn get_all_tracks_with_paths(conn: &Connection) -> Result<Vec<Track>> {
 
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover_path, disc_number, metadata_json, date_added 
-         FROM tracks ORDER BY artist, album, disc_number, track_number, title",
+         FROM tracks ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title COLLATE NOCASE",
     )?;
 
     let mut tracks = stmt

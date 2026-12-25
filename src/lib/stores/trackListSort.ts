@@ -3,6 +3,8 @@
 // lost on every navigation. Persisting it per scope keeps the chosen order
 // across tabs and app restarts without leaking one view's sort into another.
 
+import { writable } from 'svelte/store';
+
 export type TrackListSortField =
     | 'title'
     | 'track_number'
@@ -39,6 +41,9 @@ export const DEFAULT_TRACKLIST_SORT: TrackListSortState = {
     field: null,
     direction: 'asc',
 };
+
+/** Increments whenever any scope's sort changes so sibling TrackLists sharing a scope stay in sync. */
+export const trackListSortVersion = writable(0);
 
 let cache: Record<string, TrackListSortState> | null = null;
 
@@ -81,6 +86,7 @@ export function getTrackListSort(scope: string): TrackListSortState {
 export function setTrackListSort(scope: string, state: TrackListSortState): void {
     const map = readCache();
     map[scope] = state;
+    trackListSortVersion.update((v) => v + 1);
     if (typeof window === 'undefined') return;
 
     try {

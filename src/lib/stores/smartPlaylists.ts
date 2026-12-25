@@ -1,6 +1,7 @@
 import { writable, get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
 import { getTrackGenre, getTrackYear } from '$lib/utils/metadata';
+import { compareTracks } from '$lib/utils/sort';
 import { shuffleArray } from '$lib/utils/folderTree';
 
 export type SmartRuleField =
@@ -370,28 +371,9 @@ export function evaluateSmartPlaylist(
     if (playlist.sortBy === 'random') {
         ordered = shuffleArray(filtered);
     } else {
-        const dir = playlist.sortDir === 'desc' ? -1 : 1;
-        ordered = [...filtered].sort((a, b) => {
-            switch (playlist.sortBy) {
-                case 'artist':
-                    return (a.artist || '').localeCompare(b.artist || '') * dir;
-                case 'album':
-                    return (a.album || '').localeCompare(b.album || '') * dir;
-                case 'duration':
-                    return ((a.duration ?? 0) - (b.duration ?? 0)) * dir;
-                case 'date_added':
-                    return (a.date_added || '').localeCompare(b.date_added || '') * dir;
-                case 'year':
-                    return ((extractTrackYear(a) ?? 0) - (extractTrackYear(b) ?? 0)) * dir;
-                case 'bitrate':
-                    return ((a.bitrate ?? 0) - (b.bitrate ?? 0)) * dir;
-                case 'source_type':
-                    return (a.source_type || 'local').localeCompare(b.source_type || 'local') * dir;
-                case 'title':
-                default:
-                    return (a.title || '').localeCompare(b.title || '') * dir;
-            }
-        });
+        const field = playlist.sortBy ?? 'title';
+        const dir = playlist.sortDir === 'desc' ? 'desc' : 'asc';
+        ordered = [...filtered].sort((a, b) => compareTracks(a, b, field, dir));
     }
 
     if (playlist.limit && playlist.limit > 0) {

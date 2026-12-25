@@ -7,6 +7,7 @@
     import {
         getAlbumCoverFromTracks,
         loadMoreAlbums,
+        loadAllAlbums,
         resolveAlbumArtist,
         tracks as libraryTracks,
     } from "$lib/stores/library";
@@ -32,6 +33,7 @@
         setAlbumGridSort,
         type AlbumSortMode,
     } from "$lib/stores/gridSort";
+    import { sortAlbums } from "$lib/utils/sort";
     import { buildAlbumContextMenu } from "$lib/menus/contextMenus";
     import Icon from "$lib/components/Icon.svelte";
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
@@ -48,6 +50,9 @@
     export let externalScroll: boolean = false;
     export let disableLoadMore: boolean = false;
     export let disablePinSorting: boolean = false;
+    export let sortKey: string = "library";
+    export let persistSort: boolean = true;
+    export let hideRecentModified: boolean = false;
     export let getCoverUrl: ((album: Album) => string | null) | undefined = undefined;
     export let onAlbumClick: ((album: Album, e: MouseEvent) => void) | undefined = undefined;
     export let onAlbumPlay: ((album: Album) => void) | undefined = undefined;
@@ -59,19 +64,35 @@
     $: playing = $isPlaying;
     $: pausedAlbumId = !playing ? playingAlbumId : null;
 
-    // Sort state (persisted across page navigation)
-    let albumSortMode: AlbumSortMode = getAlbumGridSort();
+    // Sort state (scoped per view, optionally persisted)
+    let lastSortKey = sortKey;
+    let albumSortMode: AlbumSortMode = persistSort ? getAlbumGridSort(sortKey) : "default";
+    if (hideRecentModified && albumSortMode === "recent-modified") {
+        albumSortMode = "default";
+    }
+
+    $: if (sortKey !== lastSortKey) {
+        lastSortKey = sortKey;
+        const next = persistSort ? getAlbumGridSort(sortKey) : "default";
+        albumSortMode = hideRecentModified && next === "recent-modified" ? "default" : next;
+    }
+
+    // Load all paginated albums when sorting the main library grid
+    $: if (albumSortMode !== "default" && !disableLoadMore) {
+        void loadAllAlbums();
+    }
 
     function updateAlbumSortMode(mode: AlbumSortMode) {
         albumSortMode = mode;
-        setAlbumGridSort(mode);
+        if (persistSort) setAlbumGridSort(mode, sortKey);
     }
 
     function albumSortLabel(mode: AlbumSortMode): string {
         switch (mode) {
             case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
             case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
-            case "artist-asc": return $_("trackList.artist", { default: "Artist" });
+            case "artist-asc": return $_("trackList.artistAZ", { default: "Artist (A-Z)" });
+            case "artist-desc": return $_("trackList.artistZA", { default: "Artist (Z-A)" });
             case "recent-modified": return $_("sort.recentlyModified", { default: "Recently Modified" });
             default: return $_("trackList.sort", { default: "Sort" });
         }
@@ -84,27 +105,21 @@
             x: Math.max(8, rect.right - 170),
             y: rect.bottom + 6,
             items: [
-                { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => updateAlbumSortMode("default") },
-                { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => updateAlbumSortMode("name-asc") },
-                { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => updateAlbumSortMode("name-desc") },
-                { label: $_("trackList.artist", { default: "Artist" }), icon: "user", action: () => updateAlbumSortMode("artist-asc") },
-                { label: $_("sort.recentlyModified", { default: "Recently Modified" }), icon: "clock", action: () => updateAlbumSortMode("recent-modified") },
+                { label: $_("trackList.defaultOrder", { default: "Default" }), icon: albumSortMode === "default" ? "check" : "list-music", action: () => updateAlbumSortMode("default") },
+                { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: albumSortMode === "name-asc" ? "check" : "arrow-up", action: () => updateAlbumSortMode("name-asc") },
+                { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: albumSortMode === "name-desc" ? "check" : "arrow-down", action: () => updateAlbumSortMode("name-desc") },
+                { label: $_("trackList.artistAZ", { default: "Artist (A-Z)" }), icon: albumSortMode === "artist-asc" ? "check" : "user", action: () => updateAlbumSortMode("artist-asc") },
+                { label: $_("trackList.artistZA", { default: "Artist (Z-A)" }), icon: albumSortMode === "artist-desc" ? "check" : "user", action: () => updateAlbumSortMode("artist-desc") },
+                ...(!hideRecentModified
+                    ? [{ label: $_("sort.recentlyModified", { default: "Recently Modified" }), icon: albumSortMode === "recent-modified" ? "check" : "clock", action: () => updateAlbumSortMode("recent-modified") }]
+                    : []),
             ],
         });
     }
 
     // Sorting/Pinning logic
     $: sortedAlbums = (() => {
-        const list = [...albums];
-        if (albumSortMode === "name-asc") {
-            list.sort((a, b) => a.name.localeCompare(b.name));
-        } else if (albumSortMode === "name-desc") {
-            list.sort((a, b) => b.name.localeCompare(a.name));
-        } else if (albumSortMode === "artist-asc") {
-            list.sort((a, b) => (a.artist || "").localeCompare(b.artist || "") || a.name.localeCompare(b.name));
-        } else if (albumSortMode === "recent-modified") {
-            list.sort((a, b) => (b.last_modified ?? 0) - (a.last_modified ?? 0) || a.name.localeCompare(b.name));
-        }
+        const list = sortAlbums(albums, albumSortMode);
         if (disablePinSorting) return list;
         return list.sort((a, b) => {
             const aPinned = isPinned("album", a.id, $pinnedItems);

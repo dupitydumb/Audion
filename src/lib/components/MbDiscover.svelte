@@ -684,7 +684,7 @@
             disc_number: track.disc_number ?? null,
             genre: chosenGenre,
             metadata_json: metadataJson,
-            date_added: new Date().toISOString(),
+            date_added: null,
         };
     }
 
@@ -1459,6 +1459,9 @@
                                     tracks={nativeSearchTopTracks}
                                     externalScroll={true}
                                     showToolbar={false}
+                                    sortKey="discover:search-top-tracks"
+                                    persistSort={false}
+                                    hiddenSortFields={["date_added"]}
                                     menuSurface="discover"
                                     onPlayTrack={handleDiscoverSearchTrackPlay}
                                     onGoToAlbum={handleDiscoverTrackGoToAlbum}
@@ -1492,6 +1495,9 @@
                                     externalScroll={true}
                                     disableLoadMore={true}
                                     disablePinSorting={true}
+                                    sortKey="discover:search-top-albums"
+                                    persistSort={false}
+                                    hideRecentModified={true}
                                     getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
                                     onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
                                     onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
@@ -1522,6 +1528,9 @@
                                     artists={nativeSearchTopArtists}
                                     externalScroll={true}
                                     disablePinSorting={true}
+                                    sortKey="discover:search-top-artists"
+                                    persistSort={false}
+                                    hideLocalOnlySorts={true}
                                     getPictureUrl={(a) => discoverArtistMeta.get(a.name)?.avatar_url || null}
                                     getSecondaryText={(a) => {
                                         const meta = discoverArtistMeta.get(a.name);
@@ -1548,6 +1557,9 @@
                             <TrackList
                                 tracks={nativeSearchTracks}
                                 externalScroll={true}
+                                sortKey="discover:search-tracks"
+                                persistSort={false}
+                                hiddenSortFields={["date_added"]}
                                 menuSurface="discover"
                                 onPlayTrack={handleDiscoverSearchTrackPlay}
                                 onGoToAlbum={handleDiscoverTrackGoToAlbum}
@@ -1574,6 +1586,9 @@
                                 externalScroll={true}
                                 disableLoadMore={true}
                                 disablePinSorting={true}
+                                sortKey="discover:search-albums"
+                                persistSort={false}
+                                hideRecentModified={true}
                                 getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
                                 onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
                                 onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}
@@ -1597,6 +1612,9 @@
                                 artists={nativeSearchArtists}
                                 externalScroll={true}
                                 disablePinSorting={true}
+                                sortKey="discover:search-artists"
+                                persistSort={false}
+                                hideLocalOnlySorts={true}
                                 getPictureUrl={(a) => discoverArtistMeta.get(a.name)?.avatar_url || null}
                                 getSecondaryText={(a) => {
                                     const meta = discoverArtistMeta.get(a.name);
@@ -1740,6 +1758,9 @@
                                 tracks={nativeAlbumTracks}
                                 externalScroll={true}
                                 showAlbum={false}
+                                sortKey={`discover:album:${currentAlbumDetail.id || currentAlbumDetail.title}`}
+                                persistSort={false}
+                                hiddenSortFields={["date_added"]}
                                 menuSurface="discover"
                                 playbackContext={{ type: "album", displayName: currentAlbumDetail.title }}
                                 onPlayTrack={handleDiscoverTrackPlay}
@@ -1915,6 +1936,9 @@
                                 tracks={nativeArtistTopTracks}
                                 externalScroll={true}
                                 showToolbar={false}
+                                sortKey={`discover:artist-top:${currentArtistDetail.id || currentArtistDetail.name}`}
+                                persistSort={false}
+                                hiddenSortFields={["date_added"]}
                                 menuSurface="discover"
                                 playbackContext={{ type: "artist", artistName: currentArtistDetail.name, displayName: currentArtistDetail.name }}
                                 onPlayTrack={handleDiscoverTrackPlay}
@@ -1955,6 +1979,9 @@
                                 externalScroll={true}
                                 disableLoadMore={true}
                                 disablePinSorting={true}
+                                sortKey={`discover:artist-albums:${currentArtistDetail.id || currentArtistDetail.name}`}
+                                persistSort={false}
+                                hideRecentModified={true}
                                 getCoverUrl={(a) => discoverAlbumMeta.get(a.id)?.cover_url || null}
                                 onAlbumClick={(a) => handleDiscoverAlbumClick(a)}
                                 onAlbumPlay={(a) => handleDiscoverAlbumPlay(a)}

@@ -188,7 +188,7 @@
         {/if}
 
         <div class="track-wrap">
-            <TrackList tracks={matchedTracks} showAlbum={true} />
+            <TrackList tracks={matchedTracks} showAlbum={true} sortKey={`smart-playlist:${smartPlaylistId}`} persistSort={false} />
         </div>
 
         <SmartPlaylistModal

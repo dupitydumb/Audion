@@ -22,6 +22,7 @@
     setArtistGridSort,
     type ArtistSortMode,
   } from "$lib/stores/gridSort";
+  import { sortArtists } from "$lib/utils/sort";
   import { buildArtistContextMenu } from "$lib/menus/contextMenus";
   import {
     artistPictureCache,
@@ -37,6 +38,9 @@
   export let artists: Artist[] = [];
   export let externalScroll: boolean = false;
   export let disablePinSorting: boolean = false;
+  export let sortKey: string = "library";
+  export let persistSort: boolean = true;
+  export let hideLocalOnlySorts: boolean = false;
   export let getPictureUrl: ((artist: Artist) => string | null) | undefined = undefined;
   export let getSecondaryText: ((artist: Artist) => string) | undefined = undefined;
   export let onArtistClick: ((artist: Artist, e: MouseEvent) => void) | undefined = undefined;
@@ -48,12 +52,25 @@
   $: playing = $isPlaying;
   $: pausedArtistName = !playing ? playingArtistName : null;
 
-  // Sort state (persisted across page navigation)
-  let artistSortMode: ArtistSortMode = getArtistGridSort();
+  // Sort state (scoped per view, optionally persisted)
+  let lastSortKey = sortKey;
+  let artistSortMode: ArtistSortMode = persistSort ? getArtistGridSort(sortKey) : "default";
+  if (hideLocalOnlySorts && (artistSortMode === "tracks-desc" || artistSortMode === "recent-modified")) {
+    artistSortMode = "default";
+  }
+
+  $: if (sortKey !== lastSortKey) {
+    lastSortKey = sortKey;
+    const next = persistSort ? getArtistGridSort(sortKey) : "default";
+    artistSortMode =
+      hideLocalOnlySorts && (next === "tracks-desc" || next === "recent-modified")
+        ? "default"
+        : next;
+  }
 
   function updateArtistSortMode(mode: ArtistSortMode) {
     artistSortMode = mode;
-    setArtistGridSort(mode);
+    if (persistSort) setArtistGridSort(mode, sortKey);
   }
 
   function artistSortLabel(mode: ArtistSortMode): string {
@@ -73,27 +90,22 @@
       x: Math.max(8, rect.right - 170),
       y: rect.bottom + 6,
       items: [
-        { label: $_("trackList.defaultOrder", { default: "Default" }), icon: "list-music", action: () => updateArtistSortMode("default") },
-        { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: "arrow-up", action: () => updateArtistSortMode("name-asc") },
-        { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: "arrow-down", action: () => updateArtistSortMode("name-desc") },
-        { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: "music", action: () => updateArtistSortMode("tracks-desc") },
-        { label: $_("sort.recentlyModified", { default: "Recently Modified" }), icon: "clock", action: () => updateArtistSortMode("recent-modified") },
+        { label: $_("trackList.defaultOrder", { default: "Default" }), icon: artistSortMode === "default" ? "check" : "list-music", action: () => updateArtistSortMode("default") },
+        { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: artistSortMode === "name-asc" ? "check" : "arrow-up", action: () => updateArtistSortMode("name-asc") },
+        { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: artistSortMode === "name-desc" ? "check" : "arrow-down", action: () => updateArtistSortMode("name-desc") },
+        ...(!hideLocalOnlySorts
+          ? [
+              { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: artistSortMode === "tracks-desc" ? "check" : "music", action: () => updateArtistSortMode("tracks-desc") },
+              { label: $_("sort.recentlyModified", { default: "Recently Modified" }), icon: artistSortMode === "recent-modified" ? "check" : "clock", action: () => updateArtistSortMode("recent-modified") },
+            ]
+          : []),
       ],
     });
   }
 
   // Sorting/Pinning logic
   $: sortedArtists = (() => {
-    const list = [...artists];
-    if (artistSortMode === "name-asc") {
-      list.sort((a, b) => a.name.localeCompare(b.name));
-    } else if (artistSortMode === "name-desc") {
-      list.sort((a, b) => b.name.localeCompare(a.name));
-    } else if (artistSortMode === "tracks-desc") {
-      list.sort((a, b) => (b.track_count ?? 0) - (a.track_count ?? 0) || a.name.localeCompare(b.name));
-    } else if (artistSortMode === "recent-modified") {
-      list.sort((a, b) => (b.last_modified ?? 0) - (a.last_modified ?? 0) || a.name.localeCompare(b.name));
-    }
+    const list = sortArtists(artists, artistSortMode);
     if (disablePinSorting) return list;
     return list.sort((a, b) => {
       const aPinned = isPinned("artist", a.name, $pinnedItems);

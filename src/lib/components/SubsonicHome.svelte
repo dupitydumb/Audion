@@ -482,7 +482,7 @@
                 <div class="hub-empty">No random tracks returned by server.</div>
             {:else}
                 <div class="tracklist-wrap">
-                    <TrackList tracks={mixTracks} showAlbum={true} scrollKey="subsonic-mix" />
+                    <TrackList tracks={mixTracks} showAlbum={true} scrollKey="subsonic-mix" sortKey="subsonic-mix" hiddenSortFields={['date_added']} />
                 </div>
             {/if}
         {:else if activeTab === "search"}
@@ -525,7 +525,7 @@
                 {/if}
                 {#if searchTracks.length > 0}
                     <div class="tracklist-wrap">
-                        <TrackList tracks={searchTracks} showAlbum={true} scrollKey="subsonic-search" />
+                        <TrackList tracks={searchTracks} showAlbum={true} scrollKey="subsonic-search" sortKey="subsonic-search" persistSort={false} hiddenSortFields={['date_added']} />
                     </div>
                 {:else if searchArtists.length === 0}
                     <div class="hub-empty">No matching items on Subsonic server.</div>

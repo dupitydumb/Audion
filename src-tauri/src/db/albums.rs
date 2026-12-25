@@ -20,7 +20,7 @@ pub fn get_all_albums(conn: &Connection) -> Result<Vec<Album>> {
     let query_start = Instant::now();
 
     let mut stmt = conn
-        .prepare("SELECT id, name, artist, art_data, art_path FROM albums ORDER BY artist, name")?;
+        .prepare("SELECT id, name, artist, art_data, art_path FROM albums ORDER BY artist COLLATE NOCASE, name COLLATE NOCASE")?;
 
     let albums = stmt
         .query_map([], |row| {
@@ -53,7 +53,7 @@ pub fn get_all_albums(conn: &Connection) -> Result<Vec<Album>> {
 pub fn get_all_albums_lightweight(conn: &Connection) -> Result<Vec<Album>> {
     let query_start = Instant::now();
 
-    let mut stmt = conn.prepare("SELECT id, name, artist FROM albums ORDER BY artist, name")?;
+    let mut stmt = conn.prepare("SELECT id, name, artist FROM albums ORDER BY artist COLLATE NOCASE, name COLLATE NOCASE")?;
 
     let albums = stmt
         .query_map([], |row| {
@@ -94,7 +94,7 @@ pub fn get_all_albums_with_paths(conn: &Connection) -> Result<Vec<Album>> {
              FROM tracks
              GROUP BY album_id
          ) tm ON tm.album_id = albums.id
-         ORDER BY albums.artist, albums.name",
+         ORDER BY albums.artist COLLATE NOCASE, albums.name COLLATE NOCASE",
     )?;
 
     let albums = stmt
@@ -136,7 +136,7 @@ pub fn get_albums_paginated(conn: &Connection, limit: i32, offset: i32) -> Resul
              FROM tracks
              GROUP BY album_id
          ) tm ON tm.album_id = albums.id
-         ORDER BY albums.artist, albums.name
+         ORDER BY albums.artist COLLATE NOCASE, albums.name COLLATE NOCASE
          LIMIT ?1 OFFSET ?2",
     )?;
 
@@ -260,7 +260,7 @@ pub fn search_artists_by_name(conn: &Connection, query: &str, limit: i32) -> Res
 pub fn get_tracks_by_album(conn: &Connection, album_id: i64) -> Result<Vec<Track>> {
     let mut stmt = conn.prepare(
         "SELECT id, path, title, artist, album, track_number, duration, album_id, format, bitrate, source_type, cover_url, external_id, local_src, track_cover, track_cover_path, disc_number, metadata_json, date_added 
-         FROM tracks WHERE album_id = ?1 ORDER BY disc_number, track_number, title",
+         FROM tracks WHERE album_id = ?1 ORDER BY COALESCE(disc_number, 1), COALESCE(track_number, 2147483647), title COLLATE NOCASE",
     )?;
 
     let tracks = stmt
@@ -304,7 +304,7 @@ pub fn get_tracks_by_artist(conn: &Connection, artist: &str) -> Result<Vec<Track
          JOIN track_artists ta ON ta.track_id = t.id
          JOIN artists a ON a.id = ta.artist_id
          WHERE a.name = ?1 COLLATE NOCASE
-         ORDER BY t.album, t.disc_number, t.track_number, t.title",
+         ORDER BY t.album COLLATE NOCASE, COALESCE(t.disc_number, 1), COALESCE(t.track_number, 2147483647), t.title COLLATE NOCASE",
     )?;
 
     let tracks = stmt

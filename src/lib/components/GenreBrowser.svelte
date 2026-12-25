@@ -203,7 +203,7 @@
         />
     {:else if currentBucket}
         <div class="track-wrap">
-            <TrackList tracks={currentBucket.tracks} showAlbum={true} />
+            <TrackList tracks={currentBucket.tracks} showAlbum={true} sortKey={`genre:${mode}:${currentBucket.key}`} />
         </div>
     {:else}
         <div class="bucket-grid">

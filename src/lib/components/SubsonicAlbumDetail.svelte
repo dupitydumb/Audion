@@ -8,6 +8,7 @@
     subsonicGetCoverUrl,
   } from '$lib/stores/subsonic';
   import { subsonicSongToTrack } from '$lib/services/subsonic-track-mapper';
+  import { compareTrackNumber } from '$lib/utils/sort';
   import { playTracks } from '$lib/stores/player';
   import { goBack, goToArtistDetail, activeHeroKey } from '$lib/stores/view';
   import { downloadTracks, needsDownloadLocation } from '$lib/services/downloadService';
@@ -53,13 +54,15 @@
 
       // Map using credential-free subsonic:// URIs resolved fresh on playback
       const songs = album.songs ?? [];
-      tracks = songs.map((s) =>
-        subsonicSongToTrack(
-          s,
-          `subsonic://${s.id}`,
-          s.cover_art ? `subsonic-cover://${s.cover_art}` : coverUrl,
+      tracks = songs
+        .map((s) =>
+          subsonicSongToTrack(
+            s,
+            `subsonic://${s.id}`,
+            s.cover_art ? `subsonic-cover://${s.cover_art}` : coverUrl,
+          )
         )
-      );
+        .sort((a, b) => compareTrackNumber(a, b, 'asc'));
     } catch (e) {
       error = String(e);
     } finally {
@@ -179,6 +182,8 @@
         {tracks}
         showAlbum={false}
         scrollKey="subsonic-album-{id}"
+        sortKey="subsonic-album:{id}"
+        hiddenSortFields={['date_added']}
       />
     {/if}
   </div>

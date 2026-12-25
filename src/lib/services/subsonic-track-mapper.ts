@@ -24,6 +24,7 @@ export function subsonicSongId(songId: string): number {
  *  streamUrl must be pre-resolved and passed in — do not call subsonicGetStreamUrl here
  *  (that is async; callers resolve it before building the queue). */
 export function subsonicSongToTrack(song: SubsonicSong, streamUrl: string, coverUrl?: string | null): Track {
+    const yearStr = song.year && song.year > 0 ? String(song.year) : null;
     return {
         id: subsonicSongId(song.id),
         path: streamUrl,
@@ -31,12 +32,14 @@ export function subsonicSongToTrack(song: SubsonicSong, streamUrl: string, cover
         artist: song.artist ?? null,
         album: song.album ?? null,
         track_number: song.track ?? null,
+        disc_number: song.disc_number ?? null,
         duration: song.duration ?? null,
         album_id: null,
-        format: null,
-        bitrate: null,
+        format: song.suffix ? song.suffix.toUpperCase() : null,
+        bitrate: song.bit_rate ?? null,
         cover_url: coverUrl ?? null,
         source_type: 'subsonic',
         external_id: song.id,
+        metadata_json: yearStr ? JSON.stringify({ Year: yearStr }) : null,
     };
 }

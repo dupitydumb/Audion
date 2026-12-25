@@ -41,6 +41,12 @@
     import { saveScroll, getScroll } from "$lib/stores/scrollMemory";
     import { progressiveScan } from "$lib/stores/progressiveScan";
     import Icon from "$lib/components/Icon.svelte";
+    import {
+        getPlaylistGridSort,
+        setPlaylistGridSort,
+        type PlaylistSortMode,
+    } from "$lib/stores/gridSort";
+    import { sortPlaylists } from "$lib/utils/sort";
 
     let currentScrollTop = getScroll("playlists");
 
@@ -343,8 +349,41 @@
         goToPlaylistDetail(e.detail.playlistId, e.detail.name);
     }
 
-    // Sorting
-    $: sortedPlaylists = [...$playlists].sort((a, b) => {
+    // Sorting (persisted across page navigation)
+    let playlistSortMode: PlaylistSortMode = getPlaylistGridSort("library");
+
+    function updatePlaylistSortMode(mode: PlaylistSortMode) {
+        playlistSortMode = mode;
+        setPlaylistGridSort(mode, "library");
+    }
+
+    function playlistSortLabel(mode: PlaylistSortMode): string {
+        switch (mode) {
+            case "name-asc": return $_("trackList.sortTitleAZ", { default: "Name (A-Z)" });
+            case "name-desc": return $_("trackList.sortTitleZA", { default: "Name (Z-A)" });
+            case "tracks-desc": return $_("artist.mostSongs", { default: "Most Songs" });
+            case "recent-created": return $_("sort.recentlyCreated", { default: "Recently Created" });
+            default: return $_("trackList.sort", { default: "Sort" });
+        }
+    }
+
+    function openPlaylistSortMenu(e: MouseEvent) {
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        contextMenu.set({
+            visible: true,
+            x: Math.max(8, rect.right - 170),
+            y: rect.bottom + 6,
+            items: [
+                { label: $_("trackList.defaultOrder", { default: "Default" }), icon: playlistSortMode === "default" ? "check" : "list-music", action: () => updatePlaylistSortMode("default") },
+                { label: $_("trackList.sortTitleAZ", { default: "Name (A-Z)" }), icon: playlistSortMode === "name-asc" ? "check" : "arrow-up", action: () => updatePlaylistSortMode("name-asc") },
+                { label: $_("trackList.sortTitleZA", { default: "Name (Z-A)" }), icon: playlistSortMode === "name-desc" ? "check" : "arrow-down", action: () => updatePlaylistSortMode("name-desc") },
+                { label: $_("artist.mostSongs", { default: "Most Songs" }), icon: playlistSortMode === "tracks-desc" ? "check" : "music", action: () => updatePlaylistSortMode("tracks-desc") },
+                { label: $_("sort.recentlyCreated", { default: "Recently Created" }), icon: playlistSortMode === "recent-created" ? "check" : "clock", action: () => updatePlaylistSortMode("recent-created") },
+            ],
+        });
+    }
+
+    $: sortedPlaylists = sortPlaylists($playlists, playlistSortMode, $playlistTrackCounts).sort((a, b) => {
         const aPinned = isPinned("playlist", a.id, $pinnedItems);
         const bPinned = isPinned("playlist", b.id, $pinnedItems);
         if (aPinned && !bPinned) return -1;
@@ -392,6 +431,18 @@
     <header class="view-header">
         <h1>{$_("sidebar.playlists")}</h1>
         <div class="header-actions">
+            {#if $playlists.length > 1}
+                <button
+                    type="button"
+                    class="btn-secondary"
+                    on:click|stopPropagation={openPlaylistSortMenu}
+                    aria-haspopup="menu"
+                    title={$_("trackList.sort", { default: "Sort" })}
+                >
+                    <Icon name="arrow-up-down" size={16} />
+                    <span>{playlistSortLabel(playlistSortMode)}</span>
+                </button>
+            {/if}
             {#if $isMobile}
                 <button
                     class="btn-primary"

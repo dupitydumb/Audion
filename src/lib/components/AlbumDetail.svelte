@@ -638,6 +638,7 @@
                             showAlbum={false}
                             externalScroll={true}
                             showMobileActionBar={i === 0}
+                            sortKey={`album:${albumId}`}
                             playbackContext={{
                                 type: "album",
                                 albumId,
@@ -652,6 +653,7 @@
                     {tracks}
                     showAlbum={false}
                     externalScroll={true}
+                    sortKey={`album:${albumId}`}
                     playbackContext={{
                         type: "album",
                         albumId,

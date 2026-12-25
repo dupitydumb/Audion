@@ -951,6 +951,45 @@ export async function loadMoreAlbums(): Promise<boolean> {
     }
 }
 
+let _loadingAllTracks = false;
+/**
+ * Ensure every paginated track batch is loaded in memory so client-side sorting
+ * covers the entire library (local + synced Subsonic/plugin tracks), not only page 1.
+ */
+export async function loadAllTracks(): Promise<void> {
+    if (_loadingAllTracks) return;
+    const total = get(trackCount);
+    if (total <= 0 || get(tracks).length >= total) return;
+    _loadingAllTracks = true;
+    try {
+        while (get(tracks).length < get(trackCount)) {
+            const loaded = await loadMoreTracks();
+            if (!loaded) break;
+        }
+    } finally {
+        _loadingAllTracks = false;
+    }
+}
+
+let _loadingAllAlbums = false;
+/**
+ * Ensure every paginated album batch is loaded in memory before sorting the full Albums grid.
+ */
+export async function loadAllAlbums(): Promise<void> {
+    if (_loadingAllAlbums) return;
+    const total = get(albumCount);
+    if (total <= 0 || get(albums).length >= total) return;
+    _loadingAllAlbums = true;
+    try {
+        while (get(albums).length < get(albumCount)) {
+            const loaded = await loadMoreAlbums();
+            if (!loaded) break;
+        }
+    } finally {
+        _loadingAllAlbums = false;
+    }
+}
+
 /**
  * Search library using backend FTS5.
  * Replaces the tracks store with search results (does not affect pagination state).

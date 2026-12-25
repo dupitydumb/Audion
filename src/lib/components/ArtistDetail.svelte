@@ -932,7 +932,7 @@
                             title={$_("albums.emptyTitle", { default: "No albums found" })}
                         />
                     {:else}
-                        <AlbumGrid {albums} externalScroll={true} />
+                        <AlbumGrid {albums} externalScroll={true} sortKey={`artist-detail-albums:${artistName}`} />
                     {/if}
                 </div>
             {:else if activeTab === "tracks"}
@@ -947,6 +947,7 @@
                             {tracks}
                             showAlbum={true}
                             externalScroll={true}
+                            sortKey={`artist-detail-tracks:${artistName}`}
                             playbackContext={{
                                 type: "artist",
                                 artistName,

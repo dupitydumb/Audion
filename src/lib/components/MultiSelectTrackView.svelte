@@ -181,6 +181,8 @@
             showAlbum={!$isMobile}
             multiSelectMode={true}
             showMobileActionBar={false}
+            sortKey="tracks-multiselect"
+            persistSort={false}
         />
     </div>
 

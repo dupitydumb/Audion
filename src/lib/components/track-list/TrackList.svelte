@@ -27,6 +27,7 @@
     loadPlaylists,
     resolveTrackCover,
     loadMoreTracks,
+    loadAllTracks,
     tracks as libraryTracks,
     trackCount,
   } from "$lib/stores/library";
@@ -47,8 +48,10 @@
   import {
     getTrackListSort,
     setTrackListSort,
+    trackListSortVersion,
     type TrackListSortField,
   } from "$lib/stores/trackListSort";
+  import { sortTracks } from "$lib/utils/sort";
   import MetadataModal from "$lib/components/MetadataModal.svelte";
   import EmptyState from "$lib/components/EmptyState.svelte";
   import Icon from "$lib/components/Icon.svelte";
@@ -67,6 +70,10 @@
   export let scrollKey: string | null = null;
   // Optional explicit sort-memory scope. Defaults to scrollKey, then "default".
   export let sortKey: string | null = null;
+  // Set false for relevance-ranked search/discover or smart playlists so persisted
+  // sort never silently overrides their default order.
+  export let persistSort: boolean = true;
+  export let hiddenSortFields: TrackListSortField[] = [];
 
   export let tracks: Track[] = [];
   // export let title = ""; // unused
@@ -234,23 +241,47 @@
   }
 
   const initialSortScope = sortScopeForCurrentList();
-  const initialSort = getTrackListSort(initialSortScope);
+  const initialSort = persistSort
+    ? getTrackListSort(initialSortScope)
+    : { field: null as SortField, direction: "asc" as const };
   $: sortScope = sortScopeForCurrentList();
   let sortField: SortField = initialSort.field;
   let sortDirection: "asc" | "desc" = initialSort.direction;
   let lastSortScope = initialSortScope;
+  let lastSortVersion = $trackListSortVersion;
   let showAdvancedMetadata = false;
 
   // Restore the scope's saved sort when the same component instance is reused
   // for a different list (e.g. navigating between subsonic albums).
   $: if (sortScope !== lastSortScope) {
     lastSortScope = sortScope;
+    if (persistSort) {
+      const saved = getTrackListSort(sortScope);
+      sortField = saved.field;
+      sortDirection = saved.direction;
+    } else {
+      sortField = null;
+      sortDirection = "asc";
+    }
+  }
+
+  // Sync sibling TrackList instances sharing the same sortScope (e.g., multi-disc albums)
+  $: if (persistSort && $trackListSortVersion !== lastSortVersion) {
+    lastSortVersion = $trackListSortVersion;
     const saved = getTrackListSort(sortScope);
-    sortField = saved.field;
-    sortDirection = saved.direction;
+    if (saved.field !== sortField || saved.direction !== sortDirection) {
+      sortField = saved.field;
+      sortDirection = saved.direction;
+    }
+  }
+
+  // When sorting the paginated main library track list, ensure all batches are loaded
+  $: if (sortField !== null && scrollKey === "tracks") {
+    void loadAllTracks();
   }
 
   function persistSortState() {
+    if (!persistSort) return;
     setTrackListSort(sortScope, {
       field: sortField,
       direction: sortDirection,
@@ -296,61 +327,7 @@
       if (sortField !== lastSortField || sortDirection !== lastSortDirection) {
         trackSelectionStore.resetAnchor();
       }
-      if (!sortField) {
-        cachedSortedTracks = filteredTracks;
-      } else {
-        cachedSortedTracks = [...filteredTracks].sort((a, b) => {
-          let valA: any = "";
-          let valB: any = "";
-
-          switch (sortField) {
-            case "title":
-              valA = (a.title || "").toLowerCase();
-              valB = (b.title || "").toLowerCase();
-              break;
-            case "track_number":
-              valA = a.track_number ?? a.id;
-              valB = b.track_number ?? b.id;
-              break;
-            case "artist":
-              valA = (a.artist || "").toLowerCase();
-              valB = (b.artist || "").toLowerCase();
-              break;
-            case "album":
-              valA = (a.album || "").toLowerCase();
-              valB = (b.album || "").toLowerCase();
-              break;
-            case "duration":
-              valA = a.duration || 0;
-              valB = b.duration || 0;
-              break;
-            case "date_added":
-              valA = a.date_added || "";
-              valB = b.date_added || "";
-              break;
-            case "rating":
-              valA = getTrackRating(a) ?? 0;
-              valB = getTrackRating(b) ?? 0;
-              break;
-            case "year":
-              valA = Number(getTrackYear(a) ?? 0);
-              valB = Number(getTrackYear(b) ?? 0);
-              break;
-            case "genre":
-              valA = (getTrackGenre(a) || "").toLowerCase();
-              valB = (getTrackGenre(b) || "").toLowerCase();
-              break;
-            case "bitrate":
-              valA = a.bitrate || 0;
-              valB = b.bitrate || 0;
-              break;
-          }
-
-          if (valA < valB) return sortDirection === "asc" ? -1 : 1;
-          if (valA > valB) return sortDirection === "asc" ? 1 : -1;
-          return 0;
-        });
-      }
+      cachedSortedTracks = sortTracks(filteredTracks, sortField, sortDirection);
 
       lastSortField = sortField;
       lastSortDirection = sortDirection;
@@ -626,9 +603,15 @@
     }
 
     if (queueTracks) {
-      const globalIndex = queueTracks.findIndex((t) => t.id === trackId);
+      const activeQueue =
+        sortField !== null
+          ? sortTracks(localOnlyActive ? queueTracks.filter(isLocalTrack) : queueTracks, sortField, sortDirection)
+          : localOnlyActive
+            ? queueTracks.filter(isLocalTrack)
+            : queueTracks;
+      const globalIndex = activeQueue.findIndex((t) => t.id === trackId);
       if (globalIndex !== -1) {
-        playTracks(queueTracks, globalIndex, playbackContext);
+        playTracks(activeQueue, globalIndex, playbackContext);
         return;
       }
     }
@@ -694,7 +677,7 @@
   function handleMobilePlayAll() {
     const list =
       !localOnlyActive && queueTracks && queueTracks.length > 0
-        ? queueTracks
+        ? (sortField !== null ? sortTracks(queueTracks, sortField, sortDirection) : queueTracks)
         : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
@@ -705,7 +688,7 @@
   function handleMobileShuffleAll() {
     const list =
       !localOnlyActive && queueTracks && queueTracks.length > 0
-        ? queueTracks
+        ? (sortField !== null ? sortTracks(queueTracks, sortField, sortDirection) : queueTracks)
         : sortedTracks;
     const playable = list.filter((t) => !getCachedUnavailable(t));
     if (playable.length === 0) return;
@@ -743,7 +726,9 @@
 
   function openMobileSortMenu(e: MouseEvent) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const fields: { field: SortField; label: string }[] = [
+    const hidden = new Set<SortField>(hiddenSortFields);
+    if (onSaveTrack) hidden.add("date_added");
+    const allFields: { field: SortField; label: string }[] = [
       ...(!showAlbum ? [{ field: "track_number" as SortField, label: "#" }] : []),
       { field: "title", label: $_("trackList.title") },
       { field: "artist", label: $_("sidebar.artists") },
@@ -753,8 +738,9 @@
       { field: "genre", label: $_("metadata.field.Genre", { default: "Genre" }) },
       { field: "bitrate", label: $_("metadata.bitrate", { default: "Bitrate" }) },
       { field: "duration", label: $_("trackList.duration") },
-      ...(!onSaveTrack ? [{ field: "date_added" as SortField, label: $_("trackList.dateAdded") }] : []),
+      { field: "date_added", label: $_("trackList.dateAdded") },
     ];
+    const fields = allFields.filter((f) => !hidden.has(f.field));
     contextMenu.set({
       visible: true,
       x: rect.left,
@@ -1009,6 +995,15 @@
 
   function handlePointerDown(e: PointerEvent, actualIndex: number) {
     if (!playlistId) return;
+    if (sortField !== null) {
+      addToast(
+        $_("trackList.resetSortToReorder", {
+          default: "Reset sort to Default order to drag-reorder playlist tracks",
+        }),
+        "info",
+      );
+      return;
+    }
 
     e.preventDefault();
     e.stopPropagation();
@@ -1078,7 +1073,8 @@
       draggedIndex !== null &&
       dragOverIndex !== null &&
       draggedIndex !== dragOverIndex &&
-      playlistId
+      playlistId &&
+      sortField === null
     ) {
       try {
         await reorderPlaylistTracks(playlistId, draggedIndex, dragOverIndex);
@@ -1313,7 +1309,7 @@
   // the main library list is loaded in batches; a letter may sit in a batch that isn't loaded yet
   function canLoadMoreLibrary(): boolean {
     const library = get(libraryTracks);
-    return tracks === library && library.length < get(trackCount);
+    return (tracks === library || scrollKey === "tracks") && library.length < get(trackCount);
   }
 
   // ── Jump indicator: an A–Z strip on the right with a bubble for the jumped-to letter ──

@@ -6,6 +6,8 @@
   import { goBack, goToSubsonicAlbum } from '$lib/stores/view';
   import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
   import type { SubsonicAlbumSummary } from '$lib/stores/subsonic';
+  import { contextMenu } from '$lib/stores/ui';
+  import { compareNatural, compareNullableNumber } from '$lib/utils/sort';
 
   export let id: string | undefined;
   export let name: string | undefined = undefined;
@@ -15,6 +17,50 @@
   let albumCovers = new Map<string, string | null>();
   let loading = true;
   let error = '';
+  type SubsonicArtistAlbumSort = 'default' | 'name-asc' | 'name-desc' | 'year-desc' | 'year-asc';
+  let albumSort: SubsonicArtistAlbumSort = 'default';
+
+  function albumSortLabel(mode: SubsonicArtistAlbumSort): string {
+    switch (mode) {
+      case 'name-asc': return $_('trackList.sortTitleAZ', { default: 'Name (A-Z)' });
+      case 'name-desc': return $_('trackList.sortTitleZA', { default: 'Name (Z-A)' });
+      case 'year-desc': return $_('sort.yearNewest', { default: 'Year (Newest)' });
+      case 'year-asc': return $_('sort.yearOldest', { default: 'Year (Oldest)' });
+      default: return $_('trackList.sort', { default: 'Sort' });
+    }
+  }
+
+  function openSortMenu(e: MouseEvent) {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    contextMenu.set({
+      visible: true,
+      x: Math.max(8, rect.right - 170),
+      y: rect.bottom + 6,
+      items: [
+        { label: $_('trackList.defaultOrder', { default: 'Default' }), icon: albumSort === 'default' ? 'check' : 'list-music', action: () => { albumSort = 'default'; } },
+        { label: $_('trackList.sortTitleAZ', { default: 'Name (A-Z)' }), icon: albumSort === 'name-asc' ? 'check' : 'arrow-up', action: () => { albumSort = 'name-asc'; } },
+        { label: $_('trackList.sortTitleZA', { default: 'Name (Z-A)' }), icon: albumSort === 'name-desc' ? 'check' : 'arrow-down', action: () => { albumSort = 'name-desc'; } },
+        { label: $_('sort.yearNewest', { default: 'Year (Newest)' }), icon: albumSort === 'year-desc' ? 'check' : 'calendar', action: () => { albumSort = 'year-desc'; } },
+        { label: $_('sort.yearOldest', { default: 'Year (Oldest)' }), icon: albumSort === 'year-asc' ? 'check' : 'calendar', action: () => { albumSort = 'year-asc'; } },
+      ],
+    });
+  }
+
+  $: sortedAlbums = (() => {
+    const list = [...albums];
+    switch (albumSort) {
+      case 'name-asc':
+        return list.sort((a, b) => compareNatural(a.name || '', b.name || ''));
+      case 'name-desc':
+        return list.sort((a, b) => compareNatural(b.name || '', a.name || ''));
+      case 'year-desc':
+        return list.sort((a, b) => compareNullableNumber(a.year, b.year, 'desc', true) || compareNatural(a.name || '', b.name || ''));
+      case 'year-asc':
+        return list.sort((a, b) => compareNullableNumber(a.year, b.year, 'asc', true) || compareNatural(a.name || '', b.name || ''));
+      default:
+        return list;
+    }
+  })();
 
   onMount(() => { if (id) load(id); });
 
@@ -86,9 +132,22 @@
     {:else if albums.length === 0}
       <div class="empty-msg">{$_('subsonic.noAlbumsFound', { default: 'No albums found.' })}</div>
     {:else}
-      <h2 class="section-heading">{$_('subsonic.albums', { default: 'Albums' })}</h2>
+      <div class="section-heading-row" style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;">
+        <h2 class="section-heading" style="margin:0;">{$_('subsonic.albums', { default: 'Albums' })}</h2>
+        {#if albums.length > 1}
+          <button
+            type="button"
+            class="sort-btn"
+            style="display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;border:1px solid var(--border-color);background:var(--bg-surface);color:var(--text-primary);font-size:0.82rem;cursor:pointer;"
+            on:click|stopPropagation={openSortMenu}
+          >
+            <Icon name="arrow-up-down" size={14} />
+            <span>{albumSortLabel(albumSort)}</span>
+          </button>
+        {/if}
+      </div>
       <div class="album-grid">
-        {#each albums as album, i (`${album.id}-${i}`)}
+        {#each sortedAlbums as album, i (`${album.id}-${i}`)}
           {@const albumCover = albumCovers.get(album.id)}
           <button
             class="album-card"
