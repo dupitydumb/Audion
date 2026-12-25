@@ -574,7 +574,7 @@
                             default: `Tracks in ${currentDisplayName}`,
                         })}
                     </div>
-                    <TrackList tracks={directTracks} showAlbum={true} />
+                    <TrackList tracks={directTracks} showAlbum={true} externalScroll={true} />
                 </div>
             {:else if childFolders.length === 0}
                 <div class="empty-filter">
@@ -603,6 +603,7 @@
         display: flex;
         flex-direction: column;
         gap: 12px;
+        flex-shrink: 0;
     }
 
     .header-top {
@@ -754,6 +755,7 @@
         display: flex;
         flex-direction: column;
         gap: 20px;
+        flex-shrink: 0;
     }
 
     .folder-grid {
