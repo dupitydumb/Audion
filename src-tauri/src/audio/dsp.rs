@@ -152,10 +152,23 @@ impl AudioEffectsHandle {
 }
 
 const EFFECTS_RAMP_FRAMES: f32 = 64.0;
-const EFFECTS_SPEED_CHUNK: usize = 256;
+const EFFECTS_SPEED_RAMP_FRAMES: f64 = 256.0;
+
+#[inline]
+fn catmull_rom(ym1: f32, y0: f32, y1: f32, y2: f32, t: f32) -> f32 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let s = 0.5
+        * ((2.0 * y0)
+            + (-ym1 + y1) * t
+            + (2.0 * ym1 - 5.0 * y0 + 4.0 * y1 - y2) * t2
+            + (-ym1 + 3.0 * y0 - 3.0 * y1 + y2) * t3);
+    if s.is_finite() { s } else { 0.0 }
+}
 
 /// Native Rust DSP stage applying mono downmix, smoothed stereo balance, and
-/// real-time `rubato` variable playback speed (`0.5x`..`2.0x`) with zero stream restarts.
+/// zero-allocation, panic-free 4-point Catmull-Rom variable playback speed
+/// (`0.5x`..`2.0x`) on the real-time audio callback thread.
 pub struct AudioEffectsSource<S: rodio::Source<Item = f32>> {
     inner: S,
     handle: AudioEffectsHandle,
@@ -163,48 +176,53 @@ pub struct AudioEffectsSource<S: rodio::Source<Item = f32>> {
     sample_rate: NonZero<u32>,
     cur_left_gain: f32,
     cur_right_gain: f32,
-    frame_buf: Vec<f32>,
-    frame_pos: usize,
-    frame_len: usize,
-    // Lazy-initialized async resampler for variable playback speed
-    speed_resampler: Option<rubato::Async<f32>>,
-    applied_speed: f32,
-    rs_in: Vec<Vec<f32>>,
-    rs_out: Vec<Vec<f32>>,
-    rs_interleaved: Vec<f32>,
-    rs_pos: usize,
+    cur_speed: f64,
+    out_frame: Vec<f32>,
+    out_ch: usize,
+    scratch_frame: Vec<f32>,
+    // 4-frame sliding history window [y(-1), y(0), y(1), y(2)] for cubic Hermite interpolation
+    hist: [Vec<f32>; 4],
+    hist_ready: bool,
+    frac_pos: f64,
     inner_exhausted: bool,
 }
 
 impl<S: rodio::Source<Item = f32>> AudioEffectsSource<S> {
     pub fn new(inner: S, handle: AudioEffectsHandle) -> Self {
-        let channels = inner.channels().get() as usize;
+        let channels = (inner.channels().get() as usize).max(1);
         let sample_rate = inner.sample_rate();
-        let initial = handle.snapshot();
+        let initial = handle.snapshot().sanitized();
         let (init_l, init_r) = Self::balance_gains(initial.balance);
         Self {
             inner,
             handle,
-            channels: channels.max(1),
+            channels,
             sample_rate,
             cur_left_gain: init_l,
             cur_right_gain: init_r,
-            frame_buf: vec![0.0; channels.max(1)],
-            frame_pos: 0,
-            frame_len: 0,
-            speed_resampler: None,
-            applied_speed: 1.0,
-            rs_in: Vec::new(),
-            rs_out: Vec::new(),
-            rs_interleaved: Vec::new(),
-            rs_pos: 0,
+            cur_speed: (initial.speed as f64).clamp(0.5, 2.0),
+            out_frame: vec![0.0; channels],
+            out_ch: channels,
+            scratch_frame: vec![0.0; channels],
+            hist: [
+                vec![0.0; channels],
+                vec![0.0; channels],
+                vec![0.0; channels],
+                vec![0.0; channels],
+            ],
+            hist_ready: false,
+            frac_pos: 0.0,
             inner_exhausted: false,
         }
     }
 
     #[inline]
     fn balance_gains(balance: f32) -> (f32, f32) {
-        let b = balance.clamp(-1.0, 1.0);
+        let b = if balance.is_finite() {
+            balance.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         if b < 0.0 {
             (1.0, (1.0 + b).clamp(0.0, 1.0))
         } else if b > 0.0 {
@@ -214,26 +232,52 @@ impl<S: rodio::Source<Item = f32>> AudioEffectsSource<S> {
         }
     }
 
-    fn pull_raw_frame(&mut self) -> Option<Vec<f32>> {
-        let mut frame = vec![0.0f32; self.channels];
-        for slot in frame.iter_mut() {
-            let s = self.inner.next()?;
-            *slot = if s.is_finite() { s } else { 0.0 };
+    fn reset_channel_buffers(&mut self, new_channels: usize, new_rate: NonZero<u32>) {
+        self.channels = new_channels.max(1);
+        self.sample_rate = new_rate;
+        self.out_frame.resize(self.channels, 0.0);
+        self.out_frame.fill(0.0);
+        self.out_ch = self.channels;
+        self.scratch_frame.resize(self.channels, 0.0);
+        self.scratch_frame.fill(0.0);
+        for slot in &mut self.hist {
+            slot.resize(self.channels, 0.0);
+            slot.fill(0.0);
         }
-        Some(frame)
+        self.hist_ready = false;
+        self.frac_pos = 0.0;
     }
 
-    fn apply_mono_and_balance(&mut self, frame: &mut [f32], settings: AudioEffectsSettings) {
-        let ch = frame.len();
+    fn pull_processed_frame(&mut self, settings: AudioEffectsSettings) -> bool {
+        if self.inner_exhausted {
+            return false;
+        }
+        for ch in 0..self.channels {
+            match self.inner.next() {
+                Some(s) => {
+                    self.scratch_frame[ch] = if s.is_finite() { s } else { 0.0 };
+                }
+                None => {
+                    self.inner_exhausted = true;
+                    return false;
+                }
+            }
+        }
+        self.apply_mono_and_balance_scratch(settings);
+        true
+    }
+
+    fn apply_mono_and_balance_scratch(&mut self, settings: AudioEffectsSettings) {
+        let ch = self.scratch_frame.len();
         if settings.mono_downmix && ch >= 2 {
             if ch == 2 {
-                let m = 0.5 * (frame[0] + frame[1]);
-                frame[0] = m;
-                frame[1] = m;
+                let m = 0.5 * (self.scratch_frame[0] + self.scratch_frame[1]);
+                self.scratch_frame[0] = m;
+                self.scratch_frame[1] = m;
             } else {
-                let sum: f32 = frame.iter().copied().sum();
+                let sum: f32 = self.scratch_frame.iter().copied().sum();
                 let m = sum / ch as f32;
-                frame.fill(m);
+                self.scratch_frame.fill(m);
             }
         }
 
@@ -255,140 +299,55 @@ impl<S: rodio::Source<Item = f32>> AudioEffectsSource<S> {
         }
 
         if ch >= 2 {
-            frame[0] *= self.cur_left_gain;
-            frame[1] *= self.cur_right_gain;
+            self.scratch_frame[0] *= self.cur_left_gain;
+            self.scratch_frame[1] *= self.cur_right_gain;
         } else if ch == 1 {
-            frame[0] *= 0.5 * (self.cur_left_gain + self.cur_right_gain);
+            self.scratch_frame[0] *= 0.5 * (self.cur_left_gain + self.cur_right_gain);
         }
 
-        for s in frame.iter_mut() {
+        for s in &mut self.scratch_frame {
             if !s.is_finite() {
                 *s = 0.0;
             }
         }
     }
 
-    fn ensure_speed_resampler(&mut self, speed: f32) -> bool {
-        use rubato::{Async, FixedAsync, PolynomialDegree, Resampler};
-
-        let ratio = (1.0 / speed as f64).clamp(0.5, 2.0);
-        if self.speed_resampler.is_none() {
-            match Async::<f32>::new_poly(
-                ratio,
-                2.5,
-                PolynomialDegree::Cubic,
-                EFFECTS_SPEED_CHUNK,
-                self.channels,
-                FixedAsync::Input,
-            ) {
-                Ok(r) => {
-                    let in_len = r.input_frames_max();
-                    let out_len = r.output_frames_max();
-                    self.rs_in = vec![vec![0.0f32; in_len]; self.channels];
-                    self.rs_out = vec![vec![0.0f32; out_len]; self.channels];
-                    self.rs_interleaved = Vec::with_capacity(out_len * self.channels);
-                    self.rs_pos = 0;
-                    self.applied_speed = speed;
-                    self.speed_resampler = Some(r);
-                }
-                Err(e) => {
-                    tracing::warn!("[AUDIO] Failed to create speed resampler: {}", e);
-                    return false;
-                }
-            }
-        } else if (self.applied_speed - speed).abs() > 0.002 {
-            if let Some(ref mut r) = self.speed_resampler {
-                let _ = r.set_resample_ratio(ratio, true);
-            }
-            self.applied_speed = speed;
+    fn prime_history(&mut self, settings: AudioEffectsSettings) -> bool {
+        if !self.pull_processed_frame(settings) {
+            return false;
         }
+        self.hist[0].copy_from_slice(&self.scratch_frame);
+        self.hist[1].copy_from_slice(&self.scratch_frame);
+
+        if self.pull_processed_frame(settings) {
+            self.hist[2].copy_from_slice(&self.scratch_frame);
+        } else {
+            let (left, right) = self.hist.split_at_mut(2);
+            right[0].copy_from_slice(&left[1]);
+        }
+
+        if self.pull_processed_frame(settings) {
+            self.hist[3].copy_from_slice(&self.scratch_frame);
+        } else {
+            let (left, right) = self.hist.split_at_mut(3);
+            right[0].copy_from_slice(&left[2]);
+        }
+
+        self.frac_pos = 0.0;
+        self.hist_ready = true;
         true
     }
 
-    fn refill_speed_chunk(&mut self, settings: AudioEffectsSettings) -> bool {
-        use rubato::audioadapter_buffers::direct::SequentialSliceOfVecs;
-        use rubato::{Indexing, Resampler};
-
-        if self.inner_exhausted {
-            return false;
-        }
-        if !self.ensure_speed_resampler(settings.speed) {
-            return false;
-        }
-
-        let needed = self
-            .speed_resampler
-            .as_ref()
-            .map(|r| r.input_frames_next())
-            .unwrap_or(EFFECTS_SPEED_CHUNK);
-
-        let mut frames_read = 0usize;
-        for f in 0..needed {
-            let mut frame = match self.pull_raw_frame() {
-                Some(fr) => fr,
-                None => {
-                    self.inner_exhausted = true;
-                    break;
-                }
-            };
-            self.apply_mono_and_balance(&mut frame, settings);
-            for ch in 0..self.channels {
-                self.rs_in[ch][f] = frame[ch];
-            }
-            frames_read += 1;
-        }
-
-        if frames_read == 0 {
-            return false;
-        }
-
-        for ch in 0..self.channels {
-            for f in frames_read..needed {
-                self.rs_in[ch][f] = 0.0;
-            }
-        }
-
-        let r = self.speed_resampler.as_mut().unwrap();
-        let out_max = r.output_frames_max();
-        for ch_buf in &mut self.rs_out {
-            if ch_buf.len() < out_max {
-                ch_buf.resize(out_max, 0.0);
-            }
-            ch_buf.fill(0.0);
-        }
-
-        let is_partial = frames_read < needed;
-        let inp = match SequentialSliceOfVecs::new(&self.rs_in, self.channels, needed) {
-            Ok(a) => a,
-            Err(_) => return false,
-        };
-        let mut out = match SequentialSliceOfVecs::new_mut(&mut self.rs_out, self.channels, out_max) {
-            Ok(a) => a,
-            Err(_) => return false,
-        };
-        let indexing = is_partial.then_some(Indexing {
-            input_offset: 0,
-            output_offset: 0,
-            active_channels_mask: None,
-            partial_len: Some(frames_read),
-        });
-
-        match r.process_into_buffer(&inp, &mut out, indexing.as_ref()) {
-            Ok((_, out_frames)) => {
-                self.rs_interleaved.clear();
-                for f in 0..out_frames {
-                    for ch in 0..self.channels {
-                        let s = self.rs_out[ch][f];
-                        self.rs_interleaved.push(if s.is_finite() { s } else { 0.0 });
-                    }
-                }
-                self.rs_pos = 0;
-                !self.rs_interleaved.is_empty()
-            }
-            Err(e) => {
-                tracing::warn!("[AUDIO] Speed resampler process error: {}", e);
-                false
-            }
+    fn advance_history_one_frame(&mut self, settings: AudioEffectsSettings) -> bool {
+        self.hist.rotate_left(1);
+        if self.pull_processed_frame(settings) {
+            self.hist[3].copy_from_slice(&self.scratch_frame);
+            true
+        } else {
+            // Mirror last valid sample so the current frame can finish cleanly
+            let (left, right) = self.hist.split_at_mut(3);
+            right[0].copy_from_slice(&left[2]);
+            false
         }
     }
 }
@@ -398,55 +357,80 @@ impl<S: rodio::Source<Item = f32>> Iterator for AudioEffectsSource<S> {
 
     #[inline]
     fn next(&mut self) -> Option<f32> {
-        let ch_now = self.inner.channels().get() as usize;
+        // Drain remaining channels of the already-computed output frame first
+        if self.out_ch < self.channels {
+            let s = self.out_frame[self.out_ch];
+            self.out_ch += 1;
+            return Some(s);
+        }
+
+        let ch_now = (self.inner.channels().get() as usize).max(1);
         let rate_now = self.inner.sample_rate();
         if ch_now != self.channels || rate_now != self.sample_rate {
-            self.channels = ch_now.max(1);
-            self.sample_rate = rate_now;
-            self.frame_buf = vec![0.0; self.channels];
-            self.frame_pos = 0;
-            self.frame_len = 0;
-            self.speed_resampler = None;
-            self.rs_interleaved.clear();
-            self.rs_pos = 0;
+            self.reset_channel_buffers(ch_now, rate_now);
         }
 
-        // Drain any pending speed-resampled samples first
-        if self.rs_pos < self.rs_interleaved.len() {
-            let s = self.rs_interleaved[self.rs_pos];
-            self.rs_pos += 1;
-            return Some(s);
-        }
-
-        // Drain any pending per-frame processed samples
-        if self.frame_pos < self.frame_len {
-            let s = self.frame_buf[self.frame_pos];
-            self.frame_pos += 1;
-            return Some(s);
-        }
-
-        let settings = self.handle.snapshot();
-        if (settings.speed - 1.0).abs() > 0.005 {
-            if self.refill_speed_chunk(settings) && self.rs_pos < self.rs_interleaved.len() {
-                let s = self.rs_interleaved[self.rs_pos];
-                self.rs_pos += 1;
-                return Some(s);
-            }
+        if self.inner_exhausted {
             return None;
         }
 
-        // Speed == 1.0: reset lazy resampler state if previously used
-        if self.speed_resampler.is_some() {
-            self.speed_resampler = None;
-            self.applied_speed = 1.0;
+        let settings = self.handle.snapshot().sanitized();
+        let target_speed = (settings.speed as f64).clamp(0.5, 2.0);
+        let speed_step = 1.0 / EFFECTS_SPEED_RAMP_FRAMES;
+        if (self.cur_speed - target_speed).abs() <= speed_step {
+            self.cur_speed = target_speed;
+        } else if self.cur_speed < target_speed {
+            self.cur_speed += speed_step;
+        } else {
+            self.cur_speed -= speed_step;
         }
 
-        let mut frame = self.pull_raw_frame()?;
-        self.apply_mono_and_balance(&mut frame, settings);
-        self.frame_buf = frame;
-        self.frame_len = self.frame_buf.len();
-        self.frame_pos = 1;
-        Some(self.frame_buf[0])
+        // Fast 1.0x pass-through when not actively interpolating
+        if !self.hist_ready && (self.cur_speed - 1.0).abs() <= 0.001 {
+            if !self.pull_processed_frame(settings) {
+                return None;
+            }
+            self.out_frame.copy_from_slice(&self.scratch_frame);
+            self.out_ch = 1;
+            return Some(self.out_frame[0]);
+        }
+
+        // Variable-speed cubic Hermite interpolation (0.5x..2.0x)
+        if !self.hist_ready && !self.prime_history(settings) {
+            return None;
+        }
+
+        let t = (self.frac_pos as f32).clamp(0.0, 1.0);
+        for ch in 0..self.channels {
+            self.out_frame[ch] = catmull_rom(
+                self.hist[0][ch],
+                self.hist[1][ch],
+                self.hist[2][ch],
+                self.hist[3][ch],
+                t,
+            );
+        }
+
+        self.frac_pos += self.cur_speed;
+        while self.frac_pos >= 1.0 {
+            self.frac_pos -= 1.0;
+            if !self.advance_history_one_frame(settings) {
+                // inner_exhausted is now true; allow current out_frame to emit, then end cleanly
+                break;
+            }
+        }
+
+        // Cleanly exit interpolation mode once speed returns to 1.0x near an integer frame boundary
+        if (self.cur_speed - 1.0).abs() <= 0.001
+            && (target_speed - 1.0).abs() <= 0.001
+            && self.frac_pos < 0.05
+        {
+            self.hist_ready = false;
+            self.frac_pos = 0.0;
+        }
+
+        self.out_ch = 1;
+        Some(self.out_frame[0])
     }
 }
 

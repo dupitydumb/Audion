@@ -1142,3 +1142,69 @@ FILE "album.wav" WAVE
     // Track 1 is 1.0 second = 44100 samples
     assert_eq!(decoded_samples, 44100, "CUE track 1 must stop cleanly at end_ms");
 }
+
+#[test]
+fn phase3_audio_effects_rapid_speed_changes_never_panic() {
+    use super::dsp::{AudioEffectsHandle, AudioEffectsSettings, AudioEffectsSource};
+
+    struct SineStereoSource {
+        frame: usize,
+        total_frames: usize,
+        sample_rate: NonZero<u32>,
+        ch: usize,
+    }
+    impl Iterator for SineStereoSource {
+        type Item = f32;
+        fn next(&mut self) -> Option<f32> {
+            if self.frame >= self.total_frames {
+                return None;
+            }
+            let phase = (self.frame as f32) * 0.05;
+            let val = if self.ch == 0 { phase.sin() * 0.5 } else { phase.cos() * 0.5 };
+            self.ch += 1;
+            if self.ch >= 2 {
+                self.ch = 0;
+                self.frame += 1;
+            }
+            Some(val)
+        }
+    }
+    impl rodio::Source for SineStereoSource {
+        fn current_span_len(&self) -> Option<usize> { None }
+        fn channels(&self) -> NonZero<u16> { NonZero::new(2).unwrap() }
+        fn sample_rate(&self) -> NonZero<u32> { self.sample_rate }
+        fn total_duration(&self) -> Option<Duration> { None }
+    }
+
+    let handle = AudioEffectsHandle::new(AudioEffectsSettings::default());
+    let mut src = AudioEffectsSource::new(
+        SineStereoSource {
+            frame: 0,
+            total_frames: 12_000,
+            sample_rate: NonZero::new(48_000).unwrap(),
+            ch: 0,
+        },
+        handle.clone(),
+    );
+
+    // Slam playback speed across extremes mid-stream (reproduces the rubato 3.0 ramp panic)
+    let speeds = [1.0f32, 2.0, 0.5, 1.75, 0.75, 1.25, 2.0, 0.5, 1.0, 1.5, 0.5, 1.0];
+    let mut produced = 0usize;
+    for (idx, &sp) in speeds.iter().enumerate() {
+        handle.update(AudioEffectsSettings {
+            speed: sp,
+            balance: if idx % 2 == 0 { -0.3 } else { 0.3 },
+            mono_downmix: idx % 3 == 0,
+        });
+        for _ in 0..800 {
+            match src.next() {
+                Some(s) => {
+                    assert!(s.is_finite(), "non-finite sample at speed {sp}: {s}");
+                    produced += 1;
+                }
+                None => break,
+            }
+        }
+    }
+    assert!(produced > 4_000, "expected continuous playback across speed changes, got {produced}");
+}
