@@ -244,25 +244,25 @@ fn is_windows_drive(s: &str) -> bool {
     if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
         return false;
     }
-    bytes.len() == 2 || bytes[2] == b'/' || bytes[2] == b'\'
+    bytes.len() == 2 || bytes[2] == b'/' || bytes[2] == b'\\'
 }
 
 fn parse_directory_path(raw_path: &str) -> ParsedFsPath {
     let mut cleaned = raw_path.trim().to_string();
-    if cleaned.starts_with("\\?\UNC\") || cleaned.starts_with("\\?\unc\") {
-        cleaned = format!("\\{}", &cleaned[8..]);
-    } else if cleaned.starts_with("\\?\") {
+    if cleaned.starts_with(r"\\?\UNC\") || cleaned.starts_with(r"\\?\unc\") {
+        cleaned = format!(r"\\{}", &cleaned[8..]);
+    } else if cleaned.starts_with(r"\\?\") {
         cleaned = cleaned[4..].to_string();
     }
 
-    let is_unc = cleaned.starts_with("\\") || cleaned.starts_with("//");
+    let is_unc = cleaned.starts_with(r"\\") || cleaned.starts_with("//");
     let is_win_drive = is_windows_drive(&cleaned);
-    let is_windows = is_unc || is_win_drive || cleaned.contains('\');
+    let is_windows = is_unc || is_win_drive || cleaned.contains('\\');
     let is_posix_absolute = !is_unc && !is_win_drive && cleaned.starts_with('/');
 
     let norm = if is_unc {
-        let stripped = cleaned.trim_start_matches(|c| c == '\' || c == '/');
-        let replaced = stripped.replace('\', "/");
+        let stripped = cleaned.trim_start_matches(|c| c == '\\' || c == '/');
+        let replaced = stripped.replace('\\', "/");
         let collapsed = replaced
             .split('/')
             .filter(|s| !s.is_empty())
@@ -270,7 +270,7 @@ fn parse_directory_path(raw_path: &str) -> ParsedFsPath {
             .join("/");
         format!("//{}", collapsed)
     } else {
-        let replaced = cleaned.replace('\', "/");
+        let replaced = cleaned.replace('\\', "/");
         let mut out = String::with_capacity(replaced.len());
         let mut prev_slash = false;
         for ch in replaced.chars() {
@@ -352,13 +352,13 @@ fn build_fs_path(segments: &[String], meta: &ParsedFsPath) -> String {
         for seg in &segments[1..] {
             all.push(seg.as_str());
         }
-        return format!("\\{}", all.join("\"));
+        return format!(r"\\{}", all.join(r"\"));
     }
     if meta.is_windows {
         if segments.len() == 1 && segments[0].len() == 2 && segments[0].ends_with(':') {
-            return format!("{}\", segments[0]);
+            return format!(r"{}\", segments[0]);
         }
-        return segments.join("\");
+        return segments.join(r"\");
     }
     if meta.is_posix_absolute {
         if segments.len() == 1 && segments[0] == "/" {
@@ -370,7 +370,7 @@ fn build_fs_path(segments: &[String], meta: &ParsedFsPath) -> String {
 }
 
 fn normalize_root_key_path(raw: &str) -> Option<String> {
-    let trimmed = raw.trim().trim_end_matches(|c| c == '/' || c == '\');
+    let trimmed = raw.trim().trim_end_matches(|c| c == '/' || c == '\\');
     if trimmed.is_empty() || is_uri_path(trimmed) {
         return None;
     }
