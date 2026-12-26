@@ -72,12 +72,13 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import PromptDialog from "$lib/components/PromptDialog.svelte";
   import LazyComponent from "$lib/components/common/LazyComponent.svelte";
-  import { showLoginModal } from "$lib/stores/sync";
+  import { showLoginModal, showUpgradeModal } from "$lib/stores/sync";
   const loadStatsForNerdsModal = () => import("$lib/components/StatsForNerdsModal.svelte");
   const loadSongCardModal = () => import("$lib/components/SongCardModal.svelte");
   const loadCollectionCardModal = () => import("$lib/components/CollectionCardModal.svelte");
   const loadEntityInfoModal = () => import("$lib/components/EntityInfoModal.svelte");
   const loadLoginModal = () => import("$lib/components/LoginModal.svelte");
+  const loadUpgradeModal = () => import("$lib/components/UpgradeModal.svelte");
   const loadSkinStudioModal = () => import("$lib/components/settings/SkinStudioModal.svelte");
   import ErrorBoundary from "$lib/components/ErrorBoundary.svelte";
   import TitleBar from "$lib/components/TitleBar.svelte";
@@ -559,6 +560,7 @@
 <SyncProgressOverlay />
 <TrialStatusStrip />
 {#if $showLoginModal}<LazyComponent cacheKey="LoginModal" loader={loadLoginModal} />{/if}
+{#if $showUpgradeModal}<LazyComponent cacheKey="UpgradeModal" loader={loadUpgradeModal} />{/if}
 {#if $isSkinStudioOpen}<LazyComponent cacheKey="SkinStudioModal" loader={loadSkinStudioModal} />{/if}
 
 {#if showMigrationBanner}

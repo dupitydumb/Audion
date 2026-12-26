@@ -6,20 +6,21 @@
         isOnTrial,
         isSupporter,
         isSyncing,
-        openSubscribePortal,
+        openUpgradeModal,
         syncStatus,
         trialDaysLeft,
     } from "$lib/stores/sync";
+    import { trackCount, playlists } from "$lib/stores/library";
     import { isMiniPlayer } from "$lib/stores/ui";
     import { isMobile } from "$lib/stores/mobile";
-    import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
     import { _ } from "svelte-i18n";
     import { fade, fly } from "svelte/transition";
 
     const DISMISS_KEY = "audion_sync_nudge_dismissed";
+    const VALUE_TRACK_MILESTONE = 100;
+    const VALUE_PLAYLIST_MILESTONE = 3;
 
-    let openingPortal = false;
     let dismissedKey: string | null = loadDismissedKey();
 
     function loadDismissedKey(): string | null {
@@ -39,16 +40,14 @@
         }
     }
 
-    async function handleUpgrade() {
-        if (openingPortal) return;
-        openingPortal = true;
-        try {
-            await openSubscribePortal();
-        } catch (err) {
-            addToast(String(err), "error");
-        } finally {
-            openingPortal = false;
-        }
+    function handleUpgrade() {
+        const context =
+            nudgeKind === "limit"
+                ? "limit"
+                : nudgeKind === "value"
+                  ? "value"
+                  : "trial";
+        openUpgradeModal(context);
     }
 
     $: isLimitError = Boolean(
@@ -60,6 +59,13 @@
         !$isSupporter &&
         $authState.trial_started_at !== null &&
         $trialDaysLeft === 0;
+    $: isPaidSupporter = $isSupporter && !$isOnTrial;
+    $: hasSyncedValueMilestone =
+        !isPaidSupporter &&
+        Boolean($syncStatus.last_sync_at) &&
+        !$syncStatus.last_error &&
+        ($trackCount >= VALUE_TRACK_MILESTONE ||
+            $playlists.length >= VALUE_PLAYLIST_MILESTONE);
 
     $: nudgeKind = (() => {
         if (!$isLoggedIn || $customServerStatus.connected || $isMiniPlayer) {
@@ -68,13 +74,16 @@
         if (!$isSupporter && isLimitError) return "limit";
         if (trialEndingSoon) return "ending";
         if (trialExpired) return "expired";
+        if (hasSyncedValueMilestone) return "value";
         return null;
     })();
 
     $: nudgeKey = nudgeKind
         ? nudgeKind === "ending"
             ? `ending:${$trialDaysLeft}`
-            : nudgeKind
+            : nudgeKind === "value"
+              ? "value:v1"
+              : nudgeKind
         : null;
 
     $: visible = Boolean(
@@ -97,10 +106,28 @@
                       default: `${$trialDaysLeft} days left in your cloud sync trial.`,
                   });
         }
+        if (nudgeKind === "value") {
+            return $_("syncNudge.valueMilestone", {
+                values: { tracks: $trackCount },
+                default: `${$trackCount} tracks synced in Audion Cloud — lock in unlimited sync from $2.49/mo.`,
+            });
+        }
         return $_("syncNudge.trialExpired", {
             default: "Your trial ended. Upgrade to keep unlimited cloud sync.",
         });
     })();
+
+    $: ctaLabel =
+        nudgeKind === "value"
+            ? $_("syncNudge.viewPlans", { default: "View Plans" })
+            : $_("settings.upgradeOnWeb", { default: "Upgrade" });
+
+    $: iconName =
+        nudgeKind === "value"
+            ? "sparkles"
+            : nudgeKind === "ending"
+              ? "clock"
+              : "alert-circle";
 </script>
 
 {#if visible && nudgeKey}
@@ -108,6 +135,7 @@
         class="trial-strip"
         class:mobile={$isMobile}
         class:is-warning={nudgeKind === "limit" || nudgeKind === "expired"}
+        class:is-value={nudgeKind === "value"}
         role="status"
         aria-live="polite"
         in:fly={{ y: 16, duration: 220 }}
@@ -115,19 +143,15 @@
     >
         <div class="trial-strip-card">
             <span class="trial-strip-icon" aria-hidden="true">
-                <Icon
-                    name={nudgeKind === "ending" ? "clock" : "alert-circle"}
-                    size={16}
-                />
+                <Icon name={iconName} size={16} />
             </span>
             <span class="trial-strip-message">{message}</span>
             <button
                 type="button"
                 class="trial-strip-cta"
-                disabled={openingPortal}
                 on:click={handleUpgrade}
             >
-                {$_("settings.upgradeOnWeb", { default: "Upgrade" })}
+                {ctaLabel}
             </button>
             <button
                 type="button"
@@ -161,7 +185,7 @@
         display: flex;
         align-items: center;
         gap: 10px;
-        max-width: 440px;
+        max-width: 460px;
         padding: 10px 10px 10px 12px;
         border-radius: var(--radius-lg, 12px);
         background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
@@ -176,6 +200,10 @@
         border-color: color-mix(in srgb, var(--accent-warning, #ffae42) 40%, var(--border-subtle));
     }
 
+    .trial-strip.is-value .trial-strip-card {
+        border-color: color-mix(in srgb, var(--accent-primary) 42%, var(--border-subtle));
+    }
+
     .trial-strip.mobile .trial-strip-card {
         max-width: none;
     }
@@ -186,6 +214,10 @@
         justify-content: center;
         color: var(--accent-warning, #ffae42);
         flex-shrink: 0;
+    }
+
+    .trial-strip.is-value .trial-strip-icon {
+        color: var(--accent-primary);
     }
 
     .trial-strip-message {
@@ -215,11 +247,6 @@
 
     .trial-strip-cta:hover {
         background: var(--accent-hover);
-    }
-
-    .trial-strip-cta:disabled {
-        opacity: 0.65;
-        cursor: wait;
     }
 
     .trial-strip-cta:focus-visible,

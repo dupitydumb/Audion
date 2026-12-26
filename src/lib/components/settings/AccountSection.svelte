@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
-  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, openSubscribePortal, refreshSupporterStatus, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
+  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, openUpgradeModal, refreshSupporterStatus, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
   import { audioGetCacheStats, audioClearCache, audioSetCacheLimit, type AudioCacheStats } from "$lib/api/tauri";
   import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
@@ -27,16 +27,8 @@
   let refreshingStatus = false;
   let openingPortal = false;
 
-  async function handleOpenSubscribePortal() {
-    if (openingPortal) return;
-    openingPortal = true;
-    try {
-      await openSubscribePortal();
-    } catch (err) {
-      addToast(String(err), "error");
-    } finally {
-      openingPortal = false;
-    }
+  function handleOpenSubscribePortal() {
+    openUpgradeModal($isOnTrial ? "trial" : "general");
   }
 
   async function handleRefreshSupporterStatus() {
@@ -274,7 +266,7 @@
               <div class="plan-strip-text">
                 <span class="plan-strip-title">
                   {#if $isOnTrial}
-                    {$_('settings.trialPlan', { default: '7-Day Free Trial' })} &middot; {$trialDaysLeft} {$_('settings.daysLeft', { default: 'days left' })}
+                    {$_('settings.trialPlan', { default: '14-Day Free Trial' })} &middot; {$trialDaysLeft} {$_('settings.daysLeft', { default: 'days left' })}
                   {:else if $isSupporter}
                     {$_('settings.proPlanTitle', { default: 'Audion Pro' })} &middot;
                     {#if $authState.supporter_until}
@@ -335,7 +327,7 @@
             </div>
             <div class="option-title-group" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--spacing-sm);">
               <h3 class="option-title">{$_('settings.cloudSync')}</h3>
-              <span class="pill-badge accent" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.cloudSyncBadge', { default: '7-Day Trial' })}</span>
+              <span class="pill-badge accent" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.cloudSyncBadge', { default: '14-Day Trial' })}</span>
             </div>
           </div>
           <p class="option-description">

@@ -397,7 +397,7 @@
                         <div class="trial-banner-compact">
                             <span class="trial-pill-tag">
                                 <Icon name="zap" size={11} />
-                                {$_('auth.cloudSyncBadge', { default: '7-Day Free Trial' })}
+                                {$_('auth.cloudSyncBadge', { default: '14-Day Free Trial' })}
                             </span>
                             <span class="trial-banner-note">
                                 {$_('auth.trialCompactDesc', { default: 'Included with Audion Cloud. No payment needed to start.' })}

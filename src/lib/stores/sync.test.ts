@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { get } from 'svelte/store';
 
 const mockInvoke = vi.fn();
+const mockOpenUrl = vi.fn<(url: string) => Promise<void>>(async () => {});
+
+vi.mock('@tauri-apps/plugin-opener', () => ({
+    openUrl: (url: string) => mockOpenUrl(url),
+}));
 
 vi.mock('@tauri-apps/api/core', () => ({
     invoke: (...args: unknown[]) => mockInvoke(...args),
@@ -174,5 +179,77 @@ describe('sync store durability', () => {
         await new Promise((r) => setTimeout(r, 0));
 
         expect(mockInvoke).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe('conversion funnel & 14-day trial window', () => {
+    beforeEach(() => {
+        mockInvoke.mockReset();
+        mockOpenUrl.mockReset();
+    });
+
+    afterEach(() => {
+        vi.resetModules();
+    });
+
+    it('recognizes a 14-day trial and computes remaining days accurately', async () => {
+        const { authState, isOnTrial, trialDaysLeft, TRIAL_DAYS } = await import('./sync');
+        expect(TRIAL_DAYS).toBe(14);
+        const now = Date.now();
+        const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+
+        authState.set({
+            is_logged_in: true,
+            user_id: 'u-trial',
+            email: 'trial@example.com',
+            name: 'Trial User',
+            avatar_url: null,
+            is_supporter: true,
+            supporter_until: now + fourteenDaysMs,
+            trial_started_at: now,
+        });
+
+        expect(get(isOnTrial)).toBe(true);
+        expect(get(trialDaysLeft)).toBe(14);
+    });
+
+    it('remains backwards-compatible with existing 7-day trials issued by the server', async () => {
+        const { authState, isOnTrial, trialDaysLeft } = await import('./sync');
+        const now = Date.now();
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+
+        authState.set({
+            is_logged_in: true,
+            user_id: 'u-legacy',
+            email: 'legacy@example.com',
+            name: 'Legacy Trial',
+            avatar_url: null,
+            is_supporter: true,
+            supporter_until: now + sevenDaysMs,
+            trial_started_at: now,
+        });
+
+        expect(get(isOnTrial)).toBe(true);
+        expect(get(trialDaysLeft)).toBe(7);
+    });
+
+    it('opens UpgradeModal with the requested context and appends billing cycle to subscribe portal URL', async () => {
+        const {
+            showUpgradeModal,
+            upgradeModalContext,
+            openUpgradeModal,
+            openSubscribePortal,
+        } = await import('./sync');
+
+        openUpgradeModal('value');
+        expect(get(showUpgradeModal)).toBe(true);
+        expect(get(upgradeModalContext)).toBe('value');
+
+        mockInvoke.mockResolvedValueOnce('https://api.audionplayer.com/subscribe?handoff=abc123');
+        await openSubscribePortal('annual');
+
+        expect(mockOpenUrl).toHaveBeenCalledWith(
+            'https://api.audionplayer.com/subscribe?handoff=abc123&plan=annual',
+        );
     });
 });

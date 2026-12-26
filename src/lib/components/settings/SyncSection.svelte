@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDurationMs as formatTime } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
-  import { syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openSubscribePortal } from "$lib/stores/sync";
+  import { syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openUpgradeModal } from "$lib/stores/sync";
   import { addToast } from "$lib/stores/toast";
   import { trackCount, playlists } from "$lib/stores/library";
   import { slide } from "svelte/transition";
@@ -14,16 +14,8 @@
 
   let openingPortal = false;
 
-  async function handleUpgradeClick() {
-    if (openingPortal) return;
-    openingPortal = true;
-    try {
-      await openSubscribePortal();
-    } catch (err) {
-      addToast(String(err), "error");
-    } finally {
-      openingPortal = false;
-    }
+  function handleUpgradeClick() {
+    openUpgradeModal(isLimitError ? "limit" : $isOnTrial ? "trial" : "general");
   }
 
   $: isUnlimitedTier = $isSupporter || $isOnTrial;

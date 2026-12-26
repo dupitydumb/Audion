@@ -7,11 +7,10 @@
         isSyncing,
         triggerSync,
         showLoginModal,
-        openSubscribePortal,
+        openUpgradeModal,
         customServerStatus,
     } from "$lib/stores/sync";
-    import { confirm } from "$lib/stores/dialogs";
-    import { isOnline } from "$lib/stores/network";
+        import { isOnline } from "$lib/stores/network";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
@@ -50,23 +49,7 @@
         if ($syncStatus.last_error) {
             const isLimitError = /limit exceeded/i.test($syncStatus.last_error);
             if (isLimitError && !$isSupporter && !$customServerStatus.connected) {
-                const shouldUpgrade = await confirm(
-                    $_("settings.limitExceededDesc", {
-                        default: "Your free cloud sync plan is limited to 100 tracks and 3 playlists. Upgrade on the web to keep syncing across devices.",
-                    }),
-                    {
-                        title: $_("settings.limitExceeded", { default: "Sync Limit Reached" }),
-                        confirmLabel: $_("settings.upgradeOnWeb", { default: "Upgrade on Web" }),
-                        cancelLabel: $_("common.close", { default: "Close" }),
-                    },
-                );
-                if (shouldUpgrade) {
-                    try {
-                        await openSubscribePortal();
-                    } catch (err) {
-                        addToast(String(err), "error");
-                    }
-                }
+                openUpgradeModal("limit");
                 return;
             }
             addToast(

@@ -10,7 +10,7 @@
   import SettingToggle from "./SettingToggle.svelte";
   import { exportLogFile } from "$lib/api/tauri";
   import { formatAppVersionLabel } from "$lib/version";
-  import { openSubscribePortal } from "$lib/stores/sync";
+  import { openUpgradeModal } from "$lib/stores/sync";
   import { resetAllHints } from "$lib/stores/onboarding";
   import { addToast } from "$lib/stores/toast";
 
@@ -28,16 +28,8 @@
   let openingSupportPortal = false;
   let copiedVersion = false;
 
-  async function handleOpenSupportPortal() {
-    if (openingSupportPortal) return;
-    openingSupportPortal = true;
-    try {
-      await openSubscribePortal();
-    } catch (err) {
-      addToast(String(err), "error");
-    } finally {
-      openingSupportPortal = false;
-    }
+  function handleOpenSupportPortal() {
+    openUpgradeModal("general");
   }
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   onDestroy(() => {

@@ -76,10 +76,37 @@ const defaultSyncProgress: SyncProgress = {
 export const authState = writable<AuthState>(defaultAuthState);
 export const syncStatus = writable<SyncStatus>(defaultSyncStatus);
 export const syncProgress = writable<SyncProgress>(defaultSyncProgress);
+export type BillingCycle = 'annual' | 'monthly';
+export type UpgradeModalContext = 'general' | 'trial' | 'limit' | 'value';
+
 export const showLoginModal = writable<boolean>(false);
 export const loginModalMode = writable<'oauth' | 'custom_server'>('oauth');
+export const showUpgradeModal = writable<boolean>(false);
+export const upgradeModalContext = writable<UpgradeModalContext>('general');
 
-const TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
+export function openUpgradeModal(context: UpgradeModalContext = 'general'): void {
+    upgradeModalContext.set(context);
+    showUpgradeModal.set(true);
+}
+
+export const TRIAL_DAYS = 14;
+const TRIAL_MS = TRIAL_DAYS * 24 * 60 * 60 * 1000;
+const LEGACY_TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function resolveTrialExpiry(auth: AuthState): number | null {
+    if (!auth.trial_started_at) return null;
+    const targetExpiry = auth.trial_started_at + TRIAL_MS;
+    const legacyExpiry = auth.trial_started_at + LEGACY_TRIAL_MS;
+    if (auth.supporter_until !== null) {
+        if (
+            Math.abs(auth.supporter_until - targetExpiry) < 60_000 ||
+            Math.abs(auth.supporter_until - legacyExpiry) < 60_000
+        ) {
+            return auth.supporter_until;
+        }
+    }
+    return targetExpiry;
+}
 
 // Periodic clock store (ticks every minute) so trial status and countdown re-evaluate reactively mid-session
 const clockTime = readable(Date.now(), (set) => {
@@ -90,22 +117,23 @@ const clockTime = readable(Date.now(), (set) => {
 /** true when user is on a free trial (not a paid supporter and not expired) */
 export const isOnTrial = derived([authState, clockTime], ([$auth, $now]) => {
     if (!$auth.trial_started_at || !$auth.is_supporter) return false;
-    // They're a supporter — if supporterUntil matches the trial window, it's a trial
-    const trialExpiry = $auth.trial_started_at + TRIAL_MS;
+    // They're a supporter — if supporterUntil matches either the 14-day or legacy 7-day trial window, it's a trial
+    const trialExpiry = resolveTrialExpiry($auth);
     return (
+        trialExpiry !== null &&
         $auth.supporter_until !== null &&
         trialExpiry > $now &&
         Math.abs($auth.supporter_until - trialExpiry) < 60_000
     );
 });
 
-/** Days remaining in trial (0–7). -1 if not on trial. */
+/** Days remaining in trial (0–14). -1 if not on trial. */
 export const trialDaysLeft = derived([authState, clockTime], ([$auth, $now]) => {
-    if (!$auth.trial_started_at) return -1;
-    const trialExpiry = $auth.trial_started_at + TRIAL_MS;
+    const trialExpiry = resolveTrialExpiry($auth);
+    if (trialExpiry === null) return -1;
     const msLeft = trialExpiry - $now;
     if (msLeft <= 0) return 0;
-    return Math.ceil(msLeft / (24 * 60 * 60 * 1000));
+    return Math.min(TRIAL_DAYS, Math.ceil(msLeft / (24 * 60 * 60 * 1000)));
 });
 
 export interface CustomServerStatus {
@@ -1012,10 +1040,19 @@ export async function deleteAccount(): Promise<void> {
  * Open the hosted Audion web support/subscription portal in the system browser.
  * When signed in, mints a short-lived single-use handoff link so the user arrives signed in.
  */
-export async function openSubscribePortal(): Promise<void> {
+export async function openSubscribePortal(billingCycle?: BillingCycle): Promise<void> {
     let url = 'https://api.audionplayer.com/subscribe';
     if (isTauri()) {
         url = await invoke<string>('sync_get_subscribe_url');
+    }
+    if (billingCycle) {
+        try {
+            const parsed = new URL(url);
+            parsed.searchParams.set('plan', billingCycle);
+            url = parsed.toString();
+        } catch {
+            // Keep original URL if non-standard
+        }
     }
     const { openUrl } = await import('@tauri-apps/plugin-opener');
     await openUrl(url);
