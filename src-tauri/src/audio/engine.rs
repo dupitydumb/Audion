@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use std::num::NonZero;
 use crossbeam::channel::{unbounded, Receiver, Sender};
 
-use super::dsp::{AudioEffectsHandle, AudioEffectsSettings, AudioEffectsSource, EqSettings, LIMITER_ENABLED_DEFAULT};
+use super::dsp::{AudioEffectsHandle, AudioEffectsSettings, AudioEffectsSource, EqSettings, VolumeSource, LIMITER_ENABLED_DEFAULT};
 use super::mod_types::{AudioEvent, AudioTelemetry, DeviceList, AudioDeviceInfo, ExclusiveStatus};
 use super::output::{self, OutputSink};
 use super::sources::{ClockAdvancingSource, EqSource, LimiterSource};
@@ -614,13 +614,15 @@ impl AudioEngine {
         // exactly once per pull
         let clocked_src = ClockAdvancingSource::new(gated_mixer_output, Arc::clone(&gated_clock));
         if exclusive_active || rate_match_active {
-            // no EQ, no audio effects, no limiter, no resampling: the chain goes straight to the sink
-            attach_chain(&output, clocked_src)?;
+            // no EQ, no audio effects, no limiter, no resampling: VolumeSource bypasses bit-perfectly at 1.0
+            let vol_src = VolumeSource::new(clocked_src, Arc::clone(&volume_atomic));
+            attach_chain(&output, vol_src)?;
         } else {
             let fx_src = AudioEffectsSource::new(clocked_src, audio_effects.clone());
             let eq_src = EqSource::new(fx_src, eq_settings, eq_rx);
             let limited_src = LimiterSource::new(eq_src, Arc::clone(&limiter_enabled));
-            attach_chain(&output, limited_src)?;
+            let vol_src = VolumeSource::new(limited_src, Arc::clone(&volume_atomic));
+            attach_chain(&output, vol_src)?;
         }
 
         Ok((
@@ -725,7 +727,8 @@ impl AudioEngine {
             path: path.to_string(),
             replay_gain_db,
             generation,
-            volume: Arc::clone(&self.volume_atomic),
+            // Master volume is applied post-ring-buffer in VolumeSource for instant response
+            volume: Arc::new(AtomicU32::new(1.0f32.to_bits())),
             replay_gain_enabled,
             skip_silence_enabled: Arc::clone(&self.skip_silence_enabled),
             automix_enabled,

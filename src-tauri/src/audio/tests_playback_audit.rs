@@ -1208,3 +1208,44 @@ fn phase3_audio_effects_rapid_speed_changes_never_panic() {
     }
     assert!(produced > 4_000, "expected continuous playback across speed changes, got {produced}");
 }
+
+
+#[test]
+fn phase3_volume_source_applies_immediately_and_bypasses_unity() {
+    use super::dsp::VolumeSource;
+
+    let vol_atomic = Arc::new(AtomicU32::new(1.0f32.to_bits()));
+    let inner = ConstSource {
+        val: 0.8,
+        remaining: 600,
+        channels: NonZero::new(2).unwrap(),
+        sample_rate: NonZero::new(48_000).unwrap(),
+    };
+    let mut src = VolumeSource::new(inner, Arc::clone(&vol_atomic));
+
+    // At 1.0 volume, bit-perfect unity bypass returns the exact input sample
+    for _ in 0..20 {
+        assert_eq!(src.next().unwrap().to_bits(), 0.8f32.to_bits());
+    }
+
+    // Drop volume to 0.25 mid-stream: must settle within 64 frames (128 stereo samples)
+    vol_atomic.store(0.25f32.to_bits(), Ordering::Relaxed);
+    for _ in 0..128 {
+        let s = src.next().unwrap();
+        assert!(s.is_finite());
+    }
+    for _ in 0..20 {
+        let s = src.next().unwrap();
+        assert!((s - 0.2).abs() < 1e-4, "expected ~0.2 after ramp, got {s}");
+    }
+
+    // Mute to 0.0 mid-stream: must reach 0.0 within 64 frames
+    vol_atomic.store(0.0f32.to_bits(), Ordering::Relaxed);
+    for _ in 0..128 {
+        let _ = src.next().unwrap();
+    }
+    for _ in 0..20 {
+        let s = src.next().unwrap();
+        assert!(s.abs() < 1e-6, "expected silence after mute ramp, got {s}");
+    }
+}

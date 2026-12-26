@@ -449,6 +449,91 @@ impl<S: rodio::Source<Item = f32>> rodio::Source for AudioEffectsSource<S> {
     }
 }
 
+const VOLUME_RAMP_FRAMES: f32 = 64.0;
+
+/// Real-time, zero-allocation master volume stage placed at the end of the
+/// output chain (after `BufferedAudioSource`'s 3-second ring buffer) so volume
+/// changes take effect immediately (~hardware buffer latency) with click-free
+/// 64-frame smoothing and bit-perfect unity bypass when volume == 1.0.
+pub struct VolumeSource<S: rodio::Source<Item = f32>> {
+    inner: S,
+    volume: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    channels: usize,
+    ch_idx: usize,
+    cur_gain: f32,
+    target_gain: f32,
+}
+
+impl<S: rodio::Source<Item = f32>> VolumeSource<S> {
+    pub fn new(inner: S, volume: std::sync::Arc<std::sync::atomic::AtomicU32>) -> Self {
+        let channels = (inner.channels().get() as usize).max(1);
+        let init = Self::load_clamped(&volume);
+        Self {
+            inner,
+            volume,
+            channels,
+            ch_idx: 0,
+            cur_gain: init,
+            target_gain: init,
+        }
+    }
+
+    #[inline]
+    fn load_clamped(atom: &std::sync::atomic::AtomicU32) -> f32 {
+        let v = f32::from_bits(atom.load(std::sync::atomic::Ordering::Relaxed));
+        if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 }
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> Iterator for VolumeSource<S> {
+    type Item = f32;
+
+    #[inline]
+    fn next(&mut self) -> Option<f32> {
+        let sample = self.inner.next()?;
+        if self.ch_idx == 0 {
+            let ch_now = (self.inner.channels().get() as usize).max(1);
+            if ch_now != self.channels {
+                self.channels = ch_now;
+            }
+            self.target_gain = Self::load_clamped(&self.volume);
+            let step = 1.0 / VOLUME_RAMP_FRAMES;
+            let diff = self.target_gain - self.cur_gain;
+            if diff.abs() <= step {
+                self.cur_gain = self.target_gain;
+            } else if diff > 0.0 {
+                self.cur_gain += step;
+            } else {
+                self.cur_gain -= step;
+            }
+        }
+        self.ch_idx += 1;
+        if self.ch_idx >= self.channels {
+            self.ch_idx = 0;
+        }
+        // Bit-perfect unity bypass for exclusive/rate-match mode at 100% volume
+        if (self.cur_gain - 1.0).abs() <= 1e-6 && (self.target_gain - 1.0).abs() <= 1e-6 {
+            return Some(sample);
+        }
+        Some(sample * self.cur_gain)
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> rodio::Source for VolumeSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+    fn channels(&self) -> NonZero<u16> {
+        self.inner.channels()
+    }
+    fn sample_rate(&self) -> NonZero<u32> {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        self.inner.total_duration()
+    }
+}
+
 pub fn db_to_linear(db: f32) -> f32 {
     if !db.is_finite() {
         return 1.0;
