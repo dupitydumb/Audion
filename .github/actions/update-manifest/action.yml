@@ -20,6 +20,10 @@ inputs:
   github_token:
     description: 'Token for gh CLI'
     required: true
+  upload:
+    description: 'Upload latest.json to GitHub Release immediately (set false when batching multiple platforms)'
+    required: false
+    default: 'true'
 
 runs:
   using: 'composite'
@@ -29,16 +33,20 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github_token }}
         GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag_name }}
+        VER: ${{ inputs.version }}
+        SIG_PATH: ${{ inputs.sig_path }}
+        ARTIFACT_URL: ${{ inputs.artifact_url }}
+        PLATFORM_KEY: ${{ inputs.platform_key }}
+        DO_UPLOAD: ${{ inputs.upload }}
       run: |
-        set -e
-        TAG="${{ inputs.tag_name }}"
-        VER="${{ inputs.version }}"
-        SIG=$(cat "${{ inputs.sig_path }}")
-        URL="${{ inputs.artifact_url }}"
+        set -euo pipefail
+        SIG="$(cat "$SIG_PATH")"
 
-        # Pull down whatever manifest currently exists on the release, if any.
-        rm -f latest.json
-        gh release download "$TAG" --pattern latest.json --dir . --clobber 2>/dev/null || true
+        # Pull down whatever manifest currently exists on the release if not yet local.
+        if [ ! -f latest.json ]; then
+          gh release download "$TAG" --pattern latest.json --dir . --clobber 2>/dev/null || true
+        fi
 
         if [ ! -f latest.json ]; then
           NOTES=$(jq -Rs . < releasenote.md 2>/dev/null || echo '""')
@@ -49,13 +57,15 @@ runs:
 
         # Fold in this platform's signature/url for every key it applies to
         # (macOS needs both darwin-x86_64 and darwin-aarch64 pointed at the same universal binary).
-        IFS=',' read -ra KEYS <<< "${{ inputs.platform_key }}"
+        IFS=',' read -ra KEYS <<< "$PLATFORM_KEY"
         for KEY in "${KEYS[@]}"; do
-          jq --arg key "$KEY" --arg sig "$SIG" --arg url "$URL" \
+          jq --arg key "$KEY" --arg sig "$SIG" --arg url "$ARTIFACT_URL" \
             '.platforms[$key] = {signature: $sig, url: $url}' latest.json > tmp.json && mv tmp.json latest.json
         done
 
-        echo "--- latest.json after merging ${{ inputs.platform_key }} ---"
+        echo "--- latest.json after merging ${PLATFORM_KEY} ---"
         cat latest.json
 
-        gh release upload "$TAG" latest.json --clobber --repo "$GH_REPO"
+        if [ "$DO_UPLOAD" = "true" ]; then
+          gh release upload "$TAG" latest.json --clobber --repo "$GH_REPO"
+        fi

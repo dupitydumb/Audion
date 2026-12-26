@@ -1,5 +1,6 @@
-# PR Checks — Catch platform-specific build failures BEFORE merge
+# PR Checks — Catch platform-specific build, lint, and test failures BEFORE merge
 name: PR Checks
+
 on:
   workflow_dispatch:
   pull_request:
@@ -7,80 +8,117 @@ on:
     paths:
       - 'src-tauri/**'
       - '.github/workflows/**'
+      - '.github/actions/**'
+      - 'scripts/**'
       - 'src/**'
       - 'package.json'
       - 'package-lock.json'
+      - 'vite.config.*'
+      - 'svelte.config.*'
+      - 'tsconfig.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Linux compilation & type check — catches Rust type errors, target-specific
-  # integration regressions, and Svelte frontend breakages BEFORE merge
+  # Linux compilation, lint, build & tests — catches Rust/Svelte regressions
   # ---------------------------------------------------------------------------
   linux-pr-check:
-    name: Linux Build & Type Check
+    name: Linux Build, Lint & Tests
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node, Rust, cache, and Linux deps
         uses: ./.github/actions/setup
         with:
           platform: linux
+          rust_components: rustfmt,clippy
+          cache_key: pr-linux
 
       - name: Frontend Check (Svelte & TypeScript)
         run: npm run check
 
-      - name: Cargo Check for Linux Target
-        run: cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
+      - name: Frontend Unit Tests (Vitest)
+        run: npm test
 
-      - name: Run Rust Unit Tests
+      - name: Frontend Production Build (Vite)
+        run: npm run build
+
+      - name: Rust Formatting Check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Rust Clippy Lint
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu -- -D warnings
+
+      - name: Run Rust Unit Tests (Linux)
         run: cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-unknown-linux-gnu
 
   # ---------------------------------------------------------------------------
-  # Windows & macOS compilation — catches platform-specific Rust errors BEFORE merge
+  # Windows & macOS compilation + Rust unit tests (WASAPI / CoreAudio coverage)
   # ---------------------------------------------------------------------------
   windows-pr-check:
-    name: Windows Cargo Check
-    runs-on: windows-latest
+    name: Windows Cargo Check & Test
+    runs-on: windows-2022
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node, Rust, and cache
         uses: ./.github/actions/setup
         with:
           platform: windows
           cache_key: pr-windows
+          skip_npm: 'true'
 
-      - name: Cargo Check (Windows)
-        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - name: Cargo Check & Unit Tests (Windows)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
   macos-pr-check:
-    name: macOS Cargo Check
-    runs-on: macos-latest
+    name: macOS Cargo Check & Test
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node, Rust, and cache
         uses: ./.github/actions/setup
         with:
           platform: macos
           cache_key: pr-macos
+          skip_npm: 'true'
 
-      - name: Cargo Check (macOS)
-        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - name: Cargo Check & Unit Tests (macOS)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
   # ---------------------------------------------------------------------------
   # Android Kotlin compilation — catches type errors, name shadowing, and
-  # Gradle config issues without needing a full Android build
+  # Gradle config issues with cached Rust & tauri-cli
   # ---------------------------------------------------------------------------
   android-kotlin-check:
-    runs-on: ubuntu-latest
+    name: Android Kotlin Compile Check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -93,41 +131,44 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+      - name: Setup Node, Rust, and cache
+        uses: ./.github/actions/setup
         with:
-          node-version: 24
-          cache: 'npm'
+          platform: android
+          rust_targets: aarch64-linux-android
+          cache_key: pr-android-kotlin
 
-      - name: Install dependencies (npm)
-        run: npm install
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Gradle
+        uses: actions/cache@v6
         with:
-          toolchain: "1.90.0"
-          targets: aarch64-linux-android
-      - name: Fetch Rust dependencies (needed for Android library sources)
-        run: cargo fetch --manifest-path src-tauri/Cargo.toml
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('src-tauri/gen/android/**/*.gradle*', 'src-tauri/gen/android/**/gradle-wrapper.properties', 'src-tauri/gen/android/buildSrc/**') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Cache tauri-cli
+        id: tauri-cli-cache
         uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/tauri
-          key: tauri-cli-2.11.0
+          key: tauri-cli-${{ runner.os }}-2.11.0
 
       - name: Install tauri-cli
+        if: steps.tauri-cli-cache.outputs.cache-hit != 'true'
         run: cargo install tauri-cli --version 2.11.0 --locked
 
       - name: Install Android SDK Platform 36
         run: |
-          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager "platforms;android-36"
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
 
       - name: Initialize Android project
         run: npm run tauri android init
 
       - name: Verify MainActivity.kt exists
         run: test -f src-tauri/gen/android/app/src/main/java/com/audionplayer/audion/MainActivity.kt
+
       - name: Dummy key.properties (no real keystore needed for a Kotlin-only compile check)
         run: |
           cat > src-tauri/gen/android/key.properties << 'EOF'
@@ -136,11 +177,14 @@ jobs:
           storeFile=dummy.jks
           storePassword=dummy
           EOF
+
       - name: Generate Android build files (writes tauri.settings.gradle, needed by settings.gradle)
         run: cargo tauri android build --debug --target aarch64 --ci
         continue-on-error: true
+
       - name: Verify tauri.settings.gradle was generated
         run: test -f src-tauri/gen/android/tauri.settings.gradle
+
       - name: Compile Kotlin (debug)
         run: |
           cd src-tauri/gen/android

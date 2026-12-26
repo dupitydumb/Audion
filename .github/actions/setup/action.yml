@@ -12,6 +12,15 @@ inputs:
     description: 'Extra Rust cache key, so parallel matrix legs of the same job do not share one cache'
     required: false
     default: ''
+  rust_components:
+    description: 'Additional Rust components to install (comma-separated, e.g. rustfmt,clippy)'
+    required: false
+    default: ''
+  skip_npm:
+    description: 'Skip npm ci when frontend is already built or not needed'
+    required: false
+    default: 'false'
+
 runs:
   using: 'composite'
   steps:
@@ -26,6 +35,7 @@ runs:
       with:
         toolchain: "1.90.0"
         targets: ${{ inputs.rust_targets }}
+        components: ${{ inputs.rust_components }}
 
     - name: Rust cache
       uses: swatinem/rust-cache@v2
@@ -33,11 +43,12 @@ runs:
         workspaces: './src-tauri -> target'
         key: ${{ inputs.cache_key }}
 
-    - name: Install dependencies (npm)
+    - name: Install dependencies (npm ci)
+      if: inputs.skip_npm != 'true'
       shell: bash
-      run: npm install
+      run: npm ci
 
-    - name: Install Linux system dependencies (if on Linux)
+    - name: Install Linux system dependencies and fast linker (if on Linux)
       if: runner.os == 'Linux' && inputs.platform == 'linux'
       shell: bash
       run: |
@@ -69,6 +80,18 @@ runs:
           sudo apt-get install -y libayatana-appindicator3-dev
         else
           sudo apt-get install -y libappindicator3-dev
+        fi
+
+        # Use mold or lld for faster Rust linking when available
+        if apt-cache show mold >/dev/null 2>&1 && sudo apt-get install -y mold; then
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get install -y clang
+          fi
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+        elif apt-cache show lld >/dev/null 2>&1 && sudo apt-get install -y lld clang; then
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
         fi
 
     - name: Configure Linux headless display environment (if on Linux)

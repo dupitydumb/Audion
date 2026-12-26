@@ -1,0 +1,70 @@
+name: 'Upload to Cloudflare R2'
+description: 'Upload matching build artifacts to Cloudflare R2 via aws s3 cp'
+
+inputs:
+  files:
+    description: 'Newline-separated list of file paths or globs to upload'
+    required: true
+  r2_folder:
+    description: 'Top-level R2 folder (e.g. releases, beta)'
+    required: true
+  version:
+    description: 'Version folder name under r2_folder'
+    required: true
+  r2_endpoint:
+    description: 'Cloudflare R2 S3-compatible endpoint URL'
+    required: false
+    default: 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com'
+  r2_bucket:
+    description: 'Cloudflare R2 bucket name'
+    required: false
+    default: 'audion'
+  aws_access_key_id:
+    description: 'Cloudflare R2 access key ID'
+    required: true
+  aws_secret_access_key:
+    description: 'Cloudflare R2 secret access key'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Upload files to Cloudflare R2
+      shell: bash
+      env:
+        AWS_ACCESS_KEY_ID: ${{ inputs.aws_access_key_id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.aws_secret_access_key }}
+        AWS_DEFAULT_REGION: auto
+        R2_ENDPOINT: ${{ inputs.r2_endpoint }}
+        R2_BUCKET: ${{ inputs.r2_bucket }}
+        R2_FOLDER: ${{ inputs.r2_folder }}
+        VER: ${{ inputs.version }}
+        FILES_LIST: ${{ inputs.files }}
+      run: |
+        set -euo pipefail
+        if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+          echo "::error::Missing R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY repository secrets"
+          exit 1
+        fi
+
+        UPLOADED=0
+        while IFS= read -r pattern; do
+          pattern="$(echo "$pattern" | xargs)"
+          [ -z "$pattern" ] && continue
+          shopt -s nullglob
+          for f in $pattern; do
+            [ -f "$f" ] || continue
+            NAME="$(basename "$f")"
+            aws s3 cp "$f" "s3://${R2_BUCKET}/${R2_FOLDER}/${VER}/${NAME}" \
+              --endpoint-url "$R2_ENDPOINT" \
+              --no-progress
+            echo "Uploaded to R2: ${R2_FOLDER}/${VER}/${NAME}"
+            UPLOADED=$((UPLOADED + 1))
+          done
+          shopt -u nullglob
+        done <<< "$FILES_LIST"
+
+        if [ "$UPLOADED" -eq 0 ]; then
+          echo "::error::No files matched for R2 upload"
+          exit 1
+        fi

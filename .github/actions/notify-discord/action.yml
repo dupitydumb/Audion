@@ -1,0 +1,77 @@
+name: 'Notify Discord'
+description: 'Send a structured release build notification embed to Discord'
+
+inputs:
+  webhook_url:
+    description: 'Discord webhook URL (no-op if empty)'
+    required: false
+    default: ''
+  title:
+    description: 'Embed title'
+    required: true
+  description:
+    description: 'Embed description'
+    required: true
+  color:
+    description: 'Decimal embed color'
+    required: false
+    default: '1947988'
+  release_url:
+    description: 'URL to the GitHub Release'
+    required: true
+  footer:
+    description: 'Embed footer text'
+    required: false
+    default: 'Audion Build System'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Send Discord embed
+      shell: bash
+      env:
+        DISCORD_WEBHOOK_URL: ${{ inputs.webhook_url }}
+        EMBED_TITLE: ${{ inputs.title }}
+        EMBED_DESC: ${{ inputs.description }}
+        EMBED_COLOR: ${{ inputs.color }}
+        RELEASE_URL: ${{ inputs.release_url }}
+        EMBED_FOOTER: ${{ inputs.footer }}
+      run: |
+        set -euo pipefail
+        if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+          exit 0
+        fi
+        python3 - <<'PY'
+        import json, os, urllib.request
+
+        url = os.environ["DISCORD_WEBHOOK_URL"]
+        release_url = os.environ["RELEASE_URL"]
+        payload = {
+            "embeds": [{
+                "title": os.environ["EMBED_TITLE"],
+                "description": os.environ["EMBED_DESC"],
+                "color": int(os.environ.get("EMBED_COLOR", "1947988")),
+                "url": release_url,
+                "footer": {"text": os.environ.get("EMBED_FOOTER", "Audion Build System")},
+            }],
+            "components": [{
+                "type": 1,
+                "components": [{
+                    "type": 2,
+                    "style": 5,
+                    "label": "View Release",
+                    "url": release_url,
+                    "emoji": {"name": "📦"},
+                }],
+            }],
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "Audion-CI/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status >= 400:
+                raise SystemExit(f"Discord webhook failed with HTTP {resp.status}")
+        PY
