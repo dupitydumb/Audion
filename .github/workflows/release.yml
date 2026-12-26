@@ -166,7 +166,7 @@ jobs:
 
       - name: Create Draft GitHub Release (hotfix updates existing release)
         if: steps.info.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ steps.info.outputs.tag_name }}
           name: ${{ steps.info.outputs.tag_name }}
@@ -257,7 +257,7 @@ jobs:
 
       - name: Upload to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ needs.create-release.outputs.tag_name }}
           overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
@@ -371,7 +371,7 @@ jobs:
 
       - name: Upload to GitHub Release (draft)
         if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ needs.create-release.outputs.tag_name }}
           overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
@@ -467,7 +467,7 @@ jobs:
 
       - name: Upload Flatpak to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ needs.create-release.outputs.tag_name }}
           overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
@@ -536,7 +536,7 @@ jobs:
 
       - name: Upload to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ needs.create-release.outputs.tag_name }}
           overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
@@ -941,7 +941,7 @@ jobs:
 
       - name: Upload Android artifacts to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ needs.create-release.outputs.tag_name }}
           overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
@@ -1004,7 +1004,7 @@ jobs:
 
       - name: Upload iOS IPA to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
+        uses: softprops/action-gh-release@v3.1.0
         with:
           tag_name: ${{ needs.create-release.outputs.tag_name }}
           overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
