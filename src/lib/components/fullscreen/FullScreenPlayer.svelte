@@ -1850,9 +1850,9 @@
   .mobile-player-container .backdrop-layer {
     background: linear-gradient(
       to bottom,
-      rgba(8, 8, 10, 0.12) 0%,
-      rgba(8, 8, 10, 0.28) 55%,
-      rgba(8, 8, 10, 0.54) 100%
+      rgba(8, 8, 10, 0.08) 0%,
+      rgba(8, 8, 10, 0.20) 52%,
+      rgba(8, 8, 10, 0.46) 100%
     );
   }
 

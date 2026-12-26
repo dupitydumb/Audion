@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { isMobilePlatform } from "$lib/stores/mobile";
+  import { isMobilePlatform } from "$lib/stores/mobile";
   import { onMount, onDestroy } from "svelte";
   import { meshColors } from "$lib/stores/palette";
   import { meshSettings } from "$lib/stores/meshSettings";
@@ -8,22 +8,42 @@
 
   export let lite = false; // pass true for reduced-effects / low-power path
 
-  let canvas: HTMLCanvasElement;
-  let worker: Worker;
-  let unsubColors: () => void;
-  let unsubSettings: () => void;
-  let unsubPlaying: () => void;
+  let canvas: HTMLCanvasElement | null = null;
+  let worker: Worker | null = null;
+  let unsubColors: (() => void) | null = null;
+  let unsubSettings: (() => void) | null = null;
+  let unsubPlaying: (() => void) | null = null;
+  let unsubHidden: (() => void) | null = null;
+  let handleVisibility: (() => void) | null = null;
+  let mounted = false;
   let initialized = false;
   let fallbackTriggered = false;
+  let isDocHidden = typeof document !== "undefined" ? document.hidden : false;
 
-  $: effectiveLite = lite || fallbackTriggered;
+  // Use GPU-composited multi-orb renderer on mobile, lite mode, or when OffscreenCanvas/Worker fails.
+  $: useGpuOrbs = $isMobilePlatform || lite || fallbackTriggered;
 
-  onMount(() => {
-    if (effectiveLite) return; // skip worker/canvas entirely on lite path
+  function teardownWorker() {
+    unsubColors?.();
+    unsubSettings?.();
+    unsubPlaying?.();
+    unsubColors = null;
+    unsubSettings = null;
+    unsubPlaying = null;
+    if (worker) {
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      worker.terminate();
+      worker = null;
+    }
+    initialized = false;
+  }
+
+  function initWorker(canvasEl: HTMLCanvasElement) {
+    if (initialized || useGpuOrbs) return;
 
     if (
-      !canvas ||
-      typeof canvas.transferControlToOffscreen !== "function" ||
+      typeof canvasEl.transferControlToOffscreen !== "function" ||
       typeof Worker === "undefined"
     ) {
       fallbackTriggered = true;
@@ -31,16 +51,25 @@
     }
 
     try {
-      worker = new Worker(new URL("./mesh-worker.ts", import.meta.url), {
+      const nextWorker = new Worker(new URL("./mesh-worker.ts", import.meta.url), {
         type: "module",
       });
 
-      const offscreen = canvas.transferControlToOffscreen();
+      nextWorker.onerror = () => {
+        teardownWorker();
+        fallbackTriggered = true;
+      };
+      nextWorker.onmessageerror = () => {
+        teardownWorker();
+        fallbackTriggered = true;
+      };
+
+      const offscreen = canvasEl.transferControlToOffscreen();
       const s = $meshSettings;
-      worker.postMessage(
+      nextWorker.postMessage(
         {
           type: "init",
-          maxFps: $isMobilePlatform ? (lite ? 12 : 15) : 20,
+          maxFps: 20,
           canvas: offscreen,
           colors: $meshColors,
           speed: s.speed,
@@ -48,22 +77,26 @@
           enabled: s.enabled,
           spread: s.spread,
           sharpness: s.sharpness,
+          playing: $isPlaying,
+          visible: !isDocHidden && !$isWindowHidden,
         },
         [offscreen],
       );
+
+      worker = nextWorker;
       initialized = true;
     } catch {
-      worker?.terminate();
+      teardownWorker();
       fallbackTriggered = true;
       return;
     }
 
     unsubColors = meshColors.subscribe((colors) => {
-      worker.postMessage({ type: "colors", colors });
+      worker?.postMessage({ type: "colors", colors });
     });
 
     unsubSettings = meshSettings.subscribe((settings) => {
-      if (!initialized) return;
+      if (!initialized || !worker) return;
       worker.postMessage({
         type: "settings",
         speed: settings.speed,
@@ -75,13 +108,22 @@
     });
 
     unsubPlaying = isPlaying.subscribe((playing) => {
-      if (!initialized) return;
+      if (!initialized || !worker) return;
       worker.postMessage({ type: "playback", playing });
     });
+  }
+
+  onMount(() => {
+    mounted = true;
 
     handleVisibility = () => {
-      if (!initialized || !worker) return;
-      worker.postMessage({ type: "visibility", visible: !document.hidden && !$isWindowHidden });
+      isDocHidden = document.hidden;
+      if (initialized && worker) {
+        worker.postMessage({
+          type: "visibility",
+          visible: !isDocHidden && !$isWindowHidden,
+        });
+      }
     };
     document.addEventListener("visibilitychange", handleVisibility);
     unsubHidden = isWindowHidden.subscribe(() => {
@@ -89,38 +131,61 @@
     });
   });
 
-  let handleVisibility: (() => void) | null = null;
-  let unsubHidden: (() => void) | null = null;
+  // Reactively initialize or tear down the desktop OffscreenCanvas worker when lite/canvas changes.
+  $: if (mounted) {
+    if (useGpuOrbs) {
+      if (initialized || worker) teardownWorker();
+    } else if (canvas && !initialized) {
+      initWorker(canvas);
+    }
+  }
 
   onDestroy(() => {
+    mounted = false;
     if (handleVisibility) {
       document.removeEventListener("visibilitychange", handleVisibility);
     }
     unsubHidden?.();
-    unsubColors?.();
-    unsubSettings?.();
-    unsubPlaying?.();
-    worker?.terminate();
+    teardownWorker();
   });
 
-  // Lite / fallback mode: GPU-composited gradient driven by CSS custom properties & user meshSettings
-  $: liteDuration = Math.max(4, Math.round(14 / Math.max(0.25, $meshSettings.speed)));
-  $: liteStyle = effectiveLite
-    ? `--c0:${$meshColors[0]};--c1:${$meshColors[1]};--c2:${$meshColors[2]};--c3:${$meshColors[3]};opacity:${$meshSettings.opacity};filter:saturate(${$meshSettings.saturation});animation-duration:${liteDuration}s;`
+  // GPU-composited multi-orb mode: honors speed, spread, sharpness, blur, opacity, saturation, and enabled.
+  $: orbBaseDuration = Number(
+    Math.max(4, 11 / Math.max(0.25, $meshSettings.speed)).toFixed(2),
+  );
+  $: orbSpreadScale = Number(
+    Math.max(0.25, $meshSettings.spread / 0.22).toFixed(3),
+  );
+  $: orbSharpNorm = Math.min(1, Math.max(0, ($meshSettings.sharpness - 1.5) / 6.5));
+  $: orbCoreStop = Math.round(6 + orbSharpNorm * 28);
+  $: orbOuterStop = Math.round(82 - orbSharpNorm * 24);
+  $: orbBlur = $isMobilePlatform
+    ? Math.min(Math.round($meshSettings.blur * 0.65), 34)
+    : Math.min($meshSettings.blur, 48);
+  $: orbStageStyle = useGpuOrbs
+    ? `--mesh-base-dur:${orbBaseDuration}s;--mesh-spread:${orbSpreadScale};--orb-core-stop:${orbCoreStop}%;--orb-outer-stop:${orbOuterStop}%;--mesh-blur:${orbBlur}px;--mesh-sat:${$meshSettings.saturation};opacity:${$meshSettings.opacity};`
     : "";
 
-  $: effectiveBlur = $isMobilePlatform
-    ? Math.min($meshSettings.blur, 32)
-    : Math.min($meshSettings.blur, 60);
+  $: effectiveBlur = Math.min($meshSettings.blur, 60);
 
   $: canvasStyle = $meshSettings.enabled
     ? `filter: blur(${effectiveBlur}px) saturate(${$meshSettings.saturation}); opacity: ${$meshSettings.opacity};`
     : `opacity: 0;`;
 </script>
 
-{#if effectiveLite}
+{#if useGpuOrbs}
   {#if $meshSettings.enabled}
-    <div class="mesh-fallback" class:paused={!$isPlaying} style={liteStyle}></div>
+    <div
+      class="mesh-orbs"
+      class:is-hidden={isDocHidden || $isWindowHidden}
+      style={orbStageStyle}
+      aria-hidden="true"
+    >
+      <div class="mesh-orb orb-0" style={`--orb-color:${$meshColors[0] ?? "#1a1a2e"};`}></div>
+      <div class="mesh-orb orb-1" style={`--orb-color:${$meshColors[1] ?? "#16213e"};`}></div>
+      <div class="mesh-orb orb-2" style={`--orb-color:${$meshColors[2] ?? "#0f3460"};`}></div>
+      <div class="mesh-orb orb-3" style={`--orb-color:${$meshColors[3] ?? "#241934"};`}></div>
+    </div>
   {/if}
 {:else}
   <canvas bind:this={canvas} class="mesh-canvas" style={canvasStyle}></canvas>
@@ -135,39 +200,156 @@
     image-rendering: auto;
   }
 
-  .mesh-fallback {
+  .mesh-orbs {
     position: absolute;
-    inset: -16%;
-    width: 132%;
-    height: 132%;
-    opacity: 0.85;
+    inset: -10%;
+    width: 120%;
+    height: 120%;
+    overflow: hidden;
+    background: #0a0a0a;
+    pointer-events: none;
+    contain: strict;
+    filter: blur(var(--mesh-blur, 28px)) saturate(var(--mesh-sat, 1.4));
     transition: opacity 0.25s ease;
-    animation: meshSway 14s ease-in-out infinite alternate;
-    background:
-      radial-gradient(circle at 22% 24%, var(--c0, #16161a) 0%, transparent 72%),
-      radial-gradient(circle at 78% 26%, var(--c1, #16161a) 0%, transparent 72%),
-      radial-gradient(circle at 24% 78%, var(--c2, #16161a) 0%, transparent 72%),
-      radial-gradient(circle at 78% 76%, var(--c3, #16161a) 0%, transparent 72%),
-      #0a0a0a;
   }
 
-  .mesh-fallback.paused {
+  .mesh-orb {
+    position: absolute;
+    width: 92%;
+    height: 78%;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 50% 50%,
+      var(--orb-color, #16161a) 0%,
+      var(--orb-color, #16161a) var(--orb-core-stop, 16%),
+      transparent var(--orb-outer-stop, 72%)
+    );
+    will-change: transform;
+    transform: translate3d(0, 0, 0);
+    transition: background 0.6s ease;
+  }
+
+  .orb-0 {
+    top: -14%;
+    left: -18%;
+    animation: meshOrb0 calc(var(--mesh-base-dur, 11s) * 1) ease-in-out infinite;
+    animation-delay: -1.5s;
+  }
+
+  .orb-1 {
+    top: -10%;
+    right: -18%;
+    animation: meshOrb1 calc(var(--mesh-base-dur, 11s) * 1.27) ease-in-out infinite;
+    animation-delay: -4.2s;
+  }
+
+  .orb-2 {
+    bottom: -14%;
+    left: -16%;
+    animation: meshOrb2 calc(var(--mesh-base-dur, 11s) * 1.49) ease-in-out infinite;
+    animation-delay: -7.1s;
+  }
+
+  .orb-3 {
+    bottom: -12%;
+    right: -16%;
+    animation: meshOrb3 calc(var(--mesh-base-dur, 11s) * 1.15) ease-in-out infinite;
+    animation-delay: -2.8s;
+  }
+
+  @keyframes meshOrb0 {
+    0%, 100% {
+      transform: translate3d(0%, 0%, 0) scale(1);
+    }
+    33% {
+      transform: translate3d(
+        calc(38% * var(--mesh-spread, 1)),
+        calc(26% * var(--mesh-spread, 1)),
+        0
+      ) scale(1.16);
+    }
+    66% {
+      transform: translate3d(
+        calc(10% * var(--mesh-spread, 1)),
+        calc(44% * var(--mesh-spread, 1)),
+        0
+      ) scale(0.94);
+    }
+  }
+
+  @keyframes meshOrb1 {
+    0%, 100% {
+      transform: translate3d(0%, 0%, 0) scale(1.04);
+    }
+    35% {
+      transform: translate3d(
+        calc(-36% * var(--mesh-spread, 1)),
+        calc(34% * var(--mesh-spread, 1)),
+        0
+      ) scale(1.14);
+    }
+    70% {
+      transform: translate3d(
+        calc(-12% * var(--mesh-spread, 1)),
+        calc(14% * var(--mesh-spread, 1)),
+        0
+      ) scale(0.92);
+    }
+  }
+
+  @keyframes meshOrb2 {
+    0%, 100% {
+      transform: translate3d(0%, 0%, 0) scale(0.98);
+    }
+    38% {
+      transform: translate3d(
+        calc(34% * var(--mesh-spread, 1)),
+        calc(-34% * var(--mesh-spread, 1)),
+        0
+      ) scale(1.18);
+    }
+    72% {
+      transform: translate3d(
+        calc(16% * var(--mesh-spread, 1)),
+        calc(-12% * var(--mesh-spread, 1)),
+        0
+      ) scale(0.94);
+    }
+  }
+
+  @keyframes meshOrb3 {
+    0%, 100% {
+      transform: translate3d(0%, 0%, 0) scale(1.02);
+    }
+    32% {
+      transform: translate3d(
+        calc(-38% * var(--mesh-spread, 1)),
+        calc(-26% * var(--mesh-spread, 1)),
+        0
+      ) scale(1.12);
+    }
+    68% {
+      transform: translate3d(
+        calc(-14% * var(--mesh-spread, 1)),
+        calc(-42% * var(--mesh-spread, 1)),
+        0
+      ) scale(0.96);
+    }
+  }
+
+  .mesh-orbs.is-hidden .mesh-orb {
     animation-play-state: paused;
   }
 
-  :global(html.reduced-effects) .mesh-fallback {
-    animation: none !important;
-    inset: 0;
-    width: 100%;
-    height: 100%;
+  /* Under reduced-effects, skip the expensive container blur while keeping lightweight GPU orb motion. */
+  :global(html.reduced-effects) .mesh-orbs {
+    filter: saturate(var(--mesh-sat, 1.4));
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .mesh-fallback {
+    .mesh-orb {
       animation: none !important;
-      inset: 0;
-      width: 100%;
-      height: 100%;
+      transform: translate3d(0, 0, 0) !important;
     }
   }
 </style>

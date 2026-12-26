@@ -32,20 +32,25 @@ function lerp(a: number, b: number, t: number) {
   return a + (b - a) * t;
 }
 
+function scheduleNextFrame() {
+  if (!paused && isVisible) {
+    rafHandle = requestAnimationFrame(draw);
+  } else {
+    rafHandle = 0;
+  }
+}
+
 function draw(time: number) {
-  if (maxFps > 0 && lastDrawTime > 0 && time - lastDrawTime < 1000 / maxFps) {
-    if (!paused && isVisible && isPlaying) {
-      rafHandle = requestAnimationFrame(draw);
-    } else {
-      rafHandle = 0;
-    }
+  const targetFps = isPlaying ? maxFps : (maxFps > 0 ? Math.min(maxFps, 10) : 10);
+  if (targetFps > 0 && lastDrawTime > 0 && time - lastDrawTime < 1000 / targetFps) {
+    scheduleNextFrame();
     return;
   }
   lastDrawTime = time;
-  const dt = lastRaf ? time - lastRaf : 0;
+  const dt = lastRaf ? Math.min(time - lastRaf, 100) : 0;
   lastRaf = time;
   elapsed += dt * speed;
-  const t = elapsed * 0.00028;
+  const t = elapsed * 0.00052;
 
   const fadeT = Math.min(1, (time - transitionStart) / TRANSITION_MS);
   const easeT = fadeT < 1 ? 1 - Math.pow(1 - fadeT, 3) : 1;
@@ -56,11 +61,12 @@ function draw(time: number) {
   ]);
   if (fadeT >= 1) currentColors = colors.map((c) => [...c]);
 
+  const orbit = spread * 1.15;
   const points = [
-    { x: 0.25 + spread * Math.sin(t * 1.0), y: 0.25 + spread * Math.cos(t * 1.3) },
-    { x: 0.75 + spread * Math.cos(t * 0.8), y: 0.25 + spread * Math.sin(t * 1.1) },
-    { x: 0.25 + spread * Math.sin(t * 1.2), y: 0.75 + spread * Math.cos(t * 0.9) },
-    { x: 0.75 + spread * Math.cos(t * 1.4), y: 0.75 + spread * Math.sin(t * 0.7) },
+    { x: 0.30 + orbit * Math.sin(t * 1.0), y: 0.30 + orbit * Math.cos(t * 1.3) },
+    { x: 0.70 + orbit * Math.cos(t * 0.85), y: 0.30 + orbit * Math.sin(t * 1.15) },
+    { x: 0.30 + orbit * Math.sin(t * 1.25), y: 0.70 + orbit * Math.cos(t * 0.9) },
+    { x: 0.70 + orbit * Math.cos(t * 1.4), y: 0.70 + orbit * Math.sin(t * 0.75) },
   ];
 
   if (!cachedImageData || cachedImageData.width !== SIZE || cachedImageData.height !== SIZE) {
@@ -93,11 +99,7 @@ function draw(time: number) {
   }
 
   ctx.putImageData(imageData, 0, 0);
-  if (!paused && isVisible && isPlaying) {
-    rafHandle = requestAnimationFrame(draw);
-  } else {
-    rafHandle = 0;
-  }
+  scheduleNextFrame();
 }
 
 self.onmessage = (e: MessageEvent) => {
@@ -105,9 +107,11 @@ self.onmessage = (e: MessageEvent) => {
     canvas = e.data.canvas;
     if (typeof e.data.maxFps === "number") maxFps = e.data.maxFps;
     if (typeof e.data.quality === "number") SIZE = maxFps > 0 && maxFps <= 15 ? Math.min(e.data.quality, 32) : Math.min(e.data.quality, 64);
+    if (typeof e.data.playing === "boolean") isPlaying = e.data.playing;
+    if (typeof e.data.visible === "boolean") isVisible = e.data.visible;
     if (typeof e.data.speed === "number") {
       baseSpeed = e.data.speed;
-      speed = baseSpeed;
+      speed = isPlaying ? baseSpeed : baseSpeed * 0.25;
     }
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
@@ -120,14 +124,12 @@ self.onmessage = (e: MessageEvent) => {
     }
     paused = e.data.enabled === false;
     lastRaf = 0;
-    if (!paused && isVisible && isPlaying) {
+    if (!paused && isVisible) {
       rafHandle = requestAnimationFrame(draw);
-    } else if (!paused && isVisible) {
-      draw(performance.now());
     }
   } else if (e.data.type === "visibility") {
     isVisible = e.data.visible !== false;
-    if (isVisible && !paused && isPlaying && !rafHandle) {
+    if (isVisible && !paused && !rafHandle) {
       lastRaf = 0;
       rafHandle = requestAnimationFrame(draw);
     } else if (!isVisible && rafHandle) {
@@ -137,13 +139,14 @@ self.onmessage = (e: MessageEvent) => {
   } else if (e.data.type === "colors") {
     targetColors = (e.data.colors as string[]).map(hexToRgb);
     transitionStart = performance.now();
-    if (!paused && isVisible && !isPlaying && !rafHandle) {
-      draw(performance.now());
+    if (!paused && isVisible && !rafHandle) {
+      lastRaf = 0;
+      rafHandle = requestAnimationFrame(draw);
     }
   } else if (e.data.type === "settings") {
     if (typeof e.data.speed === "number") {
       baseSpeed = e.data.speed;
-      speed = baseSpeed;
+      speed = isPlaying ? baseSpeed : baseSpeed * 0.25;
     }
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
@@ -155,28 +158,22 @@ self.onmessage = (e: MessageEvent) => {
     }
     if (typeof e.data.enabled === "boolean" && e.data.enabled !== !paused) {
       paused = !e.data.enabled;
-      if (!paused && isVisible && isPlaying) {
+      if (!paused && isVisible) {
         lastRaf = 0;
         cancelAnimationFrame(rafHandle);
         rafHandle = requestAnimationFrame(draw);
       } else {
         cancelAnimationFrame(rafHandle);
         rafHandle = 0;
-        if (!paused && isVisible) {
-          draw(performance.now());
-        }
       }
     }
   } else if (e.data.type === "playback") {
     if (typeof e.data.playing === "boolean") {
       isPlaying = e.data.playing;
-      speed = isPlaying ? baseSpeed : baseSpeed * 0.15;
-      if (isPlaying && !paused && isVisible && !rafHandle) {
+      speed = isPlaying ? baseSpeed : baseSpeed * 0.25;
+      if (!paused && isVisible && !rafHandle) {
         lastRaf = 0;
         rafHandle = requestAnimationFrame(draw);
-      } else if (!isPlaying && rafHandle) {
-        cancelAnimationFrame(rafHandle);
-        rafHandle = 0;
       }
     }
   }
