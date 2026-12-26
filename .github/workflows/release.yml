@@ -362,7 +362,7 @@ jobs:
             "${BUNDLE}/appimage/audion_${VER}_x86_64.AppImage.tar.gz"
 
       - name: Upload Linux bundle for pre-publish 7-distro verification
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: linux-verify-bundle
           path: linux-verify-staging/
@@ -819,7 +819,7 @@ jobs:
           cp "$SRC" "android-out/audion_${VER}_android_${ABI}.apk"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: android-apk-${{ matrix.abi }}
           path: android-out/*.apk

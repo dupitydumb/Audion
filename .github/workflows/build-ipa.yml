@@ -233,7 +233,7 @@ jobs:
           ls -lh "$OUT_DIR/$IPA_NAME"
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact_name }}
           path: ${{ steps.package.outputs.ipa_name }}

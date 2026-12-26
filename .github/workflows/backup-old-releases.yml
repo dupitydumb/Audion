@@ -118,7 +118,7 @@ jobs:
 
       - name: Upload backup archive as artifact
         if: inputs.dry_run == 'false' && steps.list.outputs.count != '0'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: audion-release-backup-v${{ inputs.max_version }}-and-older
           path: backup/
