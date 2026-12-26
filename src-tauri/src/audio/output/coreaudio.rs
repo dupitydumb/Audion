@@ -68,7 +68,7 @@ mod macos_impl {
     }
 
     #[link(name = "CoreAudio", kind = "framework")]
-    extern "C" {
+    unsafe extern "C" {
         fn AudioObjectGetPropertyDataSize(
             in_object_id: AudioObjectID,
             in_address: *const AudioObjectPropertyAddress,
