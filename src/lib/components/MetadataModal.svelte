@@ -122,6 +122,7 @@
 
     $: coverSrc = getTrackCoverSrc(activeTrack);
     $: parsed = parseTrackMetadata(activeTrack);
+    $: isCueTrack = Boolean(activeTrack?.path && /#cue=\d+-/i.test(activeTrack.path));
     $: isLocalTrack =
         (!activeTrack.source_type || activeTrack.source_type === "local") &&
         Boolean(activeTrack.path) &&
@@ -574,7 +575,7 @@
 
     async function handleIdentifyFingerprint() {
         if (identifyingFingerprint || lookingUpEnrich) return;
-        if (!isLocalTrack || !activeTrack.path) {
+        if (!isLocalTrack || isCueTrack || !activeTrack.path) {
             addToast("Audio fingerprinting is only available for local audio files", "info");
             return;
         }
@@ -625,7 +626,7 @@
                 return;
             }
             const nextSel: Record<string, boolean> = {};
-            for (const r of rows) nextSel[r.id] = true;
+            for (const r of rows) nextSel[r.id] = r.id !== "Rating";
             enrichSelectedFields = nextSel;
         } catch (err) {
             if (reqSeq !== enrichLookupSeq) return;
@@ -974,7 +975,7 @@
                                 </span>
                             </button>
                         {/if}
-                        {#if isLocalTrack && $appSettings.metadataEnricherEnabled}
+                        {#if isLocalTrack && !isCueTrack && $appSettings.metadataEnricherEnabled}
                             <button
                                 type="button"
                                 class="action-btn"

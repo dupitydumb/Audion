@@ -22,6 +22,7 @@
         buildOrganizePlan,
         groupTrackIndicesByFolder,
         pickClusterReleaseId,
+        isMovableLocalTrack,
     } from '$lib/utils/fileOrganizer';
     import BaseModal from '$lib/components/ui/BaseModal.svelte';
     import Icon from '$lib/components/Icon.svelte';
@@ -90,7 +91,7 @@
         // Default to text lookup if user has not configured an AcoustID key yet
         autoTagMode = $appSettings.acoustIdApiKey?.trim() ? 'fingerprint' : 'text';
         // Infer common root directory from first local track
-        const firstLocal = selectedTracks.find((t) => (!t.source_type || t.source_type === 'local') && t.path);
+        const firstLocal = selectedTracks.find((t) => isTrackLocal(t));
         if (firstLocal && !rootDir) {
             const norm = firstLocal.path.replace(/\\/g, '/');
             const parts = norm.split('/');
@@ -118,11 +119,7 @@
     $: matchedSelectedCount = autoTagResults.filter((r) => r.status === 'matched' && r.selected).length;
 
     function isTrackLocal(track: Track): boolean {
-        return (
-            (!track.source_type || track.source_type === 'local') &&
-            Boolean(track.path) &&
-            !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(track.path)
-        );
+        return isMovableLocalTrack(track);
     }
 
     function trackDisplayLabel(track: Track): string {
@@ -384,6 +381,14 @@
             if (cancelRequested) break;
             const track = item.track;
             const enr = item.enrichment!;
+            if (track.id <= 0) {
+                failedItems = [
+                    ...failedItems,
+                    { title: trackDisplayLabel(track), error: 'Track is not saved in library' },
+                ];
+                progressCurrent++;
+                continue;
+            }
             try {
                 let existingMeta: Record<string, unknown> = {};
                 if (track.metadata_json) {
@@ -398,6 +403,7 @@
                 let metaTouched = false;
 
                 for (const [key, field] of Object.entries(enr.fields)) {
+                    if (key === 'Rating' || key === 'AcoustIdFingerprint') continue;
                     const val = field?.value?.trim();
                     if (!val) continue;
                     if (key === 'title') {

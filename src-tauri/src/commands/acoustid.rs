@@ -211,7 +211,19 @@ fn fingerprint_source<S: Source<Item = f32>>(src: &mut S) -> Result<AudioFingerp
 
 /// Decode a local audio file via Audion's native Symphonia/Opus decoders and
 /// compute its Chromaprint fingerprint (first 120 seconds).
+fn is_cue_virtual_path(path: &str) -> bool {
+    path.contains("#cue=")
+}
+
+fn has_parent_traversal(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 pub fn compute_audio_fingerprint(path: &str) -> Result<AudioFingerprint, String> {
+    if is_cue_virtual_path(path) {
+        return Err("Audio fingerprinting is not supported for CUE sheet virtual tracks".to_string());
+    }
     if !Path::new(path).exists() {
         return Err(format!("Audio file not found: {}", path));
     }
@@ -639,12 +651,45 @@ fn prune_empty_ancestors(start_dir: &Path, root_dir: &Path) -> usize {
 /// `.lrc` / `.txt` lyrics sidecars and pruning empty source folders inside `root_dir`.
 #[tauri::command]
 pub async fn organize_track_file(
+    state: tauri::State<'_, crate::db::Database>,
     old_path: String,
     new_path: String,
     root_dir: String,
     move_sidecars: bool,
     prune_empty_dirs: bool,
 ) -> Result<OrganizeFileResult, String> {
+    if is_cue_virtual_path(&old_path) || is_cue_virtual_path(&new_path) {
+        return Err("Auto-organizer cannot move CUE sheet virtual tracks".to_string());
+    }
+    if has_parent_traversal(Path::new(&old_path))
+        || has_parent_traversal(Path::new(&new_path))
+        || has_parent_traversal(Path::new(&root_dir))
+    {
+        return Err("Path traversal ('..') is not allowed when organizing files".to_string());
+    }
+
+    let folders = {
+        let conn = state.conn.lock().map_err(|e| e.to_string())?;
+        crate::db::queries::get_music_folders(&conn).unwrap_or_default()
+    };
+    if !folders.is_empty() {
+        if !folders
+            .iter()
+            .any(|f| super::library::path_is_within(&old_path, f))
+        {
+            return Err("Source file is outside configured Audion music folders".to_string());
+        }
+        if !folders
+            .iter()
+            .any(|f| super::library::path_is_within(&new_path, f))
+        {
+            return Err(
+                "Target folder is outside your configured Audion music folders (moving there would remove tracks on rescan)"
+                    .to_string(),
+            );
+        }
+    }
+
     tokio::task::spawn_blocking(move || {
         let src = Path::new(&old_path);
         let dst = Path::new(&new_path);

@@ -5,6 +5,8 @@ import {
     buildOrganizePlan,
     groupTrackIndicesByFolder,
     pickClusterReleaseId,
+    isCueVirtualPath,
+    isMovableLocalTrack,
 } from './fileOrganizer';
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -91,5 +93,15 @@ describe('fileOrganizer', () => {
         ).toBe('rel-shared');
 
         expect(pickClusterReleaseId([['rel-1'], ['rel-2']])).toBeNull();
+    });
+
+    it('excludes CUE virtual tracks and remote/external sources from movable local tracks', () => {
+        expect(isCueVirtualPath('/music/album.flac#cue=0-320400')).toBe(true);
+        expect(isCueVirtualPath('/music/album.flac')).toBe(false);
+
+        expect(isMovableLocalTrack(makeTrack({ path: '/music/song.flac', source_type: 'local' }))).toBe(true);
+        expect(isMovableLocalTrack(makeTrack({ path: '/music/album.flac#cue=0-320400', source_type: 'local' }))).toBe(false);
+        expect(isMovableLocalTrack(makeTrack({ path: 'https://cdn.example.com/1.mp3', source_type: 'tidal' }))).toBe(false);
+        expect(isMovableLocalTrack(makeTrack({ path: 'subsonic://123', source_type: 'subsonic' }))).toBe(false);
     });
 });

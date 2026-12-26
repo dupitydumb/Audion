@@ -48,6 +48,23 @@ export interface OrganizePlan {
     moveCount: number;
 }
 
+export function isCueVirtualPath(path: string | null | undefined): boolean {
+    return Boolean(path && /#cue=\d+-/i.test(path));
+}
+
+/**
+ * Returns true only for real local audio files on disk (excluding remote/plugin URLs
+ * and virtual CUE sheet sub-tracks that share a single album image file).
+ */
+export function isMovableLocalTrack(track: Track): boolean {
+    return (
+        (!track.source_type || track.source_type === 'local') &&
+        Boolean(track.path) &&
+        !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(track.path) &&
+        !isCueVirtualPath(track.path)
+    );
+}
+
 export function sanitizePathSegment(str: string): string {
     return (
         str

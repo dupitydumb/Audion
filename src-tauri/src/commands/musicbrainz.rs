@@ -890,7 +890,8 @@ pub async fn lookup_track_metadata_mb(
         return Ok(MbRichEnrichment::default());
     };
 
-    fetch_recording_detail_enrichment(&rec.id, album.as_deref(), None, Some(rec)).await
+    let rec_id = rec.id.clone();
+    fetch_recording_detail_enrichment(&rec_id, album.as_deref(), None, Some(rec)).await
 }
 
 /// Non-destructive MusicBrainz lookup by canonical Recording MBID (used by AcoustID fingerprinting).
