@@ -230,8 +230,16 @@ fn stream_temp_storage() -> TempStorageProvider {
 }
 
 struct SyncByteStream(
-    Mutex<Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>>,
+    Mutex<Option<Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>>>,
 );
+
+impl SyncByteStream {
+    fn new(
+        stream: Pin<Box<dyn futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Send>>,
+    ) -> Self {
+        Self(Mutex::new(Some(stream)))
+    }
+}
 
 impl futures::Stream for SyncByteStream {
     type Item = Result<bytes::Bytes, reqwest::Error>;
@@ -240,10 +248,21 @@ impl futures::Stream for SyncByteStream {
         self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
-        match self.0.lock() {
-            Ok(mut guard) => guard.as_mut().poll_next(cx),
-            Err(_) => std::task::Poll::Ready(None),
+        let Ok(mut guard) = self.0.lock() else {
+            return std::task::Poll::Ready(None);
+        };
+        let Some(inner) = guard.as_mut() else {
+            return std::task::Poll::Ready(None);
+        };
+        let poll = inner.as_mut().poll_next(cx);
+        if matches!(poll, std::task::Poll::Ready(None | Some(Err(_)))) {
+            // Terminate and drop the underlying HTTP body stream after the first
+            // error or EOF. reqwest/hyper body streams can otherwise yield
+            // Poll::Ready(Some(Err(TimedOut))) on every subsequent poll in a tight
+            // loop when stream-download keeps polling after a read timeout.
+            *guard = None;
         }
+        poll
     }
 }
 
@@ -852,10 +871,10 @@ impl ClientResponse for AudionHttpResponse {
                 }
             });
 
-            return Box::new(SyncByteStream(Mutex::new(Box::pin(unfolded))));
+            return Box::new(SyncByteStream::new(Box::pin(unfolded)));
         }
 
-        Box::new(SyncByteStream(Mutex::new(initial_stream)))
+        Box::new(SyncByteStream::new(initial_stream))
     }
 }
 
@@ -1055,7 +1074,7 @@ impl AudionHttpClient {
             return Ok(AudionHttpResponse {
                 inner: AudionResponseInner::Peeked {
                     headers,
-                    body: SyncByteStream(Mutex::new(body)),
+                    body: SyncByteStream::new(body),
                 },
                 url: url.clone(),
                 continuation: None,
@@ -1095,7 +1114,7 @@ impl AudionHttpClient {
                 return Ok(AudionHttpResponse {
                     inner: AudionResponseInner::Peeked {
                         headers,
-                        body: SyncByteStream(Mutex::new(body)),
+                        body: SyncByteStream::new(body),
                     },
                     url: url.clone(),
                     continuation: None,
@@ -1164,7 +1183,7 @@ impl AudionHttpClient {
                     return Ok(AudionHttpResponse {
                         inner: AudionResponseInner::Peeked {
                             headers,
-                            body: SyncByteStream(Mutex::new(body)),
+                            body: SyncByteStream::new(body),
                         },
                         url: url.clone(),
                         continuation,
@@ -1205,7 +1224,7 @@ impl AudionHttpClient {
             return Ok(AudionHttpResponse {
                 inner: AudionResponseInner::Peeked {
                     headers,
-                    body: SyncByteStream(Mutex::new(body)),
+                    body: SyncByteStream::new(body),
                 },
                 url: url.clone(),
                 continuation: None,
@@ -1238,7 +1257,7 @@ impl AudionHttpClient {
                 return Ok(AudionHttpResponse {
                     inner: AudionResponseInner::Peeked {
                         headers,
-                        body: SyncByteStream(Mutex::new(body)),
+                        body: SyncByteStream::new(body),
                     },
                     url: url.clone(),
                     continuation: None,

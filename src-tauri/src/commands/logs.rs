@@ -70,14 +70,32 @@ pub async fn log_from_frontend(level: String, message: String) {
     }
 }
 
+/// Maximum trailing bytes read by `read_recent_logs` so huge log files can never OOM the app.
+const RECENT_LOGS_MAX_TAIL_BYTES: u64 = 512 * 1024;
+
 /// Read the trailing lines of the currently active log file for in-app diagnostics.
 #[tauri::command]
 pub async fn read_recent_logs(max_lines: Option<usize>) -> Result<Vec<String>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
     let src = current_log_file()?;
-    let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+    let mut file = std::fs::File::open(&src).map_err(|e| e.to_string())?;
+    let file_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let seeked = file_len > RECENT_LOGS_MAX_TAIL_BYTES;
+    if seeked {
+        file.seek(SeekFrom::End(-(RECENT_LOGS_MAX_TAIL_BYTES as i64)))
+            .map_err(|e| e.to_string())?;
+    }
+    let mut bytes = Vec::with_capacity(file_len.min(RECENT_LOGS_MAX_TAIL_BYTES) as usize);
+    file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+
     let content = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<&str> = content.lines().collect();
+    // Drop the leading partial line when we seeked into the middle of the file.
+    if seeked && !lines.is_empty() {
+        lines.remove(0);
+    }
     let limit = max_lines.unwrap_or(400).clamp(1, 2000);
-    let lines: Vec<&str> = content.lines().collect();
     let start = lines.len().saturating_sub(limit);
     Ok(lines[start..].iter().map(|s| (*s).to_string()).collect())
 }

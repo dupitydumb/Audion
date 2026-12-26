@@ -446,6 +446,86 @@ fn handle_deep_link_url(app_handle: &tauri::AppHandle, url_str: &str) {
 // =============================================================================
 
 const LOG_RETAIN_DAYS: u64 = 3;
+const MAX_DAILY_LOG_BYTES: u64 = 50 * 1024 * 1024; // 50 MiB hard cap per daily log file
+
+/// Hard-capped wrapper around the daily rolling file appender so a runaway
+/// dependency or error loop can never fill the user's disk.
+fn utc_day_number(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86_400)
+        .unwrap_or(0)
+}
+
+struct CappedLogWriter<W> {
+    inner: W,
+    written: u64,
+    limit: u64,
+    current_day: u64,
+    capped_notice_written: bool,
+}
+
+impl<W: std::io::Write> CappedLogWriter<W> {
+    fn new(inner: W, initial_bytes: u64, limit: u64) -> Self {
+        Self {
+            inner,
+            written: initial_bytes,
+            limit,
+            current_day: utc_day_number(std::time::SystemTime::now()),
+            capped_notice_written: initial_bytes >= limit,
+        }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for CappedLogWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let today = utc_day_number(std::time::SystemTime::now());
+        if today != self.current_day {
+            self.current_day = today;
+            self.written = 0;
+            self.capped_notice_written = false;
+        }
+        if self.written >= self.limit {
+            if !self.capped_notice_written {
+                self.capped_notice_written = true;
+                let _ = self.inner.write_all(
+                    b"\n[audion] Daily log size cap reached (50 MiB); further log entries suppressed.\n",
+                );
+                let _ = self.inner.flush();
+            }
+            return Ok(buf.len());
+        }
+        let n = self.inner.write(buf)?;
+        self.written = self.written.saturating_add(n as u64);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn current_log_file_bytes(log_dir: &PathBuf) -> u64 {
+    let today = utc_day_number(std::time::SystemTime::now());
+    std::fs::read_dir(log_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("audion.log"))
+        })
+        .filter_map(|e| e.metadata().ok())
+        .filter(|m| {
+            m.modified()
+                .map(utc_day_number)
+                .is_ok_and(|d| d == today)
+        })
+        .map(|m| m.len())
+        .max()
+        .unwrap_or(0)
+}
 
 /// installs the shared file-backed tracing subscriber
 /// used directly by desktop (early, before .setup(),
@@ -461,7 +541,12 @@ pub(crate) fn init_file_logging(log_dir: &PathBuf) {
     // Prune old logs before setting up the new appender
     prune_old_logs(log_dir, LOG_RETAIN_DAYS);
 
-    let file_appender = rolling::daily(log_dir, "audion.log");
+    let initial_bytes = current_log_file_bytes(log_dir);
+    let file_appender = CappedLogWriter::new(
+        rolling::daily(log_dir, "audion.log"),
+        initial_bytes,
+        MAX_DAILY_LOG_BYTES,
+    );
     let (non_blocking, worker_guard) = tracing_appender::non_blocking(file_appender);
 
     // Leak the guard so it lives for the entire process lifetime.
