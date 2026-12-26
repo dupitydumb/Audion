@@ -58,6 +58,7 @@ file-id = "0.2"
 
 # Audio metadata extraction
 lofty = "0.24.0"
+rusty-chromaprint = "0.3"
 ratio-metadata = "0.1"  # Add version as needed
 
 # Metadata Writing

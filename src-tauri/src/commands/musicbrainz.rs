@@ -890,9 +890,38 @@ pub async fn lookup_track_metadata_mb(
         return Ok(MbRichEnrichment::default());
     };
 
+    fetch_recording_detail_enrichment(&rec.id, album.as_deref(), None, Some(rec)).await
+}
+
+/// Non-destructive MusicBrainz lookup by canonical Recording MBID (used by AcoustID fingerprinting).
+/// Supports an optional `preferred_release_id` for folder/album release clustering.
+pub async fn lookup_recording_by_mbid(
+    mbid: String,
+    preferred_album: Option<String>,
+    preferred_release_id: Option<String>,
+) -> Result<MbRichEnrichment, String> {
+    let id = mbid.trim();
+    if id.is_empty() {
+        return Ok(MbRichEnrichment::default());
+    }
+    fetch_recording_detail_enrichment(
+        id,
+        preferred_album.as_deref(),
+        preferred_release_id.as_deref(),
+        None,
+    )
+    .await
+}
+
+async fn fetch_recording_detail_enrichment(
+    recording_id: &str,
+    album: Option<&str>,
+    preferred_release_id: Option<&str>,
+    fallback_rec: Option<MbRecordingResult>,
+) -> Result<MbRichEnrichment, String> {
     // Fetch full recording detail with releases, ISRCs, genres, tags, artist-credits
-    let detail_url = format!("{}/recording/{}", MB_API_BASE, rec.id);
-    let detailed: MbRecordingResult = mb_get_json(
+    let detail_url = format!("{}/recording/{}", MB_API_BASE, recording_id);
+    let detailed: MbRecordingResult = match mb_get_json(
         &detail_url,
         &[
             ("inc", "releases+isrcs+genres+tags+artist-credits+media+labels"),
@@ -902,7 +931,13 @@ pub async fn lookup_track_metadata_mb(
         "MusicBrainz recording detail",
     )
     .await
-    .unwrap_or(rec);
+    {
+        Ok(d) => d,
+        Err(e) => match fallback_rec {
+            Some(rec) => rec,
+            None => return Err(e),
+        },
+    };
 
     let (artist_name, mb_artist_id) = format_artist_credits(detailed.artist_credit.as_ref());
     let genres = collect_genres(detailed.tags.as_ref(), detailed.genres.as_ref(), 3);
@@ -913,9 +948,20 @@ pub async fn lookup_track_metadata_mb(
     };
     let isrc = detailed.isrcs.as_ref().and_then(|v| v.first().cloned());
 
-    // Pick best matching release (prefer matching album title if supplied, else earliest dated release)
+    // Pick best matching release:
+    // 1. Exact preferred_release_id (album clustering)
+    // 2. Exact matching album title if supplied
+    // 3. Earliest dated release, else first release
     let chosen_release = detailed.releases.as_ref().and_then(|rels| {
-        if let Some(ref want_alb) = album {
+        if let Some(pref_id) = preferred_release_id {
+            let trimmed = pref_id.trim();
+            if !trimmed.is_empty() {
+                if let Some(exact_id) = rels.iter().find(|r| r.id == trimmed) {
+                    return Some(exact_id);
+                }
+            }
+        }
+        if let Some(want_alb) = album {
             let want_lower = want_alb.trim().to_lowercase();
             if !want_lower.is_empty() {
                 if let Some(exact) = rels.iter().find(|r| {

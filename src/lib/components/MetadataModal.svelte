@@ -13,6 +13,7 @@
     import {
         getTrackCoverSrc,
         updateTrackMetadata,
+    fingerprintAndIdentifyTrack,
         setTrackRating,
         reextractTrackMetadata,
         addExternalTrack,
@@ -51,6 +52,8 @@
         activeTrack = track;
         enrichLookupSeq += 1;
         lookingUpEnrich = false;
+        identifyingFingerprint = false;
+        enrichConfidence = null;
         exitEditMode();
         enrichPreview = null;
     }
@@ -83,6 +86,8 @@
 
     // Multi-provider enricher preview state
     let lookingUpEnrich = false;
+    let identifyingFingerprint = false;
+    let enrichConfidence: number | null = null;
     let enrichPreview: MultiProviderEnrichment | null = null;
     let enrichSelectedFields: Record<string, boolean> = {};
 
@@ -474,6 +479,7 @@
         { id: "MusicBrainzRecordingId", fallback: "MB Recording ID" },
         { id: "MusicBrainzReleaseId", fallback: "MB Release ID" },
         { id: "MusicBrainzArtistId", fallback: "MB Artist ID" },
+        { id: "AcoustId", fallback: "AcoustID" },
         { id: "Rating", fallback: "Rating" },
     ];
 
@@ -530,7 +536,7 @@
 
         // Include any extra fields returned by providers outside ENRICH_FIELD_ORDER
         for (const [id, hit] of Object.entries(preview.fields)) {
-            if (seen.has(id) || !hit?.value?.trim()) continue;
+            if (seen.has(id) || id === "AcoustIdFingerprint" || !hit?.value?.trim()) continue;
             const current = getCurrentFieldValue(id);
             if (hit.value.trim() === current.trim()) continue;
             rows.push({
@@ -566,6 +572,75 @@
 
     $: enrichDiffRows = buildEnrichDiffRows(enrichPreview);
 
+    async function handleIdentifyFingerprint() {
+        if (identifyingFingerprint || lookingUpEnrich) return;
+        if (!isLocalTrack || !activeTrack.path) {
+            addToast("Audio fingerprinting is only available for local audio files", "info");
+            return;
+        }
+        const apiKey = $appSettings.acoustIdApiKey?.trim();
+        if (!apiKey) {
+            addToast(
+                $_("metadata.acoustIdKeyMissing", {
+                    default: "Add a free AcoustID API key in Settings → Storage & Metadata first",
+                }),
+                "info",
+            );
+            return;
+        }
+        const reqSeq = ++enrichLookupSeq;
+        const reqTrackId = activeTrack.id;
+        identifyingFingerprint = true;
+        enrichConfidence = null;
+        enrichPreview = null;
+        try {
+            const res = await fingerprintAndIdentifyTrack(
+                activeTrack.path,
+                apiKey,
+                activeTrack.duration ? Math.round(activeTrack.duration) : null,
+                null,
+                enabledBuiltInEnrichers,
+            );
+            if (reqSeq !== enrichLookupSeq || activeTrack.id !== reqTrackId) return;
+            if (!res.found || !res.enrichment.found) {
+                addToast(
+                    $_("metadata.acoustIdNoMatch", {
+                        default: "No AcoustID fingerprint match found for this audio file",
+                    }),
+                    "info",
+                );
+                return;
+            }
+            enrichConfidence = res.score;
+            enrichPreview = res.enrichment;
+            const rows = buildEnrichDiffRows(res.enrichment);
+            if (rows.length === 0) {
+                addToast(
+                    $_("metadata.enrichAlreadyUpToDate", {
+                        default: "Track metadata already matches online databases",
+                    }),
+                    "info",
+                );
+                enrichPreview = null;
+                return;
+            }
+            const nextSel: Record<string, boolean> = {};
+            for (const r of rows) nextSel[r.id] = true;
+            enrichSelectedFields = nextSel;
+        } catch (err) {
+            if (reqSeq !== enrichLookupSeq) return;
+            console.error("[MetadataModal] AcoustID fingerprint failed:", err);
+            addToast(
+                $_("metadata.acoustIdFailed", { default: "Audio fingerprint lookup failed" }) + `: ${err}`,
+                "error",
+            );
+        } finally {
+            if (reqSeq === enrichLookupSeq) {
+                identifyingFingerprint = false;
+            }
+        }
+    }
+
     async function handleLookupEnrich() {
         if (lookingUpEnrich) return;
         if (!$appSettings.metadataEnricherEnabled || !hasAnyEnricherEnabled) {
@@ -592,6 +667,7 @@
         const reqTrackId = activeTrack.id;
         const reqExternalId = activeTrack.external_id ?? null;
         lookingUpEnrich = true;
+        enrichConfidence = null;
         enrichPreview = null;
         try {
             const res = await enrichTrackWithProviders(activeTrack, {
@@ -898,6 +974,24 @@
                                 </span>
                             </button>
                         {/if}
+                        {#if isLocalTrack && $appSettings.metadataEnricherEnabled}
+                            <button
+                                type="button"
+                                class="action-btn"
+                                disabled={identifyingFingerprint || lookingUpEnrich || $appSettings.offlineMode}
+                                title={$appSettings.offlineMode
+                                    ? $_("metadata.enrichOfflineDisabled", { default: "Metadata lookup is unavailable in Offline Mode" })
+                                    : $_("metadata.identifyAcoustIdHint", { default: "Identify song by audio fingerprint (works even without Artist or Title tags)" })}
+                                on:click={handleIdentifyFingerprint}
+                            >
+                                <Icon name={identifyingFingerprint ? "loader" : "activity"} size={14} />
+                                <span>
+                                    {identifyingFingerprint
+                                        ? $_("metadata.fingerprinting", { default: "Fingerprinting…" })
+                                        : $_("metadata.identifyAcoustId", { default: "Identify (AcoustID)" })}
+                                </span>
+                            </button>
+                        {/if}
                         {#if isLocalTrack}
                             <button
                                 type="button"
@@ -939,6 +1033,9 @@
                                     {#each enrichPreview.providers_matched as prov}
                                         <span class="provider-pill">{prov}</span>
                                     {/each}
+                                    {#if enrichConfidence !== null}
+                                        <span class="provider-pill">{Math.round(enrichConfidence * 100)}% match</span>
+                                    {/if}
                                 </div>
                                 <p>{$_("metadata.mbPreviewHint", { default: "Select the fields you want to apply:" })}</p>
                             </div>

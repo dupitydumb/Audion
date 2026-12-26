@@ -797,6 +797,26 @@
                 />
               </div>
             {/each}
+            <div class="enricher-provider-row acoustid-key-row">
+              <div class="toggle-info">
+                <span class="enricher-provider-name">
+                  {$_('settings.acoustIdApiKeyTitle', { default: 'AcoustID Audio Fingerprinting API Key' })}
+                </span>
+                <span class="setting-description">
+                  {$_('settings.acoustIdApiKeyDesc', {
+                    default: 'Identify nameless or untagged songs by audio waveform. Get a free client key at acoustid.org/new-application.',
+                  })}
+                </span>
+              </div>
+              <input
+                type="password"
+                class="acoustid-key-input"
+                placeholder="Paste AcoustID client key"
+                value={$appSettings.acoustIdApiKey}
+                on:input={(e) => appSettings.setAcoustIdApiKey(e.currentTarget.value)}
+                aria-label="AcoustID API Key"
+              />
+            </div>
           </div>
         {/if}
 
@@ -1046,5 +1066,24 @@
     align-items: center;
     gap: 8px;
     cursor: pointer;
+  }
+
+  .acoustid-key-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .acoustid-key-input {
+    min-width: 210px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-elevated, var(--bg-surface));
+    color: var(--text-primary);
+    font-size: 0.82rem;
+    font-family: inherit;
+  }
+  .acoustid-key-input:focus {
+    outline: none;
+    border-color: var(--accent-primary);
   }
 </style>

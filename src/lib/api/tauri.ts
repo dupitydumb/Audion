@@ -1860,6 +1860,39 @@ export interface MultiProviderEnrichment {
  * Non-destructive multi-provider metadata lookup across MusicBrainz, Deezer, iTunes, and Discogs
  * (all free, no API keys required).
  */
+export interface AcoustIdIdentifyResult {
+    found: boolean;
+    /** AcoustID match confidence score in [0.0, 1.0]. */
+    score: number;
+    acoustid: string | null;
+    fingerprint: string;
+    duration_secs: number;
+    mb_recording_id: string | null;
+    candidate_release_ids: string[];
+    enrichment: MultiProviderEnrichment;
+}
+
+/**
+ * Compute a Chromaprint audio fingerprint in Rust, identify the track via AcoustID,
+ * and enrich canonical metadata from MusicBrainz + enabled secondary providers.
+ * Works even on completely untagged / nameless local audio files.
+ */
+export async function fingerprintAndIdentifyTrack(
+    path: string,
+    apiKey: string,
+    durationSecs?: number | null,
+    preferredReleaseId?: string | null,
+    enabledProviders?: string[],
+): Promise<AcoustIdIdentifyResult> {
+    return await invoke('fingerprint_and_identify_track', {
+        path,
+        apiKey,
+        durationSecs: durationSecs ?? null,
+        preferredReleaseId: preferredReleaseId ?? null,
+        enabledProviders: enabledProviders ?? null,
+    });
+}
+
 export async function lookupTrackMetadataAll(
     artist: string,
     title: string,

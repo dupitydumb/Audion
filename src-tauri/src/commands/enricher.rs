@@ -888,6 +888,58 @@ pub async fn lookup_track_metadata_all(
     Ok(merge_provider_results(mb_res, deezer, itunes, discogs))
 }
 
+/// Merge an already-resolved MusicBrainz recording (e.g. from AcoustID fingerprinting)
+/// with secondary public providers (Deezer, iTunes, Discogs) when artist & title are known.
+pub(crate) async fn enrich_with_mb_result(
+    mb_res: Option<super::musicbrainz::MbRichEnrichment>,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    enabled_providers: Option<&[String]>,
+) -> MultiProviderEnrichment {
+    let (_want_mb, want_deezer, want_itunes, want_discogs) =
+        resolve_enabled_providers(enabled_providers);
+
+    let artist_trim = artist.trim();
+    let title_trim = title.trim();
+    let can_query_secondary = !artist_trim.is_empty() && !title_trim.is_empty();
+
+    let (deezer, itunes, discogs) = tokio::join!(
+        async {
+            if want_deezer && can_query_secondary {
+                fetch_deezer(artist_trim, title_trim).await
+            } else {
+                ProviderPartial {
+                    provider: "Deezer",
+                    ..Default::default()
+                }
+            }
+        },
+        async {
+            if want_itunes && can_query_secondary {
+                fetch_itunes(artist_trim, title_trim).await
+            } else {
+                ProviderPartial {
+                    provider: "iTunes",
+                    ..Default::default()
+                }
+            }
+        },
+        async {
+            if want_discogs && can_query_secondary {
+                fetch_discogs(artist_trim, title_trim, album).await
+            } else {
+                ProviderPartial {
+                    provider: "Discogs",
+                    ..Default::default()
+                }
+            }
+        },
+    );
+
+    merge_provider_results(mb_res, deezer, itunes, discogs)
+}
+
 fn resolve_enabled_providers(enabled: Option<&[String]>) -> (bool, bool, bool, bool) {
     let Some(list) = enabled else {
         return (true, true, true, true);

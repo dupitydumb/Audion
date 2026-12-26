@@ -99,6 +99,8 @@ export interface AppSettings {
     metadataEnricherEnabled: boolean;
     /** per-provider enablement for online metadata enrichment */
     metadataEnricherProviders: MetadataEnricherProviders;
+    /** User's free AcoustID client API key for Chromaprint audio fingerprinting */
+    acoustIdApiKey: string;
 
     /** Cascade configuration for provider failover and retries */
     cascadeEnabled: boolean;
@@ -173,6 +175,7 @@ const defaultSettings: AppSettings = {
         discogs: true,
         plugins: true,
     },
+    acoustIdApiKey: '',
 
     // Cascade settings
     cascadeEnabled: true,
@@ -258,6 +261,13 @@ function createSettingsStore() {
             });
         },
 
+        setAcoustIdApiKey(key: string) {
+            update(state => {
+                const newState = { ...state, acoustIdApiKey: key.trim() };
+                saveSettings(newState);
+                return newState;
+            });
+        },
         setMetadataEnricherProvider(provider: MetadataEnricherProviderId, enabled: boolean) {
             update(state => {
                 const newState = {
