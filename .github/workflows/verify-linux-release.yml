@@ -206,7 +206,7 @@ jobs:
           esac
 
       - name: Download AppImage artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.resolve-version.outputs.artifact_name }}
           path: .
@@ -468,7 +468,7 @@ jobs:
     if: always()
     steps:
       - name: Download all result artifacts
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           pattern: result-*
           path: results

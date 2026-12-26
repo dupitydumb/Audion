@@ -848,7 +848,7 @@ jobs:
           java-version: '17'
 
       - name: Download per-ABI APKs
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           pattern: android-apk-*
           merge-multiple: true
@@ -997,7 +997,7 @@ jobs:
           persist-credentials: false
 
       - name: Download built IPA artifact
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v8
         with:
           name: ${{ needs.build-ios.outputs.artifact_name }}
           path: release-assets
