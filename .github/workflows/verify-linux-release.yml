@@ -122,7 +122,7 @@ jobs:
           ls -lh audion.AppImage pkg.* 2>/dev/null
 
       - name: Upload release assets for the smoke jobs
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: appimage
           path: |
@@ -455,7 +455,7 @@ jobs:
 
       - name: Upload result artifact (log + screenshot, pass or fail)
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: result-${{ matrix.name }}
           path: result/
