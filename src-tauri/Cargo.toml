@@ -230,3 +230,9 @@ opus-rs = { git = "https://github.com/SmileofHaven/opus-rs", rev = "ad468463ad96
 android_logger = "0.14"
 jni = "0.21"
 ndk-context = "0.1"
+
+[profile.release]
+lto = "thin"
+strip = true
+panic = "abort"
+codegen-units = 16

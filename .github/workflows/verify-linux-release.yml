@@ -1,12 +1,8 @@
 name: Verify Linux Release
 
-# Smoke-tests the released AppImage on several distros under Xvfb.
-# "Pass" means ALL of these are true:
-#   1. the downloaded asset is a real AppImage whose AppRun is the patched wrapper
-#   2. the app process starts (launched from an unrelated cwd on purpose)
-#   3. a visible window appears
-#   4. the screen shows real content (not a black/blank window)
-#   5. the process is still alive STABLE_SECS later and still not blank
+# Smoke-tests the Linux AppImage (and optional DEB/RPM) across 7 distros under Xvfb.
+# Supports both pre-publish artifact verification (called from release.yml before
+# flipping draft=false) and standalone post-publish tag verification.
 
 on:
   workflow_call:
@@ -19,6 +15,14 @@ on:
         description: 'Version string used in the asset filename (e.g. 1.2.3)'
         required: true
         type: string
+      artifact_name:
+        description: 'Optional workflow artifact name containing audion.AppImage (+ optional pkg.deb/pkg.rpm) for pre-publish verification'
+        required: false
+        default: ''
+        type: string
+    secrets:
+      DISCORD_WEBHOOK_URL:
+        required: false
     outputs:
       result:
         description: 'success or failure'
@@ -39,25 +43,31 @@ permissions:
 
 jobs:
   resolve-version:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.resolve.outputs.version }}
+      artifact_name: ${{ steps.resolve.outputs.artifact_name }}
     steps:
-      - name: Resolve version from input or tag
+      - name: Resolve version and artifact source
         id: resolve
         env:
           IN_VERSION: ${{ inputs.version }}
           IN_TAG: ${{ inputs.tag_name }}
+          IN_ARTIFACT: ${{ inputs.artifact_name }}
         run: |
           VER="$IN_VERSION"
           if [ -z "$VER" ]; then
             VER="${IN_TAG#v}"
           fi
+          ART="${IN_ARTIFACT:-appimage}"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$ART" >> "$GITHUB_OUTPUT"
 
   fetch-appimage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: resolve-version
+    if: inputs.artifact_name == ''
     timeout-minutes: 10
     steps:
       - name: Download release assets (with retry)
@@ -68,9 +78,6 @@ jobs:
           set -e
           BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
 
-          # fetch URL OUT
-          # 0 = ok, 44 = 404 (asset does not exist, never retried), 1 = still failing after all attempts
-          # exponential backoff 5s -> 60s cap, retries on 5xx, 429 and connection errors
           fetch() {
             local url="$1" out="$2" attempt=1 max=8 delay=5 code
             while :; do
@@ -92,7 +99,6 @@ jobs:
             done
           }
 
-          # appimage is required
           fetch "$BASE/audion_${VER}_x86_64.AppImage" audion.AppImage || {
             echo "::error::AppImage is missing or unreachable"
             exit 1
@@ -103,7 +109,6 @@ jobs:
             exit 1
           fi
 
-          # deb and rpm are optional: a 404 skips the native-package test, anything else fails
           for spec in "audion_${VER}_linux.deb:pkg.deb" "audion_${VER}_x86_64.rpm:pkg.rpm"; do
             name="${spec%%:*}"; out="${spec##*:}"
             rc=0
@@ -117,7 +122,7 @@ jobs:
           ls -lh audion.AppImage pkg.* 2>/dev/null
 
       - name: Upload release assets for the smoke jobs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: appimage
           path: |
@@ -130,6 +135,7 @@ jobs:
   smoke-test-linux:
     runs-on: ubuntu-22.04
     needs: [resolve-version, fetch-appimage]
+    if: always() && needs.resolve-version.result == 'success' && (needs.fetch-appimage.result == 'success' || needs.fetch-appimage.result == 'skipped')
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -163,7 +169,6 @@ jobs:
       - name: Install test tooling + runtime deps
         run: |
           set -e
-          # Test tooling on every distro: Xvfb, dbus session, pgrep, window query, screenshot.
           case "${{ matrix.pkg_manager }}" in
             apt)
               export DEBIAN_FRONTEND=noninteractive
@@ -203,7 +208,7 @@ jobs:
       - name: Download AppImage artifact
         uses: actions/download-artifact@v6
         with:
-          name: appimage
+          name: ${{ needs.resolve-version.outputs.artifact_name }}
           path: .
 
       - name: Make AppImage executable
@@ -257,8 +262,6 @@ jobs:
       - name: Check the release asset is the patched AppImage
         run: |
           set -e
-          # The patched AppImage has a bash wrapper as AppRun. The unpatched Tauri
-          # build has a symlink to the binary and fails with the WebKit ENOENT crash.
           rm -rf squashfs-root
           APPIMAGE_EXTRACT_AND_RUN=1 ./audion.AppImage --appimage-extract AppRun > /dev/null
           if [ "$(head -c 2 squashfs-root/AppRun 2>/dev/null)" != "#!" ]; then
@@ -280,7 +283,6 @@ jobs:
 
           cat > /tmp/smoke.sh <<'EOF'
           #!/usr/bin/env bash
-          # Runs inside xvfb-run.
           set -u
 
           BIN_NAME="${APP_BIN_NAME:-audion}"
@@ -291,7 +293,6 @@ jobs:
           mkdir -p "$OUT"
           : > "$LOG"
 
-          # ImageMagick 6 ships "import"/"identify"; IM7-only systems use "magick <tool>".
           if command -v import >/dev/null 2>&1; then
             shot()   { import -window root "$1"; }
             colors() { identify -format '%k' "$1"; }
@@ -311,18 +312,13 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           chmod 700 "$XDG_RUNTIME_DIR"
           export LANG=C.UTF-8
-          export APPIMAGE_EXTRACT_AND_RUN=1   # no FUSE inside containers
-
-          # Under headless Xvfb container test environments without hardware DRI,
-          # guarantee pure software rasterization and headless-safe WebKit settings.
+          export APPIMAGE_EXTRACT_AND_RUN=1
           export LIBGL_ALWAYS_SOFTWARE=1
           export GALLIUM_DRIVER=llvmpipe
           export WEBKIT_DISABLE_COMPOSITING_MODE=1
           export WEBKIT_DISABLE_DMABUF_RENDERER=1
           export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 
-          # Launch from an unrelated cwd on purpose: WebKit resolves its helper
-          # process path relative to the cwd, which was the original crash.
           command -v dbus-uuidgen >/dev/null 2>&1 && dbus-uuidgen --ensure 2>/dev/null
 
           cd /tmp
@@ -365,8 +361,6 @@ jobs:
           [ "$WINDOW" = 1 ]   || fail "App is running but no visible window appeared within ${WINDOW_TIMEOUT}s"
           [ "$RENDERED" = 1 ] || fail "Window stayed blank/black: only ${N} distinct colors on screen after ${WINDOW_TIMEOUT}s"
 
-          # Rendered once. Now make sure it does not crash a moment later
-          # (the original bug was a window that flashed and then died).
           for _ in $(seq 1 "$STABLE_SECS"); do
             sleep 1
             pgrep -x "$BIN_NAME" >/dev/null || fail "App crashed after first render (within ${STABLE_SECS}s)"
@@ -376,12 +370,10 @@ jobs:
           N=$(colors "$OUT/screenshot.png" 2>/dev/null || echo 0)
           [ "${N:-0}" -ge "$MIN_COLORS" ] || fail "Window went blank after rendering (${N} colors)"
 
-          # Hard-fail log patterns (these mean the webview cannot work)
           HARD='Unable to spawn a new child process|Failed to spawn child process|Segmentation fault|core dumped|Received invalid message'
           if grep -Eiq "$HARD" "$LOG"; then
             fail "Fatal error in log: $(grep -Eim1 "$HARD" "$LOG" | cut -c1-200)"
           fi
-          # Soft patterns: surface as warnings, do not fail
           SOFT='undefined symbol|cannot open shared object|panicked at'
           if grep -Eiq "$SOFT" "$LOG"; then
             echo "::warning::Suspicious log line: $(grep -Eim1 "$SOFT" "$LOG" | cut -c1-200)"
@@ -421,7 +413,6 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 ./audion.AppImage --appimage-extract > /dev/null
           rm -f squashfs-root/usr/lib/libwayland-*
 
-          # run_variant NAME APP_PATH (extra env comes from the caller)
           run_variant() {
             export APPIMAGE_PATH="$2"
             export OUT="$PWD/result/variant-$1"
@@ -435,9 +426,7 @@ jobs:
             sleep 2
           }
 
-          # 1. dri3 off (documented workaround for EGL_BAD_PARAMETER in the apprun wrapper)
           ( export LIBGL_DRI3_DISABLE=1; run_variant dri3-off "$PWD/audion.AppImage" )
-          # 2. bundled libwayland-* removed, host copies used instead
           run_variant strip-wayland "$PWD/squashfs-root/AppRun"
 
           echo "----- variants (${{ matrix.name }}) -----"
@@ -466,14 +455,15 @@ jobs:
 
       - name: Upload result artifact (log + screenshot, pass or fail)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: result-${{ matrix.name }}
           path: result/
           retention-days: 7
 
   summary:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: smoke-test-linux
     if: always()
     steps:
@@ -518,7 +508,6 @@ jobs:
             fi
           done
 
-          # A job that died before uploading its artifact must not look like success.
           if [ "$COUNT" -eq 0 ] || [ "$NEEDS_RESULT" != "success" ]; then
             OVERALL="failure"
           fi
@@ -583,7 +572,6 @@ jobs:
             fi
           done
 
-          # jq builds valid JSON even if a failure reason contains quotes
           jq -n \
             --arg title "$TITLE" \
             --arg desc "$DESC" \

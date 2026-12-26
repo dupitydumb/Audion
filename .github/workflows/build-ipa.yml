@@ -1,6 +1,30 @@
 name: Build iOS IPA (Unsigned / Sideload)
 
 on:
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Branch, tag, or SHA to build'
+        required: false
+        default: ''
+        type: string
+      version_override:
+        description: 'Optional version string override for IPA filename'
+        required: false
+        default: ''
+        type: string
+      artifact_name:
+        description: 'Workflow artifact name for downstream release publishing'
+        required: false
+        default: 'ios-unsigned-ipa'
+        type: string
+    outputs:
+      ipa_name:
+        description: 'Generated IPA filename'
+        value: ${{ jobs.build-ipa.outputs.ipa_name }}
+      artifact_name:
+        description: 'Uploaded workflow artifact name'
+        value: ${{ jobs.build-ipa.outputs.artifact_name }}
   workflow_dispatch:
     inputs:
       ref:
@@ -15,8 +39,11 @@ permissions:
 jobs:
   build-ipa:
     name: Build Unsigned iOS IPA
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
+    outputs:
+      ipa_name: ${{ steps.package.outputs.ipa_name }}
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
 
     steps:
       - name: Checkout repository
@@ -45,9 +72,10 @@ jobs:
           fi
           npx tauri icon src-tauri/icons/icon.png --ios-color "#121212"
 
-      - name: Configure iOS Info.plist permissions (background audio, files, local network, photos)
+      - name: Configure iOS Info.plist permissions (background audio, files, camera, local network, photos, deep links)
         run: |
-          PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | grep -E "_iOS/Info\.plist$" | head -n 1)
+          set -euo pipefail
+          PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | grep -E "_iOS/Info\.plist$" | head -n 1 || true)
           if [ -z "$PLIST" ]; then
             PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | head -n 1)
           fi
@@ -106,6 +134,7 @@ jobs:
 
       - name: Build unsigned iOS .app via Xcode
         run: |
+          set -euo pipefail
           XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
           if [ -z "$XCODEPROJ" ]; then
             echo "::error::No .xcodeproj found in src-tauri/gen/apple"
@@ -120,9 +149,6 @@ jobs:
           CONFIG=${CONFIG:-release}
           echo "Using project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
 
-          # Place prebuilt Rust staticlib where Xcode links it, and bypass tauri ios xcode-script
-          # (xcode-script requires a parent `tauri ios build` RPC server-addr file, which isn't
-          # present when invoking xcodebuild directly for unsigned builds).
           mkdir -p "src-tauri/gen/apple/Externals/arm64/$CONFIG"
           cp "src-tauri/target/aarch64-apple-ios/release/libaudion_lib.a" "src-tauri/gen/apple/Externals/arm64/$CONFIG/libapp.a"
 
@@ -179,13 +205,17 @@ jobs:
             CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_IDENTITY="" \
             build
 
       - name: Package unsigned .ipa for sideloading
         id: package
+        env:
+          VERSION_OVERRIDE: ${{ inputs.version_override }}
+          ARTIFACT_NAME_INPUT: ${{ inputs.artifact_name }}
         run: |
-          VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
+          set -euo pipefail
+          VERSION="${VERSION_OVERRIDE:-$(jq -r '.version' src-tauri/tauri.conf.json)}"
           OUT_DIR="$PWD"
           APP_PATH=$(find "$OUT_DIR/build-ios" -maxdepth 2 -name "*.app" | head -n 1)
           if [ -z "$APP_PATH" ]; then
@@ -195,14 +225,17 @@ jobs:
           rm -rf "$OUT_DIR/ipa-staging"
           mkdir -p "$OUT_DIR/ipa-staging/Payload"
           cp -R "$APP_PATH" "$OUT_DIR/ipa-staging/Payload/"
-          IPA_NAME="Audion-${VERSION}-unsigned.ipa"
+          IPA_NAME="Audion-${VERSION}-ios-unsigned.ipa"
           (cd "$OUT_DIR/ipa-staging" && zip -r -y "$OUT_DIR/$IPA_NAME" Payload)
+          ART_NAME="${ARTIFACT_NAME_INPUT:-$IPA_NAME}"
           echo "ipa_name=$IPA_NAME" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$ART_NAME" >> "$GITHUB_OUTPUT"
           ls -lh "$OUT_DIR/$IPA_NAME"
 
       - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
-          name: ${{ steps.package.outputs.ipa_name }}
+          name: ${{ steps.package.outputs.artifact_name }}
           path: ${{ steps.package.outputs.ipa_name }}
           retention-days: 30
+          if-no-files-found: error

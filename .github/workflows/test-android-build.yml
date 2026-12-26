@@ -41,10 +41,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: test-android-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   prepare-matrix:
     name: Resolve Android target matrix
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.set.outputs.matrix }}
     steps:
@@ -71,7 +76,7 @@ jobs:
 
   test-android-build:
     name: Android Build (${{ matrix.abi }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: prepare-matrix
     timeout-minutes: 45
     strategy:
@@ -115,6 +120,7 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Setup Signing (Secrets or Ephemeral Keystore)
+        id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
@@ -125,6 +131,7 @@ jobs:
             echo "Using repository Android signing secrets"
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/release.keystore
             printf '%s\n' "$ANDROID_KEY_PROPERTIES" > src-tauri/gen/android/key.properties
+            echo "ephemeral=false" >> "$GITHUB_OUTPUT"
           else
             echo "Generating ephemeral test keystore with keytool"
             rm -f src-tauri/gen/android/release.keystore src-tauri/gen/android/app/release.keystore
@@ -143,6 +150,7 @@ jobs:
           storeFile=release.keystore
           storePassword=testpass
           EOF
+            echo "ephemeral=true" >> "$GITHUB_OUTPUT"
           fi
           cp src-tauri/gen/android/release.keystore src-tauri/gen/android/app/release.keystore
           cp src-tauri/gen/android/key.properties src-tauri/gen/android/app/key.properties
@@ -198,7 +206,16 @@ jobs:
         if: inputs.build_aab == true
         run: npm run tauri android build -- --aab --target ${{ matrix.target }}
 
+      - name: Clean up signing material from workspace
+        if: always()
+        run: |
+          rm -f src-tauri/gen/android/release.keystore \
+                src-tauri/gen/android/app/release.keystore \
+                src-tauri/gen/android/key.properties \
+                src-tauri/gen/android/app/key.properties
+
       - name: Verify APK contents, JNI exports, Manifest & Signature
+        id: verify_apk
         env:
           ABI: ${{ matrix.abi }}
           BUILD_AAB: ${{ inputs.build_aab || false }}
@@ -231,7 +248,6 @@ jobs:
             exit 1
           }
 
-          # Extract libaudion_lib.so and verify every Kotlin external fun has a matching JNI export
           TMP_SO="$RUNNER_TEMP/libaudion_lib.so"
           unzip -p "$APK" "lib/${ABI}/libaudion_lib.so" > "$TMP_SO"
           LLVM_NM="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
@@ -265,7 +281,6 @@ jobs:
           done
           echo "All ${#REQUIRED_JNI[@]} JNI exports verified in libaudion_lib.so!"
 
-          # Verify manifest package ID and APK signature
           BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           "$BT/aapt2" dump badging "$APK" | grep -q "package: name='com.audionplayer.audion'" || {
             echo "::error::APK package ID is not com.audionplayer.audion"
@@ -284,22 +299,16 @@ jobs:
             echo "Verified AAB: $AAB"
           fi
 
-      - name: Upload test Android builds to Cloudflare R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-        run: |
-          set -euo pipefail
-          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "::error::Missing R2_ACCESS_KEY_ID or R2_SECRET_ACCESS_KEY repository secrets"
-            exit 1
-          fi
           VER=$(jq -r '.version' src-tauri/tauri.conf.json)
-          for f in android-test-out/*; do
-            test -f "$f" || continue
-            NAME=$(basename "$f")
-            aws s3 cp "$f" "s3://audion/beta/${VER}/${NAME}" --endpoint-url "$R2_ENDPOINT" --no-progress
-            echo "Uploaded to R2: beta/${VER}/${NAME}"
-          done
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed test Android builds to Cloudflare R2
+        if: github.event_name == 'workflow_dispatch' && steps.signing.outputs.ephemeral != 'true'
+        uses: ./.github/actions/upload-r2
+        with:
+          files: android-test-out/*
+          r2_folder: beta
+          version: ${{ steps.verify_apk.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}

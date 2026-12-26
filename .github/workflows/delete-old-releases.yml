@@ -1,10 +1,15 @@
-name: Delete Old Releases (≤ v1.4.4)
+name: Delete Old Releases
 
 on:
   workflow_dispatch:
     inputs:
+      max_version:
+        description: "Delete all releases at or below this semver (e.g. 1.4.4)"
+        required: true
+        default: "1.4.4"
+        type: string
       confirm:
-        description: "Type DELETE to confirm permanent deletion of all releases ≤ v1.4.4"
+        description: "Type DELETE to confirm permanent deletion of matching releases"
         required: true
         type: string
       delete_tags:
@@ -22,51 +27,65 @@ permissions:
 jobs:
   delete:
     name: Delete old releases from GitHub
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
+      CONFIRM_INPUT: ${{ inputs.confirm }}
+      DELETE_TAGS: ${{ inputs.delete_tags }}
+      MAX_VERSION: ${{ inputs.max_version }}
 
     steps:
-      - name: Verify confirmation
+      - name: Verify confirmation and version cutoff
         run: |
-          if [ "${{ inputs.confirm }}" != "DELETE" ]; then
-            echo "ERROR: Confirmation input was '${{ inputs.confirm }}' — must be exactly DELETE."
+          set -euo pipefail
+          if [ "$CONFIRM_INPUT" != "DELETE" ]; then
+            echo "::error::Confirmation input must be exactly DELETE."
             exit 1
           fi
-          echo "Confirmation accepted."
+          if ! [[ "$MAX_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::max_version must be a semver triple like 1.4.4 (got '$MAX_VERSION')"
+            exit 1
+          fi
+          echo "Confirmation accepted for releases <= v${MAX_VERSION}."
 
       - name: List releases to delete
+        id: list
         run: |
-          echo "Fetching all releases..."
+          set -euo pipefail
+          IFS='.' read -r MAX_MAJ MAX_MIN MAX_PAT <<< "$MAX_VERSION"
+          echo "Fetching releases <= v${MAX_VERSION}..."
           gh release list --repo "$REPO" --limit 100 --json tagName,name,publishedAt \
-            | jq -r '.[] | select(.tagName | ltrimstr("v") | split(".") | map(split("-")[0] | tonumber) |
-                (.[0] < 1) or
-                (.[0] == 1 and .[1] < 4) or
-                (.[0] == 1 and .[1] == 4 and (.[2] // 0) <= 4)
-              ) | .tagName' \
+            | jq -r --argjson maj "$MAX_MAJ" --argjson min "$MAX_MIN" --argjson pat "$MAX_PAT" '
+                .[] | select(.tagName | ltrimstr("v") | split(".") | map(split("-")[0] | tonumber?) |
+                  length >= 2 and (.[0] != null and .[1] != null) and (
+                    (.[0] < $maj) or
+                    (.[0] == $maj and .[1] < $min) or
+                    (.[0] == $maj and .[1] == $min and (.[2] // 0) <= $pat)
+                  )
+                ) | .tagName' \
             > old_tags.txt
 
           echo "Releases marked for deletion:"
           cat old_tags.txt
 
           COUNT=$(wc -l < old_tags.txt | tr -d ' ')
-          if [ "$COUNT" -eq 0 ]; then
-            echo "No releases ≤ v1.4.4 found. Nothing to delete."
-            exit 0
-          fi
+          echo "count=$COUNT" >> "$GITHUB_OUTPUT"
 
-      - name: Delete releases (and optionally tags)
+      - name: Delete releases (and optionally tags via GitHub API)
+        if: steps.list.outputs.count != '0'
         run: |
+          set -euo pipefail
           while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
             echo "Deleting release: $tag"
             gh release delete "$tag" --repo "$REPO" --yes || \
               echo "  WARNING: Could not delete release $tag (may already be gone)"
 
-            if [ "${{ inputs.delete_tags }}" = "true" ]; then
-              echo "  Deleting git tag: $tag"
-              git push "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" \
-                ":refs/tags/$tag" 2>&1 || \
+            if [ "$DELETE_TAGS" = "true" ]; then
+              echo "  Deleting git tag ref via GitHub API: $tag"
+              gh api -X DELETE "repos/${REPO}/git/refs/tags/${tag}" || \
                 echo "  WARNING: Could not delete tag $tag"
             fi
           done < old_tags.txt

@@ -1,10 +1,9 @@
 name: Release
+
 on:
   push:
-    branches:
-      - master
-    paths:
-      - "src-tauri/tauri.conf.json"
+    tags:
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       release_type:
@@ -17,16 +16,16 @@ on:
           - beta
           - hotfix
       tag_name:
-        description: 'Tag name to update (required for hotfix, e.g., v1.2.3)'
+        description: 'Tag name to update (required for hotfix, e.g., v1.6.5)'
         required: false
         type: string
       build_windows:
-        description: 'Build Windows'
+        description: 'Build Windows (NSIS, MSI, MSIX)'
         required: false
         default: true
         type: boolean
       build_linux:
-        description: 'Build Linux'
+        description: 'Build Linux (AppImage, DEB, RPM)'
         required: false
         default: true
         type: boolean
@@ -36,12 +35,12 @@ on:
         default: true
         type: boolean
       build_macos:
-        description: 'Build macOS'
+        description: 'Build macOS (Universal DMG + updater)'
         required: false
         default: true
         type: boolean
       build_android:
-        description: 'Build Android'
+        description: 'Build Android (4 ABIs + Universal APK)'
         required: false
         default: true
         type: boolean
@@ -64,24 +63,28 @@ on:
           - github_release
           - r2_bucket
 
+# Least-privilege default; only jobs that publish assets/releases request contents: write
 permissions:
-  contents: write
+  contents: read
 
-# Runs for the same ref/version share one concurrency group so push and manual runs never interleave asset uploads
 concurrency:
   group: release-${{ github.ref_name || github.ref }}
   cancel-in-progress: false
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Create GitHub Release (pre-creates tag + release so parallel jobs never race)
+  # 1. Validate version parity and create DRAFT GitHub Release
   # ---------------------------------------------------------------------------
   create-release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.info.outputs.version }}
       tag_name: ${{ steps.info.outputs.tag_name }}
       prerelease: ${{ steps.info.outputs.prerelease }}
+      release_type: ${{ steps.info.outputs.release_type }}
       publish_target: ${{ steps.info.outputs.publish_target }}
       r2_folder: ${{ steps.info.outputs.r2_folder }}
     steps:
@@ -91,53 +94,77 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set version and prerelease flags
+      - name: Verify version parity and compute release metadata
         id: info
         env:
           INPUT_TAG_NAME: ${{ inputs.tag_name }}
           INPUT_RELEASE_TYPE: ${{ inputs.release_type }}
           INPUT_PUBLISH_TARGET: ${{ inputs.publish_target }}
           GH_EVENT_NAME: ${{ github.event_name }}
+          GH_REF_NAME: ${{ github.ref_name }}
         run: |
+          set -euo pipefail
+
+          PKG_VER=$(jq -r '.version' package.json)
+          TAURI_VER=$(jq -r '.version' src-tauri/tauri.conf.json)
+          CARGO_VER=$(python3 -c 'import re; m=re.search(r"^version\s*=\s*\"([^\"]+)\"", open("src-tauri/Cargo.toml").read(), re.M); print(m.group(1) if m else "")')
+
+          echo "Versions: package.json=${PKG_VER}, tauri.conf.json=${TAURI_VER}, Cargo.toml=${CARGO_VER}"
+          if [ "$PKG_VER" != "$TAURI_VER" ] || [ "$PKG_VER" != "$CARGO_VER" ]; then
+            echo "::error::Version mismatch across package.json ($PKG_VER), tauri.conf.json ($TAURI_VER), and src-tauri/Cargo.toml ($CARGO_VER)"
+            exit 1
+          fi
+
           TAG_NAME=""
+          REL_TYPE="${INPUT_RELEASE_TYPE:-main}"
           if [ "$GH_EVENT_NAME" = "push" ]; then
-            VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
-            PRERELEASE=false
+            TAG_NAME="$GH_REF_NAME"
+            VERSION="${TAG_NAME#v}"
+            if [ "$VERSION" != "$TAURI_VER" ] && [ "$VERSION" != "${TAURI_VER}-beta" ]; then
+              echo "::error::Git tag $TAG_NAME does not match version $TAURI_VER in tauri.conf.json"
+              exit 1
+            fi
+            if [[ "$VERSION" == *-* ]] && [[ "$VERSION" != "$TAURI_VER" ]]; then
+              PRERELEASE=true
+              REL_TYPE=beta
+              R2_FOLDER=beta
+            else
+              PRERELEASE=false
+              REL_TYPE=main
+              R2_FOLDER=releases
+            fi
             PUBLISH_TARGET=github_release
-            R2_FOLDER=releases
-          elif [ "$INPUT_RELEASE_TYPE" = "beta" ]; then
-            VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)-beta
+          elif [ "$REL_TYPE" = "beta" ]; then
+            VERSION="${TAURI_VER}-beta"
             PRERELEASE=true
             PUBLISH_TARGET="${INPUT_PUBLISH_TARGET:-github_release}"
             R2_FOLDER=beta
-          elif [ "$INPUT_RELEASE_TYPE" = "hotfix" ]; then
+          elif [ "$REL_TYPE" = "hotfix" ]; then
             if [ -z "$INPUT_TAG_NAME" ]; then
               echo "::error::tag_name is required when release_type is hotfix"
               exit 1
             fi
-            VERSION=$(echo "$INPUT_TAG_NAME" | sed 's/^v//')
+            VERSION="${INPUT_TAG_NAME#v}"
             PRERELEASE=false
-            TAG_NAME="$INPUT_TAG_NAME"
-            case "$TAG_NAME" in
-              v*) ;;
-              *) TAG_NAME="v$TAG_NAME" ;;
-            esac
+            TAG_NAME="v${VERSION}"
             PUBLISH_TARGET="${INPUT_PUBLISH_TARGET:-github_release}"
             R2_FOLDER=releases
           else
-            VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
+            VERSION="$TAURI_VER"
             PRERELEASE=false
             PUBLISH_TARGET="${INPUT_PUBLISH_TARGET:-github_release}"
             R2_FOLDER=releases
           fi
-          if [ -z "$TAG_NAME" ]; then TAG_NAME="v$VERSION"; fi
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "prerelease=$PRERELEASE" >> $GITHUB_OUTPUT
-          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
-          echo "publish_target=$PUBLISH_TARGET" >> $GITHUB_OUTPUT
-          echo "r2_folder=$R2_FOLDER" >> $GITHUB_OUTPUT
 
-      - name: Create GitHub Release
+          if [ -z "$TAG_NAME" ]; then TAG_NAME="v${VERSION}"; fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "release_type=${REL_TYPE}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "publish_target=${PUBLISH_TARGET}" >> "$GITHUB_OUTPUT"
+          echo "r2_folder=${R2_FOLDER}" >> "$GITHUB_OUTPUT"
+
+      - name: Create Draft GitHub Release (hotfix updates existing release)
         if: steps.info.outputs.publish_target == 'github_release'
         uses: softprops/action-gh-release@v3.0.1
         with:
@@ -145,18 +172,20 @@ jobs:
           name: ${{ steps.info.outputs.tag_name }}
           body_path: releasenote.md
           prerelease: ${{ steps.info.outputs.prerelease }}
-          draft: false
+          draft: ${{ steps.info.outputs.release_type != 'hotfix' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # ---------------------------------------------------------------------------
-  # Windows Build
+  # 2. Windows Build (NSIS + MSI + MSIX on one runner — no duplicate Rust compile)
   # ---------------------------------------------------------------------------
   release-windows:
-    runs-on: windows-latest
+    runs-on: windows-2022
+    timeout-minutes: 75
     needs: create-release
-    if: |
-      github.event_name == 'push' || inputs.build_windows == true
+    permissions:
+      contents: write
+    if: github.event_name == 'push' || inputs.build_windows == true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -167,8 +196,9 @@ jobs:
         uses: ./.github/actions/setup
         with:
           platform: windows
+          cache_key: release-windows
 
-      - name: Build Tauri app
+      - name: Build Tauri app (NSIS + MSI)
         shell: pwsh
         run: |
           $maxAttempts = 3
@@ -180,7 +210,7 @@ jobs:
               Write-Host "::error::Tauri build failed after $maxAttempts attempts"
               exit $LASTEXITCODE
             }
-            Write-Host "Build failed (likely a transient WiX3 download issue), clearing WiX cache and retrying in 15s..."
+            Write-Host "Build failed (likely transient WiX3 download issue), clearing WiX cache and retrying in 15s..."
             Remove-Item -Recurse -Force "$env:LOCALAPPDATA\tauri\WixTools314" -ErrorAction SilentlyContinue
             Start-Sleep -Seconds 15
           }
@@ -188,20 +218,42 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
-      - name: Upload compiled exe for MSIX packaging job
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-exe
-          path: src-tauri/target/release/audion.exe
-          retention-days: 1
-
-      - name: Rename artifacts
+      - name: Decode MSIX signing cert (via env, not shell interpolation)
         shell: pwsh
+        env:
+          MSIX_CERT_BASE64: ${{ secrets.MSIX_CERT_BASE64 }}
         run: |
-          $ver = "${{ needs.create-release.outputs.version }}"
-          Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Rename-Item -NewName "audion_${ver}_windows.msi"
-          Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Rename-Item -NewName "audion_${ver}_windows.exe"
-          Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe.sig | Rename-Item -NewName "audion_${ver}_windows.exe.sig"
+          if (-not $env:MSIX_CERT_BASE64) {
+            Write-Host "::warning::MSIX_CERT_BASE64 not set; skipping MSIX packaging"
+            exit 0
+          }
+          $bytes = [Convert]::FromBase64String($env:MSIX_CERT_BASE64)
+          [IO.File]::WriteAllBytes("audion-msix.pfx", $bytes)
+
+      - name: Build MSIX bundle (reuses warm target/release)
+        shell: pwsh
+        env:
+          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
+        run: |
+          if (-not (Test-Path "audion-msix.pfx")) { exit 0 }
+          npm run tauri:windows:build -- --runner npm
+
+      - name: Clean up MSIX cert from workspace
+        if: always()
+        shell: pwsh
+        run: Remove-Item -Path audion-msix.pfx -ErrorAction SilentlyContinue
+
+      - name: Rename Windows artifacts
+        shell: pwsh
+        env:
+          VER: ${{ needs.create-release.outputs.version }}
+        run: |
+          Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Rename-Item -NewName "audion_$($env:VER)_windows.msi"
+          Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe | Rename-Item -NewName "audion_$($env:VER)_windows.exe"
+          Get-ChildItem src-tauri/target/release/bundle/nsis/*.exe.sig | Rename-Item -NewName "audion_$($env:VER)_windows.exe.sig"
+          if (Test-Path "src-tauri/target/msix") {
+            Get-ChildItem src-tauri/target/msix/*.msix | Rename-Item -NewName "audion_$($env:VER)_windows.msix"
+          }
 
       - name: Upload to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
@@ -213,187 +265,45 @@ jobs:
             src-tauri/target/release/bundle/msi/audion_*_windows.msi
             src-tauri/target/release/bundle/nsis/audion_*_windows.exe
             src-tauri/target/release/bundle/nsis/audion_*_windows.exe.sig
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload to Cloudflare R2
-        if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        shell: bash
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          for f in \
-            src-tauri/target/release/bundle/msi/audion_*_windows.msi \
-            src-tauri/target/release/bundle/nsis/audion_*_windows.exe \
-            src-tauri/target/release/bundle/nsis/audion_*_windows.exe.sig; do
-            [ -f "$f" ] || continue
-            NAME="$(basename "$f")"
-            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
-              --endpoint-url "$R2_ENDPOINT" \
-              --no-progress
-          done
-
-      - name: Discord notification
-        if: success() && needs.create-release.outputs.publish_target == 'github_release'
-        shell: pwsh
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-        run: |
-          if (-not $env:DISCORD_WEBHOOK_URL) { return }
-          $releaseUrl = "https://github.com/${{ github.repository }}/releases/tag/$env:TAG_NAME"
-          $payload = @{
-            embeds = @(
-              @{
-                title = "🪟 Windows Build Ready ($env:TAG_NAME)"
-                description = "Windows installer (.exe) and MSI package build completed."
-                color = 0x0078D4
-                url = $releaseUrl
-                footer = @{ text = "Audion Build System" }
-              }
-            )
-            components = @(
-              @{
-                type = 1
-                components = @(
-                  @{
-                    type = 2
-                    style = 5
-                    label = "View Release"
-                    url = $releaseUrl
-                    emoji = @{ name = "📦" }
-                  }
-                )
-              }
-            )
-          } | ConvertTo-Json -Depth 5
-          Invoke-RestMethod -Uri $env:DISCORD_WEBHOOK_URL -Method Post -Body $payload -ContentType "application/json"
-
-  # ---------------------------------------------------------------------------
-  # Windows MSIX Build
-  # ---------------------------------------------------------------------------
-  release-windows-msix:
-    runs-on: windows-latest
-    needs: create-release
-    # runs in parallel with release-windows => the bundle tool compiles its own exe
-    if: |
-      github.event_name == 'push' || inputs.build_windows == true
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Setup (Node, Rust, cache, deps)
-        uses: ./.github/actions/setup
-        with:
-          platform: windows
-
-      - name: Decode MSIX signing cert
-        shell: pwsh
-        run: |
-          $bytes = [Convert]::FromBase64String("${{ secrets.MSIX_CERT_BASE64 }}")
-          [IO.File]::WriteAllBytes("audion-msix.pfx", $bytes)
-
-      - name: Build MSIX bundle (sideload, self-signed)
-        run: npm run tauri:windows:build -- --runner npm
-        env:
-          MSIX_PFX_PASSWORD: ${{ secrets.MSIX_CERT_PASSWORD }}
-
-      - name: Rename MSIX artifact
-        shell: pwsh
-        run: |
-          $ver = "${{ needs.create-release.outputs.version }}"
-          Get-ChildItem src-tauri/target/msix/*.msix | Rename-Item -NewName "audion_${ver}_windows.msix"
-
-      - name: Clean up cert from workspace
-        if: always()
-        shell: pwsh
-        run: Remove-Item -Path audion-msix.pfx -ErrorAction SilentlyContinue
-
-      - name: Upload to GitHub Release
-        if: needs.create-release.outputs.publish_target == 'github_release'
-        uses: softprops/action-gh-release@v3.0.1
-        with:
-          tag_name: ${{ needs.create-release.outputs.tag_name }}
-          overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
-          files: |
             src-tauri/target/msix/audion_*_windows.msix
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload to Cloudflare R2
         if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        shell: bash
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          for f in src-tauri/target/msix/audion_*_windows.msix; do
-            [ -f "$f" ] || continue
-            NAME="$(basename "$f")"
-            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
-              --endpoint-url "$R2_ENDPOINT" \
-              --no-progress
-          done
+        uses: ./.github/actions/upload-r2
+        with:
+          files: |
+            src-tauri/target/release/bundle/msi/audion_*_windows.msi
+            src-tauri/target/release/bundle/nsis/audion_*_windows.exe
+            src-tauri/target/release/bundle/nsis/audion_*_windows.exe.sig
+            src-tauri/target/msix/audion_*_windows.msix
+          r2_folder: ${{ needs.create-release.outputs.r2_folder }}
+          version: ${{ needs.create-release.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
       - name: Discord notification
         if: success() && needs.create-release.outputs.publish_target == 'github_release'
-        shell: pwsh
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-        run: |
-          if (-not $env:DISCORD_WEBHOOK_URL) { return }
-          $releaseUrl = "https://github.com/${{ github.repository }}/releases/tag/$env:TAG_NAME"
-          $payload = @{
-            embeds = @(
-              @{
-                title = "📦 Windows MSIX Package Ready ($env:TAG_NAME)"
-                description = "Windows MSIX package build completed."
-                color = 0x0078D4
-                url = $releaseUrl
-                footer = @{ text = "Audion Build System" }
-              }
-            )
-            components = @(
-              @{
-                type = 1
-                components = @(
-                  @{
-                    type = 2
-                    style = 5
-                    label = "View Release"
-                    url = $releaseUrl
-                    emoji = @{ name = "📦" }
-                  }
-                )
-              }
-            )
-          } | ConvertTo-Json -Depth 5
-          Invoke-RestMethod -Uri $env:DISCORD_WEBHOOK_URL -Method Post -Body $payload -ContentType "application/json"
+        uses: ./.github/actions/notify-discord
+        with:
+          webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          title: "🪟 Windows Build Ready (${{ needs.create-release.outputs.tag_name }})"
+          description: "Windows installer (.exe), MSI, and MSIX packages uploaded to draft release."
+          color: "30932"
+          release_url: "https://github.com/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag_name }}"
 
-
-# ---------------------------------------------------------------------------
-# Linux Build — Universal AppImage (GPU-safe, Bazzite/immutable distro compat)
-# ---------------------------------------------------------------------------
+  # ---------------------------------------------------------------------------
+  # 3. Linux Build — Universal AppImage, DEB & RPM (verified before publishing)
+  # ---------------------------------------------------------------------------
   release-linux:
-    runs-on: ubuntu-22.04        # ← 22.04, NOT 24.04 (older glibc = broader compat)
-    timeout-minutes: 60          # prevent 6-hour hang on stuck xvfb/webkit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
     needs: create-release
-    if: |
-      github.event_name == 'push' || inputs.build_linux == true
+    permissions:
+      contents: write
+    if: github.event_name == 'push' || inputs.build_linux == true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -404,6 +314,7 @@ jobs:
         uses: ./.github/actions/setup
         with:
           platform: linux
+          cache_key: release-linux
 
       - name: Build Tauri app
         run: npm run tauri build
@@ -416,35 +327,33 @@ jobs:
           chmod +x .github/scripts/patch-appimage.sh
           .github/scripts/patch-appimage.sh
 
-      - name: Rename and repackage artifacts
+      - name: Rename, repackage, and stage pre-publish verification bundle
         env:
+          VER: ${{ needs.create-release.outputs.version }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          VER="${{ needs.create-release.outputs.version }}"
           BUNDLE="src-tauri/target/release/bundle"
+          mkdir -p linux-verify-staging
 
-          # Rename DEB
           DEB_FILE=$(find "${BUNDLE}/deb" -name "*.deb" | head -1)
           if [ -n "$DEB_FILE" ]; then
             mv "$DEB_FILE" "${BUNDLE}/deb/audion_${VER}_linux.deb"
+            cp "${BUNDLE}/deb/audion_${VER}_linux.deb" linux-verify-staging/pkg.deb
           fi
 
-          # Rename RPM (if generated)
           RPM_FILE=$(find "${BUNDLE}/rpm" -name "*.rpm" 2>/dev/null | head -1)
           if [ -n "$RPM_FILE" ]; then
             mv "$RPM_FILE" "${BUNDLE}/rpm/audion_${VER}_x86_64.rpm"
+            cp "${BUNDLE}/rpm/audion_${VER}_x86_64.rpm" linux-verify-staging/pkg.rpm
           fi
 
-          # Rename patched AppImage (ensure no other unpatched AppImages exist)
           find "${BUNDLE}/appimage" -name "*.AppImage" ! -name "audion-patched.AppImage" -delete || true
           mv "${BUNDLE}/appimage/audion-patched.AppImage" \
              "${BUNDLE}/appimage/audion_${VER}_x86_64.AppImage"
+          cp "${BUNDLE}/appimage/audion_${VER}_x86_64.AppImage" linux-verify-staging/audion.AppImage
 
-          # Re-tar and re-sign from the patched AppImage.
-          # createUpdaterArtifacts produced a .tar.gz during build but wrapped
-          # the unpatched binary — discard it and regenerate from the patched one.
           rm -f "${BUNDLE}"/appimage/*.AppImage.tar.gz \
                 "${BUNDLE}"/appimage/*.AppImage.tar.gz.sig
           tar -czf "${BUNDLE}/appimage/audion_${VER}_x86_64.AppImage.tar.gz" \
@@ -452,7 +361,15 @@ jobs:
           npm run tauri -- signer sign \
             "${BUNDLE}/appimage/audion_${VER}_x86_64.AppImage.tar.gz"
 
-      - name: Upload to GitHub Release
+      - name: Upload Linux bundle for pre-publish 7-distro verification
+        uses: actions/upload-artifact@v6
+        with:
+          name: linux-verify-bundle
+          path: linux-verify-staging/
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Upload to GitHub Release (draft)
         if: needs.create-release.outputs.publish_target == 'github_release'
         uses: softprops/action-gh-release@v3.0.1
         with:
@@ -469,63 +386,32 @@ jobs:
 
       - name: Upload to Cloudflare R2
         if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          for f in \
-            src-tauri/target/release/bundle/deb/audion_*_linux.deb \
-            src-tauri/target/release/bundle/rpm/audion_*_x86_64.rpm \
-            src-tauri/target/release/bundle/appimage/audion_*_x86_64.AppImage \
-            src-tauri/target/release/bundle/appimage/audion_*_x86_64.AppImage.tar.gz \
-            src-tauri/target/release/bundle/appimage/audion_*_x86_64.AppImage.tar.gz.sig; do
-            [ -f "$f" ] || continue
-            NAME="$(basename "$f")"
-            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
-              --endpoint-url "$R2_ENDPOINT" \
-              --no-progress
-          done
+        uses: ./.github/actions/upload-r2
+        with:
+          files: |
+            src-tauri/target/release/bundle/deb/audion_*_linux.deb
+            src-tauri/target/release/bundle/rpm/audion_*_x86_64.rpm
+            src-tauri/target/release/bundle/appimage/audion_*_x86_64.AppImage
+            src-tauri/target/release/bundle/appimage/audion_*_x86_64.AppImage.tar.gz
+            src-tauri/target/release/bundle/appimage/audion_*_x86_64.AppImage.tar.gz.sig
+          r2_folder: ${{ needs.create-release.outputs.r2_folder }}
+          version: ${{ needs.create-release.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
       - name: Discord notification
         if: success() && needs.create-release.outputs.publish_target == 'github_release'
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-        run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then exit 0; fi
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG_NAME}"
-          PAYLOAD=$(jq -n \
-            --arg title "🐧 Linux Build Ready (${TAG_NAME})" \
-            --arg desc "Universal AppImage & DEB packages uploaded to GitHub Releases." \
-            --arg url "$RELEASE_URL" \
-            '{
-              embeds: [{
-                title: $title,
-                description: $desc,
-                color: 16565796,
-                url: $url,
-                footer: { text: "Audion Build System" }
-              }],
-              components: [{
-                type: 1,
-                components: [{
-                  type: 2,
-                  style: 5,
-                  label: "View Release",
-                  url: $url,
-                  emoji: { name: "📦" }
-                }]
-              }]
-            }')
-          curl -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+        uses: ./.github/actions/notify-discord
+        with:
+          webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          title: "🐧 Linux Build Ready (${{ needs.create-release.outputs.tag_name }})"
+          description: "Universal AppImage, DEB & RPM uploaded to draft release; running 7-distro smoke test."
+          color: "16565796"
+          release_url: "https://github.com/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag_name }}"
 
   # ---------------------------------------------------------------------------
-  # Linux Smoke Test — comprehensive verification across distros via verify-linux-release
+  # 4. Linux Smoke Test (gates updater manifest and public draft publication)
   # ---------------------------------------------------------------------------
   verify-linux:
     name: Verify Linux Release
@@ -535,21 +421,23 @@ jobs:
     with:
       tag_name: ${{ needs.create-release.outputs.tag_name }}
       version: ${{ needs.create-release.outputs.version }}
-    secrets: inherit
+      artifact_name: linux-verify-bundle
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
 
   # ---------------------------------------------------------------------------
-  # Flatpak Build
+  # 5. Flatpak Build
   # ---------------------------------------------------------------------------
   release-flatpak:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-49
-      # gnome-48 was never published on ghcr.io/flathub-infra; gnome-49+ required.
-      # gnome-47+ all ship WebKitGTK 4.1 (required for Tauri v2).
       options: --privileged
     needs: create-release
-    if: |
-      github.event_name == 'push' || inputs.build_flatpak == true
+    permissions:
+      contents: write
+    if: github.event_name == 'push' || inputs.build_flatpak == true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -573,10 +461,9 @@ jobs:
           verbose: true
 
       - name: Verify Flatpak bundle
-        run: |
-          ls -la
-          ls -la *.flatpak || true
-          test -f "audion_${{ needs.create-release.outputs.version }}_flatpak.flatpak"
+        env:
+          VER: ${{ needs.create-release.outputs.version }}
+        run: test -f "audion_${VER}_flatpak.flatpak"
 
       - name: Upload Flatpak to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
@@ -590,61 +477,35 @@ jobs:
 
       - name: Upload Flatpak to Cloudflare R2
         if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          FILE="audion_${VER}_flatpak.flatpak"
-          aws s3 cp "$FILE" "s3://audion/${R2_FOLDER}/${VER}/${FILE}" \
-            --endpoint-url "$R2_ENDPOINT" \
-            --no-progress
+        uses: ./.github/actions/upload-r2
+        with:
+          files: audion_${{ needs.create-release.outputs.version }}_flatpak.flatpak
+          r2_folder: ${{ needs.create-release.outputs.r2_folder }}
+          version: ${{ needs.create-release.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
       - name: Discord notification
         if: success() && needs.create-release.outputs.publish_target == 'github_release'
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-        run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then exit 0; fi
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG_NAME}"
-          PAYLOAD=$(jq -n \
-            --arg title "📦 Flatpak Package Ready (${TAG_NAME})" \
-            --arg desc "Flatpak bundle build completed." \
-            --arg url "$RELEASE_URL" \
-            '{
-              embeds: [{
-                title: $title,
-                description: $desc,
-                color: 4886754,
-                url: $url,
-                footer: { text: "Audion Build System" }
-              }],
-              components: [{
-                type: 1,
-                components: [{
-                  type: 2,
-                  style: 5,
-                  label: "View Release",
-                  url: $url,
-                  emoji: { name: "📦" }
-                }]
-              }]
-            }')
-          curl -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+        uses: ./.github/actions/notify-discord
+        with:
+          webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          title: "📦 Flatpak Package Ready (${{ needs.create-release.outputs.tag_name }})"
+          description: "Flatpak bundle uploaded to draft release."
+          color: "4886754"
+          release_url: "https://github.com/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag_name }}"
 
   # ---------------------------------------------------------------------------
-  # macOS Build
+  # 6. macOS Universal Build
   # ---------------------------------------------------------------------------
   release-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 60
     needs: create-release
-    if: |
-      github.event_name == 'push' || inputs.build_macos == true
+    permissions:
+      contents: write
+    if: github.event_name == 'push' || inputs.build_macos == true
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -656,6 +517,7 @@ jobs:
         with:
           platform: macos
           rust_targets: x86_64-apple-darwin,aarch64-apple-darwin
+          cache_key: release-macos
 
       - name: Build Tauri app (Universal)
         run: npm run tauri build -- --target universal-apple-darwin
@@ -664,15 +526,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Rename artifacts
+        env:
+          VER: ${{ needs.create-release.outputs.version }}
         run: |
-          VER="${{ needs.create-release.outputs.version }}"
-          echo "--- dmg dir ---"
-          ls -la src-tauri/target/universal-apple-darwin/release/bundle/dmg/ || true
-          echo "--- macos dir ---"
-          ls -la src-tauri/target/universal-apple-darwin/release/bundle/macos/ || true
-          mv src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg src-tauri/target/universal-apple-darwin/release/bundle/dmg/audion_${VER}_macos.dmg
-          mv src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_${VER}_macos.app.tar.gz
-          mv src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_${VER}_macos.app.tar.gz.sig
+          set -euo pipefail
+          mv src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg "src-tauri/target/universal-apple-darwin/release/bundle/dmg/audion_${VER}_macos.dmg"
+          mv src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz "src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_${VER}_macos.app.tar.gz"
+          mv src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig "src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_${VER}_macos.app.tar.gz.sig"
 
       - name: Upload to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
@@ -689,88 +549,74 @@ jobs:
 
       - name: Upload to Cloudflare R2
         if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          for f in \
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/audion_*_macos.dmg \
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_*_macos.app.tar.gz \
-            src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_*_macos.app.tar.gz.sig; do
-            [ -f "$f" ] || continue
-            NAME="$(basename "$f")"
-            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
-              --endpoint-url "$R2_ENDPOINT" \
-              --no-progress
-          done
+        uses: ./.github/actions/upload-r2
+        with:
+          files: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/audion_*_macos.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_*_macos.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/audion_*_macos.app.tar.gz.sig
+          r2_folder: ${{ needs.create-release.outputs.r2_folder }}
+          version: ${{ needs.create-release.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
       - name: Discord notification
         if: success() && needs.create-release.outputs.publish_target == 'github_release'
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-        run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then exit 0; fi
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG_NAME}"
-          PAYLOAD=$(jq -n \
-            --arg title "🍎 macOS Universal Build Ready (${TAG_NAME})" \
-            --arg desc "macOS Universal DMG & App bundle uploaded to GitHub Releases." \
-            --arg url "$RELEASE_URL" \
-            '{
-              embeds: [{
-                title: $title,
-                description: $desc,
-                color: 0,
-                url: $url,
-                footer: { text: "Audion Build System" }
-              }],
-              components: [{
-                type: 1,
-                components: [{
-                  type: 2,
-                  style: 5,
-                  label: "View Release",
-                  url: $url,
-                  emoji: { name: "📦" }
-                }]
-              }]
-            }')
-          curl -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+        uses: ./.github/actions/notify-discord
+        with:
+          webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          title: "🍎 macOS Universal Build Ready (${{ needs.create-release.outputs.tag_name }})"
+          description: "macOS Universal DMG & App bundle uploaded to draft release."
+          color: "0"
+          release_url: "https://github.com/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag_name }}"
 
   # ---------------------------------------------------------------------------
-  # Updater Manifest (latest.json) — one job per platform, each merges its own
-  # entry into the shared manifest under a concurrency lock. no job waits on
-  # the others to build; they only queue briefly to take turns writing
+  # 7. Atomic Updater Manifest (single fan-in job — never drops platforms)
   # ---------------------------------------------------------------------------
-  update-manifest-windows:
-    runs-on: ubuntu-latest
-    needs: [create-release, release-windows]
-    if: needs.release-windows.result == 'success' && needs.create-release.outputs.publish_target == 'github_release'
-    concurrency:
-      group: manifest-${{ needs.create-release.outputs.tag_name }}
-      cancel-in-progress: false
+  update-manifest:
+    name: Update Updater Manifest (latest.json)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [create-release, release-windows, release-macos, release-linux, verify-linux]
+    permissions:
+      contents: write
+    if: |
+      always() &&
+      needs.create-release.result == 'success' &&
+      needs.create-release.outputs.publish_target == 'github_release' &&
+      needs.create-release.outputs.release_type != 'beta' &&
+      (needs.release-windows.result == 'success' || needs.release-macos.result == 'success' || needs.verify-linux.result == 'success')
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Download .sig file from release
+      - name: Download available .sig files from release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VER: ${{ needs.create-release.outputs.version }}
+          TAG: ${{ needs.create-release.outputs.tag_name }}
+          REPO: ${{ github.repository }}
+          WIN_OK: ${{ needs.release-windows.result }}
+          MAC_OK: ${{ needs.release-macos.result }}
+          LIN_OK: ${{ needs.verify-linux.result }}
         run: |
-          set -e
-          VER="${{ needs.create-release.outputs.version }}"
-          TAG="${{ needs.create-release.outputs.tag_name }}"
-          gh release download "$TAG" --repo "${{ github.repository }}" \
-            --pattern "audion_${VER}_windows.exe.sig" --dir sigs --clobber
+          set -euo pipefail
+          mkdir -p sigs
+          if [ "$WIN_OK" = "success" ]; then
+            gh release download "$TAG" --repo "$REPO" --pattern "audion_${VER}_windows.exe.sig" --dir sigs --clobber
+          fi
+          if [ "$MAC_OK" = "success" ]; then
+            gh release download "$TAG" --repo "$REPO" --pattern "audion_${VER}_macos.app.tar.gz.sig" --dir sigs --clobber
+          fi
+          if [ "$LIN_OK" = "success" ]; then
+            gh release download "$TAG" --repo "$REPO" --pattern "audion_${VER}_x86_64.AppImage.tar.gz.sig" --dir sigs --clobber
+          fi
 
-      - name: Merge into latest.json
+      - name: Merge Windows into latest.json
+        if: needs.release-windows.result == 'success'
         uses: ./.github/actions/update-manifest
         with:
           version: ${{ needs.create-release.outputs.version }}
@@ -779,31 +625,10 @@ jobs:
           sig_path: sigs/audion_${{ needs.create-release.outputs.version }}_windows.exe.sig
           artifact_url: https://github.com/${{ github.repository }}/releases/download/${{ needs.create-release.outputs.tag_name }}/audion_${{ needs.create-release.outputs.version }}_windows.exe
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          upload: 'false'
 
-  update-manifest-macos:
-    runs-on: ubuntu-latest
-    needs: [create-release, release-macos]
-    if: needs.release-macos.result == 'success' && needs.create-release.outputs.publish_target == 'github_release'
-    concurrency:
-      group: manifest-${{ needs.create-release.outputs.tag_name }}
-      cancel-in-progress: false
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Download .sig file from release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          VER="${{ needs.create-release.outputs.version }}"
-          TAG="${{ needs.create-release.outputs.tag_name }}"
-          gh release download "$TAG" --repo "${{ github.repository }}" \
-            --pattern "audion_${VER}_macos.app.tar.gz.sig" --dir sigs --clobber
-
-      - name: Merge into latest.json
+      - name: Merge macOS into latest.json
+        if: needs.release-macos.result == 'success'
         uses: ./.github/actions/update-manifest
         with:
           version: ${{ needs.create-release.outputs.version }}
@@ -812,31 +637,10 @@ jobs:
           sig_path: sigs/audion_${{ needs.create-release.outputs.version }}_macos.app.tar.gz.sig
           artifact_url: https://github.com/${{ github.repository }}/releases/download/${{ needs.create-release.outputs.tag_name }}/audion_${{ needs.create-release.outputs.version }}_macos.app.tar.gz
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          upload: 'false'
 
-  update-manifest-linux:
-    runs-on: ubuntu-latest
-    needs: [create-release, release-linux]
-    if: needs.release-linux.result == 'success' && needs.create-release.outputs.publish_target == 'github_release'
-    concurrency:
-      group: manifest-${{ needs.create-release.outputs.tag_name }}
-      cancel-in-progress: false
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Download .sig file from release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -e
-          VER="${{ needs.create-release.outputs.version }}"
-          TAG="${{ needs.create-release.outputs.tag_name }}"
-          gh release download "$TAG" --repo "${{ github.repository }}" \
-            --pattern "audion_${VER}_x86_64.AppImage.tar.gz.sig" --dir sigs --clobber
-
-      - name: Merge into latest.json
+      - name: Merge Linux into latest.json (only after 7-distro verify-linux passes)
+        if: needs.verify-linux.result == 'success'
         uses: ./.github/actions/update-manifest
         with:
           version: ${{ needs.create-release.outputs.version }}
@@ -845,16 +649,27 @@ jobs:
           sig_path: sigs/audion_${{ needs.create-release.outputs.version }}_x86_64.AppImage.tar.gz.sig
           artifact_url: https://github.com/${{ github.repository }}/releases/download/${{ needs.create-release.outputs.tag_name }}/audion_${{ needs.create-release.outputs.version }}_x86_64.AppImage.tar.gz
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          upload: 'false'
+
+      - name: Upload merged latest.json atomically
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -f latest.json
+          gh release upload "$TAG" latest.json --clobber --repo "$REPO"
 
   # ---------------------------------------------------------------------------
-  # Android Build: one runner per ABI, then a package job merges them into the universal APK
+  # 8. Android Build (4 parallel ABIs -> merged & verified Universal APK)
   # ---------------------------------------------------------------------------
   build-android:
     name: Android build (${{ matrix.abi }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     needs: create-release
-    if: |
-      github.event_name == 'push' || inputs.build_android == true
+    if: github.event_name == 'push' || inputs.build_android == true
     strategy:
       fail-fast: false
       matrix:
@@ -911,11 +726,18 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Setup Signing
+      - name: Setup Signing (via env)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > src-tauri/gen/android/release.keystore
-          echo "${{ secrets.ANDROID_KEY_PROPERTIES }}" > src-tauri/gen/android/key.properties
-          # Copy to app directory as well so Gradle finds it in either location
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_PROPERTIES" ]; then
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEY_PROPERTIES secrets"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > src-tauri/gen/android/release.keystore
+          printf '%s\n' "$ANDROID_KEY_PROPERTIES" > src-tauri/gen/android/key.properties
           cp src-tauri/gen/android/release.keystore src-tauri/gen/android/app/release.keystore
           cp src-tauri/gen/android/key.properties src-tauri/gen/android/app/key.properties
 
@@ -924,49 +746,52 @@ jobs:
 
       - name: Verify Android project initialized
         run: |
-          test -f src-tauri/gen/android/app/src/main/java/com/audionplayer/audion/MainActivity.kt || {
-            echo "::error::MainActivity.kt missing after init — tauri android init may have failed"
-            exit 1
-          }
-          test -f src-tauri/gen/android/gradlew || {
-            echo "::error::gradlew missing after init"
-            exit 1
-          }
+          test -f src-tauri/gen/android/app/src/main/java/com/audionplayer/audion/MainActivity.kt
+          test -f src-tauri/gen/android/gradlew
 
-      - name: Bundle libc++_shared.so into jniLibs
+      - name: Bundle libc++_shared.so into jniLibs (with NDK version fallback)
         env:
           ABI: ${{ matrix.abi }}
           TRIPLE: ${{ matrix.ndk_triple }}
         run: |
+          set -euo pipefail
           NDK_VERSION="29.0.14206865"
           NDK_DIR="${ANDROID_HOME}/ndk/${NDK_VERSION}"
           if [ ! -d "$NDK_DIR" ]; then
-            echo "::error::NDK ${NDK_VERSION} not found at ${NDK_DIR}. Available NDKs:"
-            ls -la "${ANDROID_HOME}/ndk/" || true
+            NDK_DIR="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "::error::No NDK found under ${ANDROID_HOME}/ndk/"
             exit 1
           fi
-          # NDK r23+ moved libc++_shared.so out of sysroot/usr/lib/<abi>/
-          # It now lives under toolchains/llvm/prebuilt/<host>/lib/ per target triple
+          echo "Using NDK: $NDK_DIR"
           TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64"
           JNI_DIR="src-tauri/gen/android/app/src/main/jniLibs"
           SO=$(find "${TOOLCHAIN}" -name "libc++_shared.so" -path "*/${TRIPLE}/*" | head -1)
           if [ -z "$SO" ]; then
-            echo "ERROR: libc++_shared.so not found for ${ABI} (triple: ${TRIPLE})"
-            find "${TOOLCHAIN}" -name "libc++_shared.so" || true
+            echo "::error::libc++_shared.so not found for ${ABI} (triple: ${TRIPLE})"
             exit 1
           fi
           mkdir -p "${JNI_DIR}/${ABI}"
           cp "$SO" "${JNI_DIR}/${ABI}/"
-          echo "Copied: $SO -> ${JNI_DIR}/${ABI}/"
 
       - name: Build Tauri app for Android (Signed, ${{ matrix.abi }})
         run: npm run tauri android build -- --apk --target ${{ matrix.target }}
+
+      - name: Clean up signing material from workspace
+        if: always()
+        run: |
+          rm -f src-tauri/gen/android/release.keystore \
+                src-tauri/gen/android/app/release.keystore \
+                src-tauri/gen/android/key.properties \
+                src-tauri/gen/android/app/key.properties
 
       - name: Locate and verify APK
         env:
           ABI: ${{ matrix.abi }}
           VER: ${{ needs.create-release.outputs.version }}
         run: |
+          set -euo pipefail
           APK_DIR="src-tauri/gen/android/app/build/outputs/apk"
           UNIVERSAL_FLAVOR="${APK_DIR}/universal/release/app-universal-release.apk"
           if [ -f "$UNIVERSAL_FLAVOR" ]; then
@@ -974,39 +799,27 @@ jobs:
           else
             mapfile -t APKS < <(find "$APK_DIR" -name "*.apk")
             if [ "${#APKS[@]}" -ne 1 ]; then
-              echo "::error::Expected exactly one APK for ${ABI}, found ${#APKS[@]}:"
-              printf '%s\n' "${APKS[@]}"
+              echo "::error::Expected exactly one APK for ${ABI}, found ${#APKS[@]}"
               exit 1
             fi
             SRC="${APKS[0]}"
           fi
-          echo "Using $SRC"
 
           LIST="$RUNNER_TEMP/apk-entries.txt"
           unzip -Z1 "$SRC" > "$LIST"
-          echo "--- native libs in APK ---"
-          grep '^lib/' "$LIST" || true
-
-          # this leg must ship its own ABI and nothing else, otherwise the merge step would clash
           OTHER_ABIS=$(grep '^lib/' "$LIST" | cut -d/ -f2 | sort -u | grep -vx "$ABI" || true)
           if [ -n "$OTHER_ABIS" ]; then
             echo "::error::APK for ${ABI} also contains native libs for: ${OTHER_ABIS}"
             exit 1
           fi
-          grep -q "^lib/${ABI}/libc++_shared.so$" "$LIST" || {
-            echo "::error::libc++_shared.so NOT FOUND in the ${ABI} APK — app will crash at launch"
-            exit 1
-          }
-          [ "$(grep -c "^lib/${ABI}/.*\.so$" "$LIST")" -ge 2 ] || {
-            echo "::error::the ${ABI} APK has no app native library besides libc++_shared.so"
-            exit 1
-          }
+          grep -q "^lib/${ABI}/libc++_shared.so$" "$LIST"
+          [ "$(grep -c "^lib/${ABI}/.*\.so$" "$LIST")" -ge 2 ]
 
           mkdir -p android-out
           cp "$SRC" "android-out/audion_${VER}_android_${ABI}.apk"
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: android-apk-${{ matrix.abi }}
           path: android-out/*.apk
@@ -1015,8 +828,11 @@ jobs:
 
   release-android:
     name: Android package and release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     needs: [create-release, build-android]
+    permissions:
+      contents: write
     env:
       VER: ${{ needs.create-release.outputs.version }}
     steps:
@@ -1046,7 +862,6 @@ jobs:
           set -euo pipefail
           WORK="$RUNNER_TEMP/android-universal"
           mkdir -p "$WORK" release-assets
-          ls -la apks
 
           BASE="apks/audion_${VER}_android_arm64-v8a.apk"
           OTHERS=()
@@ -1055,10 +870,8 @@ jobs:
             test -f "$f" || { echo "::error::missing $f"; exit 1; }
           done
 
-          # signing material stays inside this step; passwords reach apksigner through env, not argv
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$WORK/release.keystore"
           printf '%s\n' "$ANDROID_KEY_PROPERTIES" | tr -d '\r' > "$WORK/key.properties"
-          # Parse Java properties following java.util.Properties specification (accepts whitespace, =, or : separators)
           prop() {
             python3 -c '
           import re, sys
@@ -1078,15 +891,12 @@ jobs:
           KS_PASS="$(prop storePassword || true)"
           KEY_PASS="$(prop keyPassword || true)"
           for v in "$KS_ALIAS" "$KS_PASS" "$KEY_PASS"; do
-            [ -n "$v" ] || { echo "::error::key.properties is missing keyAlias, storePassword or keyPassword"; exit 1; }
+            [ -n "$v" ] || { echo "::error::key.properties missing keyAlias/storePassword/keyPassword"; exit 1; }
           done
           export KS_PASS KEY_PASS
 
           BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
-          echo "Using build-tools: $BT"
-
           python3 .github/scripts/merge_universal_apk.py --base "$BASE" --out "$WORK/merged.apk" "${OTHERS[@]}"
-          # -P 16: 16 KB page alignment for any .so stored uncompressed (no-op while libs are compressed)
           "$BT/zipalign" -f -P 16 4 "$WORK/merged.apk" "$WORK/aligned.apk"
           "$BT/apksigner" sign \
             --ks "$WORK/release.keystore" \
@@ -1097,418 +907,164 @@ jobs:
             --out "release-assets/audion_${VER}_android.apk" \
             "$WORK/aligned.apk"
 
+      - name: Clean up temp keystore
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/android-universal"
+
       - name: Verify universal APK
         run: |
           set -euo pipefail
           BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           UNIVERSAL="release-assets/audion_${VER}_android.apk"
-
           "$BT/apksigner" verify --verbose --print-certs "$UNIVERSAL"
           "$BT/zipalign" -c -P 16 4 "$UNIVERSAL"
 
           LIST="$RUNNER_TEMP/universal-entries.txt"
           unzip -Z1 "$UNIVERSAL" > "$LIST"
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            grep -q "^lib/${abi}/libc++_shared.so$" "$LIST" || { echo "::error::universal APK is missing libc++_shared.so for ${abi}"; exit 1; }
-            [ "$(grep -c "^lib/${abi}/.*\.so$" "$LIST")" -ge 2 ] || { echo "::error::universal APK is missing the app library for ${abi}"; exit 1; }
+            grep -q "^lib/${abi}/libc++_shared.so$" "$LIST"
+            [ "$(grep -c "^lib/${abi}/.*\.so$" "$LIST")" -ge 2 ]
           done
 
-          # the merged APK must be signed with the same certificate as the per-ABI APKs
-          # empty result => apksigner could not verify the apk, not a real cert mismatch
           cert() {
-            local out
-            out="$("$BT/apksigner" verify --print-certs "$1" 2>&1)" || {
-              echo "::error::apksigner could not verify $1"
-              echo "$out"
-              return 1
-            }
-            # compare only the hex digest => the line prefix differs per scheme (v2 vs v3)
-            echo "$out" | grep -i -m1 'certificate SHA-256 digest' | awk '{print $NF}'
+            "$BT/apksigner" verify --print-certs "$1" 2>&1 | grep -i -m1 'certificate SHA-256 digest' | awk '{print $NF}'
           }
           want="$(cert "$UNIVERSAL")"
-          echo "universal: $want"
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            have="$(cert "apks/audion_${VER}_android_${abi}.apk")" || exit 1
-            echo "${abi}: $have"
-            [ "$have" = "$want" ] || { echo "::error::signing certificate of the ${abi} APK differs from the universal APK"; exit 1; }
+            have="$(cert "apks/audion_${VER}_android_${abi}.apk")"
+            [ "$have" = "$want" ] || { echo "::error::cert mismatch on ${abi}"; exit 1; }
           done
 
           cp apks/*.apk release-assets/
-          ls -la release-assets
           RELEASE_APKS=(release-assets/*.apk)
-          [ "${#RELEASE_APKS[@]}" -eq 5 ] || { echo "::error::expected 5 APKs in release-assets, found ${#RELEASE_APKS[@]}"; exit 1; }
+          [ "${#RELEASE_APKS[@]}" -eq 5 ]
 
-      - name: Upload Android artifacts
+      - name: Upload Android artifacts to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
+        uses: softprops/action-gh-release@v3.0.1
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag_name }}
+          overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
+          files: release-assets/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_EVENT_NAME: ${{ github.event_name }}
-          INPUT_OVERWRITE: ${{ inputs.overwrite }}
-        run: |
-          TAG="${{ needs.create-release.outputs.tag_name }}"
-          OVERWRITE="false"
-          if [ "$GH_EVENT_NAME" = "push" ] || [ "$INPUT_OVERWRITE" = "true" ]; then
-            OVERWRITE="true"
-          fi
-
-          maxAttempts=3
-          for f in release-assets/*.apk; do
-            name="$(basename "$f")"
-            for attempt in $(seq 1 $maxAttempts); do
-              # Check existing asset state
-              ASSET_INFO="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$name"'") | "\(.state):\(.id)"' | head -1 || true)"
-              ASSET_STATE="${ASSET_INFO%%:*}"
-
-              if [ "$ASSET_STATE" = "uploaded" ]; then
-                if [ "$OVERWRITE" != "true" ]; then
-                  echo "$name is already complete on the release (uploaded), skipping"
-                  break
-                fi
-                # When overwriting, do NOT remove the published asset until replacement is uploaded and verified
-                echo "Staging replacement for $name (attempt $attempt of $maxAttempts)"
-                TMP_NAME="${name}.tmp"
-                gh release delete-asset "$TAG" "$TMP_NAME" -y --repo "${{ github.repository }}" 2>/dev/null || true
-                cp "$f" "release-assets/$TMP_NAME"
-                if gh release upload "$TAG" "release-assets/$TMP_NAME" --repo "${{ github.repository }}"; then
-                  STAGED_STATE="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$TMP_NAME"'") | .state' | head -1 || true)"
-                  if [ "$STAGED_STATE" = "uploaded" ]; then
-                    echo "Replacement verified. Replacing published $name..."
-                    gh release delete-asset "$TAG" "$name" -y --repo "${{ github.repository }}"
-                    gh release upload "$TAG" "$f" --repo "${{ github.repository }}"
-                    gh release delete-asset "$TAG" "$TMP_NAME" -y --repo "${{ github.repository }}" 2>/dev/null || true
-                    rm -f "release-assets/$TMP_NAME"
-                    break
-                  fi
-                fi
-                rm -f "release-assets/$TMP_NAME"
-              else
-                # Incomplete starter asset left by failed upload: delete before retrying
-                if [ -n "$ASSET_STATE" ]; then
-                  echo "Found incomplete starter asset $name (state: $ASSET_STATE); deleting before retry"
-                  gh release delete-asset "$TAG" "$name" -y --repo "${{ github.repository }}" 2>/dev/null || true
-                fi
-
-                echo "Uploading $name (attempt $attempt of $maxAttempts)"
-                if gh release upload "$TAG" "$f" --repo "${{ github.repository }}"; then
-                  VERIFIED_STATE="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$name"'") | .state' | head -1 || true)"
-                  if [ "$VERIFIED_STATE" = "uploaded" ]; then
-                    echo "$name successfully uploaded and verified"
-                    break
-                  fi
-                  echo "Upload finished but asset state is $VERIFIED_STATE"
-                fi
-              fi
-
-              if [ "$attempt" -eq "$maxAttempts" ]; then
-                echo "::error::Upload of $name failed after $maxAttempts attempts"
-                exit 1
-              fi
-              echo "Upload failed, retrying in 15s..."
-              sleep 15
-            done
-          done
 
       - name: Upload Android artifacts to Cloudflare R2
         if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          for f in release-assets/*.apk; do
-            [ -f "$f" ] || continue
-            NAME="$(basename "$f")"
-            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
-              --endpoint-url "$R2_ENDPOINT" \
-              --no-progress
-          done
+        uses: ./.github/actions/upload-r2
+        with:
+          files: release-assets/*.apk
+          r2_folder: ${{ needs.create-release.outputs.r2_folder }}
+          version: ${{ needs.create-release.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
       - name: Discord notification
         if: success() && needs.create-release.outputs.publish_target == 'github_release'
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
-          TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-        run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then exit 0; fi
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG_NAME}"
-          PAYLOAD=$(jq -n \
-            --arg title "🤖 Android APK Ready (${TAG_NAME})" \
-            --arg desc "Signed Android APK uploaded to GitHub Releases." \
-            --arg url "$RELEASE_URL" \
-            '{
-              embeds: [{
-                title: $title,
-                description: $desc,
-                color: 4054148,
-                url: $url,
-                footer: { text: "Audion Build System" }
-              }],
-              components: [{
-                type: 1,
-                components: [{
-                  type: 2,
-                  style: 5,
-                  label: "View Release",
-                  url: $url,
-                  emoji: { name: "📦" }
-                }]
-              }]
-            }')
-          curl -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+        uses: ./.github/actions/notify-discord
+        with:
+          webhook_url: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          title: "🤖 Android APK Ready (${{ needs.create-release.outputs.tag_name }})"
+          description: "Signed Android Universal + per-ABI APKs uploaded to draft release."
+          color: "4054148"
+          release_url: "https://github.com/${{ github.repository }}/releases/tag/${{ needs.create-release.outputs.tag_name }}"
 
   # ---------------------------------------------------------------------------
-  # iOS Build (Unsigned / Sideload IPA)
+  # 9. iOS Build (calls reusable build-ipa.yml as single source of truth)
   # ---------------------------------------------------------------------------
-  release-ios:
-    runs-on: macos-latest
+  build-ios:
+    name: Build Unsigned iOS IPA
     needs: create-release
-    if: |
-      github.event_name == 'push' || inputs.build_ios == true
+    if: github.event_name == 'push' || inputs.build_ios == true
+    uses: ./.github/workflows/build-ipa.yml
+    with:
+      version_override: ${{ needs.create-release.outputs.version }}
+      artifact_name: release-ios-ipa
+
+  release-ios:
+    name: Publish iOS IPA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    needs: [create-release, build-ios]
+    permissions:
+      contents: write
+    if: needs.build-ios.result == 'success'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Setup Node, Rust (aarch64-apple-ios), and cache
-        uses: ./.github/actions/setup
+      - name: Download built IPA artifact
+        uses: actions/download-artifact@v6
         with:
-          platform: macos
-          rust_targets: aarch64-apple-ios
-          cache_key: ios-ipa
-
-      - name: Build frontend
-        run: npm run build
-
-      - name: Initialize Tauri iOS project
-        run: |
-          if [ ! -d "src-tauri/gen/apple" ]; then
-            npx tauri ios init --ci
-          fi
-          npx tauri icon src-tauri/icons/icon.png --ios-color "#121212"
-
-      - name: Configure iOS Info.plist permissions (background audio, files, local network, photos, deep links)
-        run: |
-          PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | grep -E "_iOS/Info\.plist$" | head -n 1)
-          if [ -z "$PLIST" ]; then
-            PLIST=$(find src-tauri/gen/apple -maxdepth 2 -name "Info.plist" | head -n 1)
-          fi
-          echo "Patching Info.plist: $PLIST"
-          PB="/usr/libexec/PlistBuddy"
-
-          $PB -c "Delete :UIBackgroundModes" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :UIBackgroundModes array" "$PLIST"
-          $PB -c "Add :UIBackgroundModes:0 string audio" "$PLIST"
-
-          $PB -c "Delete :NSAppleMusicUsageDescription" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :NSAppleMusicUsageDescription string 'Audion needs access to your media library to play and organize your music.'" "$PLIST"
-
-          $PB -c "Delete :UIFileSharingEnabled" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :UIFileSharingEnabled bool true" "$PLIST"
-          $PB -c "Delete :LSSupportsOpeningDocumentsInPlace" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :LSSupportsOpeningDocumentsInPlace bool true" "$PLIST"
-
-          $PB -c "Delete :NSPhotoLibraryAddUsageDescription" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :NSPhotoLibraryAddUsageDescription string 'Audion needs permission to save cover art and lyric cards to your Photos library.'" "$PLIST"
-
-          $PB -c "Delete :NSLocalNetworkUsageDescription" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :NSLocalNetworkUsageDescription string 'Audion uses your local network to connect to self-hosted music servers and audio devices.'" "$PLIST"
-          $PB -c "Delete :NSAppTransportSecurity" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :NSAppTransportSecurity dict" "$PLIST"
-          $PB -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST"
-          $PB -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$PLIST"
-
-          $PB -c "Delete :CFBundleURLTypes" "$PLIST" 2>/dev/null || true
-          $PB -c "Add :CFBundleURLTypes array" "$PLIST"
-          $PB -c "Add :CFBundleURLTypes:0 dict" "$PLIST"
-          $PB -c "Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor" "$PLIST"
-          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLName string com.audionplayer.audion" "$PLIST"
-          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes array" "$PLIST"
-          $PB -c "Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string audion" "$PLIST"
-
-      - name: Build Rust static library for iOS (aarch64-apple-ios)
-        env:
-          TAURI_IOS_PROJECT_PATH: ${{ github.workspace }}/src-tauri/gen/apple
-          TAURI_IOS_APP_NAME: audion
-        run: cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --features tauri/custom-protocol
-
-      - name: Build unsigned iOS .app via Xcode and package .ipa
-        run: |
-          XCODEPROJ=$(find src-tauri/gen/apple -maxdepth 1 -name "*.xcodeproj" | head -n 1)
-          if [ -z "$XCODEPROJ" ]; then
-            echo "::error::No .xcodeproj found in src-tauri/gen/apple"
-            exit 1
-          fi
-          SCHEME=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Schemes:/{getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}')
-          if [ -z "$SCHEME" ]; then
-            echo "::error::Could not determine Xcode scheme from $XCODEPROJ"
-            exit 1
-          fi
-          CONFIG=$(xcodebuild -list -project "$XCODEPROJ" | awk '/Build Configurations:/{flag=1; next} flag && /^[ \t]*$/{exit} flag{gsub(/^[ \t]+|[ \t]+$/, ""); if (tolower($0)=="release") {print; exit}}')
-          CONFIG=${CONFIG:-release}
-          echo "Using project=$XCODEPROJ scheme=$SCHEME configuration=$CONFIG"
-
-          mkdir -p "src-tauri/gen/apple/Externals/arm64/$CONFIG"
-          cp "src-tauri/target/aarch64-apple-ios/release/libaudion_lib.a" "src-tauri/gen/apple/Externals/arm64/$CONFIG/libapp.a"
-
-          python3 - "$XCODEPROJ/project.pbxproj" <<'PY'
-          import plistlib
-          import subprocess
-          import sys
-
-          pbx_path = sys.argv[1]
-          subprocess.run(["plutil", "-convert", "xml1", pbx_path], check=True)
-          with open(pbx_path, "rb") as f:
-              pbx = plistlib.load(f)
-
-          for obj in pbx.get("objects", {}).values():
-              if not isinstance(obj, dict):
-                  continue
-              if obj.get("isa") == "PBXShellScriptBuildPhase":
-                  script = obj.get("shellScript", "")
-                  if "tauri ios xcode-script" in script:
-                      obj["shellScript"] = "echo 'Skipping xcode-script (Rust prebuilt)'\n"
-              elif obj.get("isa") == "XCBuildConfiguration":
-                  bs = obj.get("buildSettings", {})
-                  if isinstance(bs, dict) and ("PRODUCT_BUNDLE_IDENTIFIER" in bs or "INFOPLIST_FILE" in bs):
-                      ldflags = bs.get("OTHER_LDFLAGS", ["$(inherited)"])
-                      if isinstance(ldflags, str):
-                          ldflags = ldflags.split()
-                      elif not isinstance(ldflags, list):
-                          ldflags = ["$(inherited)"]
-                      for fw in ("MediaPlayer", "AVFoundation"):
-                          if fw not in ldflags:
-                              ldflags.extend(["-framework", fw])
-                      bs["OTHER_LDFLAGS"] = ldflags
-
-          with open(pbx_path, "wb") as f:
-              plistlib.dump(pbx, f)
-          PY
-          plutil -lint "$XCODEPROJ/project.pbxproj"
-
-          OUT_DIR="$PWD"
-          BUILD_OUT="$OUT_DIR/build-ios"
-          rm -rf "$BUILD_OUT"
-          xcodebuild \
-            -project "$XCODEPROJ" \
-            -scheme "$SCHEME" \
-            -configuration "$CONFIG" \
-            -sdk iphoneos \
-            -destination "generic/platform=iOS" \
-            CONFIGURATION_BUILD_DIR="$BUILD_OUT" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_IDENTITY="" \
-            build
-
-          APP_PATH=$(find "$BUILD_OUT" -maxdepth 2 -name "*.app" | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            echo "::error::No .app bundle found in $BUILD_OUT"
-            exit 1
-          fi
-          mkdir -p "$OUT_DIR/ipa-staging/Payload" "$OUT_DIR/release-assets"
-          cp -R "$APP_PATH" "$OUT_DIR/ipa-staging/Payload/"
-          VERSION="${{ needs.create-release.outputs.version }}"
-          IPA_NAME="Audion-${VERSION}-ios-unsigned.ipa"
-          (cd "$OUT_DIR/ipa-staging" && zip -r -y "$OUT_DIR/release-assets/$IPA_NAME" Payload)
-          ls -lh "$OUT_DIR/release-assets/$IPA_NAME"
+          name: ${{ needs.build-ios.outputs.artifact_name }}
+          path: release-assets
 
       - name: Upload iOS IPA to GitHub Release
         if: needs.create-release.outputs.publish_target == 'github_release'
+        uses: softprops/action-gh-release@v3.0.1
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag_name }}
+          overwrite_files: ${{ github.event_name == 'push' || inputs.overwrite == true }}
+          files: release-assets/*.ipa
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_EVENT_NAME: ${{ github.event_name }}
-          INPUT_OVERWRITE: ${{ inputs.overwrite }}
-        run: |
-          TAG="${{ needs.create-release.outputs.tag_name }}"
-          OVERWRITE="false"
-          if [ "$GH_EVENT_NAME" = "push" ] || [ "$INPUT_OVERWRITE" = "true" ]; then
-            OVERWRITE="true"
-          fi
-
-          maxAttempts=3
-          for f in release-assets/*.ipa; do
-            name="$(basename "$f")"
-            for attempt in $(seq 1 $maxAttempts); do
-              ASSET_INFO="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$name"'") | "\(.state):\(.id)"' | head -1 || true)"
-              ASSET_STATE="${ASSET_INFO%%:*}"
-
-              if [ "$ASSET_STATE" = "uploaded" ]; then
-                if [ "$OVERWRITE" != "true" ]; then
-                  echo "$name is already complete on the release (uploaded), skipping"
-                  break
-                fi
-                echo "Staging replacement for $name (attempt $attempt of $maxAttempts)"
-                TMP_NAME="${name}.tmp"
-                gh release delete-asset "$TAG" "$TMP_NAME" -y --repo "${{ github.repository }}" 2>/dev/null || true
-                cp "$f" "release-assets/$TMP_NAME"
-                if gh release upload "$TAG" "release-assets/$TMP_NAME" --repo "${{ github.repository }}"; then
-                  STAGED_STATE="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$TMP_NAME"'") | .state' | head -1 || true)"
-                  if [ "$STAGED_STATE" = "uploaded" ]; then
-                    echo "Replacement verified. Replacing published $name..."
-                    gh release delete-asset "$TAG" "$name" -y --repo "${{ github.repository }}"
-                    gh release upload "$TAG" "$f" --repo "${{ github.repository }}"
-                    gh release delete-asset "$TAG" "$TMP_NAME" -y --repo "${{ github.repository }}" 2>/dev/null || true
-                    rm -f "release-assets/$TMP_NAME"
-                    break
-                  fi
-                fi
-                rm -f "release-assets/$TMP_NAME"
-              else
-                if [ -n "$ASSET_STATE" ]; then
-                  echo "Found incomplete starter asset $name (state: $ASSET_STATE); deleting before retry"
-                  gh release delete-asset "$TAG" "$name" -y --repo "${{ github.repository }}" 2>/dev/null || true
-                fi
-
-                echo "Uploading $name (attempt $attempt of $maxAttempts)"
-                if gh release upload "$TAG" "$f" --repo "${{ github.repository }}"; then
-                  VERIFIED_STATE="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[] | select(.name == "'"$name"'") | .state' | head -1 || true)"
-                  if [ "$VERIFIED_STATE" = "uploaded" ]; then
-                    echo "$name successfully uploaded and verified"
-                    break
-                  fi
-                  echo "Upload finished but asset state is $VERIFIED_STATE"
-                fi
-              fi
-
-              if [ "$attempt" -eq "$maxAttempts" ]; then
-                echo "::error::Upload of $name failed after $maxAttempts attempts"
-                exit 1
-              fi
-              echo "Upload failed, retrying in 15s..."
-              sleep 15
-            done
-          done
 
       - name: Upload iOS IPA to Cloudflare R2
         if: needs.create-release.outputs.publish_target == 'r2_bucket'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com
-          R2_FOLDER: ${{ needs.create-release.outputs.r2_folder }}
-          VER: ${{ needs.create-release.outputs.version }}
-        run: |
-          for f in release-assets/*.ipa; do
-            [ -f "$f" ] || continue
-            NAME="$(basename "$f")"
-            aws s3 cp "$f" "s3://audion/${R2_FOLDER}/${VER}/${NAME}" \
-              --endpoint-url "$R2_ENDPOINT" \
-              --no-progress
-          done
+        uses: ./.github/actions/upload-r2
+        with:
+          files: release-assets/*.ipa
+          r2_folder: ${{ needs.create-release.outputs.r2_folder }}
+          version: ${{ needs.create-release.outputs.version }}
+          r2_endpoint: ${{ vars.R2_ENDPOINT || 'https://a2e8ab4fc344c78fcbe46cdbee8a717f.r2.cloudflarestorage.com' }}
+          aws_access_key_id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   # ---------------------------------------------------------------------------
-  # Final Discord Release Announcement with Release Notes & Link Buttons
+  # 10. Publish Draft Release (only after verification & manifest succeed)
+  # ---------------------------------------------------------------------------
+  publish-release:
+    name: Publish Verified GitHub Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [create-release, release-windows, release-linux, verify-linux, release-flatpak, release-macos, release-android, release-ios, update-manifest]
+    permissions:
+      contents: write
+    if: |
+      always() &&
+      needs.create-release.result == 'success' &&
+      needs.create-release.outputs.publish_target == 'github_release' &&
+      needs.create-release.outputs.release_type != 'hotfix' &&
+      (needs.release-windows.result == 'success' || needs.release-windows.result == 'skipped') &&
+      (needs.release-linux.result == 'success' || needs.release-linux.result == 'skipped') &&
+      (needs.verify-linux.result == 'success' || needs.verify-linux.result == 'skipped') &&
+      (needs.release-flatpak.result == 'success' || needs.release-flatpak.result == 'skipped') &&
+      (needs.release-macos.result == 'success' || needs.release-macos.result == 'skipped') &&
+      (needs.release-android.result == 'success' || needs.release-android.result == 'skipped') &&
+      (needs.release-ios.result == 'success' || needs.release-ios.result == 'skipped') &&
+      (needs.update-manifest.result == 'success' || needs.update-manifest.result == 'skipped')
+    steps:
+      - name: Flip GitHub Release from draft to published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false --repo "$REPO"
+          echo "Published release $TAG!"
+
+  # ---------------------------------------------------------------------------
+  # 11. Final Discord Release Summary (reflects real per-platform status)
   # ---------------------------------------------------------------------------
   release-summary-discord:
     name: Discord Release Announcement
-    runs-on: ubuntu-latest
-    needs: [create-release, release-windows, release-linux, release-macos, release-android, release-ios, release-flatpak]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [create-release, release-windows, release-linux, verify-linux, release-flatpak, release-macos, release-android, release-ios, publish-release]
     if: always() && needs.create-release.result == 'success' && needs.create-release.outputs.publish_target == 'github_release'
     steps:
       - name: Checkout repository
@@ -1516,122 +1072,87 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Send Discord Release Announcement
+      - name: Send Discord Release Summary
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.create-release.outputs.version }}
           TAG_NAME: ${{ needs.create-release.outputs.tag_name }}
-          RELEASE_TYPE: ${{ inputs.release_type }}
+          RELEASE_TYPE: ${{ needs.create-release.outputs.release_type }}
+          REPO: ${{ github.repository }}
           RES_WINDOWS: ${{ needs.release-windows.result }}
           RES_LINUX: ${{ needs.release-linux.result }}
+          RES_VERIFY_LINUX: ${{ needs.verify-linux.result }}
           RES_FLATPAK: ${{ needs.release-flatpak.result }}
           RES_MACOS: ${{ needs.release-macos.result }}
           RES_ANDROID: ${{ needs.release-android.result }}
           RES_IOS: ${{ needs.release-ios.result }}
+          RES_PUBLISH: ${{ needs.publish-release.result }}
         run: |
+          set -euo pipefail
           if [ -z "$DISCORD_WEBHOOK_URL" ]; then exit 0; fi
+          python3 - <<'PY'
+          import json, os, urllib.request
 
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG_NAME}"
-          CHANGELOG_URL="https://github.com/${{ github.repository }}/blob/master/releasenote.md"
+          repo = os.environ["REPO"]
+          tag = os.environ["TAG_NAME"]
+          rel_type = os.environ["RELEASE_TYPE"]
+          pub_res = os.environ["RES_PUBLISH"]
+          rel_url = f"https://github.com/{repo}/releases/tag/{tag}"
+          changelog_url = f"https://github.com/{repo}/blob/master/releasenote.md"
 
-          if [ "$RELEASE_TYPE" = "hotfix" ]; then
-            UPDATED_ASSETS=""
-            [ "$RES_WINDOWS" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}🪟 Windows (.exe, .msi)\n"
-            [ "$RES_LINUX" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}🐧 Linux (.AppImage, .deb, .rpm)\n"
-            [ "$RES_FLATPAK" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}📦 Flatpak (.flatpak)\n"
-            [ "$RES_MACOS" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}🍎 macOS (.dmg, .app.tar.gz)\n"
-            [ "$RES_ANDROID" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}🤖 Android (.apk)\n"
-            [ "$RES_IOS" = "success" ] && UPDATED_ASSETS="${UPDATED_ASSETS}📱 iOS (.ipa unsigned)\n"
-            if [ -z "$UPDATED_ASSETS" ]; then
-              UPDATED_ASSETS="No platform assets were updated."
-            fi
+          icon = lambda r: "✅" if r == "success" else ("⏭️" if r == "skipped" else "❌")
+          platforms = [
+              ("🪟 Windows (.exe, .msi, .msix)", os.environ["RES_WINDOWS"]),
+              ("🐧 Linux (.AppImage, .deb, .rpm)", os.environ["RES_LINUX"]),
+              ("🧪 Linux 7-Distro Smoke Test", os.environ["RES_VERIFY_LINUX"]),
+              ("📦 Flatpak (.flatpak)", os.environ["RES_FLATPAK"]),
+              ("🍎 macOS (.dmg, .app.tar.gz)", os.environ["RES_MACOS"]),
+              ("🤖 Android (.apk)", os.environ["RES_ANDROID"]),
+              ("📱 iOS (.ipa unsigned)", os.environ["RES_IOS"]),
+          ]
+          status_lines = "\n".join(f"{icon(res)} {label}" for label, res in platforms)
+          any_failed = any(res not in ("success", "skipped") for _, res in platforms)
 
-            PAYLOAD=$(jq -n \
-              --arg title "🔧 Audion ${TAG_NAME} Hotfix Updated" \
-              --arg desc "Release assets for **${TAG_NAME}** have been updated." \
-              --arg assets "$(printf '%b' "$UPDATED_ASSETS")" \
-              --arg rel_url "$RELEASE_URL" \
-              '{
-                embeds: [{
-                  title: $title,
-                  description: $desc,
-                  color: 16753920,
-                  url: $rel_url,
-                  fields: [
-                    {
-                      name: "📦 Updated Assets",
-                      value: $assets,
-                      inline: false
-                    }
+          if rel_type == "hotfix":
+              title = f"🔧 Audion {tag} Hotfix {'Completed' if not any_failed else 'Partially Failed'}"
+              desc = f"Hotfix asset run for **{tag}** finished."
+              color = 16753920 if not any_failed else 15158332
+          elif pub_res == "success" and not any_failed:
+              title = f"🚀 Audion {tag} Released!"
+              notes = ""
+              if os.path.exists("releasenote.md"):
+                  lines = [l for l in open("releasenote.md", encoding="utf-8").read().splitlines()[:45] if not l.startswith("## [")]
+                  notes = "\n".join(lines)[:1800].strip()
+              desc = notes or f"Audion {tag} release artifacts are now available for download."
+              color = 1947988
+          else:
+              title = f"⚠️ Audion {tag} Draft Release Held (Check Failures)"
+              desc = f"Release **{tag}** remains in **draft** because one or more platform builds or verifications failed."
+              color = 15158332
+
+          payload = {
+              "embeds": [{
+                  "title": title,
+                  "description": desc,
+                  "color": color,
+                  "url": rel_url,
+                  "fields": [{"name": "📊 Platform Status", "value": status_lines, "inline": False}],
+                  "footer": {"text": f"Audion Release Pipeline ({rel_type})"},
+              }],
+              "components": [{
+                  "type": 1,
+                  "components": [
+                      {"type": 2, "style": 5, "label": "View Release", "url": rel_url, "emoji": {"name": "📦"}},
+                      {"type": 2, "style": 5, "label": "Full Release Notes", "url": changelog_url, "emoji": {"name": "📜"}},
                   ],
-                  footer: {
-                    text: "Audion Release Pipeline (Hotfix)"
-                  }
-                }],
-                components: [{
-                  type: 1,
-                  components: [
-                    {
-                      type: 2,
-                      style: 5,
-                      label: "Download Release",
-                      url: $rel_url,
-                      emoji: { name: "📦" }
-                    }
-                  ]
-                }]
-              }')
-          else
-            # Extract release notes highlights from releasenote.md
-            NOTES=""
-            if [ -f releasenote.md ]; then
-              NOTES=$(head -n 45 releasenote.md | grep -v '^## \[' | head -c 1800)
-            fi
-            if [ -z "$NOTES" ]; then
-              NOTES="Audion $TAG_NAME release artifacts are now available for download across all platforms."
-            fi
-
-            PAYLOAD=$(jq -n \
-              --arg title "🚀 Audion ${TAG_NAME} Released!" \
-              --arg desc "$NOTES" \
-              --arg rel_url "$RELEASE_URL" \
-              --arg change_url "$CHANGELOG_URL" \
-              '{
-                embeds: [{
-                  title: $title,
-                  description: $desc,
-                  color: 1947988,
-                  url: $rel_url,
-                  fields: [
-                    {
-                      name: "📱 Platforms & Packages",
-                      value: "🪟 Windows (.exe, .msi, .msix)\n🐧 Linux (.AppImage, .deb)\n📦 Flatpak (.flatpak)\n🍎 macOS (.dmg, .app.tar.gz)\n🤖 Android (.apk)\n📱 iOS (.ipa unsigned)",
-                      inline: false
-                    }
-                  ],
-                  footer: {
-                    text: "Audion Release Pipeline"
-                  }
-                }],
-                components: [{
-                  type: 1,
-                  components: [
-                    {
-                      type: 2,
-                      style: 5,
-                      label: "Download Release",
-                      url: $rel_url,
-                      emoji: { name: "📦" }
-                    },
-                    {
-                      type: 2,
-                      style: 5,
-                      label: "Full Release Notes",
-                      url: $change_url,
-                      emoji: { name: "📜" }
-                    }
-                  ]
-                }]
-              }')
-          fi
-          curl -H "Content-Type: application/json" -X POST -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"
+              }],
+          }
+          req = urllib.request.Request(
+              os.environ["DISCORD_WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={"Content-Type": "application/json", "User-Agent": "Audion-CI/1.0"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              if resp.status >= 400:
+                  raise SystemExit(f"Discord webhook failed with HTTP {resp.status}")
+          PY

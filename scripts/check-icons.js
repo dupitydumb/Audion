@@ -42,6 +42,9 @@ if (violations.length > 0) {
   if (violations.length > 20) {
     console.log(`  ... and ${violations.length - 20} more.`);
   }
+  if (process.argv.includes('--strict')) {
+    process.exit(1);
+  }
 } else {
   console.log('[check:icons] All clear! No raw <svg> tags outside Icon.svelte.');
 }
