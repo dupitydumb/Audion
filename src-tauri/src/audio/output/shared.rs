@@ -28,7 +28,7 @@ pub fn flag_stream_error_for_test() {
     STREAM_ERROR.store(true, Ordering::Release);
 }
 
-fn on_stream_error(err: cpal::StreamError) {
+pub(super) fn on_stream_error(err: cpal::StreamError) {
     tracing::error!("[AUDIO] output stream error: {}", err);
     STREAM_ERROR.store(true, Ordering::Release);
 }
