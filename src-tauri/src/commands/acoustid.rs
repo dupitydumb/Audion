@@ -563,6 +563,148 @@ pub async fn fingerprint_and_identify_track(
     })
 }
 
+/// Result of organizing a single local track file on disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrganizeFileResult {
+    pub moved: bool,
+    pub sidecars_moved: Vec<String>,
+    pub pruned_dirs: usize,
+}
+
+fn move_file_with_fallback(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create target folder '{}': {}", parent.display(), e))?;
+    }
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            // Cross-device/volume fallback: copy then remove original
+            std::fs::copy(src, dst).map_err(|copy_err| {
+                format!(
+                    "Failed to move '{}' to '{}' (rename: {}; copy: {})",
+                    src.display(),
+                    dst.display(),
+                    rename_err,
+                    copy_err
+                )
+            })?;
+            std::fs::remove_file(src).map_err(|rm_err| {
+                format!(
+                    "Copied '{}' to '{}' but failed to remove original: {}",
+                    src.display(),
+                    dst.display(),
+                    rm_err
+                )
+            })?;
+            Ok(())
+        }
+    }
+}
+
+fn prune_empty_ancestors(start_dir: &Path, root_dir: &Path) -> usize {
+    let Ok(canon_root) = std::fs::canonicalize(root_dir) else {
+        return 0;
+    };
+    let mut current = start_dir.to_path_buf();
+    let mut pruned = 0usize;
+
+    loop {
+        let Ok(canon_cur) = std::fs::canonicalize(&current) else {
+            break;
+        };
+        if canon_cur == canon_root || !canon_cur.starts_with(&canon_root) {
+            break;
+        }
+        let is_empty = std::fs::read_dir(&canon_cur)
+            .map(|mut rd| rd.next().is_none())
+            .unwrap_or(false);
+        if !is_empty {
+            break;
+        }
+        if std::fs::remove_dir(&canon_cur).is_err() {
+            break;
+        }
+        pruned += 1;
+        match current.parent() {
+            Some(parent) => current = parent.to_path_buf(),
+            None => break,
+        }
+    }
+
+    pruned
+}
+
+/// Safely move a local audio track to its organized path, optionally moving matching
+/// `.lrc` / `.txt` lyrics sidecars and pruning empty source folders inside `root_dir`.
+#[tauri::command]
+pub async fn organize_track_file(
+    old_path: String,
+    new_path: String,
+    root_dir: String,
+    move_sidecars: bool,
+    prune_empty_dirs: bool,
+) -> Result<OrganizeFileResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let src = Path::new(&old_path);
+        let dst = Path::new(&new_path);
+
+        if !src.exists() {
+            return Err(format!("Source file not found: {}", old_path));
+        }
+        if src == dst {
+            return Ok(OrganizeFileResult {
+                moved: false,
+                sidecars_moved: Vec::new(),
+                pruned_dirs: 0,
+            });
+        }
+        if dst.exists() {
+            let same_file = std::fs::canonicalize(src)
+                .ok()
+                .zip(std::fs::canonicalize(dst).ok())
+                .is_some_and(|(a, b)| a == b);
+            if !same_file {
+                return Err(format!(
+                    "Target file already exists (collision prevented): {}",
+                    new_path
+                ));
+            }
+        }
+
+        move_file_with_fallback(src, dst)?;
+
+        let mut sidecars_moved = Vec::new();
+        if move_sidecars {
+            for ext in ["lrc", "txt"] {
+                let sidecar_src = src.with_extension(ext);
+                if sidecar_src.exists() && sidecar_src.is_file() {
+                    let sidecar_dst = dst.with_extension(ext);
+                    if !sidecar_dst.exists() && move_file_with_fallback(&sidecar_src, &sidecar_dst).is_ok() {
+                        sidecars_moved.push(sidecar_dst.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+
+        let pruned_dirs = if prune_empty_dirs {
+            src.parent()
+                .map(|p| prune_empty_ancestors(p, Path::new(&root_dir)))
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        Ok(OrganizeFileResult {
+            moved: true,
+            sidecars_moved,
+            pruned_dirs,
+        })
+    })
+    .await
+    .map_err(|e| format!("Organize file task failed: {}", e))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

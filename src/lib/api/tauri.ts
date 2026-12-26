@@ -1893,6 +1893,32 @@ export async function fingerprintAndIdentifyTrack(
     });
 }
 
+export interface OrganizeFileResult {
+    moved: boolean;
+    sidecars_moved: string[];
+    pruned_dirs: number;
+}
+
+/**
+ * Safely move a local audio file to its organized destination, optionally moving
+ * matching `.lrc`/`.txt` sidecars and pruning empty source folders inside `rootDir`.
+ */
+export async function organizeTrackFile(
+    oldPath: string,
+    newPath: string,
+    rootDir: string,
+    moveSidecars = true,
+    pruneEmptyDirs = true,
+): Promise<OrganizeFileResult> {
+    return await invoke('organize_track_file', {
+        oldPath,
+        newPath,
+        rootDir,
+        moveSidecars,
+        pruneEmptyDirs,
+    });
+}
+
 export async function lookupTrackMetadataAll(
     artist: string,
     title: string,
