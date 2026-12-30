@@ -31,6 +31,7 @@
 ### Performance, Fullscreen & Mobile Polish
 
 - **4-Part Performance Overhaul**: Code-split heavy views and modals for faster startup, moved Folder Browser queries to Rust/SQLite, added an on-disk 300 px downscaled grid thumbnail cache with batched IPC, trimmed scrolling/drawer `backdrop-filter` blur, and introduced **Low-Power Visual Mode** under **Settings → Appearance**.
+- **Zero-Regression GPU & Animation Optimizations**: Baked mesh blur and saturation into the low-res `mesh-worker` using a 3-pass float Gaussian approximation with ordered dithering (eliminating full-viewport CSS blur passes and banding on desktop), switched mobile/lite orbs to `ellipse closest-side` multi-stop gradients to remove hard clip edges, removed redundant fullscreen `backdrop-filter` readbacks, moved PlayerBar/Fullscreen scrubbers and TrackList EQ bars (desktop & mobile) to compositor transforms, capped the visualizer and lyrics word-sweep repaints to 30 fps with an adaptive 50 ms / 250 ms playback clock, paused obscured desktop UI behind fullscreen, and replaced idle marquee `rAF` loops with timers.
 - **Fullscreen Player Refinements**: Polished desktop and mobile fullscreen layouts, improved lyrics legibility and chrome customization, enhanced mobile animated mesh brightness/opacity controls, fixed artwork size/radius overrides, and respected reduced-motion vinyl spin.
 - **Apple Music-Style Mobile Transitions & Settings Drill-Downs**: Rebuilt mobile navigation and Settings sub-page transitions with unified theme tokens, GPU compositing, and smoother virtualization.
 - **Sidebar & Interface Cleanup**: Capped visible sidebar playlists to 10 by default with a **Show more / Show less** toggle, unified icons across views, and removed the unused A-B loop bar control.
@@ -40,5 +41,6 @@
 ### Bug Fixes & Reliability
 
 - **45+ Core Audio & Platform Fixes**: Hardened Windows WASAPI/SMTC, Linux ALSA, Android USB DAC/audio focus, iOS `AVAudioSession`, crossfade curves, seek coalescing, NaN/Inf DSP sanitization, and HTML5 fallback isolation, backed by a new automated chaos fault-injection test suite.
+- **Ring Buffer End-of-Track Fix**: Deferred `TrackFinished` until the lock-free PCM ring buffer finishes draining, preventing early track skips while up to 3 seconds of decoded audio remain buffered.
 - **Artist & Folder View Fixes**: Fixed Artist page tab switching (`Albums` ↔ `All Songs` / `Info`) flashing for half a second, enabled scrolling in the Folder Browser track list, and escaped Windows backslash paths in SQLite folder queries.
 - **Mixed-Library & Subsonic Stability**: Stabilized metadata enrichment across mixed local/streaming libraries, improved Subsonic parity, and derived Android `versionCode` properly from pre-release version numbers.
