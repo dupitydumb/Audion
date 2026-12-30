@@ -14,6 +14,9 @@
         seek,
     } from "$lib/stores/player";
     import {
+        goBack,
+        goForward,
+        navigationHistory,
         goToTracks,
         goToAlbums,
         goToArtists,
@@ -353,6 +356,32 @@
             searchInput.dispatchEvent(new Event("input", { bubbles: true }));
         }
     }
+    function handleSideMouseDown(e: MouseEvent) {
+        if ($isMobile || $isTV) return;
+        if (e.button === 3 || e.button === 4) {
+            e.preventDefault();
+        }
+    }
+
+    function handleSideMouseUp(e: MouseEvent) {
+        if ($isMobile || $isTV) return;
+        if (e.button === 3) {
+            e.preventDefault();
+            if (get(navigationHistory).canGoBack) {
+                goBack();
+            }
+        } else if (e.button === 4) {
+            e.preventDefault();
+            if (get(navigationHistory).canGoForward) {
+                goForward();
+            }
+        }
+    }
 </script>
 
-<svelte:window on:keydown={handleKeydown} />
+<svelte:window
+    on:keydown={handleKeydown}
+    on:mousedown={handleSideMouseDown}
+    on:mouseup={handleSideMouseUp}
+    on:auxclick={handleSideMouseDown}
+/>
