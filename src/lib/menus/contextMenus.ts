@@ -15,6 +15,7 @@
 
 import type { ContextMenuItem } from '$lib/stores/ui';
 import {
+    contextMenu,
     openShareSongModal,
     openShareAlbumModal,
     openSharePlaylistModal,
@@ -439,6 +440,35 @@ function buildAddToPlaylistItem(
         icon: 'list-music',
         submenu: buildAddToPlaylistMenuItems(t, onSelect),
     };
+}
+
+/**
+ * Opens the playlist picker context menu for a single track at (x, y).
+ */
+export function openTrackAddToPlaylistMenu(
+    track: Track,
+    x: number,
+    y: number,
+    t: Tfn,
+): void {
+    contextMenu.set({
+        visible: true,
+        x,
+        y,
+        items: buildAddToPlaylistMenuItems(t, (playlistId) => {
+            void addTracksListToPlaylist(playlistId, [track], track.title || undefined);
+        }),
+    });
+}
+
+/**
+ * Persists an unsaved external track if needed, then toggles its liked state.
+ */
+export async function toggleTrackLikeSafe(track: Track): Promise<void> {
+    const dbId = await ensureTrackPersisted(track);
+    if (dbId > 0) {
+        await toggleLike(dbId);
+    }
 }
 
 /**

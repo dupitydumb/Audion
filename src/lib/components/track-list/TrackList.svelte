@@ -2336,7 +2336,7 @@
   :global(.artist-thumb) { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; }
   :global(.cover-image-small) { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
   :global(.cover-placeholder-small) { width: 28px; height: 28px; border-radius: 6px; background-color: var(--bg-highlight); color: var(--text-subdued); display: flex; align-items: center; justify-content: center; }
-  :global(.artist-meta) { display: flex; flex-direction: column; justify-content: center; min-width: 0; gap: 2px; }
+  :global(.artist-meta) { display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; gap: 2px; }
   :global(.title-row) { display: flex; align-items: center; gap: var(--spacing-sm); min-width: 0; }
   :global(.track-name) { font-size: 0.9375rem; font-weight: var(--font-weight-medium); color: var(--text-primary); line-height: var(--line-height-tight); margin: 0; }
 

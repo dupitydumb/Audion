@@ -13,6 +13,8 @@
   import { multiSelect } from "$lib/stores/multiselect";
   import { trackSelectionStore } from "$lib/stores/trackSelectionStore";
   import { goToArtistDetail, goToAlbumDetail } from "$lib/stores/view";
+  import { likedTrackIds } from "$lib/stores/liked";
+  import { openTrackAddToPlaylistMenu, toggleTrackLikeSafe } from "$lib/menus/contextMenus";
   import { parseTrackMetadata, formatAudioSpecPill } from "$lib/utils/metadata";
 
   export let track: Track;
@@ -47,7 +49,19 @@
   let savingRowRating = false;
 
   $: isMobilePlaying = $isMobile && playingTrackId === track.id && isPlaying;
+  $: isLiked = track.id > 0 && $likedTrackIds.has(track.id);
   $: parsedMeta = parseTrackMetadata(track);
+
+  function handleQuickAddToPlaylist(e: MouseEvent) {
+    e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openTrackAddToPlaylistMenu(track, rect.left, rect.bottom + 4, $_);
+  }
+
+  function handleQuickToggleLike(e: MouseEvent) {
+    e.stopPropagation();
+    void toggleTrackLikeSafe(track);
+  }
   $: audioSpecPill = formatAudioSpecPill(parsedMeta.tech);
 
   async function handleRowRating(next: number | null) {
@@ -334,6 +348,34 @@
           </div>
         {/if}
       </div>
+      {#if !multiSelectMode}
+        <div
+          class="desktop-title-actions"
+          on:click|stopPropagation
+          on:dblclick|stopPropagation
+          role="presentation"
+        >
+          <button
+            type="button"
+            class="title-hover-action-btn"
+            title={$_("contextMenu.addToPlaylist")}
+            aria-label={$_("contextMenu.addToPlaylist")}
+            on:click={handleQuickAddToPlaylist}
+          >
+            <Icon name="list-music" size={15} />
+          </button>
+          <button
+            type="button"
+            class="title-hover-action-btn"
+            class:liked={isLiked}
+            title={isLiked ? $_("liked.unlike") : $_("liked.like")}
+            aria-label={isLiked ? $_("liked.unlike") : $_("liked.like")}
+            on:click={handleQuickToggleLike}
+          >
+            <Icon name={isLiked ? "heart-filled" : "heart"} size={15} />
+          </button>
+        </div>
+      {/if}
     </div>
   {/if}
   {#if showAlbum}
@@ -441,6 +483,48 @@
     align-items: center;
     flex-shrink: 0;
     opacity: 0.9;
+  }
+
+  .desktop-title-actions {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    padding-left: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--transition-fast);
+  }
+
+  :global(.track-row:hover) .desktop-title-actions,
+  :global(.track-row:focus-within) .desktop-title-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .title-hover-action-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-full);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    transition: color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast);
+  }
+
+  .title-hover-action-btn:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-highlight);
+    transform: scale(1.06);
+  }
+
+  .title-hover-action-btn.liked {
+    color: var(--accent-primary);
   }
 
   .meta-rating-inline {
