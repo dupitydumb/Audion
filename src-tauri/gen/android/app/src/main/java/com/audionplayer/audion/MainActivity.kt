@@ -29,6 +29,8 @@ class MainActivity : TauriActivity() {
   companion object {
     const val REQUEST_FOLDER_PICKER = 1001
     const val REQUEST_SAVE_FILE = 1002
+    const val REQUEST_LAN_WIFI_PERMISSION = 1003
+    const val REQUEST_CAMERA_PERMISSION = 1004
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,6 +110,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(AudioInterface(this), "AndroidMediaNotification")
     webView.addJavascriptInterface(FolderPickerInterface(this), "AndroidFolderPicker")
     webView.addJavascriptInterface(FileSaverInterface(this), "AndroidFileSaver")
+    webView.addJavascriptInterface(LanTransferInterface(this), "AndroidLanTransfer")
   }
 
   /**
@@ -132,6 +135,27 @@ class MainActivity : TauriActivity() {
       putExtra(Intent.EXTRA_TITLE, name)
     }
     startActivityForResult(intent, REQUEST_SAVE_FILE)
+  }
+
+  override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray
+  ) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+    when (requestCode) {
+      REQUEST_LAN_WIFI_PERMISSION -> {
+        webViewRef?.post {
+          webViewRef?.evaluateJavascript("window.__onAndroidPermissionResult?.('nearbyWifi', $granted)", null)
+        }
+      }
+      REQUEST_CAMERA_PERMISSION -> {
+        webViewRef?.post {
+          webViewRef?.evaluateJavascript("window.__onAndroidPermissionResult?.('camera', $granted)", null)
+        }
+      }
+    }
   }
 
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -342,6 +366,62 @@ class MainActivity : TauriActivity() {
     } catch (e: Exception) {
       android.util.Log.e("MainActivity", "deletePathViaSaf: delete() threw for $realPath", e)
       false
+    }
+  }
+
+  inner class LanTransferInterface(private val context: Context) {
+    @JavascriptInterface
+    fun hasNearbyWifiPermission(): Boolean {
+      return if (Build.VERSION.SDK_INT >= 33) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED
+      } else {
+        true
+      }
+    }
+
+    @JavascriptInterface
+    fun requestNearbyWifiPermission() {
+      if (Build.VERSION.SDK_INT < 33) {
+        webViewRef?.post {
+          webViewRef?.evaluateJavascript("window.__onAndroidPermissionResult?.('nearbyWifi', true)", null)
+        }
+        return
+      }
+      if (hasNearbyWifiPermission()) {
+        webViewRef?.post {
+          webViewRef?.evaluateJavascript("window.__onAndroidPermissionResult?.('nearbyWifi', true)", null)
+        }
+        return
+      }
+      runOnUiThread {
+        ActivityCompat.requestPermissions(
+          this@MainActivity,
+          arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES),
+          REQUEST_LAN_WIFI_PERMISSION
+        )
+      }
+    }
+
+    @JavascriptInterface
+    fun hasCameraPermission(): Boolean {
+      return ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @JavascriptInterface
+    fun requestCameraPermission() {
+      if (hasCameraPermission()) {
+        webViewRef?.post {
+          webViewRef?.evaluateJavascript("window.__onAndroidPermissionResult?.('camera', true)", null)
+        }
+        return
+      }
+      runOnUiThread {
+        ActivityCompat.requestPermissions(
+          this@MainActivity,
+          arrayOf(Manifest.permission.CAMERA),
+          REQUEST_CAMERA_PERMISSION
+        )
+      }
     }
   }
 

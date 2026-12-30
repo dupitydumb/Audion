@@ -185,7 +185,75 @@ export async function refreshLanStatus(): Promise<TransferServerStatus> {
   return status;
 }
 
+interface AndroidLanTransferBridge {
+  hasNearbyWifiPermission(): boolean;
+  requestNearbyWifiPermission(): void;
+  hasCameraPermission(): boolean;
+  requestCameraPermission(): void;
+}
+
+type AndroidPermissionKind = "nearbyWifi" | "camera";
+
+const pendingPermissionResolvers = new Map<AndroidPermissionKind, Array<(granted: boolean) => void>>();
+
+function getAndroidLanTransferBridge(): AndroidLanTransferBridge | undefined {
+  if (typeof window === "undefined") return undefined;
+  return (window as unknown as { AndroidLanTransfer?: AndroidLanTransferBridge }).AndroidLanTransfer;
+}
+
+function registerPermissionCallback() {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as {
+    __onAndroidPermissionResult?: (kind: AndroidPermissionKind, granted: boolean) => void;
+  };
+  if (w.__onAndroidPermissionResult) return;
+  w.__onAndroidPermissionResult = (kind, granted) => {
+    const resolvers = pendingPermissionResolvers.get(kind);
+    if (!resolvers) return;
+    pendingPermissionResolvers.delete(kind);
+    for (const resolve of resolvers) resolve(Boolean(granted));
+  };
+}
+
+/**
+ * Ensures the required Android runtime permission is granted before Wi-Fi transfer or QR scanning.
+ * On desktop, iOS (where Info.plist triggers native prompts automatically), and older Android versions,
+ * this resolves to true immediately.
+ */
+export function ensureAndroidLanPermission(kind: AndroidPermissionKind): Promise<boolean> {
+  const bridge = getAndroidLanTransferBridge();
+  if (!bridge) return Promise.resolve(true);
+
+  const alreadyGranted =
+    kind === "nearbyWifi" ? bridge.hasNearbyWifiPermission() : bridge.hasCameraPermission();
+  if (alreadyGranted) return Promise.resolve(true);
+
+  registerPermissionCallback();
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (granted: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(granted);
+    };
+
+    const timer = setTimeout(() => finish(false), 30_000);
+    const list = pendingPermissionResolvers.get(kind) ?? [];
+    list.push(finish);
+    pendingPermissionResolvers.set(kind, list);
+
+    if (kind === "nearbyWifi") {
+      bridge.requestNearbyWifiPermission();
+    } else {
+      bridge.requestCameraPermission();
+    }
+  });
+}
+
 export async function startLanServer(): Promise<TransferServerStatus> {
+  await ensureAndroidLanPermission("nearbyWifi");
   const status = await invoke<TransferServerStatus>("transfer_start_server");
   serverStatus.set(status);
   return status;
@@ -198,6 +266,7 @@ export async function stopLanServer(): Promise<TransferServerStatus> {
 }
 
 export async function startPeerDiscovery(): Promise<void> {
+  await ensureAndroidLanPermission("nearbyWifi");
   await invoke("transfer_start_discovery");
   const peers = await invoke<TransferPeer[]>("transfer_get_peers");
   discoveredPeers.set(peers);

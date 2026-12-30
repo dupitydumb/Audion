@@ -2,6 +2,7 @@
     import { modalLifecycle } from "$lib/actions/modalLifecycle";
   import { createEventDispatcher, onDestroy, onMount } from "svelte";
   import { _ } from "svelte-i18n";
+  import { ensureAndroidLanPermission } from "$lib/stores/transfer";
   import jsQR from "jsqr";
   import Icon from "$lib/components/Icon.svelte";
   import { isMobile } from "$lib/stores/mobile";
@@ -114,6 +115,14 @@
     }
 
     try {
+      const granted = await ensureAndroidLanPermission("camera");
+      if (!granted) {
+        cameraError = $_("transfer.cameraDenied", {
+          values: { error: "Camera permission denied — check Settings → Audion → Camera" },
+        });
+        return;
+      }
+
       stream = await openCameraStream();
 
       if (!videoEl) {
