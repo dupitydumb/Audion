@@ -118,3 +118,99 @@ describe('lyrics store initLyricsSync deduping', () => {
         destroyLyricsSync();
     });
 });
+
+describe('lyrics store romanization state and caching', () => {
+    beforeEach(() => {
+        const storageMap = new Map<string, string>();
+        vi.stubGlobal('localStorage', {
+            getItem: (k: string) => storageMap.get(k) ?? null,
+            setItem: (k: string, v: string) => { storageMap.set(k, v); },
+            removeItem: (k: string) => { storageMap.delete(k); },
+            clear: () => { storageMap.clear(); },
+        });
+        mocks.invoke.mockReset();
+        mocks.invoke.mockImplementation(async (cmd: string) => {
+            if (cmd === 'romanize_lyrics_cmd') {
+                return {
+                    hasKorean: true,
+                    hasJapanese: false,
+                    lines: [
+                        { text: 'saranghae', backgroundText: null },
+                        { text: null, backgroundText: null },
+                    ],
+                };
+            }
+            return null;
+        });
+    });
+
+    afterEach(async () => {
+        const { lyricsData, lyricsRomanizationEnabled } = await import('./lyrics');
+        lyricsRomanizationEnabled.set(false);
+        lyricsData.set(null);
+        vi.unstubAllGlobals();
+    });
+
+    it('detects KO/JA scripts, caches romanization across toggles, and clears on English tracks', async () => {
+        const {
+            lyricsData,
+            lyricsScriptInfo,
+            lyricsRomanizationEnabled,
+            lyricsRomanizedLines,
+            toggleLyricsRomanization,
+        } = await import('./lyrics');
+
+        const koResult = {
+            lines: [
+                { time: 0, text: '사랑해' },
+                { time: 3, text: 'Oh baby yeah' },
+            ],
+            source: 'lrclib',
+            format: 'lrc' as const,
+            hasWordSync: false,
+            raw: '',
+        };
+
+        lyricsRomanizationEnabled.set(false);
+        lyricsData.set(koResult);
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(get(lyricsScriptInfo).canRomanize).toBe(true);
+        expect(get(lyricsScriptInfo).badge).toBe('가A');
+        expect(mocks.invoke).not.toHaveBeenCalledWith('romanize_lyrics_cmd', expect.anything());
+
+        toggleLyricsRomanization();
+        await new Promise((r) => setTimeout(r, 20));
+
+        expect(mocks.invoke).toHaveBeenCalledTimes(1);
+        expect(mocks.invoke).toHaveBeenCalledWith('romanize_lyrics_cmd', {
+            lines: [
+                { text: '사랑해', backgroundText: null },
+                { text: 'Oh baby yeah', backgroundText: null },
+            ],
+        });
+        expect(get(lyricsRomanizedLines)).toEqual([
+            { text: 'saranghae', backgroundText: null },
+            { text: null, backgroundText: null },
+        ]);
+
+        // Toggling off then back on for the same LyricsResult reuses the cached lines.
+        toggleLyricsRomanization();
+        await new Promise((r) => setTimeout(r, 15));
+        toggleLyricsRomanization();
+        await new Promise((r) => setTimeout(r, 15));
+        expect(mocks.invoke).toHaveBeenCalledTimes(1);
+
+        lyricsData.set({
+            lines: [{ time: 0, text: 'Hello world' }],
+            source: 'lrclib',
+            format: 'lrc' as const,
+            hasWordSync: false,
+            raw: '',
+        });
+        await new Promise((r) => setTimeout(r, 15));
+
+        expect(get(lyricsScriptInfo).canRomanize).toBe(false);
+        expect(get(lyricsRomanizedLines)).toEqual([]);
+    });
+});

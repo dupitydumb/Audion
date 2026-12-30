@@ -16,6 +16,14 @@ import {
 } from '$lib/lyrics';
 import { addToast } from '$lib/stores/toast';
 import { globalProviders, type CascadeOptions } from '$lib/plugins/providers';
+import {
+    detectLyricsScripts,
+    type LyricsScriptInfo,
+    type RomanizedLine,
+    type RomanizeLyricsResponse,
+} from '$lib/lyrics/romanize';
+
+export type { LyricsScriptInfo, RomanizedLine, RomanizeLyricsResponse };
 
 // re-exported so Settings > Lyrics can list
 // every valid priority/delete token without importing from $lib/lyrics directly
@@ -61,6 +69,89 @@ export const lyricsRenderMode = writable<LyricsRenderMode>(
 
 lyricsRenderMode.subscribe(value => {
     localStorage.setItem('lyrics_render_mode', value);
+});
+
+export const lyricsRomanizationEnabled = writable<boolean>(
+    typeof localStorage !== 'undefined' && localStorage.getItem('lyrics_romanization_enabled') === 'true'
+);
+
+lyricsRomanizationEnabled.subscribe(value => {
+    if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('lyrics_romanization_enabled', String(value));
+    }
+});
+
+export function toggleLyricsRomanization(): void {
+    lyricsRomanizationEnabled.update(v => !v);
+}
+
+export const lyricsScriptInfo = derived(lyricsData, ($lyrics): LyricsScriptInfo =>
+    detectLyricsScripts($lyrics?.lines)
+);
+
+export const lyricsRomanizedLines = writable<RomanizedLine[]>([]);
+export const lyricsRomanizationLoading = writable<boolean>(false);
+
+let _romanizeReqId = 0;
+let _romanizeCache: { ref: LyricsResult | null; lines: RomanizedLine[] } = { ref: null, lines: [] };
+
+async function syncRomanization(): Promise<void> {
+    const data = get(lyricsData);
+    const enabled = get(lyricsRomanizationEnabled);
+
+    if (!data || data.lines.length === 0 || !detectLyricsScripts(data.lines).canRomanize) {
+        _romanizeReqId++;
+        _romanizeCache = { ref: null, lines: [] };
+        lyricsRomanizedLines.set([]);
+        lyricsRomanizationLoading.set(false);
+        return;
+    }
+
+    if (!enabled) {
+        _romanizeReqId++;
+        lyricsRomanizationLoading.set(false);
+        return;
+    }
+
+    // Keep cached result for the same LyricsResult so off/on toggles are instant.
+    if (_romanizeCache.ref === data) {
+        lyricsRomanizedLines.set(_romanizeCache.lines);
+        lyricsRomanizationLoading.set(false);
+        return;
+    }
+
+    const reqId = ++_romanizeReqId;
+    lyricsRomanizedLines.set([]);
+    lyricsRomanizationLoading.set(true);
+
+    try {
+        const res = await invoke<RomanizeLyricsResponse>('romanize_lyrics_cmd', {
+            lines: data.lines.map(l => ({
+                text: l.text,
+                backgroundText: l.background_text ?? null,
+            })),
+        });
+        if (reqId !== _romanizeReqId) return;
+        _romanizeCache = { ref: data, lines: res.lines };
+        lyricsRomanizedLines.set(res.lines);
+    } catch (err) {
+        if (reqId !== _romanizeReqId) return;
+        console.warn('[Lyrics] Romanization failed:', err);
+        addToast('Could not romanize lyrics', 'error');
+        lyricsRomanizationEnabled.set(false);
+    } finally {
+        if (reqId === _romanizeReqId) {
+            lyricsRomanizationLoading.set(false);
+        }
+    }
+}
+
+lyricsData.subscribe(() => {
+    void syncRomanization();
+});
+
+lyricsRomanizationEnabled.subscribe(() => {
+    void syncRomanization();
 });
 
 /**

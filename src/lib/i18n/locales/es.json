@@ -1249,6 +1249,9 @@
     "unavailableTrack": "No hay letra disponible para esta pista.",
     "unsynced": "Sin sincronizar",
     "wordSync": "Sincr. por palabra",
+    "romanize": "Romanizar letra",
+    "romanized": "Romanizada",
+    "romanizeFailed": "No se pudo romanizar la letra",
     "importedSuccess": "Letra importada correctamente",
     "loading": "Cargando letras…",
     "noLyrics": "No hay letras disponibles"

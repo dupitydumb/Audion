@@ -431,6 +431,7 @@ dependencies = [
  "gtk",
  "image",
  "jni 0.21.1",
+ "kirimoji",
  "local-ip-address",
  "lofty",
  "log",
@@ -3188,6 +3189,12 @@ dependencies = [
  "serde",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "kirimoji"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f66b82823d1f277f67fc3eaabfc71b670631380d77c356edd76fd45209f4e38f"
 
 [[package]]
 name = "kqueue"

@@ -1249,6 +1249,9 @@
     "unavailableTrack": "No lyrics available for this track.",
     "unsynced": "Unsynced",
     "wordSync": "Word sync",
+    "romanize": "Romanize lyrics",
+    "romanized": "Romanized",
+    "romanizeFailed": "Could not romanize lyrics",
     "importedSuccess": "Lyrics imported successfully",
     "loading": "Loading lyrics…",
     "noLyrics": "No lyrics available"

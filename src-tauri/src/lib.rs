@@ -1755,6 +1755,7 @@ pub fn run() {
                     commands::read_lyrics_file,
                     commands::parse_apple_lyrics_json_cmd,
                     commands::parse_genius_lyrics_json_cmd,
+                    commands::romanize_lyrics_cmd,
                     // Metadata commands
                     commands::download_and_save_audio,
                     commands::update_track_after_download,
@@ -2095,6 +2096,7 @@ pub fn run() {
                     commands::read_lyrics_file,
                     commands::parse_apple_lyrics_json_cmd,
                     commands::parse_genius_lyrics_json_cmd,
+                    commands::romanize_lyrics_cmd,
                     // Metadata commands
                     commands::download_and_save_audio,
                     commands::update_track_after_download,

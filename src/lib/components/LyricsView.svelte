@@ -36,6 +36,9 @@
         getLineSyncState,
         lyricsRenderMode,
         lyricsAlignment,
+        lyricsRomanizationEnabled,
+        lyricsRomanizedLines,
+        lyricsScriptInfo,
         type LineSyncState,
     } from "$lib/stores/lyrics";
     import type { WordTiming, SyllableTiming } from "$lib/lyrics";
@@ -95,6 +98,20 @@
     $: if ($lyricsData !== lastLyricsDataRef) {
         lastLyricsDataRef = $lyricsData;
         prevActiveLine = -1;
+    }
+
+    let prevRomanizedActive = false;
+    $: {
+        const nowRomanized =
+            $lyricsRomanizationEnabled &&
+            $lyricsScriptInfo.canRomanize &&
+            $lyricsRomanizedLines.length > 0;
+        if (nowRomanized !== prevRomanizedActive) {
+            prevRomanizedActive = nowRomanized;
+            if (!isUnsynced && !isAutoScrollSuspended && $activeLine >= 0 && lyricsContainer) {
+                tick().then(() => smoothScrollToActive(false));
+            }
+        }
     }
 
     $: if (
@@ -569,6 +586,7 @@
                 {@const hasPrimary  = !!(line.words && line.words.length > 0)}
                 {@const hasBgWords   = !!(line.background_words && line.background_words.length > 0)}
                 {@const hasBgContent = hasBgWords || !!(line.background_text)}
+                {@const romanLine = ($lyricsRomanizationEnabled && $lyricsScriptInfo.canRomanize) ? $lyricsRomanizedLines[i] : undefined}
 
                 <!--
                     section label = rendered above the first line of each new section
@@ -652,6 +670,10 @@
                         {/if}
                     </span>
 
+                    {#if romanLine?.text}
+                        <span class="lyric-romanized" lang={$lyricsScriptInfo.primaryLang ?? 'Latn'}>{romanLine.text}</span>
+                    {/if}
+
                     <!--
                         background vocal overlay
                         rendered when this line carries simultaneous BG words
@@ -695,6 +717,9 @@
                                 {line.background_text}
                             {/if}
                         </span>
+                        {#if romanLine?.backgroundText}
+                            <span class="lyric-romanized bg-romanized" lang={$lyricsScriptInfo.primaryLang ?? 'Latn'}>{romanLine.backgroundText}</span>
+                        {/if}
                     {/if}
                 </div>
             {/each}
@@ -1004,7 +1029,8 @@
         transform-origin: center center;
     }
     .lyrics-lines.mode-dynamic .lyric-line:not(.opposite):not(.opposite-bg) .primary-words,
-    .lyrics-lines.mode-dynamic .lyric-line:not(.opposite):not(.opposite-bg) .bg-vocal {
+    .lyrics-lines.mode-dynamic .lyric-line:not(.opposite):not(.opposite-bg) .bg-vocal,
+    .lyrics-lines.mode-dynamic .lyric-line:not(.opposite):not(.opposite-bg) .lyric-romanized {
         left: 50%;
         transform: translate3d(-50%, 0, 0);
     }
@@ -1013,7 +1039,8 @@
         transform-origin: left center;
     }
     .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) .primary-words,
-    .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) .bg-vocal {
+    .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) .bg-vocal,
+    .lyrics-lines.mode-dynamic .lyric-line.dyn-left:not(.opposite):not(.opposite-bg) .lyric-romanized {
         left: 0;
         transform: translate3d(0, 0, 0);
     }
@@ -1190,4 +1217,31 @@
                     transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
     }
     .lyric-line.active .bg-vocal { opacity: 0.7; }
+
+    .lyric-romanized {
+        display: block;
+        font-size: 0.76em;
+        font-weight: var(--font-weight-medium, 500);
+        line-height: 1.38;
+        letter-spacing: 0.01em;
+        color: inherit;
+        margin-top: 1px;
+        position: relative;
+        left: 0;
+        transform: translate3d(0, 0, 0);
+    }
+    .lyric-romanized.bg-romanized {
+        font-size: 0.7em;
+        font-style: italic;
+    }
+    .lyrics-lines.switching-mode .lyric-romanized {
+        will-change: transform;
+        transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .lyric-line.active .lyric-romanized,
+    .lyrics-lines.unsynced .lyric-line .lyric-romanized {
+        color: var(--text-secondary);
+        font-weight: var(--font-weight-semibold, 600);
+        text-shadow: none;
+    }
 </style>

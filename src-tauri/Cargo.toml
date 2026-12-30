@@ -172,6 +172,7 @@ ringbuf = "0.4"
 tauri-plugin-autostart = "2.5.1"
 md5 = "0.7"
 urlencoding = "2"
+kirimoji = { version = "0.1.1", default-features = false, features = ["model"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 # Discord RPC (desktop only - uses local IPC sockets)

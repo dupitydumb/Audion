@@ -1,6 +1,6 @@
 ## Audion v1.6.7
 
-**Highlights:** A **zero-regression GPU & animation overhaul** (baked float Gaussian mesh blur, smooth mobile/lite orbs, compositor scrubbers & EQ bars, 30 fps visualizer & lyrics sweep caps), **Smart Playlists v2** (rich operators, metadata & play-stats signals, duration/MB limits, nested rule groups, weighted/seeded shuffle, preset management, local SQLite persistence, and theme-matched UI), **desktop UX polish** (TrackList hover actions, PlayerBar right-click menus, album release years, mouse side-button navigation, scrollable context menus), **4-locale i18n parity**, **Settings & branding refinements**, **Android Wi-Fi transfer / QR camera runtime permissions**, **MediaSession double-skip & ring-buffer end-of-track fixes**, and **Play Store build guards**.
+**Highlights:** A **zero-regression GPU & animation overhaul** (baked float Gaussian mesh blur, smooth mobile/lite orbs, compositor scrubbers & EQ bars, 30 fps visualizer & lyrics sweep caps), **Smart Playlists v2** (rich operators, metadata & play-stats signals, duration/MB limits, nested rule groups, weighted/seeded shuffle, preset management, local SQLite persistence, and theme-matched UI), **desktop UX polish** (TrackList hover actions, PlayerBar right-click menus, album release years, mouse side-button navigation, scrollable context menus), **native Korean & Japanese lyrics romanization**, **4-locale i18n parity**, **Settings & branding refinements**, **Android Wi-Fi transfer / QR camera runtime permissions**, **MediaSession double-skip & ring-buffer end-of-track fixes**, and **Play Store build guards**.
 
 ---
 
@@ -30,6 +30,7 @@
 
 ### Localization, Android & Compliance
 
+- **Native Korean & Japanese Lyrics Romanization**: Added offline Korean (Revised Romanization) and Japanese (Hepburn with Kanji readings via `kirimoji`) lyrics transliteration in Rust. A script-aware toggle button (`가A` / `あA`) appears on the lyrics panel and fullscreen player only when Korean or Japanese lyrics are detected.
 - **Complete 4-Locale i18n Parity**: Added all missing translation keys across English, Spanish, French, and Russian (1,999 keys each, 0 missing) covering Smart Playlists (103 keys), Folder Browser, AcoustID metadata, Stats Advisor tips, context menus, and subscription prompts, validated with `IntlMessageFormat`.
 - **Android Wi-Fi Transfer & QR Camera Permissions**: Declared `NEARBY_WIFI_DEVICES` (`neverForLocation`) in `AndroidManifest.xml` and added runtime permission prompts for both nearby Wi-Fi discovery and camera QR scanning via `window.AndroidLanTransfer` in `MainActivity.kt` (matching iOS `NSLocalNetworkUsageDescription`, `NSBonjourServices`, and `NSCameraUsageDescription`).
 - **Play Store Build Guards**: Guarded hosted subscription modals, trial upgrade nudges, and external web checkout links behind `VITE_PLAYSTORE=true`.

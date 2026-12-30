@@ -736,3 +736,9 @@ export const lyricsManager = new LyricsManager();
 
 // Re-export providers for direct use if needed
 export { LRCLib }     from './lrclib';
+export {
+    detectLyricsScripts,
+    type LyricsScriptInfo,
+    type RomanizedLine,
+    type RomanizeLyricsResponse,
+} from './romanize';

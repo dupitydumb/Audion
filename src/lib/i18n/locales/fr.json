@@ -1249,6 +1249,9 @@
     "unavailableTrack": "Aucune parole disponible pour ce titre.",
     "unsynced": "Non synchronisées",
     "wordSync": "Synchro mot",
+    "romanize": "Romaniser les paroles",
+    "romanized": "Romanisé",
+    "romanizeFailed": "Impossible de romaniser les paroles",
     "importedSuccess": "Paroles importées avec succès",
     "loading": "Chargement des paroles…",
     "noLyrics": "Aucune parole disponible"

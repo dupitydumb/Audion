@@ -38,6 +38,10 @@
     fetchLyricsForTrack,
     importLyricsContent,
     lyricsStore,
+    lyricsScriptInfo,
+    lyricsRomanizationEnabled,
+    lyricsRomanizationLoading,
+    toggleLyricsRomanization,
     type LyricsQueryOverride,
   } from "$lib/stores/lyrics";
   import { LYRICS_SOURCES, type LyricsSource } from "$lib/lyrics";
@@ -831,6 +835,22 @@
         </div>
 
         <div class="lyrics-header-actions">
+          {#if $lyricsData?.lines && $lyricsData.lines.length > 0 && $lyricsScriptInfo.canRomanize}
+            <button
+              type="button"
+              class="romanize-toggle-btn"
+              class:active={$lyricsRomanizationEnabled}
+              class:loading={$lyricsRomanizationLoading}
+              aria-pressed={$lyricsRomanizationEnabled}
+              aria-busy={$lyricsRomanizationLoading}
+              aria-label={$_("lyrics.romanize", { default: "Romanize lyrics" })}
+              title={$_("lyrics.romanize", { default: "Romanize lyrics" })}
+              on:click={toggleLyricsRomanization}
+            >
+              <span aria-hidden="true">{$lyricsScriptInfo.badge ?? "Aa"}</span>
+            </button>
+          {/if}
+
           <!-- Share Lyric Card Button -->
           {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
             <button
@@ -882,6 +902,9 @@
               · {$_("lyrics.lineSync", { default: "Line Sync" })}
             {:else}
               · {$_("lyrics.unsynced", { default: "Unsynced" })}
+            {/if}
+            {#if $lyricsRomanizationEnabled && $lyricsScriptInfo.canRomanize}
+              · {$_("lyrics.romanized", { default: "Romanized" })}
             {/if}
           </span>
         </footer>
@@ -1506,6 +1529,47 @@
   .lyrics-action-btn:hover {
     background: var(--surface-subtle-hover);
     color: var(--text-primary);
+  }
+
+  .romanize-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    min-width: 34px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--text-primary) 48%, var(--bg-elevated));
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+  }
+
+  .romanize-toggle-btn:hover:not(.active) {
+    background: var(--surface-subtle-hover);
+    color: var(--text-primary);
+    border-color: var(--text-secondary);
+  }
+
+  .romanize-toggle-btn.active {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: var(--text-on-accent, #ffffff);
+  }
+
+  .romanize-toggle-btn.loading {
+    opacity: 0.75;
+    cursor: progress;
+  }
+
+  .romanize-toggle-btn:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
   }
 
   .empty-import-action {

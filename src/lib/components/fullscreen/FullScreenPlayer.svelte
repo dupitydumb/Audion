@@ -75,6 +75,10 @@
     activeLine,
     wordSyncState,
     getLineSyncState,
+    lyricsScriptInfo,
+    lyricsRomanizationEnabled,
+    lyricsRomanizationLoading,
+    toggleLyricsRomanization,
     type LineSyncState,
   } from "$lib/stores/lyrics";
   import { LYRICS_SOURCES } from "$lib/lyrics";
@@ -1087,8 +1091,23 @@
                 </button>
               </div>
             {/if}
-            {#if LYRICS_SOURCES.length > 1 || $availableSources.includes('embedded') || $availableSources.includes('user')}
-              <div class="mobile-lyrics-source-bar" role="listbox" aria-label="Lyrics source">
+            {#if LYRICS_SOURCES.length > 1 || $availableSources.includes('embedded') || $availableSources.includes('user') || ($lyricsData?.lines?.length && $lyricsScriptInfo.canRomanize)}
+              <div class="mobile-lyrics-source-bar" role="toolbar" aria-label={$_('player.lyrics')}>
+                {#if $lyricsData?.lines && $lyricsData.lines.length > 0 && $lyricsScriptInfo.canRomanize}
+                  <button
+                    type="button"
+                    class="mobile-source-pill romanize-pill"
+                    class:active={$lyricsRomanizationEnabled}
+                    class:loading={$lyricsRomanizationLoading}
+                    aria-pressed={$lyricsRomanizationEnabled}
+                    aria-busy={$lyricsRomanizationLoading}
+                    aria-label={$_('lyrics.romanize', { default: 'Romanize lyrics' })}
+                    title={$_('lyrics.romanize', { default: 'Romanize lyrics' })}
+                    on:click={toggleLyricsRomanization}
+                  >
+                    <span aria-hidden="true">{$lyricsScriptInfo.badge ?? 'Aa'}</span>
+                  </button>
+                {/if}
                 {#if $availableSources.includes('user')}
                   <button
                     type="button"
@@ -1704,19 +1723,36 @@
           {#if $fullscreenLayout.desktopPaneOrder !== "centered"}
           <div class="desktop-right">
             <div
-              class="tab-switcher"
-              class:tab-centered={$lyricsRenderMode === "dynamic" && activeTab === "lyrics"}
+              class="desktop-right-header"
+              class:header-centered={$lyricsRenderMode === "dynamic" && activeTab === "lyrics"}
             >
-              <button
-                class="tab-btn"
-                class:active={activeTab === "lyrics"}
-                on:click={() => (activeTab = "lyrics")}>{$_('player.lyrics')}</button
-              >
-              <button
-                class="tab-btn"
-                class:active={activeTab === "queue"}
-                on:click={() => (activeTab = "queue")}>{$_('player.queue')}</button
-              >
+              <div class="tab-switcher">
+                <button
+                  class="tab-btn"
+                  class:active={activeTab === "lyrics"}
+                  on:click={() => (activeTab = "lyrics")}>{$_('player.lyrics')}</button
+                >
+                <button
+                  class="tab-btn"
+                  class:active={activeTab === "queue"}
+                  on:click={() => (activeTab = "queue")}>{$_('player.queue')}</button
+                >
+              </div>
+              {#if activeTab === "lyrics" && $lyricsData?.lines && $lyricsData.lines.length > 0 && $lyricsScriptInfo.canRomanize}
+                <button
+                  type="button"
+                  class="fs-romanize-btn"
+                  class:active={$lyricsRomanizationEnabled}
+                  class:loading={$lyricsRomanizationLoading}
+                  aria-pressed={$lyricsRomanizationEnabled}
+                  aria-busy={$lyricsRomanizationLoading}
+                  aria-label={$_('lyrics.romanize', { default: 'Romanize lyrics' })}
+                  title={$_('lyrics.romanize', { default: 'Romanize lyrics' })}
+                  on:click={toggleLyricsRomanization}
+                >
+                  <span aria-hidden="true">{$lyricsScriptInfo.badge ?? 'Aa'}</span>
+                </button>
+              {/if}
             </div>
 
             <div class="tab-content-wrapper">
@@ -2310,6 +2346,18 @@
     min-width: 0;
   }
 
+  .desktop-right-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    align-self: flex-start;
+    margin-bottom: 1.25rem;
+  }
+
+  .desktop-right-header.header-centered {
+    align-self: center;
+  }
+
   .tab-switcher {
     display: flex;
     gap: 2px;
@@ -2318,13 +2366,47 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
     padding: 3px;
     border-radius: 999px;
-    align-self: flex-start;
-    margin-bottom: 1.25rem;
-    transition: align-self 0.2s ease;
   }
 
-  .tab-switcher.tab-centered {
-    align-self: center;
+  .fs-romanize-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 34px;
+    min-width: 42px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.88);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  }
+
+  .fs-romanize-btn:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.7);
+    color: #ffffff;
+  }
+
+  .fs-romanize-btn.active {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #111113;
+  }
+
+  .fs-romanize-btn.loading {
+    opacity: 0.75;
+    cursor: progress;
+  }
+
+  .fs-romanize-btn:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
   }
 
   .tab-btn {
@@ -3510,6 +3592,22 @@
     background: var(--accent-primary);
     border-color: var(--accent-primary);
     color: var(--text-on-accent, #ffffff);
+  }
+
+  .mobile-source-pill.romanize-pill {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+
+  .mobile-source-pill.romanize-pill.loading {
+    opacity: 0.75;
+    cursor: progress;
+  }
+
+  .mobile-source-pill:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
   }
 
   .mobile-source-pill.retry-pill {

@@ -13,6 +13,10 @@
         fetchLyricsForTrack,
         switchLyricsSource,
         lyricsStore,
+        lyricsScriptInfo,
+        lyricsRomanizationEnabled,
+        lyricsRomanizationLoading,
+        toggleLyricsRomanization,
         type LyricsQueryOverride,
     } from "$lib/stores/lyrics";
     import { currentTrack } from "$lib/stores/player";
@@ -380,6 +384,23 @@
                     </div>
                 {/if}
 
+                <!-- Romanization toggle (shown only when Korean or Japanese is detected) -->
+                {#if $lyricsData?.lines && $lyricsData.lines.length > 0 && $lyricsScriptInfo.canRomanize}
+                    <button
+                        type="button"
+                        class="romanize-btn"
+                        class:active={$lyricsRomanizationEnabled}
+                        class:loading={$lyricsRomanizationLoading}
+                        aria-pressed={$lyricsRomanizationEnabled}
+                        aria-busy={$lyricsRomanizationLoading}
+                        aria-label={$_('lyrics.romanize', { default: 'Romanize lyrics' })}
+                        title={$_('lyrics.romanize', { default: 'Romanize lyrics' })}
+                        on:click={toggleLyricsRomanization}
+                    >
+                        <span aria-hidden="true">{$lyricsScriptInfo.badge ?? 'Aa'}</span>
+                    </button>
+                {/if}
+
                 <!-- Share Lyric Card -->
                 {#if $lyricsData?.lines && $lyricsData.lines.length > 0}
                     <button
@@ -523,6 +544,7 @@
                         {:else} · {$_('lyrics.unsynced')}
                         {/if}
                     {/if}
+                    {#if $lyricsRomanizationEnabled && $lyricsScriptInfo.canRomanize} · {$_('lyrics.romanized', { default: 'Romanized' })}{/if}
                 </span>
             </footer>
         {/if}
@@ -763,6 +785,49 @@
         color: var(--text-primary);
         background-color: var(--surface-subtle-hover);
         transform: scale(1.05);
+    }
+    .icon-btn:focus-visible,
+    .close-btn:focus-visible,
+    .source-pill:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
+    }
+
+    .romanize-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 32px;
+        min-width: 38px;
+        padding: 0 9px;
+        border-radius: var(--radius-full);
+        background: transparent;
+        border: 1px solid color-mix(in srgb, var(--text-primary) 48%, var(--bg-elevated));
+        color: var(--text-secondary);
+        font-size: 0.74rem;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast);
+    }
+    .romanize-btn:hover:not(.active) {
+        background: var(--surface-subtle-hover);
+        color: var(--text-primary);
+        border-color: var(--text-secondary);
+    }
+    .romanize-btn.active {
+        background: var(--accent-primary);
+        border-color: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
+    }
+    .romanize-btn.loading {
+        opacity: 0.75;
+        cursor: progress;
+    }
+    .romanize-btn:focus-visible {
+        outline: 2px solid var(--accent-primary);
+        outline-offset: 2px;
     }
 
     /* ------------------------------------------------------------------ */
@@ -1007,6 +1072,25 @@
         height: 44px;
         min-width: 44px;
         min-height: 44px;
+    }
+
+    .lyrics-panel.mobile .romanize-btn {
+        min-width: 44px;
+        min-height: 44px;
+        height: 44px;
+        padding: 0 10px;
+    }
+
+    @media (max-width: 400px) {
+        .lyrics-panel.mobile .lyrics-header {
+            flex-wrap: wrap;
+            row-gap: 6px;
+        }
+        .lyrics-panel.mobile .source-pill-label {
+            max-width: 84px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
     }
 
     .lyrics-panel.mobile .source-pill {
