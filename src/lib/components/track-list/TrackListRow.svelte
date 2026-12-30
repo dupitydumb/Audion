@@ -351,6 +351,7 @@
       {#if !multiSelectMode}
         <div
           class="desktop-title-actions"
+          class:visible={rowHovered}
           on:click|stopPropagation
           on:dblclick|stopPropagation
           role="presentation"
@@ -497,8 +498,9 @@
     transition: opacity var(--transition-fast);
   }
 
-  :global(.track-row:hover) .desktop-title-actions,
-  :global(.track-row:focus-within) .desktop-title-actions {
+  .desktop-title-actions.visible,
+  .track-row:hover .desktop-title-actions,
+  .track-row:focus-within .desktop-title-actions {
     opacity: 1;
     pointer-events: auto;
   }

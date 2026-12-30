@@ -52,6 +52,7 @@
     // MusicBrainz release info
     let mbRelease: MbReleaseInfo | null = null;
     let mbReleaseLoading = false;
+    $: albumYear = tracks.map(getTrackYear).find((y) => y != null) ?? mbRelease?.year ?? null;
 
     $: totalDuration = tracks.reduce((sum, t) => sum + (t.duration || 0), 0);
 
@@ -478,7 +479,6 @@
                 <span class="album-type">{$_("album.type")}</span>
                 <h1 class="album-title">{album.name}</h1>
                 <div class="album-meta">
-                    {@const albumYear = tracks.map(getTrackYear).find((y) => y != null) ?? mbRelease?.year ?? null}
                     <ArtistLinks
                         artist={resolveAlbumArtist(album, tracks, $_("common.unknownArtist"))}
                         artists={album.artists}

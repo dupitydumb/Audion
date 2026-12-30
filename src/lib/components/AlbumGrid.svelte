@@ -18,7 +18,7 @@
 
     // Derive release year per album from its library tracks' metadata
     $: albumYearMap = (() => {
-        const map = new Map<number, number>();
+        const map = new Map<number, string>();
         for (const t of $libraryTracks) {
             if (t.album_id != null && !map.has(t.album_id)) {
                 const y = getTrackYear(t);

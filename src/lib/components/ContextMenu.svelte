@@ -138,6 +138,8 @@
     function isSeparator(item: ContextMenuItem | { type: "separator" }): item is { type: "separator" } {
       return item.type === "separator";
     }
+
+    $: hasSubmenu = $contextMenu.items.some((item) => !isSeparator(item) && Boolean(item.submenu));
 </script>
 
 <svelte:window on:keydown={handleKeydown} />
@@ -155,6 +157,7 @@
         <div
             class="context-menu"
             class:mobile-menu-sheet={$isMobile}
+            class:scrollable={!$isMobile && !hasSubmenu}
             role="menu"
             tabindex="-1"
             bind:this={menuElement}
@@ -293,6 +296,26 @@
         display: flex;
         flex-direction: column;
         transform-origin: top left;
+    }
+
+    .context-menu.scrollable {
+        max-width: 300px;
+        max-height: min(320px, calc(100dvh - 24px));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .context-menu.scrollable .menu-item,
+    .context-menu.scrollable .menu-separator,
+    .submenu .menu-item,
+    .submenu .menu-separator {
+        flex-shrink: 0;
+    }
+
+    .context-menu.scrollable .menu-item-label {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
     .menu-item {
