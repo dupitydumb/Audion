@@ -10,7 +10,7 @@
   import SettingToggle from "./SettingToggle.svelte";
   import { exportLogFile } from "$lib/api/tauri";
   import { formatAppVersionLabel } from "$lib/version";
-  import { openUpgradeModal } from "$lib/stores/sync";
+  import { IS_PLAYSTORE, openUpgradeModal } from "$lib/stores/sync";
   import { resetAllHints } from "$lib/stores/onboarding";
   import { addToast } from "$lib/stores/toast";
 
@@ -219,15 +219,17 @@
         </div>
 
         <div class="support-grid">
-          <button
-            type="button"
-            class="support-platform-card polar"
-            disabled={openingSupportPortal}
-            on:click={handleOpenSupportPortal}
-          >
-            <span class="platform-name">{$_('settings.polarTitle', { default: 'Web Checkout (Polar)' })}</span>
-            <span class="platform-tag">{$_('settings.polarTag', { default: 'Monthly, Yearly, or One-Time Donation' })}</span>
-          </button>
+          {#if !IS_PLAYSTORE}
+            <button
+              type="button"
+              class="support-platform-card polar"
+              disabled={openingSupportPortal}
+              on:click={handleOpenSupportPortal}
+            >
+              <span class="platform-name">{$_('settings.polarTitle', { default: 'Web Checkout (Polar)' })}</span>
+              <span class="platform-tag">{$_('settings.polarTag', { default: 'Monthly, Yearly, or One-Time Donation' })}</span>
+            </button>
+          {/if}
           <a
             href="https://ko-fi.com/N4N5UMNR1"
             target="_blank"

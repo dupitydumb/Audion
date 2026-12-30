@@ -72,7 +72,7 @@
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import PromptDialog from "$lib/components/PromptDialog.svelte";
   import LazyComponent from "$lib/components/common/LazyComponent.svelte";
-  import { showLoginModal, showUpgradeModal } from "$lib/stores/sync";
+  import { IS_PLAYSTORE, showLoginModal, showUpgradeModal } from "$lib/stores/sync";
   const loadStatsForNerdsModal = () => import("$lib/components/StatsForNerdsModal.svelte");
   const loadSongCardModal = () => import("$lib/components/SongCardModal.svelte");
   const loadCollectionCardModal = () => import("$lib/components/CollectionCardModal.svelte");
@@ -558,9 +558,9 @@
 <PromptDialog />
 <ProgressiveScanStatus />
 <SyncProgressOverlay />
-<TrialStatusStrip />
+{#if !IS_PLAYSTORE}<TrialStatusStrip />{/if}
 {#if $showLoginModal}<LazyComponent cacheKey="LoginModal" loader={loadLoginModal} />{/if}
-{#if $showUpgradeModal}<LazyComponent cacheKey="UpgradeModal" loader={loadUpgradeModal} />{/if}
+{#if !IS_PLAYSTORE && $showUpgradeModal}<LazyComponent cacheKey="UpgradeModal" loader={loadUpgradeModal} />{/if}
 {#if $isSkinStudioOpen}<LazyComponent cacheKey="SkinStudioModal" loader={loadSkinStudioModal} />{/if}
 
 {#if showMigrationBanner}

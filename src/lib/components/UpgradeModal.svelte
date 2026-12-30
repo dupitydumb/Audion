@@ -2,6 +2,7 @@
     import { onDestroy } from "svelte";
     import { _ } from "svelte-i18n";
     import {
+        IS_PLAYSTORE,
         showUpgradeModal,
         upgradeModalContext,
         openSubscribePortal,
@@ -103,7 +104,7 @@
 
 <svelte:window on:keydown={handleKeydown} />
 
-{#if $showUpgradeModal}
+{#if !IS_PLAYSTORE && $showUpgradeModal}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div

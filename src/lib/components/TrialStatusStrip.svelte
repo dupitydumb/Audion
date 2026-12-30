@@ -1,5 +1,6 @@
 <script lang="ts">
     import {
+        IS_PLAYSTORE,
         authState,
         customServerStatus,
         isLoggedIn,
@@ -68,7 +69,7 @@
             $playlists.length >= VALUE_PLAYLIST_MILESTONE);
 
     $: nudgeKind = (() => {
-        if (!$isLoggedIn || $customServerStatus.connected || $isMiniPlayer) {
+        if (IS_PLAYSTORE || !$isLoggedIn || $customServerStatus.connected || $isMiniPlayer) {
             return null;
         }
         if (!$isSupporter && isLimitError) return "limit";

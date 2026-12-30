@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatBytes } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
-  import { authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, openUpgradeModal, refreshSupporterStatus, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
+  import { IS_PLAYSTORE, authState, isLoggedIn, isSupporter, isOnTrial, trialDaysLeft, showLoginModal, loginModalMode, logout, openUpgradeModal, refreshSupporterStatus, customServerStatus, disconnectCustomServer, serverStats, refreshServerStats, triggerServerScan } from "$lib/stores/sync";
   import { audioGetCacheStats, audioClearCache, audioSetCacheLimit, type AudioCacheStats } from "$lib/api/tauri";
   import { addToast } from "$lib/stores/toast";
   import { appSettings } from "$lib/stores/settings";
@@ -288,19 +288,21 @@
               </div>
             </div>
             <div class="plan-strip-actions">
-              <button
-                type="button"
-                class={$isSupporter && !$isOnTrial ? "btn-outline-compact" : "btn-primary-compact account-upgrade-btn"}
-                disabled={openingPortal}
-                on:click={handleOpenSubscribePortal}
-              >
-                <Icon name="external-link" size={13} />
-                <span>
-                  {$isSupporter && !$isOnTrial
-                    ? $_('settings.manageSupportWeb', { default: 'Manage Support' })
-                    : $_('settings.upgradeOnWeb', { default: 'Upgrade on Web' })}
-                </span>
-              </button>
+              {#if !IS_PLAYSTORE}
+                <button
+                  type="button"
+                  class={$isSupporter && !$isOnTrial ? "btn-outline-compact" : "btn-primary-compact account-upgrade-btn"}
+                  disabled={openingPortal}
+                  on:click={handleOpenSubscribePortal}
+                >
+                  <Icon name="external-link" size={13} />
+                  <span>
+                    {$isSupporter && !$isOnTrial
+                      ? $_('settings.manageSupportWeb', { default: 'Manage Support' })
+                      : $_('settings.upgradeOnWeb', { default: 'Upgrade on Web' })}
+                  </span>
+                </button>
+              {/if}
               <button
                 type="button"
                 class="btn-outline-compact btn-icon-label"
@@ -327,7 +329,9 @@
             </div>
             <div class="option-title-group" style="display: flex; align-items: center; justify-content: space-between; width: 100%; gap: var(--spacing-sm);">
               <h3 class="option-title">{$_('settings.cloudSync')}</h3>
-              <span class="pill-badge accent" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.cloudSyncBadge', { default: '14-Day Trial' })}</span>
+              {#if !IS_PLAYSTORE}
+                <span class="pill-badge accent" style="white-space: nowrap; font-size: 0.6875rem;">{$_('auth.cloudSyncBadge', { default: '14-Day Trial' })}</span>
+              {/if}
             </div>
           </div>
           <p class="option-description">

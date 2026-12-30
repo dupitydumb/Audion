@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatDurationMs as formatTime } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
-  import { syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openUpgradeModal } from "$lib/stores/sync";
+  import { IS_PLAYSTORE, syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openUpgradeModal } from "$lib/stores/sync";
   import { addToast } from "$lib/stores/toast";
   import { trackCount, playlists } from "$lib/stores/library";
   import { slide } from "svelte/transition";
@@ -184,7 +184,7 @@
                 <p class="error-hint">
                   {$_('settings.limitExceededDesc')}
                 </p>
-                {#if $isLoggedIn && !$isSupporter}
+                {#if !IS_PLAYSTORE && $isLoggedIn && !$isSupporter}
                   <div class="error-actions">
                     <button
                       type="button"

@@ -79,12 +79,15 @@ export const syncProgress = writable<SyncProgress>(defaultSyncProgress);
 export type BillingCycle = 'annual' | 'monthly';
 export type UpgradeModalContext = 'general' | 'trial' | 'limit' | 'value';
 
+export const IS_PLAYSTORE = import.meta.env.VITE_PLAYSTORE === 'true';
+
 export const showLoginModal = writable<boolean>(false);
 export const loginModalMode = writable<'oauth' | 'custom_server'>('oauth');
 export const showUpgradeModal = writable<boolean>(false);
 export const upgradeModalContext = writable<UpgradeModalContext>('general');
 
 export function openUpgradeModal(context: UpgradeModalContext = 'general'): void {
+    if (IS_PLAYSTORE) return;
     upgradeModalContext.set(context);
     showUpgradeModal.set(true);
 }
@@ -1041,6 +1044,7 @@ export async function deleteAccount(): Promise<void> {
  * When signed in, mints a short-lived single-use handoff link so the user arrives signed in.
  */
 export async function openSubscribePortal(billingCycle?: BillingCycle): Promise<void> {
+    if (IS_PLAYSTORE) return;
     let url = 'https://api.audionplayer.com/subscribe';
     if (isTauri()) {
         url = await invoke<string>('sync_get_subscribe_url');
