@@ -577,12 +577,18 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                     lastKnownIsPlaying = false
                 }
                 override fun onSkipToPrevious() {
-                    evaluateJs("window.__audionMediaAction?.('previous')")
-                    AudionLibraryBridge.previous()
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('previous')")
+                    } else {
+                        AudionLibraryBridge.previous()
+                    }
                 }
                 override fun onSkipToNext() {
-                    evaluateJs("window.__audionMediaAction?.('next')")
-                    AudionLibraryBridge.next()
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('next')")
+                    } else {
+                        AudionLibraryBridge.next()
+                    }
                 }
                 override fun onStop() {
                     evaluateJs("window.__audionMediaAction?.('stop')")
@@ -595,18 +601,24 @@ class MediaNotificationService : MediaBrowserServiceCompat(), AudionLibraryBridg
                 override fun onSetShuffleMode(shuffleMode: Int) {
                     // the frontend only exposes a toggle, not "set to this exact
                     // mode" => each tap just flips current state
-                    evaluateJs("window.__audionMediaAction?.('toggleShuffle')")
-                    AudionLibraryBridge.setShuffle(shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE)
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('toggleShuffle')")
+                    } else {
+                        AudionLibraryBridge.setShuffle(shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE)
+                    }
                 }
                 override fun onSetRepeatMode(repeatMode: Int) {
                     // same deal as shuffle, but cycling none -> one -> all -> none
-                    evaluateJs("window.__audionMediaAction?.('cycleRepeat')")
-                    val mode = when (repeatMode) {
-                        PlaybackStateCompat.REPEAT_MODE_ONE -> "one"
-                        PlaybackStateCompat.REPEAT_MODE_ALL, PlaybackStateCompat.REPEAT_MODE_GROUP -> "all"
-                        else -> "none"
+                    if (webViewRef != null) {
+                        evaluateJs("window.__audionMediaAction?.('cycleRepeat')")
+                    } else {
+                        val mode = when (repeatMode) {
+                            PlaybackStateCompat.REPEAT_MODE_ONE -> "one"
+                            PlaybackStateCompat.REPEAT_MODE_ALL, PlaybackStateCompat.REPEAT_MODE_GROUP -> "all"
+                            else -> "none"
+                        }
+                        AudionLibraryBridge.setRepeat(mode)
                     }
-                    AudionLibraryBridge.setRepeat(mode)
                 }
                 override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
                     // fired when a track is tapped in auto's browse/search ui
