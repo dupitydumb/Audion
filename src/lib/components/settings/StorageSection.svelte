@@ -1006,9 +1006,8 @@
   .enricher-providers-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-top: 10px;
-    padding: 10px 12px;
+    margin-top: 4px;
+    padding: 14px 16px;
     border-radius: var(--radius-md);
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle, var(--border-color));
@@ -1018,19 +1017,32 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 4px 0;
+    gap: 16px;
+    padding: 10px 0;
+  }
+
+  .enricher-provider-row:first-child {
+    padding-top: 2px;
+  }
+
+  .enricher-provider-row:last-child {
+    padding-bottom: 2px;
   }
 
   .enricher-provider-row + .enricher-provider-row {
     border-top: 1px solid var(--border-subtle, var(--border-color));
-    padding-top: 8px;
   }
 
   .enricher-provider-name {
     font-size: 0.85rem;
     font-weight: var(--font-weight-semibold);
     color: var(--text-primary);
+  }
+
+  :global(#setting-metadata-management),
+  :global(#setting-cover-management) {
+    gap: 4px;
+    padding-top: 2px;
   }
   .backup-preview-box {
     margin-top: 10px;
@@ -1069,18 +1081,21 @@
   }
 
   .acoustid-key-row {
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
     gap: 10px;
   }
   .acoustid-key-input {
-    min-width: 210px;
-    padding: 7px 10px;
+    width: 100%;
+    max-width: 420px;
+    padding: 9px 12px;
     border-radius: 8px;
     border: 1px solid var(--border-color);
     background: var(--bg-elevated, var(--bg-surface));
     color: var(--text-primary);
     font-size: 0.82rem;
     font-family: inherit;
+    box-sizing: border-box;
   }
   .acoustid-key-input:focus {
     outline: none;

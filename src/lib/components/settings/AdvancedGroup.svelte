@@ -86,12 +86,17 @@
     margin-top: 0;
   }
 
-  .advanced-group.always-open .advanced-body {
-    margin-top: 0;
+  .advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md, 16px);
+    padding: 8px 0 4px;
+    margin-top: 8px;
   }
 
-  .advanced-body {
-    margin-top: 8px;
+  .advanced-group.always-open .advanced-body {
+    padding-top: 4px;
+    margin-top: 0;
   }
 </style>
 

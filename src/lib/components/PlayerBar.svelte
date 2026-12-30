@@ -29,6 +29,7 @@
     } from "$lib/stores/player";
     import { lyricsVisible, toggleLyrics } from "$lib/stores/lyrics";
     import {
+        contextMenu,
         isFullScreen,
         toggleFullScreen,
         isQueueVisible,
@@ -36,6 +37,10 @@
         toggleQueue,
         toggleMiniPlayer,
     } from "$lib/stores/ui";
+    import {
+        buildTrackContextMenu,
+        buildArtistContextMenu,
+    } from "$lib/menus/contextMenus";
     import {
         isInspectorOpen,
         activeInspectorTab,
@@ -455,6 +460,43 @@
             uiSlotManager.unregisterContainer("playerbar:right");
         };
     });
+    function handleTrackContextMenu(e: MouseEvent) {
+        const track = $currentTrack;
+        if (!track) return;
+        e.preventDefault();
+        e.stopPropagation();
+        contextMenu.set({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            items: buildTrackContextMenu({
+                track,
+                trackIndex: 0,
+                sortedTracks: [track],
+                isUnavailable: false,
+                variant: "player",
+                surface: "player",
+                t: $_,
+            }),
+        });
+    }
+
+    function handleArtistContextMenu(e: CustomEvent<{ name: string; event: MouseEvent }>) {
+        const { name, event } = e.detail;
+        if (!name) return;
+        event.preventDefault();
+        event.stopPropagation();
+        contextMenu.set({
+            visible: true,
+            x: event.clientX,
+            y: event.clientY,
+            items: buildArtistContextMenu({
+                artist: { name },
+                surface: "player",
+                t: $_,
+            }),
+        });
+    }
 </script>
 
 {#if !$isMobile}
@@ -503,7 +545,12 @@
                     {/key}
                 </button>
                 {#key $currentTrack.id}
-                    <div class="track-details" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
+                    <div
+                        class="track-details"
+                        role="presentation"
+                        in:fly={{ y: 8, duration: 220, easing: cubicOut }}
+                        on:contextmenu={handleTrackContextMenu}
+                    >
                         <div class="track-title-row">
                             <span class="track-title truncate"
                                 >{$currentTrack.title || $_('player.unknownTitle')}</span
@@ -518,6 +565,7 @@
                             marqueeTrigger="always"
                             resetKey={$currentTrack.id}
                             on:select={(e) => goToArtistDetail(e.detail)}
+                            on:contextmenu={handleArtistContextMenu}
                         />
                     </div>
                 {/key}

@@ -49,7 +49,10 @@
   /** optional title/tooltip applied to each artist chip button */
   export let chipTitle = "";
 
-  const dispatch = createEventDispatcher<{ select: string }>();
+  const dispatch = createEventDispatcher<{
+    select: string;
+    contextmenu: { name: string; event: MouseEvent };
+  }>();
 
   $: names = artists && artists.length > 0 ? artists : artist ? [artist] : [];
   $: useMarquee = marquee && !compact;
@@ -81,6 +84,10 @@
   function handleClick(e: MouseEvent, name: string) {
     e.stopPropagation();
     dispatch("select", name);
+  }
+
+  function handleContextMenu(e: MouseEvent, name: string) {
+    dispatch("contextmenu", { name, event: e });
   }
 
   function handleKeydown(e: KeyboardEvent, name: string) {
@@ -145,6 +152,7 @@
       class="artist-chip {chipClass}"
       title={chipTitle}
       on:click={(e) => (useTapMenu ? openTapMenu(e) : handleClick(e, names[0]))}
+      on:contextmenu={(e) => handleContextMenu(e, names[0])}
       on:keydown={(e) => handleKeydown(e, names[0])}>{names[0]}</button
     >
     {#if names.length > 1}
@@ -197,6 +205,7 @@
           class="artist-chip {chipClass}"
           title={chipTitle}
           on:click={(e) => handleClick(e, name)}
+          on:contextmenu={(e) => handleContextMenu(e, name)}
           on:keydown={(e) => handleKeydown(e, name)}>{name}</button
         >
         {#if i < names.length - 1}<span class="artist-links-sep">·</span>{/if}
@@ -211,6 +220,7 @@
         class="artist-chip {chipClass}"
         title={chipTitle}
         on:click={(e) => handleClick(e, name)}
+        on:contextmenu={(e) => handleContextMenu(e, name)}
         on:keydown={(e) => handleKeydown(e, name)}>{name}</button
       >
       {#if i < names.length - 1}<span class="artist-links-sep">·</span>{/if}
