@@ -1398,7 +1398,7 @@
         position: relative;
         border-radius: var(--radius-full);
         background-color: var(--accent-primary);
-        color: var(--text-on-accent, #000000);
+        color: var(--text-on-accent, #ffffff);
         display: flex;
         align-items: center;
         justify-content: center;

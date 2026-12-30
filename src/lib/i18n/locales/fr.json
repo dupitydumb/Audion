@@ -35,7 +35,16 @@
       "artist": "Image de l'artiste mise à jour"
     },
     "trackMoveFailed": "Échec du déplacement de la piste",
-    "trackMoved": "Piste déplacée vers la playlist"
+    "trackMoved": "Piste déplacée vers la playlist",
+    "saveToLibrary": "Enregistrer dans la bibliothèque",
+    "createNewPlaylist": "Nouvelle playlist…",
+    "playNext": "Lire ensuite",
+    "playingNext": "Lecture suivante",
+    "savedToLibrary": "Enregistré dans la bibliothèque",
+    "saveToLibraryFailed": "Échec de l’enregistrement dans la bibliothèque",
+    "removedFromPlaylist": "Retiré de la playlist",
+    "batchEditMetadata": "Modifier les métadonnées en lot",
+    "newPlaylist": "Nouvelle playlist..."
   },
   "trackList": {
     "title": "Titre",
@@ -70,7 +79,11 @@
     "sortTitleZA": "Nom (Z-A)",
     "streamFormat": "STREAM",
     "localOnly": "Local uniquement",
-    "localOnlyShort": "Local"
+    "localOnlyShort": "Local",
+    "artistAZ": "Artiste (A-Z)",
+    "artistZA": "Artiste (Z-A)",
+    "resetSortToReorder": "Réinitialisez le tri sur l’ordre par défaut pour réorganiser les pistes par glisser-déposer",
+    "sourceFilter": "Filtre de source des pistes"
   },
   "album": {
     "loading": "Chargement de l'album...",
@@ -118,7 +131,8 @@
     "noArtistsFound": "Aucun artiste trouvé",
     "goToArtist": "Aller à l'artiste",
     "loadError": "Échec du chargement de l'artiste",
-    "mostSongs": "Plus de titres"
+    "mostSongs": "Plus de titres",
+    "overview": "Aperçu"
   },
   "home": {
     "goodMorning": "Bonjour",
@@ -135,7 +149,8 @@
     "stats": {
       "plays": "Écoutes",
       "timePlayed": "Temps d'écoute",
-      "topArtist": "Artiste principal"
+      "topArtist": "Artiste principal",
+      "mostListened": "Artiste le plus écouté"
     },
     "customize": "Personnaliser",
     "customizeTitle": "Personnaliser la disposition",
@@ -234,7 +249,17 @@
     "song": "titre",
     "songs": "titres",
     "pullToRefresh": "Tirer pour réanalyser",
-    "track": "Piste"
+    "track": "Piste",
+    "source": "Source",
+    "years": "Années",
+    "country": "Pays",
+    "duration": "Durée",
+    "save": "Enregistrer",
+    "playAll": "Tout lire",
+    "shuffle": "Aléatoire",
+    "moreOptions": "Plus d’options",
+    "share": "Partager",
+    "addToQueue": "Ajouter à la file d’attente"
   },
   "player": {
     "nowPlaying": "En cours de lecture",
@@ -292,7 +317,8 @@
     "minutesLeft": "{minutes} min restantes",
     "statsForNerds": "Infos techniques",
     "clearUpcomingConfirm": "Vider toutes les pistes à venir de la file d'attente ?",
-    "unknownArtist": "Artiste inconnu"
+    "unknownArtist": "Artiste inconnu",
+    "clearQueue": "Vider la file d’attente"
   },
   "sidebar": {
     "subsonic": "Subsonic",
@@ -324,7 +350,10 @@
     "updateInstalledTooltip": "Mise à jour installée · cliquer pour redémarrer",
     "viewUpdateDetails": "Voir les détails de la mise à jour",
     "collapse": "Réduire le panneau latéral",
-    "expand": "Développer le panneau latéral"
+    "expand": "Développer le panneau latéral",
+    "folders": "Dossiers",
+    "showLess": "Afficher moins",
+    "showMorePlaylists": "Afficher {count} de plus"
   },
   "settings": {
     "title": "Paramètres",
@@ -954,7 +983,18 @@
     "logsCleared": "Journaux de la console effacés",
     "logsCopied": "Journaux copiés dans le presse-papiers",
     "logsNothingToCopy": "Aucun journal à copier",
-    "serverScanStarted": "Analyse de la bibliothèque du serveur démarrée"
+    "serverScanStarted": "Analyse de la bibliothèque du serveur démarrée",
+    "themeAndColors": "Thème et couleurs",
+    "none": "Aucun",
+    "layoutAndGlass": "Forme, verre et plein écran",
+    "lowPowerVisuals": "Mode visuel basse consommation (désactive le flou et les effets GPU lourds)",
+    "internetRadio": "Radio Internet",
+    "internetRadioDesc": "Affiche l’annuaire Radio Internet dans la navigation pour parcourir et écouter des stations en direct.",
+    "metadataAndCovers": "Tags, métadonnées et pochettes",
+    "acoustIdApiKeyTitle": "Clé API d’empreinte audio AcoustID",
+    "acoustIdApiKeyDesc": "Identifiez des morceaux sans nom ni tags grâce à la forme d’onde audio. Obtenez une clé gratuite sur acoustid.org/new-application.",
+    "subsonic": "Subsonic / Navidrome",
+    "library": "Bibliothèque"
   },
   "updatePopup": {
     "restartToUpdate": "Redémarrer pour mettre à jour",
@@ -1209,7 +1249,9 @@
     "unavailableTrack": "Aucune parole disponible pour ce titre.",
     "unsynced": "Non synchronisées",
     "wordSync": "Synchro mot",
-    "importedSuccess": "Paroles importées avec succès"
+    "importedSuccess": "Paroles importées avec succès",
+    "loading": "Chargement des paroles…",
+    "noLyrics": "Aucune parole disponible"
   },
   "main": {
     "delete": "Supprimer",
@@ -1392,8 +1434,21 @@
       "Fans": "Fans",
       "ArtistUrl": "Lien artiste",
       "MusicBrainzReleaseType": "Type de sortie",
-      "CopyrightMessage": "Droits d'auteur"
-    }
+      "CopyrightMessage": "Droits d'auteur",
+      "CoverArt": "Pochette"
+    },
+    "existingCover": "Pochette existante",
+    "acoustIdKeyMissing": "Ajoutez d’abord une clé API AcoustID gratuite dans Paramètres → Stockage et métadonnées",
+    "acoustIdNoMatch": "Aucune correspondance d’empreinte AcoustID trouvée pour ce fichier audio",
+    "acoustIdFailed": "Échec de la recherche par empreinte audio",
+    "enrichAppliedWithFile": "{count} champ(s) enrichi(s) appliqué(s) à la bibliothèque et au fichier audio",
+    "unsavedTrackReadOnly": "Ajoutez d’abord cette piste à votre bibliothèque pour modifier ses métadonnées",
+    "enrichOfflineDisabled": "La recherche de métadonnées est indisponible en mode hors ligne",
+    "identifyAcoustIdHint": "Identifie le morceau par empreinte audio (fonctionne même sans tags Artiste ou Titre)",
+    "fingerprinting": "Empreinte en cours…",
+    "identifyAcoustId": "Identifier (AcoustID)",
+    "remoteDbOnlyNotice": "Stocké uniquement dans la bibliothèque Audion — les métadonnées des sources distantes/plugins sont en lecture seule.",
+    "newCoverArt": "Nouvelle pochette"
   },
   "nav": {
     "actions": "Actions",
@@ -1463,7 +1518,12 @@
     "deleteConfirm": "Supprimer la playlist « {name} » ?",
     "renaming": "Renommage de « {name} »",
     "importPlaylist": "Importer une playlist",
-    "importPlaylistHint": "Importer une playlist .m3u, .m3u8, JSON ou texte"
+    "importPlaylistHint": "Importer une playlist .m3u, .m3u8, JSON ou texte",
+    "enterPlaylistName": "Saisissez un nom pour la nouvelle playlist :",
+    "createdAndAdded": "« {name} » créée",
+    "createFailed": "Échec de la création de la playlist",
+    "enterName": "Saisissez le nom de la playlist :",
+    "createNew": "Créer une playlist"
   },
   "pluginDrawer": {
     "closeTitle": "Fermer (Échap)",
@@ -1577,7 +1637,10 @@
     "unboundLabel": "non assigné"
   },
   "sort": {
-    "recentlyModified": "Modifiés récemment"
+    "recentlyModified": "Modifiés récemment",
+    "recentlyCreated": "Créées récemment",
+    "yearNewest": "Année (plus récent)",
+    "yearOldest": "Année (plus ancien)"
   },
   "scanStatus": {
     "importingFolder": "Importation du dossier...",
@@ -1743,7 +1806,42 @@
     "spectrogramFull": "L'énergie s'étend jusqu'à ~{freq}.",
     "spectrogramQuiet": "La piste est trop faible pour estimer une fréquence de coupure.",
     "spectrogramHint": "Vérifiez le spectre de fréquences jusqu'à Nyquist pour repérer les coupures avec perte dans les fichiers FLAC/WAV.",
-    "streamBuffer": "Tampon de stream"
+    "streamBuffer": "Tampon de stream",
+    "reasonOutputFallbackTitle": "Utilisation d’un périphérique audio de secours",
+    "reasonOutputFallbackTip": "Le périphérique de sortie sélectionné n’a pas pu être ouvert ; Audion a basculé vers un périphérique disponible.",
+    "reasonExclusiveSuspendedTitle": "Le mode exclusif est temporairement suspendu",
+    "reasonExclusiveSuspendedTip": "Votre DAC a été libéré pendant l’inactivité ou interrompu par le système ; la lecture utilise actuellement le mixeur partagé.",
+    "reasonExclusiveFallbackTitle": "L’accès exclusif a été refusé par le périphérique",
+    "reasonExclusiveFallbackTip": "Une autre application occupe peut-être le périphérique, ou la fréquence d’échantillonnage n’est pas prise en charge en mode exclusif.",
+    "reasonBitDepthTitle": "La profondeur de bits audio est réduite ({src} bits → {dst} bits)",
+    "reasonBitDepthTip": "Votre format de sortie est inférieur à celui de la piste. Activez le mode exclusif ou augmentez le format de sortie du système.",
+    "reasonResamplingTitle": "L’audio est rééchantillonné ({src} → {dst})",
+    "reasonResamplingTipExclusive": "Activez le mode exclusif pour adapter automatiquement votre périphérique de sortie à la fréquence d’échantillonnage de la piste.",
+    "reasonResamplingTipGeneric": "La piste est convertie pour correspondre à la fréquence d’échantillonnage de votre matériel de sortie.",
+    "reasonLossySourceTitle": "Lecture d’une source {codec} avec perte",
+    "reasonLossySourceTip": "Ce fichier ou flux utilise une compression avec perte ; certains détails haute fréquence ont été supprimés à l’encodage.",
+    "reasonChannelConversionTitle": "Les canaux sont convertis ({src} can. → {dst} can.)",
+    "reasonChannelConversionTip": "La disposition des canaux de la piste diffère de votre périphérique de sortie ; Audion mixe les canaux en conséquence.",
+    "reasonSharedModeTitle": "Lecture via le mixeur audio partagé du système",
+    "reasonSharedModeTipExclusive": "Le mixeur système permet aux autres applications de jouer en même temps. Activez le mode exclusif pour une sortie matérielle directe.",
+    "reasonSharedModeTipGeneric": "L’audio passe par le mixeur système afin que les notifications et autres applications puissent jouer en parallèle.",
+    "reasonEqActiveTitle": "L’égaliseur façonne le son",
+    "reasonEqActiveTip": "Le préampli ou la courbe d’égalisation modifie actuellement la réponse en fréquence.",
+    "reasonReplayGainTitle": "La normalisation du volume ReplayGain est activée",
+    "reasonReplayGainTip": "Le gain de lecture est ajusté via les tags de volume pour garder un niveau cohérent entre albums et playlists.",
+    "reasonLimiterTitle": "Le limiteur de sécurité protège contre l’écrêtage",
+    "reasonLimiterTip": "Limite en douceur les crêtes près de 0 dBFS pour éviter la distorsion lors des boosts d’EQ ou masters forts.",
+    "reasonSoftwareVolumeTitle": "Le volume de l’application est réglé à {pct} %",
+    "reasonSoftwareVolumeTip": "Réglez le volume d’Audion à 100 % et ajustez le volume de votre DAC ou système pour un gain unitaire.",
+    "reasonCrossfadeTitle": "Le fondu enchaîné entre les pistes est activé",
+    "reasonCrossfadeTip": "Les transitions entre les pistes se fondent en douceur au lieu d’être strictement sans coupure.",
+    "reasonSkipSilenceTitle": "Ignorer les silences coupe les intros et outros silencieux",
+    "reasonSkipSilenceTip": "Les silences au début ou à la fin des pistes sont ignorés automatiquement.",
+    "reasonAutomixTitle": "La transition des basses Automix est active",
+    "reasonAutomixTip": "Les fréquences sub-basses sont échangées pendant les fondus enchaînés pour des transitions propres.",
+    "reasonHtml5Title": "Utilisation du moteur audio HTML5 WebView",
+    "reasonHtml5TipDesktop": "Le mode exclusif matériel et la télémétrie du décodeur natif nécessitent la désactivation du mode compatibilité.",
+    "reasonHtml5TipMobile": "La lecture passe par le moteur multimédia de la plateforme ; les métriques matérielles exclusives ne sont pas disponibles ici."
   },
   "transfer": {
     "title": "Transfert Wi-Fi",
@@ -1834,12 +1932,71 @@
     "toastInvalidQr": "Ce QR code n'est pas un lien d'association Audion valide."
   },
   "onboarding": {
-    "miniPlayerGestures": "Glissez gauche/droite pour passer • Glissez vers le haut pour le plein écran"
+    "miniPlayerGestures": "Glissez gauche/droite pour passer • Glissez vers le haut pour le plein écran",
+    "lanTransferHint": "Astuce : envoyez des pistes via le Wi-Fi local ou associez rapidement par QR.",
+    "tipsReset": "Conseils rapides réinitialisés. Ils apparaîtront au fil de votre navigation.",
+    "showTipsAgain": "Réafficher les conseils rapides"
   },
   "syncNudge": {
     "limitReached": "Limite de synchronisation gratuite atteinte — passez à Pro pour continuer.",
     "trialEndingToday": "Votre essai de synchronisation cloud se termine bientôt.",
     "trialEndingDays": "Il reste {days} jours à votre essai de synchronisation cloud.",
-    "trialExpired": "Votre essai est terminé. Passez à Pro pour conserver la synchronisation cloud illimitée."
+    "trialExpired": "Votre essai est terminé. Passez à Pro pour conserver la synchronisation cloud illimitée.",
+    "valueMilestone": "{tracks} pistes synchronisées sur Audion Cloud — passez à la synchronisation illimitée dès 2,49 $/mois.",
+    "viewPlans": "Voir les offres"
+  },
+  "upgradeModal": {
+    "title": "Audion Sync",
+    "billingCycle": "Cycle de facturation",
+    "annual": "Annuel",
+    "monthly": "Mensuel",
+    "saveBadge": "Économisez 17 %",
+    "billedAnnually": "29,99 $ facturés par an",
+    "billedMonthly": "Flexible, résiliable à tout moment",
+    "subtitleDefault": "Synchronisation cloud sans configuration hébergée sur les serveurs d’Audion. La lecture locale et l’auto-hébergement restent gratuits à vie.",
+    "subtitleLimit": "Vous avez atteint la limite gratuite de synchronisation cloud. Passez à l’offre supérieure pour une synchronisation illimitée sur tous vos appareils.",
+    "subtitleValue": "Votre bibliothèque se synchronise parfaitement. Profitez de la synchronisation illimitée multi-appareils et soutenez le développement open source.",
+    "subtitleTrialDays": "Il reste {days} jours à votre essai gratuit de 14 jours. Conservez la synchronisation illimitée sans interruption.",
+    "benefit1": "Synchronisation illimitée des pistes, playlists, favoris et historique d’écoute",
+    "benefit2": "Synchronisez en toute fluidité sur Windows, macOS, Linux et Android",
+    "benefit3": "Aucune configuration serveur — mises à jour gérées et relais de synchronisation chiffré",
+    "benefit4": "Open source GPL-3.0 — la lecture locale, l’EQ/DSP et les plugins restent gratuits à vie",
+    "ctaAnnual": "Continuer avec Annuel (29,99 $/an)",
+    "ctaMonthly": "Continuer avec Mensuel (2,99 $/mois)",
+    "openingCheckout": "Ouverture du paiement web sécurisé...",
+    "checkoutNote": "S’ouvre dans votre navigateur avec connexion automatique au compte. Tarifs régionaux et devises locales appliqués au paiement.",
+    "selfHostPrompt": "Vous préférez héberger votre propre serveur ?",
+    "selfHostCta": "Auto-héberger gratuitement"
+  },
+  "folders": {
+    "addedToQueue": "{count, plural, one {# piste de « {name} » ajoutée à la file d’attente} other {# pistes de « {name} » ajoutées à la file d’attente}}",
+    "trackCount": "{count, plural, one {# piste} other {# pistes}}",
+    "folderCount": "{count, plural, one {# dossier} other {# dossiers}}",
+    "filterPlaceholder": "Filtrer le dossier...",
+    "breadcrumbLabel": "Chemin du dossier",
+    "upOneLevel": "Dossier parent",
+    "up": "Haut",
+    "loadingLibrary": "Chargement des dossiers ({loaded} / {total})...",
+    "includeDownloaded": "Inclure les téléchargements ({count})",
+    "remoteHiddenHint": "Les pistes en streaming sans fichier local sont masquées dans la vue Dossiers",
+    "remoteHidden": "{count, plural, one {# piste en streaming masquée} other {# pistes en streaming masquées}}",
+    "loadingLibrarySimple": "Chargement des dossiers...",
+    "externalOnlyTitle": "Uniquement des pistes en streaming dans la bibliothèque",
+    "externalOnlyDescription": "Les dossiers parcourent les fichiers audio locaux sur votre appareil. Ajoutez un dossier musical local dans les Paramètres ou activez les pistes téléchargées.",
+    "showDownloadedAction": "Afficher les pistes téléchargées",
+    "openSettingsAction": "Ouvrir les paramètres",
+    "emptyTitle": "Aucun dossier local trouvé",
+    "emptyDescription": "Ajoutez un dossier musical local dans les Paramètres pour parcourir votre bibliothèque par arborescence.",
+    "subfolderCount": "{count, plural, one {# sous-dossier} other {# sous-dossiers}}",
+    "playFolder": "Lire le dossier",
+    "addFolderToQueue": "Ajouter le dossier à la file d’attente",
+    "tracksIn": "Pistes dans {name}",
+    "noFilterMatch": "Aucun dossier ni piste ne correspond à « {query} ».",
+    "rescanFolder": "Réanalyser le dossier",
+    "rescanning": "Réanalyse de « {name} »...",
+    "rescanComplete": "« {name} » réanalysé",
+    "rescanFailed": "Échec de la réanalyse du dossier",
+    "revealInFileManager": "Afficher dans le gestionnaire de fichiers",
+    "revealFailed": "Impossible d’ouvrir le dossier dans le gestionnaire de fichiers"
   }
 }

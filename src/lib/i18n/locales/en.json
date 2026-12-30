@@ -35,7 +35,16 @@
       "artist": "Artist artwork updated"
     },
     "trackMoveFailed": "Failed to move track",
-    "trackMoved": "Track moved to playlist"
+    "trackMoved": "Track moved to playlist",
+    "saveToLibrary": "Save to Library",
+    "createNewPlaylist": "New Playlist…",
+    "playNext": "Play Next",
+    "playingNext": "Playing next",
+    "savedToLibrary": "Saved to library",
+    "saveToLibraryFailed": "Failed to save to library",
+    "removedFromPlaylist": "Removed from playlist",
+    "batchEditMetadata": "Batch Edit Metadata",
+    "newPlaylist": "New Playlist..."
   },
   "trackList": {
     "title": "Title",
@@ -70,7 +79,11 @@
     "sortTitleZA": "Name (Z-A)",
     "streamFormat": "STREAM",
     "localOnly": "Local only",
-    "localOnlyShort": "Local"
+    "localOnlyShort": "Local",
+    "artistAZ": "Artist (A-Z)",
+    "artistZA": "Artist (Z-A)",
+    "resetSortToReorder": "Reset sort to Default order to drag-reorder playlist tracks",
+    "sourceFilter": "Track source filter"
   },
   "album": {
     "loading": "Loading album...",
@@ -118,7 +131,8 @@
     "noArtistsFound": "No artists found",
     "goToArtist": "Go to Artist",
     "loadError": "Failed to load artist",
-    "mostSongs": "Most Songs"
+    "mostSongs": "Most Songs",
+    "overview": "Overview"
   },
   "home": {
     "goodMorning": "Good morning",
@@ -135,7 +149,8 @@
     "stats": {
       "plays": "Plays",
       "timePlayed": "Time Played",
-      "topArtist": "Top Artist"
+      "topArtist": "Top Artist",
+      "mostListened": "Most listened artist"
     },
     "customize": "Customize",
     "customizeTitle": "Customize Layout",
@@ -234,7 +249,17 @@
     "song": "song",
     "songs": "songs",
     "pullToRefresh": "Pull to rescan",
-    "track": "Track"
+    "track": "Track",
+    "source": "Source",
+    "years": "Years",
+    "country": "Country",
+    "duration": "Duration",
+    "save": "Save",
+    "playAll": "Play All",
+    "shuffle": "Shuffle",
+    "moreOptions": "More options",
+    "share": "Share",
+    "addToQueue": "Add to Queue"
   },
   "player": {
     "nowPlaying": "Now Playing",
@@ -292,7 +317,8 @@
     "minutesLeft": "{minutes}m left",
     "statsForNerds": "Stats for Nerds",
     "clearUpcomingConfirm": "Clear all upcoming tracks from the queue?",
-    "unknownArtist": "Unknown Artist"
+    "unknownArtist": "Unknown Artist",
+    "clearQueue": "Clear Queue"
   },
   "sidebar": {
     "subsonic": "Subsonic",
@@ -324,7 +350,10 @@
     "updateInstalledTooltip": "Update installed · click to restart",
     "viewUpdateDetails": "View update details",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "folders": "Folders",
+    "showLess": "Show less",
+    "showMorePlaylists": "Show {count} more"
   },
   "settings": {
     "title": "Settings",
@@ -954,7 +983,18 @@
     "logsCleared": "Console logs cleared",
     "logsCopied": "Logs copied to clipboard",
     "logsNothingToCopy": "No logs to copy",
-    "serverScanStarted": "Server library scan started"
+    "serverScanStarted": "Server library scan started",
+    "themeAndColors": "Theme & Colors",
+    "none": "None",
+    "layoutAndGlass": "Shape, Glass & Fullscreen",
+    "lowPowerVisuals": "Low-power visual mode (disable blur & heavy GPU effects)",
+    "internetRadio": "Internet Radio",
+    "internetRadioDesc": "Show the Internet Radio directory in navigation to browse and stream live stations.",
+    "metadataAndCovers": "Tags, Metadata & Cover Art",
+    "acoustIdApiKeyTitle": "AcoustID Audio Fingerprinting API Key",
+    "acoustIdApiKeyDesc": "Identify nameless or untagged songs by audio waveform. Get a free client key at acoustid.org/new-application.",
+    "subsonic": "Subsonic / Navidrome",
+    "library": "Library"
   },
   "updatePopup": {
     "restartToUpdate": "Restart to update",
@@ -1209,7 +1249,9 @@
     "unavailableTrack": "No lyrics available for this track.",
     "unsynced": "Unsynced",
     "wordSync": "Word sync",
-    "importedSuccess": "Lyrics imported successfully"
+    "importedSuccess": "Lyrics imported successfully",
+    "loading": "Loading lyrics…",
+    "noLyrics": "No lyrics available"
   },
   "main": {
     "delete": "Delete",
@@ -1392,8 +1434,21 @@
       "Fans": "Fans",
       "ArtistUrl": "Artist Link",
       "MusicBrainzReleaseType": "Release Type",
-      "CopyrightMessage": "Copyright"
-    }
+      "CopyrightMessage": "Copyright",
+      "CoverArt": "Cover Art"
+    },
+    "existingCover": "Existing cover",
+    "acoustIdKeyMissing": "Add a free AcoustID API key in Settings → Storage & Metadata first",
+    "acoustIdNoMatch": "No AcoustID fingerprint match found for this audio file",
+    "acoustIdFailed": "Audio fingerprint lookup failed",
+    "enrichAppliedWithFile": "Applied {count} enriched field(s) to library and audio file",
+    "unsavedTrackReadOnly": "Add this track to your library first to edit metadata",
+    "enrichOfflineDisabled": "Metadata lookup is unavailable in Offline Mode",
+    "identifyAcoustIdHint": "Identify song by audio fingerprint (works even without Artist or Title tags)",
+    "fingerprinting": "Fingerprinting…",
+    "identifyAcoustId": "Identify (AcoustID)",
+    "remoteDbOnlyNotice": "Stored in Audion library only — remote/plugin source metadata is read-only.",
+    "newCoverArt": "New cover art"
   },
   "nav": {
     "actions": "Actions",
@@ -1463,7 +1518,12 @@
     "deleteConfirm": "Delete playlist \"{name}\"?",
     "renaming": "Renaming \"{name}\"",
     "importPlaylist": "Import Playlist",
-    "importPlaylistHint": "Import .m3u, .m3u8, JSON or text playlist"
+    "importPlaylistHint": "Import .m3u, .m3u8, JSON or text playlist",
+    "enterPlaylistName": "Enter a name for the new playlist:",
+    "createdAndAdded": "Created \"{name}\"",
+    "createFailed": "Failed to create playlist",
+    "enterName": "Enter playlist name:",
+    "createNew": "Create Playlist"
   },
   "pluginDrawer": {
     "closeTitle": "Close (Esc)",
@@ -1577,7 +1637,10 @@
     "unboundLabel": "unbound"
   },
   "sort": {
-    "recentlyModified": "Recently Modified"
+    "recentlyModified": "Recently Modified",
+    "recentlyCreated": "Recently Created",
+    "yearNewest": "Year (Newest)",
+    "yearOldest": "Year (Oldest)"
   },
   "scanStatus": {
     "importingFolder": "Importing folder...",
@@ -1743,7 +1806,42 @@
     "spectrogramFull": "Energy extends to ~{freq}.",
     "spectrogramQuiet": "Track is too quiet to estimate a frequency cutoff.",
     "spectrogramHint": "Check the frequency spectrum up to Nyquist to spot lossy cutoffs in FLAC/WAV files.",
-    "streamBuffer": "Stream buffer"
+    "streamBuffer": "Stream buffer",
+    "reasonOutputFallbackTitle": "Using a fallback audio device",
+    "reasonOutputFallbackTip": "Your selected output device could not be opened, so Audion switched to an available device.",
+    "reasonExclusiveSuspendedTitle": "Exclusive mode is temporarily suspended",
+    "reasonExclusiveSuspendedTip": "Your DAC was released while idle or interrupted by the OS, so playback is currently using the shared mixer.",
+    "reasonExclusiveFallbackTitle": "Exclusive access was refused by the device",
+    "reasonExclusiveFallbackTip": "Another app may be holding the device, or the sample rate is unsupported in exclusive mode.",
+    "reasonBitDepthTitle": "Audio bit depth is being reduced ({src}-bit → {dst}-bit)",
+    "reasonBitDepthTip": "Your output format is narrower than the track. Enable Exclusive Mode or raise your OS output format.",
+    "reasonResamplingTitle": "Audio is being resampled ({src} → {dst})",
+    "reasonResamplingTipExclusive": "Enable Exclusive Mode to match your output device to the track sample rate automatically.",
+    "reasonResamplingTipGeneric": "The track is converted to match your output hardware sample rate.",
+    "reasonLossySourceTitle": "Playing a lossy {codec} source",
+    "reasonLossySourceTip": "This file or stream uses lossy compression, so some high-frequency detail was removed during encoding.",
+    "reasonChannelConversionTitle": "Channels are being mapped ({src} ch → {dst} ch)",
+    "reasonChannelConversionTip": "The track channel layout differs from your output device, so Audion mixes channels to match.",
+    "reasonSharedModeTitle": "Playing through the shared OS audio mixer",
+    "reasonSharedModeTipExclusive": "Your OS mixer lets other apps play at the same time. Enable Exclusive Mode for direct hardware output.",
+    "reasonSharedModeTipGeneric": "Audio passes through the system mixer so notifications and other apps can play alongside music.",
+    "reasonEqActiveTitle": "Equalizer is shaping the sound",
+    "reasonEqActiveTip": "Equalizer preamp or curve is currently modifying frequency response.",
+    "reasonReplayGainTitle": "ReplayGain loudness normalization is on",
+    "reasonReplayGainTip": "Playback gain is adjusted using track loudness tags so albums and playlists stay at a consistent volume.",
+    "reasonLimiterTitle": "Safety Limiter is protecting against clipping",
+    "reasonLimiterTip": "Soft-limits peaks near 0 dBFS so EQ boosts or loud masters do not distort.",
+    "reasonSoftwareVolumeTitle": "App volume is scaled to {pct}%",
+    "reasonSoftwareVolumeTip": "Set Audion volume to 100% and adjust your DAC or system volume for unity-gain playback.",
+    "reasonCrossfadeTitle": "Crossfade is enabled between tracks",
+    "reasonCrossfadeTip": "Track transitions blend smoothly instead of playing strictly gapless.",
+    "reasonSkipSilenceTitle": "Skip Silence is trimming quiet intros/outros",
+    "reasonSkipSilenceTip": "Silent gaps at the start or end of tracks are skipped automatically.",
+    "reasonAutomixTitle": "Automix bass handoff is active",
+    "reasonAutomixTip": "Sub-bass frequencies are swapped during crossfades to keep transitions clean.",
+    "reasonHtml5Title": "Using WebView HTML5 audio backend",
+    "reasonHtml5TipDesktop": "Hardware exclusive mode and native decoder telemetry require Compatibility Mode to be turned off.",
+    "reasonHtml5TipMobile": "Playback runs through the platform media engine; hardware exclusive metrics are unavailable here."
   },
   "transfer": {
     "title": "Wi-Fi Music Transfer",
@@ -1834,7 +1932,10 @@
     "toastInvalidQr": "Scanned QR code is not a valid Audion pairing link."
   },
   "onboarding": {
-    "miniPlayerGestures": "Swipe left/right to skip • Swipe up for fullscreen"
+    "miniPlayerGestures": "Swipe left/right to skip • Swipe up for fullscreen",
+    "lanTransferHint": "Tip: Send tracks over local Wi-Fi or pair quickly with QR.",
+    "tipsReset": "Quick tips reset. They will appear as you explore.",
+    "showTipsAgain": "Show Quick Tips Again"
   },
   "syncNudge": {
     "limitReached": "Free sync limit reached — upgrade to keep syncing.",
@@ -1866,5 +1967,36 @@
     "checkoutNote": "Opens in your browser with automatic account sign-in. Regional pricing & local currencies applied at checkout.",
     "selfHostPrompt": "Prefer running your own server?",
     "selfHostCta": "Self-host free"
+  },
+  "folders": {
+    "addedToQueue": "{count, plural, one {Added # track from \"{name}\" to queue} other {Added # tracks from \"{name}\" to queue}}",
+    "trackCount": "{count, plural, one {# track} other {# tracks}}",
+    "folderCount": "{count, plural, one {# folder} other {# folders}}",
+    "filterPlaceholder": "Filter folder...",
+    "breadcrumbLabel": "Folder path",
+    "upOneLevel": "Up one folder",
+    "up": "Up",
+    "loadingLibrary": "Loading folders ({loaded} / {total})...",
+    "includeDownloaded": "Include downloaded ({count})",
+    "remoteHiddenHint": "Streaming tracks without local files are hidden in Folder view",
+    "remoteHidden": "{count, plural, one {# streaming track not shown} other {# streaming tracks not shown}}",
+    "loadingLibrarySimple": "Loading folders...",
+    "externalOnlyTitle": "Only streaming tracks in library",
+    "externalOnlyDescription": "Folders browse local audio files on your device. Add a local music folder in Settings or enable downloaded tracks.",
+    "showDownloadedAction": "Show Downloaded Tracks",
+    "openSettingsAction": "Open Settings",
+    "emptyTitle": "No local folders found",
+    "emptyDescription": "Add a local music folder in Settings to browse your library by directory hierarchy.",
+    "subfolderCount": "{count, plural, one {# subfolder} other {# subfolders}}",
+    "playFolder": "Play folder",
+    "addFolderToQueue": "Add folder to queue",
+    "tracksIn": "Tracks in {name}",
+    "noFilterMatch": "No folders or tracks match \"{query}\".",
+    "rescanFolder": "Rescan Folder",
+    "rescanning": "Rescanning \"{name}\"...",
+    "rescanComplete": "Rescanned \"{name}\"",
+    "rescanFailed": "Failed to rescan folder",
+    "revealInFileManager": "Show in File Manager",
+    "revealFailed": "Could not open folder in file manager"
   }
 }

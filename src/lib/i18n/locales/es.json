@@ -35,7 +35,16 @@
       "artist": "Imagen del artista actualizada"
     },
     "trackMoveFailed": "Error al mover la pista",
-    "trackMoved": "Pista movida a la lista"
+    "trackMoved": "Pista movida a la lista",
+    "saveToLibrary": "Guardar en la biblioteca",
+    "createNewPlaylist": "Nueva playlist…",
+    "playNext": "Reproducir siguiente",
+    "playingNext": "Se reproducirá a continuación",
+    "savedToLibrary": "Guardado en la biblioteca",
+    "saveToLibraryFailed": "Error al guardar en la biblioteca",
+    "removedFromPlaylist": "Eliminado de la playlist",
+    "batchEditMetadata": "Editar metadatos por lotes",
+    "newPlaylist": "Nueva playlist..."
   },
   "trackList": {
     "title": "Título",
@@ -70,7 +79,11 @@
     "sortTitleZA": "Nombre (Z-A)",
     "streamFormat": "STREAM",
     "localOnly": "Solo local",
-    "localOnlyShort": "Local"
+    "localOnlyShort": "Local",
+    "artistAZ": "Artista (A-Z)",
+    "artistZA": "Artista (Z-A)",
+    "resetSortToReorder": "Restablece el orden predeterminado para reordenar pistas arrastrando",
+    "sourceFilter": "Filtro de origen de pistas"
   },
   "album": {
     "loading": "Cargando álbum...",
@@ -118,7 +131,8 @@
     "noArtistsFound": "No se encontraron artistas",
     "goToArtist": "Ir al Artista",
     "loadError": "Error al cargar el artista",
-    "mostSongs": "Más canciones"
+    "mostSongs": "Más canciones",
+    "overview": "Resumen"
   },
   "home": {
     "goodMorning": "Buenos días",
@@ -135,7 +149,8 @@
     "stats": {
       "plays": "Reproducciones",
       "timePlayed": "Tiempo escuchado",
-      "topArtist": "Artista principal"
+      "topArtist": "Artista principal",
+      "mostListened": "Artista más escuchado"
     },
     "customize": "Personalizar",
     "customizeTitle": "Personalizar diseño",
@@ -234,7 +249,17 @@
     "song": "canción",
     "songs": "canciones",
     "pullToRefresh": "Desliza para reescanear",
-    "track": "Pista"
+    "track": "Pista",
+    "source": "Origen",
+    "years": "Años",
+    "country": "País",
+    "duration": "Duración",
+    "save": "Guardar",
+    "playAll": "Reproducir todo",
+    "shuffle": "Aleatorio",
+    "moreOptions": "Más opciones",
+    "share": "Compartir",
+    "addToQueue": "Añadir a la cola"
   },
   "player": {
     "nowPlaying": "Reproduciendo",
@@ -292,7 +317,8 @@
     "minutesLeft": "{minutes} min restantes",
     "statsForNerds": "Estadísticas para nerds",
     "clearUpcomingConfirm": "¿Eliminar todas las pistas siguientes de la cola?",
-    "unknownArtist": "Artista desconocido"
+    "unknownArtist": "Artista desconocido",
+    "clearQueue": "Vaciar cola"
   },
   "sidebar": {
     "subsonic": "Subsonic",
@@ -324,7 +350,10 @@
     "updateInstalledTooltip": "Actualización instalada · clic para reiniciar",
     "viewUpdateDetails": "Ver detalles de la actualización",
     "collapse": "Contraer barra lateral",
-    "expand": "Expandir barra lateral"
+    "expand": "Expandir barra lateral",
+    "folders": "Carpetas",
+    "showLess": "Mostrar menos",
+    "showMorePlaylists": "Mostrar {count} más"
   },
   "settings": {
     "title": "Ajustes",
@@ -954,7 +983,18 @@
     "logsCleared": "Registros de consola limpiados",
     "logsCopied": "Registros copiados al portapapeles",
     "logsNothingToCopy": "No hay registros para copiar",
-    "serverScanStarted": "Escaneo de biblioteca del servidor iniciado"
+    "serverScanStarted": "Escaneo de biblioteca del servidor iniciado",
+    "themeAndColors": "Tema y colores",
+    "none": "Ninguno",
+    "layoutAndGlass": "Forma, cristal y pantalla completa",
+    "lowPowerVisuals": "Modo visual de bajo consumo (desactiva el desenfoque y efectos pesados de GPU)",
+    "internetRadio": "Radio por Internet",
+    "internetRadioDesc": "Muestra el directorio de Radio por Internet en la navegación para explorar y escuchar emisoras en vivo.",
+    "metadataAndCovers": "Etiquetas, metadatos y portadas",
+    "acoustIdApiKeyTitle": "Clave API de huella de audio AcoustID",
+    "acoustIdApiKeyDesc": "Identifica canciones sin nombre ni etiquetas mediante la forma de onda. Obtén una clave gratuita en acoustid.org/new-application.",
+    "subsonic": "Subsonic / Navidrome",
+    "library": "Biblioteca"
   },
   "updatePopup": {
     "restartToUpdate": "Reiniciar para actualizar",
@@ -1209,7 +1249,9 @@
     "unavailableTrack": "No hay letra disponible para esta pista.",
     "unsynced": "Sin sincronizar",
     "wordSync": "Sincr. por palabra",
-    "importedSuccess": "Letra importada correctamente"
+    "importedSuccess": "Letra importada correctamente",
+    "loading": "Cargando letras…",
+    "noLyrics": "No hay letras disponibles"
   },
   "main": {
     "delete": "Eliminar",
@@ -1392,8 +1434,21 @@
       "Fans": "Seguidores",
       "ArtistUrl": "Enlace del artista",
       "MusicBrainzReleaseType": "Tipo de edición",
-      "CopyrightMessage": "Copyright"
-    }
+      "CopyrightMessage": "Copyright",
+      "CoverArt": "Portada"
+    },
+    "existingCover": "Portada actual",
+    "acoustIdKeyMissing": "Añade primero una clave API gratuita de AcoustID en Ajustes → Almacenamiento y metadatos",
+    "acoustIdNoMatch": "No se encontró ninguna coincidencia de huella AcoustID para este archivo de audio",
+    "acoustIdFailed": "Error al buscar la huella de audio",
+    "enrichAppliedWithFile": "Se aplicaron {count} campo(s) enriquecido(s) a la biblioteca y al archivo de audio",
+    "unsavedTrackReadOnly": "Añade primero esta pista a tu biblioteca para editar los metadatos",
+    "enrichOfflineDisabled": "La búsqueda de metadatos no está disponible en modo sin conexión",
+    "identifyAcoustIdHint": "Identifica la canción por huella de audio (funciona incluso sin etiquetas de artista o título)",
+    "fingerprinting": "Analizando huella…",
+    "identifyAcoustId": "Identificar (AcoustID)",
+    "remoteDbOnlyNotice": "Solo se guarda en la biblioteca de Audion — los metadatos de fuentes remotas/plugins son de solo lectura.",
+    "newCoverArt": "Nueva portada"
   },
   "nav": {
     "actions": "Acciones",
@@ -1463,7 +1518,12 @@
     "deleteConfirm": "¿Eliminar la lista \"{name}\"?",
     "renaming": "Renombrando \"{name}\"",
     "importPlaylist": "Importar lista",
-    "importPlaylistHint": "Importar lista .m3u, .m3u8, JSON o texto"
+    "importPlaylistHint": "Importar lista .m3u, .m3u8, JSON o texto",
+    "enterPlaylistName": "Introduce un nombre para la nueva playlist:",
+    "createdAndAdded": "Se creó \"{name}\"",
+    "createFailed": "Error al crear la playlist",
+    "enterName": "Introduce el nombre de la playlist:",
+    "createNew": "Crear playlist"
   },
   "pluginDrawer": {
     "closeTitle": "Cerrar (Esc)",
@@ -1577,7 +1637,10 @@
     "unboundLabel": "sin asignar"
   },
   "sort": {
-    "recentlyModified": "Modificado recientemente"
+    "recentlyModified": "Modificado recientemente",
+    "recentlyCreated": "Creadas recientemente",
+    "yearNewest": "Año (más reciente)",
+    "yearOldest": "Año (más antiguo)"
   },
   "scanStatus": {
     "importingFolder": "Importando carpeta...",
@@ -1743,7 +1806,42 @@
     "spectrogramFull": "La energía se extiende hasta ~{freq}.",
     "spectrogramQuiet": "La pista es demasiado silenciosa para estimar un corte de frecuencia.",
     "spectrogramHint": "Comprueba el espectro de frecuencias hasta Nyquist para detectar cortes con pérdida en archivos FLAC/WAV.",
-    "streamBuffer": "Búfer de stream"
+    "streamBuffer": "Búfer de stream",
+    "reasonOutputFallbackTitle": "Usando un dispositivo de audio alternativo",
+    "reasonOutputFallbackTip": "No se pudo abrir el dispositivo de salida seleccionado, así que Audion cambió a un dispositivo disponible.",
+    "reasonExclusiveSuspendedTitle": "El modo exclusivo está suspendido temporalmente",
+    "reasonExclusiveSuspendedTip": "Tu DAC se liberó al estar inactivo o fue interrumpido por el sistema, así que la reproducción usa el mezclador compartido.",
+    "reasonExclusiveFallbackTitle": "El dispositivo rechazó el acceso exclusivo",
+    "reasonExclusiveFallbackTip": "Otra aplicación puede estar usando el dispositivo o la frecuencia de muestreo no es compatible en modo exclusivo.",
+    "reasonBitDepthTitle": "Se está reduciendo la profundidad de bits ({src} bits → {dst} bits)",
+    "reasonBitDepthTip": "Tu formato de salida es menor que el de la pista. Activa el modo exclusivo o sube el formato de salida del sistema.",
+    "reasonResamplingTitle": "El audio se está remuestreando ({src} → {dst})",
+    "reasonResamplingTipExclusive": "Activa el modo exclusivo para ajustar automáticamente tu dispositivo de salida a la frecuencia de muestreo de la pista.",
+    "reasonResamplingTipGeneric": "La pista se convierte para coincidir con la frecuencia de muestreo de tu hardware de salida.",
+    "reasonLossySourceTitle": "Reproduciendo una fuente {codec} con pérdida",
+    "reasonLossySourceTip": "Este archivo o stream usa compresión con pérdida, por lo que parte del detalle de alta frecuencia se eliminó al codificar.",
+    "reasonChannelConversionTitle": "Se están mapeando los canales ({src} can. → {dst} can.)",
+    "reasonChannelConversionTip": "La disposición de canales de la pista difiere de tu dispositivo de salida, así que Audion mezcla los canales para igualarlos.",
+    "reasonSharedModeTitle": "Reproduciendo a través del mezclador de audio compartido del sistema",
+    "reasonSharedModeTipExclusive": "El mezclador del sistema permite que otras apps reproduzcan a la vez. Activa el modo exclusivo para salida directa por hardware.",
+    "reasonSharedModeTipGeneric": "El audio pasa por el mezclador del sistema para que las notificaciones y otras apps suenen junto con la música.",
+    "reasonEqActiveTitle": "El ecualizador está moldeando el sonido",
+    "reasonEqActiveTip": "El preamplificador o la curva del ecualizador está modificando la respuesta de frecuencia.",
+    "reasonReplayGainTitle": "La normalización de volumen ReplayGain está activada",
+    "reasonReplayGainTip": "La ganancia de reproducción se ajusta usando las etiquetas de sonoridad para mantener un volumen constante entre álbumes y playlists.",
+    "reasonLimiterTitle": "El limitador de seguridad protege contra la saturación",
+    "reasonLimiterTip": "Limita suavemente los picos cerca de 0 dBFS para evitar distorsión con realces de EQ o masters muy altos.",
+    "reasonSoftwareVolumeTitle": "El volumen de la app está escalado al {pct}%",
+    "reasonSoftwareVolumeTip": "Pon el volumen de Audion al 100% y ajusta el volumen de tu DAC o del sistema para reproducción con ganancia unitaria.",
+    "reasonCrossfadeTitle": "El fundido cruzado entre pistas está activado",
+    "reasonCrossfadeTip": "Las transiciones entre pistas se funden suavemente en lugar de reproducirse estrictamente sin pausas.",
+    "reasonSkipSilenceTitle": "Omitir silencio recorta intros y finales silenciosos",
+    "reasonSkipSilenceTip": "Los silencios al principio o al final de las pistas se omiten automáticamente.",
+    "reasonAutomixTitle": "El relevo de graves de Automix está activo",
+    "reasonAutomixTip": "Las frecuencias subgraves se intercambian durante los fundidos cruzados para mantener transiciones limpias.",
+    "reasonHtml5Title": "Usando el motor de audio HTML5 de WebView",
+    "reasonHtml5TipDesktop": "El modo exclusivo de hardware y la telemetría del decodificador nativo requieren desactivar el modo de compatibilidad.",
+    "reasonHtml5TipMobile": "La reproducción usa el motor multimedia de la plataforma; las métricas exclusivas de hardware no están disponibles aquí."
   },
   "transfer": {
     "title": "Transferencia Wi-Fi",
@@ -1834,12 +1932,71 @@
     "toastInvalidQr": "El código QR no es un enlace de emparejamiento válido de Audion."
   },
   "onboarding": {
-    "miniPlayerGestures": "Desliza izq./der. para saltar • Desliza arriba para pantalla completa"
+    "miniPlayerGestures": "Desliza izq./der. para saltar • Desliza arriba para pantalla completa",
+    "lanTransferHint": "Consejo: envía pistas por Wi-Fi local o empareja rápido con QR.",
+    "tipsReset": "Consejos rápidos restablecidos. Aparecerán mientras exploras.",
+    "showTipsAgain": "Mostrar consejos rápidos de nuevo"
   },
   "syncNudge": {
     "limitReached": "Límite de sincronización gratuita alcanzado — mejora tu plan para seguir sincronizando.",
     "trialEndingToday": "Tu prueba de sincronización en la nube termina pronto.",
     "trialEndingDays": "Quedan {days} días de tu prueba de sincronización en la nube.",
-    "trialExpired": "Tu prueba terminó. Mejora tu plan para mantener la sincronización en la nube ilimitada."
+    "trialExpired": "Tu prueba terminó. Mejora tu plan para mantener la sincronización en la nube ilimitada.",
+    "valueMilestone": "{tracks} pistas sincronizadas en Audion Cloud — asegura sincronización ilimitada desde $2.49/mes.",
+    "viewPlans": "Ver planes"
+  },
+  "upgradeModal": {
+    "title": "Audion Sync",
+    "billingCycle": "Ciclo de facturación",
+    "annual": "Anual",
+    "monthly": "Mensual",
+    "saveBadge": "Ahorra 17%",
+    "billedAnnually": "$29.99 facturados al año",
+    "billedMonthly": "Flexible, cancela cuando quieras",
+    "subtitleDefault": "Sincronización en la nube sin configuración alojada en los servidores de Audion. La reproducción local y el autoalojamiento son gratis para siempre.",
+    "subtitleLimit": "Alcanzaste el límite gratuito de sincronización en la nube. Mejora tu plan para sincronizar sin límites en todos tus dispositivos.",
+    "subtitleValue": "Tu biblioteca se sincroniza sin problemas. Asegura la sincronización ilimitada entre dispositivos y apoya el desarrollo de código abierto.",
+    "subtitleTrialDays": "Quedan {days} días de tu prueba gratuita de 14 días. Mantén la sincronización ilimitada sin interrupciones.",
+    "benefit1": "Sincronización ilimitada de pistas, playlists, me gusta e historial de escucha",
+    "benefit2": "Sincroniza sin esfuerzo entre Windows, macOS, Linux y Android",
+    "benefit3": "Sin configurar servidores — actualizaciones gestionadas y retransmisión cifrada",
+    "benefit4": "Código abierto GPL-3.0 — la reproducción local, EQ/DSP y plugins son gratis para siempre",
+    "ctaAnnual": "Continuar con Anual ($29.99/año)",
+    "ctaMonthly": "Continuar con Mensual ($2.99/mes)",
+    "openingCheckout": "Abriendo pago web seguro...",
+    "checkoutNote": "Se abre en tu navegador con inicio de sesión automático. Los precios regionales y monedas locales se aplican al pagar.",
+    "selfHostPrompt": "¿Prefieres ejecutar tu propio servidor?",
+    "selfHostCta": "Autoalojar gratis"
+  },
+  "folders": {
+    "addedToQueue": "{count, plural, one {Se añadió # pista de \"{name}\" a la cola} other {Se añadieron # pistas de \"{name}\" a la cola}}",
+    "trackCount": "{count, plural, one {# pista} other {# pistas}}",
+    "folderCount": "{count, plural, one {# carpeta} other {# carpetas}}",
+    "filterPlaceholder": "Filtrar carpeta...",
+    "breadcrumbLabel": "Ruta de carpeta",
+    "upOneLevel": "Subir una carpeta",
+    "up": "Subir",
+    "loadingLibrary": "Cargando carpetas ({loaded} / {total})...",
+    "includeDownloaded": "Incluir descargadas ({count})",
+    "remoteHiddenHint": "Las pistas en streaming sin archivos locales se ocultan en la vista de carpetas",
+    "remoteHidden": "{count, plural, one {# pista en streaming oculta} other {# pistas en streaming ocultas}}",
+    "loadingLibrarySimple": "Cargando carpetas...",
+    "externalOnlyTitle": "Solo hay pistas en streaming en la biblioteca",
+    "externalOnlyDescription": "Las carpetas exploran archivos de audio locales en tu dispositivo. Añade una carpeta de música local en Ajustes o activa las pistas descargadas.",
+    "showDownloadedAction": "Mostrar pistas descargadas",
+    "openSettingsAction": "Abrir ajustes",
+    "emptyTitle": "No se encontraron carpetas locales",
+    "emptyDescription": "Añade una carpeta de música local en Ajustes para explorar tu biblioteca por jerarquía de directorios.",
+    "subfolderCount": "{count, plural, one {# subcarpeta} other {# subcarpetas}}",
+    "playFolder": "Reproducir carpeta",
+    "addFolderToQueue": "Añadir carpeta a la cola",
+    "tracksIn": "Pistas en {name}",
+    "noFilterMatch": "Ninguna carpeta ni pista coincide con \"{query}\".",
+    "rescanFolder": "Volver a escanear carpeta",
+    "rescanning": "Volviendo a escanear \"{name}\"...",
+    "rescanComplete": "Se volvió a escanear \"{name}\"",
+    "rescanFailed": "Error al volver a escanear la carpeta",
+    "revealInFileManager": "Mostrar en el explorador de archivos",
+    "revealFailed": "No se pudo abrir la carpeta en el explorador de archivos"
   }
 }

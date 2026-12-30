@@ -785,7 +785,9 @@ function darkenColor(hex: string, percent: number): string {
     return `#${(1 << 24 | R << 16 | G << 8 | B).toString(16).slice(1)}`;
 }
 
-// Pick white or black text based on accent luminance (WCAG relative luminance)
+// Pick white or black text based on background/accent luminance (WCAG relative luminance)
+// 0.34 keeps white icons crisp on mid-saturated accents (Blue, Pink, Red, Orange)
+// while switching to black on bright/light accents (Green, Teal, Yellow, pastels, white).
 function accentTextColor(hex: string): string {
     const num = parseInt(hex6(hex).replace('#', ''), 16);
     const r = (num >> 16) / 255;
@@ -793,7 +795,7 @@ function accentTextColor(hex: string): string {
     const b = (num & 0xff) / 255;
     const toLinear = (c: number) => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
     const L = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
-    return L > 0.179 ? '#000000' : '#ffffff';
+    return L > 0.34 ? '#000000' : '#ffffff';
 }
 
 // max relative luminance for the art driven player bar color (0 to 1)
