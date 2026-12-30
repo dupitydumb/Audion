@@ -499,7 +499,7 @@
                 </span>
                 <button
                     type="button"
-                    class="smart-new-btn"
+                    class="btn-secondary smart-new-btn"
                     on:click={() => {
                         editingSmartPlaylist = null;
                         showSmartModal = true;
@@ -817,11 +817,11 @@
         display: none;
     }
     .smart-shelf {
-        margin: 0 0 8px;
+        margin: 0 0 var(--spacing-sm);
         padding: 0 var(--spacing-md);
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: var(--spacing-sm);
         flex-shrink: 0;
     }
     .playlists-section-header {
@@ -835,45 +835,34 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: var(--spacing-sm);
     }
     .smart-shelf-title {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        font-size: 0.82rem;
-        font-weight: 700;
+        gap: var(--spacing-xs);
+        font-size: var(--font-size-sm);
+        font-weight: var(--font-weight-bold);
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--text-secondary);
     }
     .smart-new-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 12px;
-        border-radius: var(--radius-full, 9999px);
-        border: 1px solid var(--border-color);
-        background: var(--bg-elevated);
-        color: var(--text-primary);
-        font-size: 0.8rem;
-        font-weight: 600;
-        cursor: pointer;
-        transition: background-color var(--transition-fast), border-color var(--transition-fast);
-    }
-    .smart-new-btn:hover {
-        background: var(--bg-surface);
-        border-color: var(--accent-primary);
+        padding: var(--spacing-xs) var(--spacing-md);
+        font-size: var(--font-size-sm);
+        gap: var(--spacing-xs);
+        white-space: nowrap;
     }
     .smart-cards-row {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-        gap: 24px;
+        gap: var(--spacing-lg);
     }
     .smart-card-slot {
         min-width: 0;
     }
     :global(html.layout-mobile) .smart-cards-row {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
+        gap: var(--spacing-sm);
     }
 </style>

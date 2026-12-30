@@ -5,9 +5,10 @@
     import { playTracks, addToQueue } from '$lib/stores/player';
     import { appSettings } from '$lib/stores/settings';
     import { goToPlaylists, goToPlaylistDetail } from '$lib/stores/view';
+    import { isMobile } from '$lib/stores/mobile';
     import { confirm, prompt } from '$lib/stores/dialogs';
     import { addToast } from '$lib/stores/toast';
-    import { createPlaylist } from '$lib/api/tauri';
+    import { createPlaylist, formatDuration } from '$lib/api/tauri';
     import { addTracksListToPlaylist } from '$lib/menus/contextMenus';
     import { canDownload, downloadTracks } from '$lib/services/downloadService';
     import { shuffleArray } from '$lib/utils/folderTree';
@@ -21,13 +22,24 @@
     let editOpen = false;
     let savingStatic = false;
     let downloadingUncached = false;
+    let headerElement: HTMLElement | undefined = undefined;
+    let isScrolledPastHero = false;
 
     $: playlist = $smartPlaylists.find((p) => p.id === smartPlaylistId) ?? null;
     $: matchedTracks = playlist ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds) : [];
+    $: totalDuration = matchedTracks.reduce((sum, t) => sum + (t.duration || 0), 0);
     $: downloadableTracks = matchedTracks.filter((t) => canDownload(t));
     $: uncachedInOfflineCount = $appSettings.offlineMode
         ? matchedTracks.filter((t) => !isTrackOfflineReady(t)).length
         : 0;
+
+    function handleScroll(e: Event) {
+        const target = e.currentTarget as HTMLElement;
+        if (target && typeof target.scrollTop === 'number') {
+            const heroHeight = headerElement ? Math.max(120, headerElement.offsetHeight - 56) : 180;
+            isScrolledPastHero = target.scrollTop >= heroHeight;
+        }
+    }
 
     function handlePlay(shuffle = false) {
         if (!playlist || matchedTracks.length === 0) return;
@@ -89,94 +101,226 @@
     }
 </script>
 
-<div class="smart-detail">
+<div class="smart-detail" on:scroll={handleScroll}>
     {#if !playlist}
         <div class="not-found">
             <p>Smart playlist not found.</p>
-            <button class="action-btn" on:click={goToPlaylists}>Back to Playlists</button>
+            <button class="btn-secondary" on:click={goToPlaylists}>Back to Playlists</button>
         </div>
     {:else}
-        <div class="detail-hero">
-            <button class="back-btn" on:click={goToPlaylists}>
-                <Icon name="arrow-left" size={15} />
-                <span>Playlists</span>
-            </button>
-
-            <div class="hero-main">
-                <div class="hero-cover">
-                    <img
-                        src={generatePlaylistCover(playlist.name, { seed: playlist.id, size: 512 })}
-                        alt={playlist.name}
-                    />
-                </div>
-                <div class="hero-meta">
-                    <span class="badge">SMART PLAYLIST · {playlist.matchMode === 'all' ? 'MATCH ALL' : 'MATCH ANY'}</span>
-                    <h1>{playlist.name}</h1>
-                    {#if playlist.description}
-                        <p class="desc">{playlist.description}</p>
-                    {/if}
-                    <div class="rule-pills">
-                        {#if playlist.rules.length === 0}
-                            <span class="rule-pill">All Library Tracks</span>
-                        {:else}
-                            {#each playlist.rules as r (r.id)}
-                                <span class="rule-pill">
-                                    {r.field} {r.operator.replace('_', ' ')} {r.value}
-                                </span>
-                            {/each}
-                        {/if}
-                        {#if playlist.limit}
-                            <span class="rule-pill">Limit: {playlist.limit}</span>
-                        {/if}
-                    </div>
-                </div>
-            </div>
-
-            <div class="hero-actions">
-                <button class="action-btn primary" on:click={() => handlePlay(false)} disabled={matchedTracks.length === 0}>
-                    <Icon name="play" size={15} />
-                    <span>Play ({matchedTracks.length})</span>
-                </button>
-                <button class="action-btn" on:click={() => handlePlay(true)} disabled={matchedTracks.length === 0}>
-                    <Icon name="shuffle" size={15} />
-                    <span>Shuffle</span>
-                </button>
-                <button class="action-btn" on:click={handleQueue} disabled={matchedTracks.length === 0}>
-                    <Icon name="queue-add" size={15} />
-                    <span>Queue</span>
-                </button>
+        <div
+            class="sticky-top-bar"
+            class:scrolled={isScrolledPastHero}
+            aria-label="Smart playlist navigation and actions"
+        >
+            <div class="sticky-left">
                 <button
-                    class="action-btn"
-                    on:click={handleSaveAsStaticPlaylist}
-                    disabled={matchedTracks.length === 0 || savingStatic}
-                    title="Create a regular playlist from the current matching tracks"
+                    class="top-bar-btn"
+                    on:click={goToPlaylists}
+                    aria-label="Back to Playlists"
+                    title="Back to Playlists"
                 >
-                    <Icon name="playlist" size={14} />
-                    <span>{savingStatic ? 'Saving...' : 'Save as Playlist'}</span>
+                    <Icon name="arrow-left" size={22} />
                 </button>
-                {#if downloadableTracks.length > 0 && !$appSettings.offlineMode}
-                    <button
-                        class="action-btn"
-                        on:click={handleDownloadUncached}
-                        disabled={downloadingUncached}
-                        title="Download uncached streaming tracks for offline playback"
-                    >
-                        <Icon name="download" size={14} />
-                        <span>Download ({downloadableTracks.length})</span>
-                    </button>
-                {/if}
+                <span class="sticky-title" class:revealed={isScrolledPastHero}>
+                    {playlist.name}
+                </span>
+            </div>
+            <div class="sticky-right">
+                <button
+                    class="sticky-play-btn"
+                    class:revealed={isScrolledPastHero}
+                    on:click={() => handlePlay(false)}
+                    disabled={matchedTracks.length === 0}
+                    aria-label="Play"
+                    title="Play"
+                >
+                    <Icon name="play" size={18} fill="currentColor" />
+                </button>
                 {#if !playlist.builtin}
-                    <button class="action-btn" on:click={() => (editOpen = true)}>
-                        <Icon name="edit" size={14} />
-                        <span>Edit Rules</span>
-                    </button>
-                    <button class="action-btn danger" on:click={handleDelete}>
-                        <Icon name="trash" size={14} />
-                        <span>Delete</span>
+                    <button
+                        class="top-bar-btn"
+                        on:click={() => (editOpen = true)}
+                        aria-label="Edit Rules"
+                        title="Edit Rules"
+                    >
+                        <Icon name="edit" size={20} />
                     </button>
                 {/if}
             </div>
         </div>
+
+        <header class="hero-header" bind:this={headerElement}>
+            <div class="hero-cover">
+                <img
+                    src={generatePlaylistCover(playlist.name, { seed: playlist.id, size: 512 })}
+                    alt={playlist.name}
+                    class="cover-image"
+                />
+            </div>
+            <div class="hero-info">
+                <span class="hero-type">
+                    <Icon name="sparkles" size={12} />
+                    <span>Smart Playlist · {playlist.matchMode === 'all' ? 'Match All' : 'Match Any'}</span>
+                </span>
+                <h1 class="hero-title">{playlist.name}</h1>
+                {#if playlist.description}
+                    <p class="hero-desc">{playlist.description}</p>
+                {/if}
+                <div class="hero-meta">
+                    <span>{matchedTracks.length} {matchedTracks.length === 1 ? 'song' : 'songs'}</span>
+                    <span class="separator">•</span>
+                    <span>{formatDuration(totalDuration)}</span>
+                </div>
+                <div class="rule-pills">
+                    {#if playlist.rules.length === 0}
+                        <span class="rule-pill">All Library Tracks</span>
+                    {:else}
+                        {#each playlist.rules as r (r.id)}
+                            <span class="rule-pill">
+                                {r.field} {r.operator.replace('_', ' ')} {r.value}
+                            </span>
+                        {/each}
+                    {/if}
+                    {#if playlist.limit}
+                        <span class="rule-pill">Limit: {playlist.limit}</span>
+                    {/if}
+                </div>
+                <div class="hero-actions">
+                    {#if $isMobile}
+                        <div class="mobile-action-left">
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={() => handlePlay(true)}
+                                disabled={matchedTracks.length === 0}
+                                aria-label="Shuffle"
+                                title="Shuffle"
+                            >
+                                <Icon name="shuffle" size={20} />
+                            </button>
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={handleQueue}
+                                disabled={matchedTracks.length === 0}
+                                aria-label="Add to Queue"
+                                title="Add to Queue"
+                            >
+                                <Icon name="queue-add" size={20} />
+                            </button>
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={handleSaveAsStaticPlaylist}
+                                disabled={matchedTracks.length === 0 || savingStatic}
+                                aria-label="Save as Playlist"
+                                title="Save as Playlist"
+                            >
+                                <Icon name="playlist" size={20} />
+                            </button>
+                            {#if downloadableTracks.length > 0 && !$appSettings.offlineMode}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    on:click={handleDownloadUncached}
+                                    disabled={downloadingUncached}
+                                    aria-label="Download"
+                                    title="Download uncached streaming tracks for offline playback"
+                                >
+                                    <Icon name="download" size={20} />
+                                </button>
+                            {/if}
+                            {#if !playlist.builtin}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    on:click={() => (editOpen = true)}
+                                    aria-label="Edit Rules"
+                                    title="Edit Rules"
+                                >
+                                    <Icon name="edit" size={20} />
+                                </button>
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action danger"
+                                    on:click={handleDelete}
+                                    aria-label="Delete"
+                                    title="Delete"
+                                >
+                                    <Icon name="trash" size={20} />
+                                </button>
+                            {/if}
+                        </div>
+                        <button
+                            type="button"
+                            class="mobile-fab-play"
+                            on:click={() => handlePlay(false)}
+                            disabled={matchedTracks.length === 0}
+                            aria-label="Play"
+                            title="Play"
+                        >
+                            <Icon name="play" size={24} fill="currentColor" />
+                        </button>
+                    {:else}
+                        <button
+                            class="btn-primary play-all-btn"
+                            on:click={() => handlePlay(false)}
+                            disabled={matchedTracks.length === 0}
+                        >
+                            <Icon name="play" size={20} fill="currentColor" />
+                            <span>Play</span>
+                        </button>
+                        <button
+                            class="btn-secondary"
+                            on:click={() => handlePlay(true)}
+                            disabled={matchedTracks.length === 0}
+                        >
+                            <Icon name="shuffle" size={16} />
+                            <span>Shuffle</span>
+                        </button>
+                        <button
+                            class="btn-secondary"
+                            on:click={handleQueue}
+                            disabled={matchedTracks.length === 0}
+                        >
+                            <Icon name="queue-add" size={16} />
+                            <span>Queue</span>
+                        </button>
+                        <button
+                            class="btn-secondary"
+                            on:click={handleSaveAsStaticPlaylist}
+                            disabled={matchedTracks.length === 0 || savingStatic}
+                            title="Create a regular playlist from the current matching tracks"
+                        >
+                            <Icon name="playlist" size={16} />
+                            <span>{savingStatic ? 'Saving...' : 'Save as Playlist'}</span>
+                        </button>
+                        {#if downloadableTracks.length > 0 && !$appSettings.offlineMode}
+                            <button
+                                class="btn-secondary"
+                                on:click={handleDownloadUncached}
+                                disabled={downloadingUncached}
+                                title="Download uncached streaming tracks for offline playback"
+                            >
+                                <Icon name="download" size={16} />
+                                <span>Download ({downloadableTracks.length})</span>
+                            </button>
+                        {/if}
+                        {#if !playlist.builtin}
+                            <button class="btn-secondary" on:click={() => (editOpen = true)}>
+                                <Icon name="edit" size={16} />
+                                <span>Edit Rules</span>
+                            </button>
+                            <button class="btn-secondary danger" on:click={handleDelete}>
+                                <Icon name="trash" size={16} />
+                                <span>Delete</span>
+                            </button>
+                        {/if}
+                    {/if}
+                </div>
+            </div>
+        </header>
 
         {#if uncachedInOfflineCount > 0}
             <div class="offline-banner">
@@ -188,7 +332,13 @@
         {/if}
 
         <div class="track-wrap">
-            <TrackList tracks={matchedTracks} showAlbum={true} sortKey={`smart-playlist:${smartPlaylistId}`} persistSort={false} />
+            <TrackList
+                tracks={matchedTracks}
+                showAlbum={true}
+                sortKey={`smart-playlist:${smartPlaylistId}`}
+                persistSort={false}
+                externalScroll={true}
+            />
         </div>
 
         <SmartPlaylistModal
@@ -204,165 +354,404 @@
         display: flex;
         flex-direction: column;
         height: 100%;
-        min-height: 0;
-        padding: 16px 24px 24px;
-        gap: 18px;
         overflow-y: auto;
+        overflow-x: hidden;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-y: contain;
+        position: relative;
     }
 
-    .detail-hero {
+    .not-found {
         display: flex;
         flex-direction: column;
-        gap: 14px;
-        padding: 18px;
-        border-radius: 14px;
-        background: linear-gradient(135deg, var(--accent-subtle), var(--bg-elevated));
-        border: 1px solid var(--border-color);
-    }
-
-    .back-btn {
-        align-self: flex-start;
-        display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 5px 10px;
-        border-radius: 8px;
-        border: 1px solid var(--border-color);
-        background: transparent;
+        justify-content: center;
+        height: 100%;
+        gap: var(--spacing-md);
         color: var(--text-secondary);
-        font-size: 0.82rem;
-        cursor: pointer;
+        padding: var(--spacing-xl);
+        text-align: center;
     }
 
-    .hero-main {
+    .sticky-top-bar {
+        position: sticky;
+        top: 0;
+        z-index: var(--z-sticky, 100);
         display: flex;
         align-items: center;
-        gap: 16px;
-        flex-wrap: wrap;
+        justify-content: space-between;
+        height: 56px;
+        margin-bottom: -56px;
+        padding: 0 var(--spacing-sm);
+        background: transparent;
+        border-bottom: 1px solid transparent;
+        transition: background-color 0.22s ease, border-color 0.22s ease;
+        flex-shrink: 0;
+    }
+
+    .sticky-top-bar.scrolled {
+        background: color-mix(in srgb, var(--bg-base) 90%, transparent);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        border-bottom-color: var(--border-subtle, var(--border-color));
+    }
+
+    :global(html.platform-android) .sticky-top-bar.scrolled {
+        background: color-mix(in srgb, var(--bg-base) 96%, transparent);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+    }
+
+    .sticky-left,
+    .sticky-right {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+    }
+
+    .sticky-left {
+        min-width: 0;
+        flex: 1;
+    }
+
+    .top-bar-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+        color: var(--text-primary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background-color var(--transition-fast);
+    }
+
+    .sticky-top-bar.scrolled .top-bar-btn {
+        background: transparent;
+    }
+
+    .top-bar-btn:hover {
+        background: var(--surface-subtle-hover);
+    }
+
+    .sticky-title {
+        font-size: var(--font-size-md);
+        font-weight: var(--font-weight-bold);
+        color: var(--text-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        opacity: 0;
+        transition: opacity 0.2s ease;
+        padding: 0 var(--spacing-xs);
+    }
+
+    .sticky-title.revealed {
+        opacity: 1;
+    }
+
+    .sticky-play-btn {
+        width: 40px;
+        height: 40px;
+        min-width: 40px;
+        min-height: 40px;
+        border-radius: var(--radius-full);
+        background: var(--accent-primary);
+        color: var(--text-on-accent, #ffffff);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        cursor: pointer;
+        flex-shrink: 0;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s ease, transform var(--transition-fast);
+    }
+
+    .sticky-play-btn.revealed {
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .sticky-play-btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .hero-header {
+        display: flex;
+        gap: var(--spacing-lg);
+        padding: calc(56px + var(--spacing-md)) var(--spacing-lg) var(--spacing-lg);
+        background: linear-gradient(
+            180deg,
+            var(--bg-surface) 0%,
+            var(--bg-base) 100%
+        );
+        position: relative;
+        flex-shrink: 0;
     }
 
     .hero-cover {
-        width: 144px;
-        height: 144px;
-        border-radius: var(--radius-md, 12px);
-        overflow: hidden;
-        box-shadow: var(--shadow-lg);
+        width: 232px;
+        height: 232px;
+        border-radius: var(--radius-sm);
+        background: linear-gradient(
+            135deg,
+            var(--bg-highlight) 0%,
+            var(--bg-surface) 100%
+        );
+        display: flex;
+        align-items: center;
+        justify-content: center;
         flex-shrink: 0;
-        background: var(--bg-surface);
+        box-shadow: var(--shadow-lg);
+        overflow: hidden;
     }
-    .hero-cover img {
+
+    .cover-image {
         width: 100%;
         height: 100%;
         object-fit: cover;
         display: block;
     }
-    :global(html.layout-mobile) .hero-cover {
-        width: 108px;
-        height: 108px;
-    }
 
-    .hero-meta {
+    .hero-info {
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        align-items: flex-start;
+        min-width: 0;
         flex: 1;
-        min-width: 200px;
     }
 
-    .badge {
-        font-size: 0.7rem;
-        font-weight: 700;
-        letter-spacing: 0.08em;
+    .hero-type {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+        font-size: var(--font-size-xs);
+        font-weight: var(--font-weight-semibold);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
         color: var(--accent-primary);
     }
 
-    .hero-meta h1 {
-        margin: 4px 0 4px;
-        font-size: 1.55rem;
+    .hero-title {
+        font-size: 3rem;
+        font-weight: var(--font-weight-bold);
+        line-height: 1.1;
+        margin: var(--spacing-sm) 0;
         color: var(--text-primary);
+        word-break: break-word;
     }
 
-    .desc {
-        margin: 0 0 8px;
-        font-size: 0.86rem;
+    .hero-desc {
+        margin: 0 0 var(--spacing-sm);
+        font-size: var(--font-size-base);
         color: var(--text-secondary);
+    }
+
+    .hero-meta {
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--spacing-sm);
+        font-size: var(--font-size-base);
+        color: var(--text-secondary);
+        margin-bottom: var(--spacing-sm);
+    }
+
+    .separator {
+        color: var(--text-subdued);
     }
 
     .rule-pills {
         display: flex;
         flex-wrap: wrap;
-        gap: 6px;
+        gap: var(--spacing-xs);
+        margin-bottom: var(--spacing-lg);
     }
 
     .rule-pill {
-        padding: 3px 9px;
-        border-radius: 999px;
-        background: var(--bg-surface);
-        color: var(--text-secondary);
-        font-size: 0.75rem;
-        font-family: monospace;
-    }
-
-    .offline-banner {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        padding: 9px 14px;
-        border-radius: 10px;
+        padding: 3px var(--spacing-sm);
+        border-radius: var(--radius-full);
         background: var(--bg-elevated);
-        border: 1px solid var(--border-color);
+        border: 1px solid var(--border-subtle, var(--border-color));
         color: var(--text-secondary);
-        font-size: 0.82rem;
+        font-size: var(--font-size-xs);
+        font-family: var(--font-mono);
     }
 
     .hero-actions {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: var(--spacing-sm);
         flex-wrap: wrap;
     }
 
-    .action-btn {
+    .play-all-btn {
+        font-size: var(--font-size-md);
+        padding: var(--spacing-sm) var(--spacing-xl);
+    }
+
+    .hero-actions :global(.btn-primary:disabled),
+    .hero-actions :global(.btn-secondary:disabled) {
+        opacity: 0.45;
+        cursor: not-allowed;
+        transform: none;
+    }
+
+    .hero-actions :global(.btn-secondary.danger:hover:not(:disabled)) {
+        border-color: var(--error-color);
+        color: var(--error-color);
+    }
+
+    .offline-banner {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-sm);
+        margin: 0 var(--spacing-lg) var(--spacing-md);
+        padding: var(--spacing-sm) var(--spacing-md);
+        border-radius: var(--radius-md);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-subtle, var(--border-color));
+        color: var(--text-secondary);
+        font-size: var(--font-size-sm);
+        flex-shrink: 0;
+    }
+
+    .track-wrap {
+        flex: 1 0 auto;
+    }
+
+    /* ── Mobile ── */
+    :global(html.layout-mobile) .hero-header {
+        flex-direction: column;
+        align-items: stretch;
+        text-align: left;
+        padding: calc(56px + var(--spacing-xs)) var(--spacing-md) var(--spacing-sm);
+        gap: var(--spacing-md);
+    }
+
+    :global(html.layout-mobile) .hero-cover {
+        width: 180px;
+        height: 180px;
+        align-self: center;
+        box-shadow: var(--shadow-lg);
+    }
+
+    :global(html.layout-mobile) .hero-info {
+        align-items: flex-start;
+        width: 100%;
+    }
+
+    :global(html.layout-mobile) .hero-title {
+        font-size: 1.375rem;
+        line-height: 1.2;
+    }
+
+    :global(html.layout-mobile) .hero-meta {
+        margin-bottom: var(--spacing-xs);
+    }
+
+    :global(html.layout-mobile) .rule-pills {
+        margin-bottom: var(--spacing-sm);
+    }
+
+    :global(html.layout-mobile) .hero-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--spacing-sm);
+        width: 100%;
+        flex-wrap: nowrap;
+    }
+
+    .mobile-action-left {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+        min-width: 0;
+        flex-wrap: wrap;
+    }
+
+    .mobile-icon-action {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 8px 15px;
-        border-radius: 999px;
-        border: 1px solid var(--border-color);
-        background: var(--bg-surface);
-        color: var(--text-primary);
-        font-size: 0.84rem;
-        font-weight: 600;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        border-radius: var(--radius-full);
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
         cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        transition: background-color var(--transition-fast), color var(--transition-fast);
     }
 
-    .action-btn.primary {
+    .mobile-icon-action:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+    }
+
+    .mobile-icon-action:active:not(:disabled) {
+        background: var(--surface-subtle-hover);
+        color: var(--text-primary);
+    }
+
+    .mobile-icon-action.danger:hover:not(:disabled),
+    .mobile-icon-action.danger:active:not(:disabled) {
+        color: var(--error-color);
+    }
+
+    .mobile-fab-play {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        min-width: 48px;
+        min-height: 48px;
+        border-radius: var(--radius-full);
         background: var(--accent-primary);
-        border-color: transparent;
         color: var(--text-on-accent, #ffffff);
+        border: none;
+        cursor: pointer;
+        box-shadow: var(--shadow-md);
+        flex-shrink: 0;
+        transition: transform var(--transition-fast);
     }
 
-    .action-btn.danger:hover {
-        border-color: #f87171;
-        color: #f87171;
-    }
-
-    .action-btn:disabled {
+    .mobile-fab-play:disabled {
         opacity: 0.45;
         cursor: not-allowed;
     }
 
-    .track-wrap {
-        flex: 1;
-        min-height: 0;
+    .mobile-fab-play:active:not(:disabled) {
+        transform: scale(0.95);
     }
 
-    .not-found {
-        padding: 40px;
-        text-align: center;
-        color: var(--text-secondary);
+    :global(html.layout-mobile) .offline-banner {
+        margin: 0 var(--spacing-md) var(--spacing-sm);
     }
 
-    @media (max-width: 768px) {
-        .smart-detail {
-            padding: 12px 14px 96px;
-        }
+    :global(html.layout-mobile) .track-wrap {
+        padding-bottom: var(--bottom-chrome-inset, 84px);
+    }
+
+    :global(html.layout-mobile) .sticky-play-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
     }
 </style>

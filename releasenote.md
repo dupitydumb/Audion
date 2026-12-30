@@ -23,6 +23,7 @@
 - **Scrollable Top-Level Context Menus**: Constrained top-level desktop context menus without submenus (such as the hover Add to Playlist picker) to `max-height: min(320px, calc(100dvh - 24px))` with scrolling and `flex-shrink: 0` items.
 - **Appearance, Metadata & Button Polish**: Split desktop Appearance settings into 5 focused cards (putting **Theme Mode** & **Accent Color** ahead of **Layout Mode**), fixed the double-collapsed Layout subpage on mobile, improved padding/spacing in **Tags, Metadata & Cover Art** (stacking the AcoustID key input cleanly), and elevated `.btn-outline-compact` buttons to `var(--bg-highlight)` so they stand out against settings cards.
 - **Branding & Accent Contrast**: Replaced the About card text placeholder with `/logo.png`, switched the sidebar `"Audion"` wordmark to a neutral text color with a refined `28×28` rounded icon so it never clashes with custom accents, and raised the `--text-on-accent` luminance cutoff from `0.179` to `0.34` so `.play-btn` icons stay crisp across mid-saturated accents.
+- **Smart Playlist Theme Alignment**: Rebuilt `SmartPlaylistDetail.svelte` with the full-bleed hero gradient, sticky 56px blurred top bar, 232px cover (`180px` mobile), total duration, `externalScroll={true}` track list, and mobile FAB/icon-action bar; aligned `SmartPlaylistModal.svelte` and the `PlaylistView.svelte` Smart shelf with global `.btn-primary`/`.btn-secondary` styles and theme CSS tokens.
 
 ---
 
