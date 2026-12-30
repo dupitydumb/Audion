@@ -1736,6 +1736,10 @@ pub fn run() {
                     commands::get_stats_summary,
                     commands::get_listening_insights,
                     commands::get_track_affinity,
+                    commands::get_smart_playlist_signals,
+                    commands::list_smart_playlists,
+                    commands::upsert_smart_playlist,
+                    commands::delete_smart_playlist,
                     // Lyrics commands
                     commands::save_source_lyrics_file,
                     commands::load_source_lyrics_file,
@@ -2072,6 +2076,10 @@ pub fn run() {
                     commands::get_stats_summary,
                     commands::get_listening_insights,
                     commands::get_track_affinity,
+                    commands::get_smart_playlist_signals,
+                    commands::list_smart_playlists,
+                    commands::upsert_smart_playlist,
+                    commands::delete_smart_playlist,
                     // Lyrics commands
                     commands::save_user_lyrics_file,
                     commands::save_source_lyrics_file,

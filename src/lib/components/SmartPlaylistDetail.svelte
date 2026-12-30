@@ -1,10 +1,21 @@
 <script lang="ts">
+    import { _ } from 'svelte-i18n';
     import { tracks, loadPlaylists } from '$lib/stores/library';
     import { likedTrackIds } from '$lib/stores/liked';
-    import { smartPlaylists, evaluateSmartPlaylist, isTrackOfflineReady } from '$lib/stores/smartPlaylists';
+    import {
+        smartPlaylists,
+        smartPlaylistSignals,
+        evaluateSmartPlaylist,
+        isTrackOfflineReady,
+        playlistUsesSignals,
+        reshuffleSmartPlaylist,
+        duplicateSmartPlaylist,
+        type SmartPlaylistSignal,
+    } from '$lib/stores/smartPlaylists';
     import { playTracks, addToQueue } from '$lib/stores/player';
     import { appSettings } from '$lib/stores/settings';
-    import { goToPlaylists, goToPlaylistDetail } from '$lib/stores/view';
+    import { goToPlaylists, goToPlaylistDetail, goToSmartPlaylistDetail } from '$lib/stores/view';
+    import { invoke } from '@tauri-apps/api/core';
     import { isMobile } from '$lib/stores/mobile';
     import { confirm, prompt } from '$lib/stores/dialogs';
     import { addToast } from '$lib/stores/toast';
@@ -24,14 +35,69 @@
     let downloadingUncached = false;
     let headerElement: HTMLElement | undefined = undefined;
     let isScrolledPastHero = false;
+    let loadingSignals = false;
+    let lastSignalTrackCount = -1;
 
     $: playlist = $smartPlaylists.find((p) => p.id === smartPlaylistId) ?? null;
-    $: matchedTracks = playlist ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds) : [];
+    $: matchedTracks = playlist
+        ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds, { signals: $smartPlaylistSignals })
+        : [];
     $: totalDuration = matchedTracks.reduce((sum, t) => sum + (t.duration || 0), 0);
     $: downloadableTracks = matchedTracks.filter((t) => canDownload(t));
     $: uncachedInOfflineCount = $appSettings.offlineMode
         ? matchedTracks.filter((t) => !isTrackOfflineReady(t)).length
         : 0;
+    $: limitLabel = playlist?.limit
+        ? playlist.limitUnit === 'minutes'
+            ? $_('smartPlaylists.limitMinutes', { values: { count: playlist.limit }, default: `${playlist.limit} min limit` })
+            : playlist.limitUnit === 'mb'
+              ? $_('smartPlaylists.limitMb', { values: { count: playlist.limit }, default: `${playlist.limit} MB limit` })
+              : $_('smartPlaylists.limitTracks', { values: { count: playlist.limit }, default: `Limit: ${playlist.limit}` })
+        : null;
+
+    $: if (playlist && playlistUsesSignals(playlist) && $tracks.length > 0 && $tracks.length !== lastSignalTrackCount && !loadingSignals) {
+        void loadSignalsForLibrary($tracks.map((t) => t.id));
+    }
+
+    async function loadSignalsForLibrary(trackIds: number[]) {
+        if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window) || trackIds.length === 0) {
+            return;
+        }
+        loadingSignals = true;
+        try {
+            const rows = await invoke<SmartPlaylistSignal[]>('get_smart_playlist_signals', { trackIds });
+            if (Array.isArray(rows) && rows.length > 0) {
+                smartPlaylistSignals.update((prev) => {
+                    const next = { ...prev };
+                    for (const row of rows) {
+                        next[row.track_id] = row;
+                    }
+                    return next;
+                });
+            }
+            lastSignalTrackCount = trackIds.length;
+        } catch (err) {
+            console.warn('[SmartPlaylistDetail] Failed to load track signals:', err);
+        } finally {
+            loadingSignals = false;
+        }
+    }
+
+    function handleReshuffle() {
+        if (!playlist || playlist.builtin || playlist.sortBy !== 'random') return;
+        const seed = reshuffleSmartPlaylist(playlist.id);
+        if (seed !== null) {
+            addToast($_('smartPlaylists.reshuffled', { default: 'Playlist reshuffled' }), 'info');
+        }
+    }
+
+    function handleDuplicate() {
+        if (!playlist) return;
+        const copy = duplicateSmartPlaylist(playlist.id);
+        if (!copy) return;
+        addToast($_('smartPlaylists.createdCopy', { values: { name: copy.name }, default: `Created "${copy.name}"` }), 'success');
+        goToSmartPlaylistDetail(copy.id);
+    }
 
     function handleScroll(e: Event) {
         const target = e.currentTarget as HTMLElement;
@@ -52,10 +118,10 @@
 
     async function handleSaveAsStaticPlaylist() {
         if (!playlist || matchedTracks.length === 0 || savingStatic) return;
-        const targetName = await prompt('Enter a name for the static playlist:', {
-            title: 'Save as Static Playlist',
+        const targetName = await prompt($_('smartPlaylists.saveStaticPrompt', { default: 'Enter a name for the static playlist:' }), {
+            title: $_('smartPlaylists.saveStaticTitle', { default: 'Save as Static Playlist' }),
             initialValue: playlist.name,
-            confirmLabel: 'Create Playlist',
+            confirmLabel: $_('smartPlaylists.saveStaticConfirm', { default: 'Create Playlist' }),
         });
         if (!targetName || !targetName.trim()) return;
         savingStatic = true;
@@ -66,7 +132,7 @@
             goToPlaylistDetail(newId, targetName.trim());
         } catch (err) {
             console.error('[SmartPlaylistDetail] Failed to save static playlist:', err);
-            addToast('Failed to create static playlist', 'error');
+            addToast($_('smartPlaylists.saveStaticFailed', { default: 'Failed to create static playlist' }), 'error');
         } finally {
             savingStatic = false;
         }
@@ -85,14 +151,14 @@
     function handleQueue() {
         if (!playlist || matchedTracks.length === 0) return;
         addToQueue(matchedTracks);
-        addToast(`Added ${matchedTracks.length} tracks to queue`, 'success');
+        addToast($_('smartPlaylists.addedToQueue', { values: { count: matchedTracks.length }, default: `Added ${matchedTracks.length} tracks to queue` }), 'success');
     }
 
     async function handleDelete() {
         if (!playlist || playlist.builtin) return;
-        const ok = await confirm(`Delete smart playlist "${playlist.name}"?`, {
-            title: 'Delete Smart Playlist',
-            confirmLabel: 'Delete',
+        const ok = await confirm($_('smartPlaylists.deleteConfirm', { values: { name: playlist.name }, default: `Delete smart playlist "${playlist.name}"?` }), {
+            title: $_('smartPlaylists.deleteTitle', { default: 'Delete Smart Playlist' }),
+            confirmLabel: $_('smartPlaylists.delete', { default: 'Delete' }),
             danger: true,
         });
         if (!ok) return;
@@ -104,21 +170,21 @@
 <div class="smart-detail" on:scroll={handleScroll}>
     {#if !playlist}
         <div class="not-found">
-            <p>Smart playlist not found.</p>
-            <button class="btn-secondary" on:click={goToPlaylists}>Back to Playlists</button>
+            <p>{$_('smartPlaylists.notFound', { default: 'Smart playlist not found.' })}</p>
+            <button class="btn-secondary" on:click={goToPlaylists}>{$_('smartPlaylists.backToPlaylists', { default: 'Back to Playlists' })}</button>
         </div>
     {:else}
         <div
             class="sticky-top-bar"
             class:scrolled={isScrolledPastHero}
-            aria-label="Smart playlist navigation and actions"
+            aria-label={$_('smartPlaylists.navAriaLabel', { default: 'Smart playlist navigation and actions' })}
         >
             <div class="sticky-left">
                 <button
                     class="top-bar-btn"
                     on:click={goToPlaylists}
-                    aria-label="Back to Playlists"
-                    title="Back to Playlists"
+                    aria-label={$_('smartPlaylists.backToPlaylists', { default: 'Back to Playlists' })}
+                    title={$_('smartPlaylists.backToPlaylists', { default: 'Back to Playlists' })}
                 >
                     <Icon name="arrow-left" size={22} />
                 </button>
@@ -132,8 +198,8 @@
                     class:revealed={isScrolledPastHero}
                     on:click={() => handlePlay(false)}
                     disabled={matchedTracks.length === 0}
-                    aria-label="Play"
-                    title="Play"
+                    aria-label={$_('smartPlaylists.play', { default: 'Play' })}
+                    title={$_('smartPlaylists.play', { default: 'Play' })}
                 >
                     <Icon name="play" size={18} fill="currentColor" />
                 </button>
@@ -141,8 +207,8 @@
                     <button
                         class="top-bar-btn"
                         on:click={() => (editOpen = true)}
-                        aria-label="Edit Rules"
-                        title="Edit Rules"
+                        aria-label={$_('smartPlaylists.editRules', { default: 'Edit Rules' })}
+                        title={$_('smartPlaylists.editRules', { default: 'Edit Rules' })}
                     >
                         <Icon name="edit" size={20} />
                     </button>
@@ -151,7 +217,7 @@
         </div>
 
         <header class="hero-header" bind:this={headerElement}>
-            <div class="hero-cover">
+            <div class="hero-cover" style:view-transition-name="active-hero-art">
                 <img
                     src={generatePlaylistCover(playlist.name, { seed: playlist.id, size: 512 })}
                     alt={playlist.name}
@@ -161,20 +227,20 @@
             <div class="hero-info">
                 <span class="hero-type">
                     <Icon name="sparkles" size={12} />
-                    <span>Smart Playlist · {playlist.matchMode === 'all' ? 'Match All' : 'Match Any'}</span>
+                    <span>{$_('smartPlaylists.singular', { default: 'Smart Playlist' })} · {playlist.matchMode === 'all' ? $_('smartPlaylists.matchAll', { default: 'Match All' }) : $_('smartPlaylists.matchAny', { default: 'Match Any' })}</span>
                 </span>
                 <h1 class="hero-title">{playlist.name}</h1>
                 {#if playlist.description}
                     <p class="hero-desc">{playlist.description}</p>
                 {/if}
                 <div class="hero-meta">
-                    <span>{matchedTracks.length} {matchedTracks.length === 1 ? 'song' : 'songs'}</span>
+                    <span>{$_('smartPlaylists.songCount', { values: { count: matchedTracks.length }, default: `${matchedTracks.length} ${matchedTracks.length === 1 ? 'song' : 'songs'}` })}</span>
                     <span class="separator">•</span>
                     <span>{formatDuration(totalDuration)}</span>
                 </div>
                 <div class="rule-pills">
                     {#if playlist.rules.length === 0}
-                        <span class="rule-pill">All Library Tracks</span>
+                        <span class="rule-pill">{$_('smartPlaylists.allLibraryTracks', { default: 'All Library Tracks' })}</span>
                     {:else}
                         {#each playlist.rules as r (r.id)}
                             <span class="rule-pill">
@@ -182,8 +248,8 @@
                             </span>
                         {/each}
                     {/if}
-                    {#if playlist.limit}
-                        <span class="rule-pill">Limit: {playlist.limit}</span>
+                    {#if limitLabel}
+                        <span class="rule-pill">{limitLabel}</span>
                     {/if}
                 </div>
                 <div class="hero-actions">
@@ -194,8 +260,8 @@
                                 class="mobile-icon-action"
                                 on:click={() => handlePlay(true)}
                                 disabled={matchedTracks.length === 0}
-                                aria-label="Shuffle"
-                                title="Shuffle"
+                                aria-label={$_('smartPlaylists.shuffle', { default: 'Shuffle' })}
+                                title={$_('smartPlaylists.shuffle', { default: 'Shuffle' })}
                             >
                                 <Icon name="shuffle" size={20} />
                             </button>
@@ -204,8 +270,8 @@
                                 class="mobile-icon-action"
                                 on:click={handleQueue}
                                 disabled={matchedTracks.length === 0}
-                                aria-label="Add to Queue"
-                                title="Add to Queue"
+                                aria-label={$_('smartPlaylists.addToQueue', { default: 'Add to Queue' })}
+                                title={$_('smartPlaylists.addToQueue', { default: 'Add to Queue' })}
                             >
                                 <Icon name="queue-add" size={20} />
                             </button>
@@ -214,8 +280,8 @@
                                 class="mobile-icon-action"
                                 on:click={handleSaveAsStaticPlaylist}
                                 disabled={matchedTracks.length === 0 || savingStatic}
-                                aria-label="Save as Playlist"
-                                title="Save as Playlist"
+                                aria-label={$_('smartPlaylists.saveAsPlaylist', { default: 'Save as Playlist' })}
+                                title={$_('smartPlaylists.saveAsPlaylist', { default: 'Save as Playlist' })}
                             >
                                 <Icon name="playlist" size={20} />
                             </button>
@@ -225,19 +291,40 @@
                                     class="mobile-icon-action"
                                     on:click={handleDownloadUncached}
                                     disabled={downloadingUncached}
-                                    aria-label="Download"
-                                    title="Download uncached streaming tracks for offline playback"
+                                    aria-label={$_('smartPlaylists.download', { default: 'Download' })}
+                                    title={$_('smartPlaylists.downloadHint', { default: 'Download uncached streaming tracks for offline playback' })}
                                 >
                                     <Icon name="download" size={20} />
                                 </button>
                             {/if}
+                            {#if playlist.sortBy === 'random' && !playlist.builtin}
+                                <button
+                                    type="button"
+                                    class="mobile-icon-action"
+                                    on:click={handleReshuffle}
+                                    disabled={matchedTracks.length === 0}
+                                    aria-label={$_('smartPlaylists.reshuffle', { default: 'Reshuffle' })}
+                                    title={$_('smartPlaylists.reshuffle', { default: 'Reshuffle' })}
+                                >
+                                    <Icon name="shuffle" size={20} />
+                                </button>
+                            {/if}
+                            <button
+                                type="button"
+                                class="mobile-icon-action"
+                                on:click={handleDuplicate}
+                                aria-label={playlist.builtin ? $_('smartPlaylists.customize', { default: 'Customize' }) : $_('smartPlaylists.duplicate', { default: 'Duplicate' })}
+                                title={playlist.builtin ? $_('smartPlaylists.customizeHint', { default: 'Customize as an editable smart playlist copy' }) : $_('smartPlaylists.duplicateHint', { default: 'Duplicate this smart playlist' })}
+                            >
+                                <Icon name="copy" size={20} />
+                            </button>
                             {#if !playlist.builtin}
                                 <button
                                     type="button"
                                     class="mobile-icon-action"
                                     on:click={() => (editOpen = true)}
-                                    aria-label="Edit Rules"
-                                    title="Edit Rules"
+                                    aria-label={$_('smartPlaylists.editRules', { default: 'Edit Rules' })}
+                                    title={$_('smartPlaylists.editRules', { default: 'Edit Rules' })}
                                 >
                                     <Icon name="edit" size={20} />
                                 </button>
@@ -245,8 +332,8 @@
                                     type="button"
                                     class="mobile-icon-action danger"
                                     on:click={handleDelete}
-                                    aria-label="Delete"
-                                    title="Delete"
+                                    aria-label={$_('smartPlaylists.delete', { default: 'Delete' })}
+                                    title={$_('smartPlaylists.delete', { default: 'Delete' })}
                                 >
                                     <Icon name="trash" size={20} />
                                 </button>
@@ -257,8 +344,8 @@
                             class="mobile-fab-play"
                             on:click={() => handlePlay(false)}
                             disabled={matchedTracks.length === 0}
-                            aria-label="Play"
-                            title="Play"
+                            aria-label={$_('smartPlaylists.play', { default: 'Play' })}
+                            title={$_('smartPlaylists.play', { default: 'Play' })}
                         >
                             <Icon name="play" size={24} fill="currentColor" />
                         </button>
@@ -269,7 +356,7 @@
                             disabled={matchedTracks.length === 0}
                         >
                             <Icon name="play" size={20} fill="currentColor" />
-                            <span>Play</span>
+                            <span>{$_('smartPlaylists.play', { default: 'Play' })}</span>
                         </button>
                         <button
                             class="btn-secondary"
@@ -277,7 +364,7 @@
                             disabled={matchedTracks.length === 0}
                         >
                             <Icon name="shuffle" size={16} />
-                            <span>Shuffle</span>
+                            <span>{$_('smartPlaylists.shuffle', { default: 'Shuffle' })}</span>
                         </button>
                         <button
                             class="btn-secondary"
@@ -285,36 +372,55 @@
                             disabled={matchedTracks.length === 0}
                         >
                             <Icon name="queue-add" size={16} />
-                            <span>Queue</span>
+                            <span>{$_('smartPlaylists.queue', { default: 'Queue' })}</span>
                         </button>
                         <button
                             class="btn-secondary"
                             on:click={handleSaveAsStaticPlaylist}
                             disabled={matchedTracks.length === 0 || savingStatic}
-                            title="Create a regular playlist from the current matching tracks"
+                            title={$_('smartPlaylists.saveStaticHint', { default: 'Create a regular playlist from the current matching tracks' })}
                         >
                             <Icon name="playlist" size={16} />
-                            <span>{savingStatic ? 'Saving...' : 'Save as Playlist'}</span>
+                            <span>{savingStatic ? $_('smartPlaylists.saving', { default: 'Saving...' }) : $_('smartPlaylists.saveAsPlaylist', { default: 'Save as Playlist' })}</span>
                         </button>
                         {#if downloadableTracks.length > 0 && !$appSettings.offlineMode}
                             <button
                                 class="btn-secondary"
                                 on:click={handleDownloadUncached}
                                 disabled={downloadingUncached}
-                                title="Download uncached streaming tracks for offline playback"
+                                title={$_('smartPlaylists.downloadHint', { default: 'Download uncached streaming tracks for offline playback' })}
                             >
                                 <Icon name="download" size={16} />
-                                <span>Download ({downloadableTracks.length})</span>
+                                <span>{$_('smartPlaylists.downloadCount', { values: { count: downloadableTracks.length }, default: `Download (${downloadableTracks.length})` })}</span>
                             </button>
                         {/if}
+                        {#if playlist.sortBy === 'random' && !playlist.builtin}
+                            <button
+                                class="btn-secondary"
+                                on:click={handleReshuffle}
+                                disabled={matchedTracks.length === 0}
+                                title={$_('smartPlaylists.reshuffleHint', { default: 'Generate a new shuffle order' })}
+                            >
+                                <Icon name="shuffle" size={16} />
+                                <span>{$_('smartPlaylists.reshuffle', { default: 'Reshuffle' })}</span>
+                            </button>
+                        {/if}
+                        <button
+                            class="btn-secondary"
+                            on:click={handleDuplicate}
+                            title={playlist.builtin ? $_('smartPlaylists.customizeHint', { default: 'Customize as an editable smart playlist copy' }) : $_('smartPlaylists.duplicateHint', { default: 'Duplicate this smart playlist' })}
+                        >
+                            <Icon name="copy" size={16} />
+                            <span>{playlist.builtin ? $_('smartPlaylists.customize', { default: 'Customize' }) : $_('smartPlaylists.duplicate', { default: 'Duplicate' })}</span>
+                        </button>
                         {#if !playlist.builtin}
                             <button class="btn-secondary" on:click={() => (editOpen = true)}>
                                 <Icon name="edit" size={16} />
-                                <span>Edit Rules</span>
+                                <span>{$_('smartPlaylists.editRules', { default: 'Edit Rules' })}</span>
                             </button>
                             <button class="btn-secondary danger" on:click={handleDelete}>
                                 <Icon name="trash" size={16} />
-                                <span>Delete</span>
+                                <span>{$_('smartPlaylists.delete', { default: 'Delete' })}</span>
                             </button>
                         {/if}
                     {/if}
@@ -326,7 +432,10 @@
             <div class="offline-banner">
                 <Icon name="wifi-off" size={14} />
                 <span>
-                    Offline Mode active — {uncachedInOfflineCount} streaming track{uncachedInOfflineCount === 1 ? '' : 's'} in this playlist {uncachedInOfflineCount === 1 ? 'is' : 'are'} not cached locally.
+                    {$_('smartPlaylists.offlineBanner', {
+                        values: { count: uncachedInOfflineCount },
+                        default: `Offline Mode active — ${uncachedInOfflineCount} streaming track${uncachedInOfflineCount === 1 ? '' : 's'} in this playlist ${uncachedInOfflineCount === 1 ? 'is' : 'are'} not cached locally.`,
+                    })}
                 </span>
             </div>
         {/if}

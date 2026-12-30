@@ -311,3 +311,381 @@ describe('smartPlaylists store & rule evaluation (Wave 1)', () => {
         expect(custom[0].limit).toBeNull();
     });
 });
+
+describe('smartPlaylists engine expansion (v2)', () => {
+    beforeEach(() => {
+        vi.resetModules();
+        const ls = makeLocalStorage();
+        vi.stubGlobal('window', { localStorage: ls });
+        vi.stubGlobal('localStorage', ls);
+    });
+
+    it('supports starts_with, ends_with, is_empty, is_not_empty, between, and safe matches_regex operators', async () => {
+        const { evaluateSmartPlaylist } = await import('./smartPlaylists');
+
+        const library: Track[] = [
+            makeTrack({ id: 1, path: '/a.flac', title: 'Midnight Express', genre: 'Synthwave', metadata_json: JSON.stringify({ year: 1994, bpm: 128 }) }),
+            makeTrack({ id: 2, path: '/b.flac', title: 'Morning Rain', genre: '', metadata_json: JSON.stringify({ year: 2005, bpm: 92 }) }),
+            makeTrack({ id: 3, path: '/c.flac', title: 'Midway Blues', genre: 'Blues Rock', metadata_json: JSON.stringify({ year: 1999, bpm: 110 }) }),
+            makeTrack({ id: 4, path: '/d.flac', title: 'Starlight', genre: null, metadata_json: JSON.stringify({ year: 1988, bpm: 145 }) }),
+        ];
+        const base = {
+            id: 'op_test',
+            name: 'Op Test',
+            matchMode: 'all' as const,
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const liked = new Set<number>();
+
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'title', operator: 'starts_with', value: 'mid' }] }, library, liked).map((t) => t.id)).toEqual([1, 3]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'title', operator: 'ends_with', value: 'rain' }] }, library, liked).map((t) => t.id)).toEqual([2]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'genre', operator: 'is_empty', value: '' }] }, library, liked).map((t) => t.id)).toEqual([2, 4]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'genre', operator: 'is_not_empty', value: '' }] }, library, liked).map((t) => t.id)).toEqual([1, 3]);
+
+        // between with value/value2 and comma fallback
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'year', operator: 'between', value: '1990', value2: '1999' }] }, library, liked).map((t) => t.id)).toEqual([1, 3]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'bpm', operator: 'between', value: '100,135' }] }, library, liked).map((t) => t.id)).toEqual([1, 3]);
+
+        // matches_regex valid, invalid, and > 128 chars safety guard
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'title', operator: 'matches_regex', value: '^mid.*(express|blues)$' }] }, library, liked).map((t) => t.id)).toEqual([1, 3]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'title', operator: 'matches_regex', value: '[invalid(' }] }, library, liked)).toEqual([]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'title', operator: 'matches_regex', value: 'a'.repeat(129) }] }, library, liked)).toEqual([]);
+    });
+
+    it('supports date operators (within_days, older_than_days, before, after) on date_added', async () => {
+        const { evaluateSmartPlaylist } = await import('./smartPlaylists');
+        const nowMs = Date.parse('2026-06-01T00:00:00Z');
+        const library: Track[] = [
+            makeTrack({ id: 1, path: '/1.mp3', date_added: '2026-05-25T00:00:00Z' }), // 7d ago
+            makeTrack({ id: 2, path: '/2.mp3', date_added: '2026-04-15T00:00:00Z' }), // 47d ago
+            makeTrack({ id: 3, path: '/3.mp3', date_added: '2025-12-01T00:00:00Z' }), // 182d ago
+            makeTrack({ id: 4, path: '/4.mp3', date_added: null }),
+        ];
+        const base = {
+            id: 'date_test',
+            name: 'Date Test',
+            matchMode: 'all' as const,
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const liked = new Set<number>();
+
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'date_added', operator: 'within_days', value: '30' }] }, library, liked, { nowMs }).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'date_added', operator: 'older_than_days', value: '60' }] }, library, liked, { nowMs }).map((t) => t.id)).toEqual([3]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'date_added', operator: 'after', value: '2026-04-01T00:00:00Z' }] }, library, liked, { nowMs }).map((t) => t.id)).toEqual([1, 2]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'date_added', operator: 'before', value: '2026-01-01T00:00:00Z' }] }, library, liked, { nowMs }).map((t) => t.id)).toEqual([3]);
+    });
+
+    it('matches metadata_json tags, has_cover, track/disc numbers, and multi-artist arrays', async () => {
+        const { evaluateSmartPlaylist } = await import('./smartPlaylists');
+
+        const library: Track[] = [
+            makeTrack({
+                id: 1,
+                path: '/1.flac',
+                artist: 'Dua Lipa & Drake',
+                artists: ['Dua Lipa', 'Drake'],
+                track_number: 2,
+                disc_number: 1,
+                track_cover_path: '/covers/1.jpg',
+                metadata_json: JSON.stringify({ TBPM: 120, Composer: 'Max Martin', InitialKey: 'Am', Mood: 'Energetic', Comment: 'Live mix', Rating: 5 }),
+            }),
+            makeTrack({
+                id: 2,
+                path: '/2.flac',
+                artist: 'Miles Davis',
+                artists: ['Miles Davis'],
+                track_number: 5,
+                disc_number: 2,
+                track_cover_path: null,
+                cover_url: null,
+                metadata_json: JSON.stringify({ bpm: '84', composer: 'Bill Evans', key: 'Dm', mood: 'Chill', comment: 'Studio', rating: 3 }),
+            }),
+        ];
+        const base = {
+            id: 'tag_test',
+            name: 'Tag Test',
+            matchMode: 'all' as const,
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const liked = new Set<number>();
+
+        // Multi-artist exact match via artists[]
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'artist', operator: 'equals', value: 'drake' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'artist', operator: 'not_equals', value: 'drake' }] }, library, liked).map((t) => t.id)).toEqual([2]);
+
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'has_cover', operator: 'is_true', value: '' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'disc_number', operator: 'equals', value: '2' }] }, library, liked).map((t) => t.id)).toEqual([2]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'track_number', operator: 'lte', value: '2' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'bpm', operator: 'gte', value: '100' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'composer', operator: 'contains', value: 'evans' }] }, library, liked).map((t) => t.id)).toEqual([2]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'key', operator: 'equals', value: 'am' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'mood', operator: 'contains', value: 'chill' }] }, library, liked).map((t) => t.id)).toEqual([2]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'comment', operator: 'contains', value: 'live' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'rating', operator: 'gte', value: '4' }] }, library, liked).map((t) => t.id)).toEqual([1]);
+    });
+
+    it('evaluates nested rule groups (all/any/none) and migrates v1 playlists cleanly', async () => {
+        const { evaluateSmartPlaylist, migrateSmartPlaylistToV2, smartPlaylists } = await import('./smartPlaylists');
+
+        const library: Track[] = [
+            makeTrack({ id: 1, path: '/1.flac', genre: 'Jazz', format: 'flac', title: 'Live at Montreux' }),
+            makeTrack({ id: 2, path: '/2.flac', genre: 'Ambient', format: 'flac', title: 'Quiet Night' }),
+            makeTrack({ id: 3, path: '/3.mp3', genre: 'Jazz', format: 'mp3', title: 'Blue Train' }),
+            makeTrack({ id: 4, path: '/4.flac', genre: 'Rock', format: 'flac', title: 'Highway' }),
+        ];
+        const liked = new Set<number>();
+
+        // (Jazz OR Ambient) AND (NOT title contains 'Live')
+        const nested = {
+            id: 'grp_test',
+            name: 'Nested',
+            matchMode: 'all' as const,
+            rules: [],
+            group: {
+                id: 'root',
+                match: 'all' as const,
+                rules: [
+                    {
+                        id: 'g1',
+                        match: 'any' as const,
+                        rules: [
+                            { id: 'r1', field: 'genre' as const, operator: 'equals' as const, value: 'jazz' },
+                            { id: 'r2', field: 'genre' as const, operator: 'equals' as const, value: 'ambient' },
+                        ],
+                    },
+                    {
+                        id: 'g2',
+                        match: 'none' as const,
+                        rules: [
+                            { id: 'r3', field: 'title' as const, operator: 'contains' as const, value: 'live' },
+                        ],
+                    },
+                ],
+            },
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        expect(evaluateSmartPlaylist(nested, library, liked).map((t) => t.id)).toEqual([3, 2]);
+
+        // v1 -> v2 migration preserves flat fields and creates matching group
+        const v1 = {
+            id: 'v1_pl',
+            name: 'V1',
+            matchMode: 'any' as const,
+            rules: [{ id: 'r1', field: 'genre' as const, operator: 'equals' as const, value: 'rock' }],
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const v2 = migrateSmartPlaylistToV2(v1);
+        expect(v2.group?.match).toBe('any');
+        expect(v2.group?.rules).toHaveLength(1);
+        expect(v2.rules).toHaveLength(1);
+        expect(v2.limitUnit).toBe('tracks');
+        expect(v2.shuffleMode).toBe('uniform');
+        expect(evaluateSmartPlaylist(v2, library, liked).map((t) => t.id)).toEqual([4]);
+
+        // Round-trip nested group through importCustom
+        const count = smartPlaylists.importCustom([nested], true);
+        expect(count).toBe(1);
+        const restored = smartPlaylists.exportCustom()[0];
+        expect(restored.group?.rules).toHaveLength(2);
+    });
+
+    it('supports backend signal fields, playlist cross-references, and playlistUsesSignals helper', async () => {
+        const { evaluateSmartPlaylist, playlistUsesSignals, BUILTIN_SMART_PLAYLISTS } = await import('./smartPlaylists');
+
+        const nowMs = Date.parse('2026-06-01T00:00:00Z');
+        const library: Track[] = [
+            makeTrack({ id: 1, path: '/1.flac' }),
+            makeTrack({ id: 2, path: '/2.flac' }),
+            makeTrack({ id: 3, path: '/3.flac' }),
+        ];
+        const signals = {
+            1: {
+                track_id: 1,
+                play_count: 15,
+                avg_completion: 0.92,
+                last_played_secs_ago: 86_400 * 5,
+                liked_at: nowMs - 86_400_000 * 10,
+                file_size: 40 * 1024 * 1024,
+                mtime: Math.floor((nowMs - 86_400_000 * 2) / 1000),
+                replay_gain_track_db: -4.2,
+                has_mbid: true,
+                is_cue_track: false,
+                cache_pinned: true,
+            },
+            2: {
+                track_id: 2,
+                play_count: 2,
+                avg_completion: 0.3,
+                last_played_secs_ago: 86_400 * 120,
+                liked_at: null,
+                file_size: 12 * 1024 * 1024,
+                mtime: Math.floor((nowMs - 86_400_000 * 200) / 1000),
+                replay_gain_track_db: null,
+                has_mbid: false,
+                is_cue_track: true,
+                cache_pinned: false,
+            },
+            3: {
+                track_id: 3,
+                play_count: 0,
+                avg_completion: null,
+                last_played_secs_ago: null,
+                liked_at: null,
+                file_size: 8 * 1024 * 1024,
+                mtime: null,
+                replay_gain_track_db: 0,
+                has_mbid: false,
+                is_cue_track: false,
+                cache_pinned: false,
+            },
+        };
+        const playlistTrackSets = {
+            10: new Set([1, 3]),
+        };
+        const liked = new Set([1]);
+        const base = {
+            id: 'sig_test',
+            name: 'Sig Test',
+            matchMode: 'all' as const,
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+
+        // Built-in signal presets
+        expect(evaluateSmartPlaylist(BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-never-played')!, library, liked, { signals, nowMs }).map((t) => t.id)).toEqual([3]);
+        expect(evaluateSmartPlaylist(BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-most-played')!, library, liked, { signals, nowMs }).map((t) => t.id)).toEqual([1, 2]);
+        expect(evaluateSmartPlaylist(BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-rediscover')!, library, liked, { signals, nowMs }).map((t) => t.id)).toEqual([2]);
+        expect(evaluateSmartPlaylist(BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-liked-this-month')!, library, liked, { signals, nowMs }).map((t) => t.id)).toEqual([1]);
+
+        // Individual signal rules
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'avg_completion', operator: 'gte', value: '0.8' }] }, library, liked, { signals }).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'has_replay_gain', operator: 'is_true', value: '' }] }, library, liked, { signals }).map((t) => t.id)).toEqual([1, 3]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'replay_gain_track_db', operator: 'lt', value: '0' }] }, library, liked, { signals }).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'has_mbid', operator: 'is_true', value: '' }] }, library, liked, { signals }).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'is_cue_track', operator: 'is_true', value: '' }] }, library, liked, { signals }).map((t) => t.id)).toEqual([2]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'cache_pinned', operator: 'is_true', value: '' }] }, library, liked, { signals }).map((t) => t.id)).toEqual([1]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'mtime', operator: 'within_days', value: '7' }] }, library, liked, { signals, nowMs }).map((t) => t.id)).toEqual([1]);
+
+        // Cross-playlist rules
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'in_playlist', operator: 'is_true', value: '10' }] }, library, liked, { playlistTrackSets }).map((t) => t.id)).toEqual([1, 3]);
+        expect(evaluateSmartPlaylist({ ...base, rules: [{ id: 'r1', field: 'not_in_playlist', operator: 'is_true', value: '10' }] }, library, liked, { playlistTrackSets }).map((t) => t.id)).toEqual([2]);
+
+        // playlistUsesSignals
+        expect(playlistUsesSignals(BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-never-played')!)).toBe(true);
+        expect(playlistUsesSignals(BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-lossless')!)).toBe(false);
+        expect(playlistUsesSignals({ ...base, rules: [], limit: 50, limitUnit: 'mb' })).toBe(true);
+    });
+
+    it('enforces duration (minutes) and file size (mb) limits', async () => {
+        const { evaluateSmartPlaylist, countSmartPlaylist } = await import('./smartPlaylists');
+
+        const library: Track[] = [
+            makeTrack({ id: 1, path: '/1.flac', title: 'A', duration: 600 }),
+            makeTrack({ id: 2, path: '/2.flac', title: 'B', duration: 600 }),
+            makeTrack({ id: 3, path: '/3.flac', title: 'C', duration: 600 }),
+        ];
+        const signals = {
+            1: { track_id: 1, play_count: 0, avg_completion: null, last_played_secs_ago: null, liked_at: null, file_size: 30 * 1024 * 1024, mtime: null, replay_gain_track_db: null, has_mbid: false, is_cue_track: false, cache_pinned: false },
+            2: { track_id: 2, play_count: 0, avg_completion: null, last_played_secs_ago: null, liked_at: null, file_size: 25 * 1024 * 1024, mtime: null, replay_gain_track_db: null, has_mbid: false, is_cue_track: false, cache_pinned: false },
+            3: { track_id: 3, play_count: 0, avg_completion: null, last_played_secs_ago: null, liked_at: null, file_size: 40 * 1024 * 1024, mtime: null, replay_gain_track_db: null, has_mbid: false, is_cue_track: false, cache_pinned: false },
+        };
+        const minPl = {
+            id: 'min_cap',
+            name: '20 Min Cap',
+            matchMode: 'all' as const,
+            rules: [],
+            sortBy: 'title' as const,
+            sortDir: 'asc' as const,
+            limit: 20,
+            limitUnit: 'minutes' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        expect(evaluateSmartPlaylist(minPl, library, new Set()).map((t) => t.id)).toEqual([1, 2]);
+        expect(countSmartPlaylist(minPl, library, new Set())).toBe(2);
+
+        const mbPl = { ...minPl, limit: 60, limitUnit: 'mb' as const };
+        expect(evaluateSmartPlaylist(mbPl, library, new Set(), { signals }).map((t) => t.id)).toEqual([1, 2]);
+        expect(countSmartPlaylist(mbPl, library, new Set(), { signals })).toBe(2);
+    });
+
+    it('supports deterministic seeded shuffle, weighted shuffle modes, preset hide/restore, and duplicate', async () => {
+        const {
+            evaluateSmartPlaylist,
+            smartPlaylists,
+            hiddenBuiltInIds,
+            BUILTIN_SMART_PLAYLISTS,
+        } = await import('./smartPlaylists');
+
+        const library: Track[] = Array.from({ length: 12 }, (_, idx) =>
+            makeTrack({ id: idx + 1, path: `/${idx + 1}.flac`, title: `Track ${idx + 1}` }),
+        );
+        const seededPl = {
+            id: 'seeded',
+            name: 'Seeded',
+            matchMode: 'all' as const,
+            rules: [],
+            sortBy: 'random' as const,
+            sortDir: 'asc' as const,
+            shuffleMode: 'uniform' as const,
+            shuffleSeed: 42,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const run1 = evaluateSmartPlaylist(seededPl, library, new Set()).map((t) => t.id);
+        const run2 = evaluateSmartPlaylist(seededPl, library, new Set()).map((t) => t.id);
+        const run3 = evaluateSmartPlaylist({ ...seededPl, shuffleSeed: 99 }, library, new Set()).map((t) => t.id);
+        expect(run1).toEqual(run2);
+        expect(run1).not.toEqual(run3);
+
+        // Weighted shuffle mode runs deterministically with seed
+        const likedRun = evaluateSmartPlaylist(
+            { ...seededPl, shuffleMode: 'favor_liked', shuffleSeed: 123 },
+            library,
+            new Set([1, 2, 3]),
+        ).map((t) => t.id);
+        expect(likedRun).toHaveLength(12);
+
+        // Hide / restore presets
+        const presetId = BUILTIN_SMART_PLAYLISTS[0].id;
+        const initialLen = get(smartPlaylists).length;
+        smartPlaylists.hideBuiltInPreset(presetId);
+        expect(get(hiddenBuiltInIds).has(presetId)).toBe(true);
+        expect(get(smartPlaylists)).toHaveLength(initialLen - 1);
+
+        smartPlaylists.restoreBuiltInPreset(presetId);
+        expect(get(hiddenBuiltInIds).has(presetId)).toBe(false);
+        expect(get(smartPlaylists)).toHaveLength(initialLen);
+
+        smartPlaylists.hideBuiltInPreset(BUILTIN_SMART_PLAYLISTS[0].id);
+        smartPlaylists.hideBuiltInPreset(BUILTIN_SMART_PLAYLISTS[1].id);
+        smartPlaylists.restoreAllBuiltInPresets();
+        expect(get(hiddenBuiltInIds).size).toBe(0);
+
+        // Duplicate built-in into editable custom copy + reshuffle
+        const dup = smartPlaylists.duplicateSmartPlaylist(presetId);
+        expect(dup).not.toBeNull();
+        expect(dup!.builtin).toBe(false);
+        expect(dup!.name).toContain('(Copy)');
+        const newSeed = smartPlaylists.reshuffleSmartPlaylist(dup!.id);
+        expect(typeof newSeed).toBe('number');
+        expect(smartPlaylists.getById(dup!.id)?.shuffleSeed).toBe(newSeed);
+    });
+});

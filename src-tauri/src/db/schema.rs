@@ -308,6 +308,17 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         );
         CREATE INDEX IF NOT EXISTS idx_audio_cache_lru
             ON audio_cache_entries(pinned, last_accessed ASC);
+
+        -- Smart playlists persistence (local SQLite only; intentionally not queued for hosted sync_queue)
+        CREATE TABLE IF NOT EXISTS smart_playlists (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            definition_json TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            deleted_at INTEGER
+        );
         ",
     )?;
 

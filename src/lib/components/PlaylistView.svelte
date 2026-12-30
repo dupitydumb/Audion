@@ -5,7 +5,21 @@
     import { goToPlaylistDetail, goToSmartPlaylistDetail, activeHeroKey } from "$lib/stores/view";
     import { tracks as libraryTracks } from "$lib/stores/library";
     import { likedTrackIds } from "$lib/stores/liked";
-    import { smartPlaylists, countSmartPlaylist, evaluateSmartPlaylist, type SmartPlaylist } from "$lib/stores/smartPlaylists";
+    import {
+        smartPlaylists,
+        smartPlaylistSignals,
+        hiddenBuiltInIds,
+        countSmartPlaylist,
+        evaluateSmartPlaylist,
+        playlistUsesSignals,
+        duplicateSmartPlaylist,
+        hideBuiltInPreset,
+        restoreAllBuiltInPresets,
+        type SmartPlaylist,
+        type SmartPlaylistSignal,
+    } from "$lib/stores/smartPlaylists";
+    import { invoke } from "@tauri-apps/api/core";
+    import { addToast } from "$lib/stores/toast";
     import { generatePlaylistCover } from "$lib/utils/playlistCover";
     import SmartPlaylistModal from "./SmartPlaylistModal.svelte";
     import type { Playlist } from "$lib/api/tauri";
@@ -181,9 +195,83 @@
     }
 
     let editingSmartPlaylist: SmartPlaylist | null = null;
+    let smartImportInput: HTMLInputElement | undefined = undefined;
+    let loadingSmartSignals = false;
+    let lastSmartSignalTrackCount = -1;
+
+    $: if (
+        $smartPlaylists.some(playlistUsesSignals) &&
+        $libraryTracks.length > 0 &&
+        $libraryTracks.length !== lastSmartSignalTrackCount &&
+        !loadingSmartSignals
+    ) {
+        void loadSmartShelfSignals($libraryTracks.map((t) => t.id));
+    }
+
+    async function loadSmartShelfSignals(trackIds: number[]) {
+        if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window) || trackIds.length === 0) {
+            return;
+        }
+        loadingSmartSignals = true;
+        try {
+            const rows = await invoke<SmartPlaylistSignal[]>("get_smart_playlist_signals", { trackIds });
+            if (Array.isArray(rows) && rows.length > 0) {
+                smartPlaylistSignals.update((prev) => {
+                    const next = { ...prev };
+                    for (const row of rows) {
+                        next[row.track_id] = row;
+                    }
+                    return next;
+                });
+            }
+            lastSmartSignalTrackCount = trackIds.length;
+        } catch (err) {
+            console.warn("[PlaylistView] Failed to load smart playlist signals:", err);
+        } finally {
+            loadingSmartSignals = false;
+        }
+    }
+
+    function handleExportSmartPlaylists() {
+        const custom = smartPlaylists.exportCustom();
+        if (custom.length === 0) {
+            addToast($_("smartPlaylists.noCustomToExport", { default: "No custom smart playlists to export" }), "info");
+            return;
+        }
+        const blob = new Blob([JSON.stringify(custom, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "audion-smart-playlists.json";
+        a.click();
+        URL.revokeObjectURL(url);
+        addToast($_("smartPlaylists.exported", { values: { count: custom.length }, default: `Exported ${custom.length} smart playlist${custom.length === 1 ? "" : "s"}` }), "success");
+    }
+
+    async function handleImportSmartPlaylistsFile(e: Event) {
+        const input = e.currentTarget as HTMLInputElement;
+        const file = input?.files?.[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const parsed = JSON.parse(text);
+            const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.smartPlaylists) ? parsed.smartPlaylists : [];
+            const count = smartPlaylists.importCustom(list, false);
+            if (count > 0) {
+                addToast($_("smartPlaylists.imported", { values: { count }, default: `Imported ${count} smart playlist${count === 1 ? "" : "s"}` }), "success");
+            } else {
+                addToast($_("smartPlaylists.importNoneFound", { default: "No valid smart playlists found in file" }), "error");
+            }
+        } catch (err) {
+            console.error("[PlaylistView] Failed to import smart playlists:", err);
+            addToast($_("smartPlaylists.importFailed", { default: "Failed to import smart playlists JSON" }), "error");
+        } finally {
+            input.value = "";
+        }
+    }
 
     function handlePlaySmartPlaylist(sp: SmartPlaylist) {
-        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds);
+        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds, { signals: $smartPlaylistSignals });
         if (matched.length === 0) return;
         playTracks(matched, 0, {
             type: "library",
@@ -192,15 +280,15 @@
     }
 
     function handleAddSmartPlaylistToQueue(sp: SmartPlaylist) {
-        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds);
+        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds, { signals: $smartPlaylistSignals });
         if (matched.length > 0) addToQueue(matched);
     }
 
     async function handleDeleteSmartPlaylist(sp: SmartPlaylist) {
         if (sp.builtin) return;
-        const ok = await confirm(`Delete smart playlist "${sp.name}"?`, {
-            title: "Delete Smart Playlist",
-            confirmLabel: $_("playlists.delete", { default: "Delete" }),
+        const ok = await confirm($_("smartPlaylists.deleteConfirm", { values: { name: sp.name }, default: `Delete smart playlist "${sp.name}"?` }), {
+            title: $_("smartPlaylists.deleteTitle", { default: "Delete Smart Playlist" }),
+            confirmLabel: $_("smartPlaylists.delete", { default: "Delete" }),
             danger: true,
         });
         if (ok) smartPlaylists.remove(sp.id);
@@ -219,12 +307,29 @@
                 icon: "queue-add",
                 action: () => handleAddSmartPlaylistToQueue(sp),
             },
+            { type: "separator" },
+            {
+                label: sp.builtin
+                    ? $_("smartPlaylists.customizeCopy", { default: "Customize Copy" })
+                    : $_("smartPlaylists.duplicate", { default: "Duplicate" }),
+                icon: "copy",
+                action: () => {
+                    const copy = duplicateSmartPlaylist(sp.id);
+                    if (copy) goToSmartPlaylistDetail(copy.id);
+                },
+            },
         ];
-        if (!sp.builtin) {
+        if (sp.builtin) {
+            items.push({
+                label: $_("smartPlaylists.hidePreset", { default: "Hide Preset" }),
+                icon: "eye-off",
+                action: () => hideBuiltInPreset(sp.id),
+            });
+        } else {
             items.push(
                 { type: "separator" },
                 {
-                    label: "Edit Rules",
+                    label: $_("smartPlaylists.editRules", { default: "Edit Rules" }),
                     icon: "edit",
                     action: () => {
                         editingSmartPlaylist = sp;
@@ -232,7 +337,7 @@
                     },
                 },
                 {
-                    label: $_("playlists.delete", { default: "Delete" }),
+                    label: $_("smartPlaylists.delete", { default: "Delete" }),
                     icon: "trash",
                     danger: true,
                     action: () => handleDeleteSmartPlaylist(sp),
@@ -270,7 +375,7 @@
     $: smartPlaylistCounts = (() => {
         const map = new Map<string, number>();
         for (const sp of $smartPlaylists) {
-            map.set(sp.id, countSmartPlaylist(sp, $libraryTracks, $likedTrackIds));
+            map.set(sp.id, countSmartPlaylist(sp, $libraryTracks, $likedTrackIds, { signals: $smartPlaylistSignals }));
         }
         return map;
     })();
@@ -490,24 +595,62 @@
         </div>
     </header>
 
-    {#if $smartPlaylists.length > 0}
-        <section class="smart-shelf" aria-label="Smart Playlists">
+    {#if $smartPlaylists.length > 0 || $hiddenBuiltInIds.size > 0}
+        <section class="smart-shelf" aria-label={$_("smartPlaylists.title", { default: "Smart Playlists" })}>
             <div class="smart-shelf-header">
                 <span class="smart-shelf-title">
                     <Icon name="sparkles" size={15} />
-                    <span>Smart Playlists</span>
+                    <span>{$_("smartPlaylists.title", { default: "Smart Playlists" })}</span>
                 </span>
-                <button
-                    type="button"
-                    class="btn-secondary smart-new-btn"
-                    on:click={() => {
-                        editingSmartPlaylist = null;
-                        showSmartModal = true;
-                    }}
-                >
-                    <Icon name="plus" size={14} />
-                    <span>New Smart Playlist</span>
-                </button>
+                <div class="smart-shelf-actions">
+                    {#if $hiddenBuiltInIds.size > 0}
+                        <button
+                            type="button"
+                            class="btn-secondary smart-new-btn"
+                            on:click={restoreAllBuiltInPresets}
+                            title={$_("smartPlaylists.restoreHiddenHint", { default: "Restore hidden built-in presets" })}
+                        >
+                            <Icon name="rotate-ccw" size={14} />
+                            <span>{$_("smartPlaylists.restoreHidden", { values: { count: $hiddenBuiltInIds.size }, default: `Restore hidden (${$hiddenBuiltInIds.size})` })}</span>
+                        </button>
+                    {/if}
+                    <input
+                        type="file"
+                        accept=".json,application/json"
+                        bind:this={smartImportInput}
+                        on:change={handleImportSmartPlaylistsFile}
+                        style="display: none;"
+                    />
+                    <button
+                        type="button"
+                        class="btn-secondary smart-new-btn"
+                        on:click={() => smartImportInput?.click()}
+                        title={$_("smartPlaylists.importHint", { default: "Import smart playlists from JSON" })}
+                    >
+                        <Icon name="upload" size={14} />
+                        <span>{$_("smartPlaylists.import", { default: "Import" })}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-secondary smart-new-btn"
+                        on:click={handleExportSmartPlaylists}
+                        title={$_("smartPlaylists.exportHint", { default: "Export custom smart playlists to JSON" })}
+                    >
+                        <Icon name="download" size={14} />
+                        <span>{$_("smartPlaylists.export", { default: "Export" })}</span>
+                    </button>
+                    <button
+                        type="button"
+                        class="btn-secondary smart-new-btn"
+                        on:click={() => {
+                            editingSmartPlaylist = null;
+                            showSmartModal = true;
+                        }}
+                    >
+                        <Icon name="plus" size={14} />
+                        <span>{$_("smartPlaylists.new", { default: "New Smart Playlist" })}</span>
+                    </button>
+                </div>
             </div>
             <div class="smart-cards-row">
                 {#each $smartPlaylists as sp (sp.id)}
@@ -836,6 +979,13 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--spacing-sm);
+        flex-wrap: wrap;
+    }
+    .smart-shelf-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-xs);
+        flex-wrap: wrap;
     }
     .smart-shelf-title {
         display: inline-flex;
