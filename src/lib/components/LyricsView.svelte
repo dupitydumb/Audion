@@ -39,12 +39,24 @@
         type LineSyncState,
     } from "$lib/stores/lyrics";
     import type { WordTiming, SyllableTiming } from "$lib/lyrics";
-    import { currentTime, duration, seek, isPlaying } from "$lib/stores/player";
+    import { currentTime, duration, seek, isPlaying, acquireHighFreqClock } from "$lib/stores/player";
     import { isBackgroundFrozen } from "$lib/stores/offstage";
 
     export let transparent = false;
     export let reducedMotion = false;
+    export let paused = false;
     export let style = "";
+
+    let releaseHighFreqClock: (() => void) | null = null;
+    $: {
+        const needsHighFreq = !paused && !isUnsynced && !$isBackgroundFrozen;
+        if (needsHighFreq && !releaseHighFreqClock) {
+            releaseHighFreqClock = acquireHighFreqClock();
+        } else if (!needsHighFreq && releaseHighFreqClock) {
+            releaseHighFreqClock();
+            releaseHighFreqClock = null;
+        }
+    }
 
     // -------------------------------------------------------------------------
     // unsynced detection (no timestamps at all => suppress active/scroll/blur)
@@ -246,7 +258,11 @@
         }
     }
 
-    $: if (hasWordOrSyllableSync && $isPlaying && !reducedMotion && !$isBackgroundFrozen) {
+    let lastSweepApplyTime = 0;
+    let lastWordProgStr = "";
+    let lastSylProgStr = "";
+
+    $: if (hasWordOrSyllableSync && $isPlaying && !reducedMotion && !$isBackgroundFrozen && !paused) {
         startCatchUpClock();
     } else {
         stopCatchUpClock();
@@ -264,6 +280,9 @@
             clockRafId = null;
         }
         lastClockRafTime = null;
+        lastSweepApplyTime = 0;
+        lastWordProgStr = "";
+        lastSylProgStr = "";
         if (activeLineElement) {
             activeLineElement.style.removeProperty('--smooth-word-progress');
             activeLineElement.style.removeProperty('--smooth-syl-progress');
@@ -274,7 +293,7 @@
 
     function tickCatchUpClock(now: number) {
         clockRafId = null;
-        if (!$isPlaying || !hasWordOrSyllableSync || $isBackgroundFrozen) return;
+        if (!$isPlaying || !hasWordOrSyllableSync || $isBackgroundFrozen || paused) return;
 
         if (lastClockRafTime !== null) {
             // Delta time since last frame in seconds (clamped to 100ms max to prevent jumps)
@@ -296,7 +315,11 @@
         }
         lastClockRafTime = now;
 
-        applyWordSweep(catchUpClockTime);
+        // Cap DOM style invalidations to ~30fps — visually smooth for word sweeps while halving GPU text repaints
+        if (now - lastSweepApplyTime >= 32) {
+            lastSweepApplyTime = now;
+            applyWordSweep(catchUpClockTime);
+        }
 
         clockRafId = requestAnimationFrame(tickCatchUpClock);
     }
@@ -314,6 +337,8 @@
             activeLineElement.style.removeProperty('--smooth-syl-progress');
             activeLineElement.style.removeProperty('--smooth-bg-word-progress');
             activeLineElement.style.removeProperty('--smooth-bg-syl-progress');
+            lastWordProgStr = "";
+            lastSylProgStr = "";
         }
         activeLineElement = lineEl;
 
@@ -337,7 +362,11 @@
                 const wordProg = wordDur > 0
                     ? Math.min(100, Math.max(0, ((time - activeWord.time) / wordDur) * 100))
                     : 100;
-                lineEl.style.setProperty('--smooth-word-progress', `${wordProg.toFixed(2)}%`);
+                const wordProgStr = `${(Math.round(wordProg * 2) / 2).toFixed(1)}%`;
+                if (wordProgStr !== lastWordProgStr) {
+                    lastWordProgStr = wordProgStr;
+                    lineEl.style.setProperty('--smooth-word-progress', wordProgStr);
+                }
 
                 if (activeWord.is_split && activeWord.syllables && activeWord.syllables.length > 0) {
                     let activeSyl: SyllableTiming | null = null;
@@ -357,7 +386,11 @@
                         const sylProg = sylDur > 0
                             ? Math.min(100, Math.max(0, ((time - activeSyl.time) / sylDur) * 100))
                             : 100;
-                        lineEl.style.setProperty('--smooth-syl-progress', `${sylProg.toFixed(2)}%`);
+                        const sylProgStr = `${(Math.round(sylProg * 2) / 2).toFixed(1)}%`;
+                        if (sylProgStr !== lastSylProgStr) {
+                            lastSylProgStr = sylProgStr;
+                            lineEl.style.setProperty('--smooth-syl-progress', sylProgStr);
+                        }
                     }
                 }
             }
@@ -434,6 +467,10 @@
     }
 
     onDestroy(() => {
+        if (releaseHighFreqClock) {
+            releaseHighFreqClock();
+            releaseHighFreqClock = null;
+        }
         if (switchModeTimeout) clearTimeout(switchModeTimeout);
         if (gracePeriodTimeout) clearTimeout(gracePeriodTimeout);
         if (scrollAnimationId) cancelAnimationFrame(scrollAnimationId);
@@ -857,12 +894,12 @@
         letter-spacing: -0.01em;
         white-space: pre-wrap;
         overflow-wrap: break-word;
+        contain: layout style;
         transition:
             transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275),
             color 0.4s cubic-bezier(0.25, 0.1, 0.25, 1),
             filter 0.45s cubic-bezier(0.25, 0.1, 0.25, 1),
-            opacity 0.4s cubic-bezier(0.25, 0.1, 0.25, 1),
-            text-shadow 0.45s ease;
+            opacity 0.4s cubic-bezier(0.25, 0.1, 0.25, 1);
         filter: blur(calc(var(--line-distance) * 0.5px));
         opacity: calc(1 - var(--line-distance) * 0.1);
         transform: scale(0.96) translateY(0);

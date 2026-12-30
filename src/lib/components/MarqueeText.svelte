@@ -99,7 +99,17 @@
     frozenSince = null;
   }
 
+  let pauseDelayTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function clearPauseDelayTimer() {
+    if (pauseDelayTimer !== null) {
+      clearTimeout(pauseDelayTimer);
+      pauseDelayTimer = null;
+    }
+  }
+
   function stopLoop() {
+    clearPauseDelayTimer();
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -171,9 +181,22 @@
 
     if (phase === "pause-start") {
       offset = 0;
-      if (elapsed >= pauseMs) {
+      const remaining = pauseMs - elapsed;
+      if (remaining <= 0) {
         phase = "scrolling";
         phaseStart = now;
+      } else {
+        // Sleep until pause finishes instead of spinning rAF at 60fps during idle pause
+        rafId = null;
+        clearPauseDelayTimer();
+        pauseDelayTimer = setTimeout(() => {
+          pauseDelayTimer = null;
+          if (!overflowing || prefersReducedMotion() || $isWindowHidden || $isBackgroundFrozen) return;
+          phase = "scrolling";
+          phaseStart = performance.now();
+          startLoop();
+        }, remaining);
+        return;
       }
     } else {
       const dist = (elapsed / 1000) * speed;

@@ -52,7 +52,7 @@
   } from "$lib/api/tauri";
   import { goToAlbumDetail, goToArtistDetail } from "$lib/stores/view";
   import { likedTrackIds, toggleLike } from "$lib/stores/liked";
-  import { isStatsForNerdsOpen, toggleFullScreen } from "$lib/stores/ui";
+  import { isFullScreen, isStatsForNerdsOpen, toggleFullScreen } from "$lib/stores/ui";
   import { addToast } from "$lib/stores/toast";
   import Icon from "$lib/components/Icon.svelte";
   import ArtistLinks from "$lib/components/ArtistLinks.svelte";
@@ -862,7 +862,7 @@
         </div>
       {:else if $lyricsData && $lyricsData.lines.length > 0}
         <div class="lyrics-view-embed">
-          <LyricsView style="--lyrics-font-size: 1.15rem; --lyrics-active-font-size: 1.3rem;" />
+          <LyricsView paused={$isFullScreen} style="--lyrics-font-size: 1.15rem; --lyrics-active-font-size: 1.3rem;" />
         </div>
 
         <footer class="lyrics-dock-footer">

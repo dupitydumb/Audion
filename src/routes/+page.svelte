@@ -268,7 +268,7 @@
       </ErrorBoundary>
     {:else}
       <!-- ========= DESKTOP LAYOUT ========= -->
-      <div class="app-layout">
+      <div class="app-layout" class:fs-obscured={$isFullScreen}>
         <ErrorBoundary compact label="sidebar">
           <Sidebar />
         </ErrorBoundary>
@@ -394,6 +394,12 @@
     min-height: 0;
     display: flex;
     overflow: hidden;
+  }
+
+  /* Pause obscured background list animations while FullScreenPlayer covers the desktop shell */
+  .app-layout.fs-obscured :global(.eq-bar),
+  .app-layout.fs-obscured :global(.playing-icon) {
+    animation-play-state: paused !important;
   }
 
   /* ========= MOBILE LAYOUT ========= */
