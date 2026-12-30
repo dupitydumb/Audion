@@ -77,6 +77,8 @@
           enabled: s.enabled,
           spread: s.spread,
           sharpness: s.sharpness,
+          blur: s.blur,
+          saturation: s.saturation,
           playing: $isPlaying,
           visible: !isDocHidden && !$isWindowHidden,
         },
@@ -104,6 +106,8 @@
         enabled: settings.enabled,
         spread: settings.spread,
         sharpness: settings.sharpness,
+        blur: settings.blur,
+        saturation: settings.saturation,
       });
     });
 
@@ -166,10 +170,10 @@
     ? `--mesh-base-dur:${orbBaseDuration}s;--mesh-spread:${orbSpreadScale};--orb-core-stop:${orbCoreStop}%;--orb-outer-stop:${orbOuterStop}%;--mesh-blur:${orbBlur}px;--mesh-sat:${$meshSettings.saturation};opacity:${$meshSettings.opacity};`
     : "";
 
-  $: effectiveBlur = Math.min($meshSettings.blur, 60);
-
+  // Blur and saturation are baked into the low-res OffscreenCanvas buffer in mesh-worker.ts,
+  // avoiding a full-viewport 20fps CSS Gaussian blur pass on the GPU while preserving the same look.
   $: canvasStyle = $meshSettings.enabled
-    ? `filter: blur(${effectiveBlur}px) saturate(${$meshSettings.saturation}); opacity: ${$meshSettings.opacity};`
+    ? `opacity: ${$meshSettings.opacity};`
     : `opacity: 0;`;
 </script>
 
@@ -198,6 +202,7 @@
     width: 124%;
     height: 124%;
     image-rendering: auto;
+    transform: translateZ(0);
   }
 
   .mesh-orbs {

@@ -1883,10 +1883,9 @@
     width: 40px;
     height: 40px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    backdrop-filter: var(--chrome-blur, blur(12px));
-    -webkit-backdrop-filter: var(--chrome-blur, blur(12px));
+    background: rgba(255, 255, 255, 0.11);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2314,10 +2313,9 @@
   .tab-switcher {
     display: flex;
     gap: 2px;
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    backdrop-filter: var(--chrome-blur, blur(12px));
-    -webkit-backdrop-filter: var(--chrome-blur, blur(12px));
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
     padding: 3px;
     border-radius: 999px;
     align-self: flex-start;

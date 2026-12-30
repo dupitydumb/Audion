@@ -22,6 +22,75 @@ let isPlaying = false;
 let rafHandle = 0;
 let spread = 0.22; // orbit radius: how far each blob wanders from its anchor corner
 let sharpness = 3.5; // blob edge falloff exponent (lower => softer/blurrier blend, higher => crisper blobs)
+let blurPx = 50; // target CSS blur equivalent (0..100), baked into the low-res buffer
+let saturation = 1.4; // target saturation multiplier (0.5..4), baked into the low-res buffer
+let blurTemp: Float32Array | null = null;
+
+function applySeparableBoxBlur(data: Uint8ClampedArray, size: number, radius: number) {
+  if (radius <= 0 || size < 4) return;
+  const needed = size * size * 3;
+  if (!blurTemp || blurTemp.length !== needed) {
+    blurTemp = new Float32Array(needed);
+  }
+  const tmp = blurTemp;
+  const invWindow = 1 / (radius * 2 + 1);
+
+  // Two separable box-blur passes approximate a smooth Gaussian blur at negligible CPU cost
+  for (let pass = 0; pass < 2; pass++) {
+    // Horizontal pass: data -> tmp
+    for (let y = 0; y < size; y++) {
+      const rowOff = y * size;
+      let sr = 0, sg = 0, sb = 0;
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = dx < 0 ? 0 : dx >= size ? size - 1 : dx;
+        const idx = (rowOff + cx) * 4;
+        sr += data[idx];
+        sg += data[idx + 1];
+        sb += data[idx + 2];
+      }
+      for (let x = 0; x < size; x++) {
+        const tIdx = (rowOff + x) * 3;
+        tmp[tIdx] = sr * invWindow;
+        tmp[tIdx + 1] = sg * invWindow;
+        tmp[tIdx + 2] = sb * invWindow;
+
+        const outX = x - radius < 0 ? 0 : x - radius;
+        const inX = x + radius + 1 >= size ? size - 1 : x + radius + 1;
+        const outIdx = (rowOff + outX) * 4;
+        const inIdx = (rowOff + inX) * 4;
+        sr += data[inIdx] - data[outIdx];
+        sg += data[inIdx + 1] - data[outIdx + 1];
+        sb += data[inIdx + 2] - data[outIdx + 2];
+      }
+    }
+
+    // Vertical pass: tmp -> data
+    for (let x = 0; x < size; x++) {
+      let sr = 0, sg = 0, sb = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const cy = dy < 0 ? 0 : dy >= size ? size - 1 : dy;
+        const tIdx = (cy * size + x) * 3;
+        sr += tmp[tIdx];
+        sg += tmp[tIdx + 1];
+        sb += tmp[tIdx + 2];
+      }
+      for (let y = 0; y < size; y++) {
+        const dIdx = (y * size + x) * 4;
+        data[dIdx] = sr * invWindow;
+        data[dIdx + 1] = sg * invWindow;
+        data[dIdx + 2] = sb * invWindow;
+
+        const outY = y - radius < 0 ? 0 : y - radius;
+        const inY = y + radius + 1 >= size ? size - 1 : y + radius + 1;
+        const outIdx = (outY * size + x) * 3;
+        const inIdx = (inY * size + x) * 3;
+        sr += tmp[inIdx] - tmp[outIdx];
+        sg += tmp[inIdx + 1] - tmp[outIdx + 1];
+        sb += tmp[inIdx + 2] - tmp[outIdx + 2];
+      }
+    }
+  }
+}
 
 function hexToRgb(hex: string): number[] {
   const n = parseInt(hex.slice(1), 16);
@@ -90,12 +159,31 @@ function draw(time: number) {
         b += colors[i][2] * weight;
       }
 
+      let nr = r / totalWeight;
+      let ng = g / totalWeight;
+      let nb = b / totalWeight;
+      if (saturation !== 1) {
+        const luma = 0.2126 * nr + 0.7152 * ng + 0.0722 * nb;
+        nr = luma + (nr - luma) * saturation;
+        ng = luma + (ng - luma) * saturation;
+        nb = luma + (nb - luma) * saturation;
+      }
+
       const idx = (py * SIZE + px) * 4;
-      imageData.data[idx] = r / totalWeight;
-      imageData.data[idx + 1] = g / totalWeight;
-      imageData.data[idx + 2] = b / totalWeight;
+      imageData.data[idx] = nr;
+      imageData.data[idx + 1] = ng;
+      imageData.data[idx + 2] = nb;
       imageData.data[idx + 3] = 255;
     }
+  }
+
+  if (blurPx > 0) {
+    const effectiveBlur = Math.min(blurPx, 60);
+    const radius = Math.min(
+      Math.floor(SIZE / 4),
+      Math.max(1, Math.round((effectiveBlur / 50) * Math.max(2, SIZE / 10))),
+    );
+    applySeparableBoxBlur(imageData.data, SIZE, radius);
   }
 
   ctx.putImageData(imageData, 0, 0);
@@ -115,6 +203,8 @@ self.onmessage = (e: MessageEvent) => {
     }
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
+    if (typeof e.data.blur === "number") blurPx = e.data.blur;
+    if (typeof e.data.saturation === "number") saturation = e.data.saturation;
     canvas.width = SIZE;
     canvas.height = SIZE;
     ctx = canvas.getContext("2d")!;
@@ -150,6 +240,8 @@ self.onmessage = (e: MessageEvent) => {
     }
     if (typeof e.data.spread === "number") spread = e.data.spread;
     if (typeof e.data.sharpness === "number") sharpness = e.data.sharpness;
+    if (typeof e.data.blur === "number") blurPx = e.data.blur;
+    if (typeof e.data.saturation === "number") saturation = e.data.saturation;
     const cappedQuality = typeof e.data.quality === "number" ? (maxFps > 0 && maxFps <= 15 ? Math.min(e.data.quality, 32) : Math.min(e.data.quality, 64)) : SIZE;
     if (cappedQuality !== SIZE) {
       SIZE = cappedQuality;
