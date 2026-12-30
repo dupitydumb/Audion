@@ -24,29 +24,38 @@ let spread = 0.22; // orbit radius: how far each blob wanders from its anchor co
 let sharpness = 3.5; // blob edge falloff exponent (lower => softer/blurrier blend, higher => crisper blobs)
 let blurPx = 50; // target CSS blur equivalent (0..100), baked into the low-res buffer
 let saturation = 1.4; // target saturation multiplier (0.5..4), baked into the low-res buffer
-let blurTemp: Float32Array | null = null;
+let blurBufA: Float32Array | null = null;
+let blurBufB: Float32Array | null = null;
 
-function applySeparableBoxBlur(data: Uint8ClampedArray, size: number, radius: number) {
+function applyFloatGaussianApproxBlur(data: Uint8ClampedArray, size: number, radius: number) {
   if (radius <= 0 || size < 4) return;
   const needed = size * size * 3;
-  if (!blurTemp || blurTemp.length !== needed) {
-    blurTemp = new Float32Array(needed);
+  if (!blurBufA || blurBufA.length !== needed) {
+    blurBufA = new Float32Array(needed);
+    blurBufB = new Float32Array(needed);
   }
-  const tmp = blurTemp;
+  const src = blurBufA;
+  const tmp = blurBufB!;
   const invWindow = 1 / (radius * 2 + 1);
 
-  // Two separable box-blur passes approximate a smooth Gaussian blur at negligible CPU cost
-  for (let pass = 0; pass < 2; pass++) {
-    // Horizontal pass: data -> tmp
+  for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
+    src[j] = data[i];
+    src[j + 1] = data[i + 1];
+    src[j + 2] = data[i + 2];
+  }
+
+  // Three separable float box-blur passes closely match a smooth Gaussian without 8-bit contour rings
+  for (let pass = 0; pass < 3; pass++) {
+    // Horizontal pass: src -> tmp
     for (let y = 0; y < size; y++) {
       const rowOff = y * size;
       let sr = 0, sg = 0, sb = 0;
       for (let dx = -radius; dx <= radius; dx++) {
         const cx = dx < 0 ? 0 : dx >= size ? size - 1 : dx;
-        const idx = (rowOff + cx) * 4;
-        sr += data[idx];
-        sg += data[idx + 1];
-        sb += data[idx + 2];
+        const idx = (rowOff + cx) * 3;
+        sr += src[idx];
+        sg += src[idx + 1];
+        sb += src[idx + 2];
       }
       for (let x = 0; x < size; x++) {
         const tIdx = (rowOff + x) * 3;
@@ -56,15 +65,15 @@ function applySeparableBoxBlur(data: Uint8ClampedArray, size: number, radius: nu
 
         const outX = x - radius < 0 ? 0 : x - radius;
         const inX = x + radius + 1 >= size ? size - 1 : x + radius + 1;
-        const outIdx = (rowOff + outX) * 4;
-        const inIdx = (rowOff + inX) * 4;
-        sr += data[inIdx] - data[outIdx];
-        sg += data[inIdx + 1] - data[outIdx + 1];
-        sb += data[inIdx + 2] - data[outIdx + 2];
+        const outIdx = (rowOff + outX) * 3;
+        const inIdx = (rowOff + inX) * 3;
+        sr += src[inIdx] - src[outIdx];
+        sg += src[inIdx + 1] - src[outIdx + 1];
+        sb += src[inIdx + 2] - src[outIdx + 2];
       }
     }
 
-    // Vertical pass: tmp -> data
+    // Vertical pass: tmp -> src
     for (let x = 0; x < size; x++) {
       let sr = 0, sg = 0, sb = 0;
       for (let dy = -radius; dy <= radius; dy++) {
@@ -75,10 +84,10 @@ function applySeparableBoxBlur(data: Uint8ClampedArray, size: number, radius: nu
         sb += tmp[tIdx + 2];
       }
       for (let y = 0; y < size; y++) {
-        const dIdx = (y * size + x) * 4;
-        data[dIdx] = sr * invWindow;
-        data[dIdx + 1] = sg * invWindow;
-        data[dIdx + 2] = sb * invWindow;
+        const sIdx = (y * size + x) * 3;
+        src[sIdx] = sr * invWindow;
+        src[sIdx + 1] = sg * invWindow;
+        src[sIdx + 2] = sb * invWindow;
 
         const outY = y - radius < 0 ? 0 : y - radius;
         const inY = y + radius + 1 >= size ? size - 1 : y + radius + 1;
@@ -88,6 +97,19 @@ function applySeparableBoxBlur(data: Uint8ClampedArray, size: number, radius: nu
         sg += tmp[inIdx + 1] - tmp[outIdx + 1];
         sb += tmp[inIdx + 2] - tmp[outIdx + 2];
       }
+    }
+  }
+
+  // Write back with tiny ordered dither to prevent visible 8-bit banding on dark gradients
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const p = y * size + x;
+      const dither = (((x & 1) ^ (y & 1)) - 0.5) * 0.5;
+      const sIdx = p * 3;
+      const dIdx = p * 4;
+      data[dIdx] = src[sIdx] + dither;
+      data[dIdx + 1] = src[sIdx + 1] + dither;
+      data[dIdx + 2] = src[sIdx + 2] + dither;
     }
   }
 }
@@ -180,10 +202,10 @@ function draw(time: number) {
   if (blurPx > 0) {
     const effectiveBlur = Math.min(blurPx, 60);
     const radius = Math.min(
-      Math.floor(SIZE / 4),
-      Math.max(1, Math.round((effectiveBlur / 50) * Math.max(2, SIZE / 10))),
+      Math.floor(SIZE / 3),
+      Math.max(1, Math.round((effectiveBlur / 50) * Math.max(3, SIZE / 7))),
     );
-    applySeparableBoxBlur(imageData.data, SIZE, radius);
+    applyFloatGaussianApproxBlur(imageData.data, SIZE, radius);
   }
 
   ctx.putImageData(imageData, 0, 0);

@@ -161,13 +161,14 @@
     Math.max(0.25, $meshSettings.spread / 0.22).toFixed(3),
   );
   $: orbSharpNorm = Math.min(1, Math.max(0, ($meshSettings.sharpness - 1.5) / 6.5));
-  $: orbCoreStop = Math.round(6 + orbSharpNorm * 28);
-  $: orbOuterStop = Math.round(82 - orbSharpNorm * 24);
+  $: orbCoreStop = Math.round(4 + orbSharpNorm * 20);
+  $: orbMidStop = Math.round(48 - orbSharpNorm * 10);
+  $: orbOuterStop = Math.round(98 - orbSharpNorm * 14);
   $: orbBlur = $isMobilePlatform
     ? Math.min(Math.round($meshSettings.blur * 0.65), 34)
     : Math.min($meshSettings.blur, 48);
   $: orbStageStyle = useGpuOrbs
-    ? `--mesh-base-dur:${orbBaseDuration}s;--mesh-spread:${orbSpreadScale};--orb-core-stop:${orbCoreStop}%;--orb-outer-stop:${orbOuterStop}%;--mesh-blur:${orbBlur}px;--mesh-sat:${$meshSettings.saturation};opacity:${$meshSettings.opacity};`
+    ? `--mesh-base-dur:${orbBaseDuration}s;--mesh-spread:${orbSpreadScale};--orb-core-stop:${orbCoreStop}%;--orb-mid-stop:${orbMidStop}%;--orb-outer-stop:${orbOuterStop}%;--mesh-blur:${orbBlur}px;--mesh-sat:${$meshSettings.saturation};opacity:${$meshSettings.opacity};`
     : "";
 
   // Blur and saturation are baked into the low-res OffscreenCanvas buffer in mesh-worker.ts,
@@ -222,12 +223,14 @@
     position: absolute;
     width: 92%;
     height: 78%;
-    border-radius: 50%;
+    /* ellipse closest-side guarantees alpha reaches 0 before the box edge, eliminating hard curved clip lines */
     background: radial-gradient(
-      circle at 50% 50%,
+      ellipse closest-side at 50% 50%,
       var(--orb-color, #16161a) 0%,
-      var(--orb-color, #16161a) var(--orb-core-stop, 16%),
-      transparent var(--orb-outer-stop, 72%)
+      var(--orb-color, #16161a) var(--orb-core-stop, 10%),
+      color-mix(in srgb, var(--orb-color, #16161a) 42%, transparent) var(--orb-mid-stop, 46%),
+      color-mix(in srgb, var(--orb-color, #16161a) 10%, transparent) calc(var(--orb-outer-stop, 94%) - 14%),
+      transparent var(--orb-outer-stop, 94%)
     );
     will-change: transform;
     transform: translate3d(0, 0, 0);
