@@ -35,6 +35,7 @@
 - **Fullscreen Player Refinements**: Polished desktop and mobile fullscreen layouts, improved lyrics legibility and chrome customization, enhanced mobile animated mesh brightness/opacity controls, fixed artwork size/radius overrides, and respected reduced-motion vinyl spin.
 - **Apple Music-Style Mobile Transitions & Settings Drill-Downs**: Rebuilt mobile navigation and Settings sub-page transitions with unified theme tokens, GPU compositing, and smoother virtualization.
 - **Sidebar & Interface Cleanup**: Capped visible sidebar playlists to 10 by default with a **Show more / Show less** toggle, unified icons across views, and removed the unused A-B loop bar control.
+- **Desktop UX & Navigation Polish**: Added hover **Add to Playlist** and **Like** action icons to the desktop TrackList Title column, displayed album release years on Album Grid cards and Album Detail headers, added desktop mouse side-button (Back/Forward) navigation, and made long top-level desktop context menus (such as the Add to Playlist picker) scroll cleanly within the viewport without clipping submenus.
 
 ---
 
@@ -42,5 +43,7 @@
 
 - **45+ Core Audio & Platform Fixes**: Hardened Windows WASAPI/SMTC, Linux ALSA, Android USB DAC/audio focus, iOS `AVAudioSession`, crossfade curves, seek coalescing, NaN/Inf DSP sanitization, and HTML5 fallback isolation, backed by a new automated chaos fault-injection test suite.
 - **Ring Buffer End-of-Track Fix**: Deferred `TrackFinished` until the lock-free PCM ring buffer finishes draining, preventing early track skips while up to 3 seconds of decoded audio remain buffered.
+- **Android MediaSession Double-Skip Fix**: Guarded `AudionLibraryBridge` JNI fallbacks in `MediaNotificationService` when the WebView is active, preventing duplicate next/previous skips and shuffle/repeat toggles from lock-screen and media controls.
+- **Play Store Build Compliance**: Guarded hosted subscription modals, trial upgrade nudges, and external web checkout links behind the `VITE_PLAYSTORE` build flag.
 - **Artist & Folder View Fixes**: Fixed Artist page tab switching (`Albums` ↔ `All Songs` / `Info`) flashing for half a second, enabled scrolling in the Folder Browser track list, and escaped Windows backslash paths in SQLite folder queries.
 - **Mixed-Library & Subsonic Stability**: Stabilized metadata enrichment across mixed local/streaming libraries, improved Subsonic parity, and derived Android `versionCode` properly from pre-release version numbers.
