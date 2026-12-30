@@ -5,8 +5,26 @@ import { appSettings } from '$lib/stores/settings';
 import { isWindowHidden } from '$lib/stores/offstage';
 
 // How often to push position into Svelte stores (ms).
-// 50ms (20fps update rate) ensures smooth word-by-word lyrics sync without UI jitter.
-const STORE_UPDATE_INTERVAL_MS = 50;
+// 50ms (20fps) when an active LyricsView needs word-by-word sync;
+// 250ms (4fps) when only scrubber + MM:SS text are visible (CSS transitions keep motion smooth).
+const HIGH_FREQ_STORE_UPDATE_MS = 50;
+const STANDARD_STORE_UPDATE_MS = 250;
+
+let _highFreqClockHolders = 0;
+
+export function acquireHighFreqClock(): () => void {
+    _highFreqClockHolders += 1;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        _highFreqClockHolders = Math.max(0, _highFreqClockHolders - 1);
+    };
+}
+
+function getStoreUpdateIntervalMs(): number {
+    return _highFreqClockHolders > 0 ? HIGH_FREQ_STORE_UPDATE_MS : STANDARD_STORE_UPDATE_MS;
+}
 
 // =============================================================================
 // DEAD-RECKONING STATE (native backend only)
@@ -90,7 +108,7 @@ function _reckoningTick(): void {
 
     // Throttle Svelte store updates — avoids 60fps DOM/CSS rerenders.
     // Crossfade is handled by AudioEngine on native, so no threshold check needed here.
-    if (now - _reckoningLastStoreUpdate >= STORE_UPDATE_INTERVAL_MS) {
+    if (now - _reckoningLastStoreUpdate >= getStoreUpdateIntervalMs()) {
         _reckoningLastStoreUpdate = now;
         currentTime.set(dur > 0 ? Math.min(position, dur) : position);
         pluginEvents.emit('timeUpdate', { currentTime: position, duration: dur });
@@ -232,7 +250,7 @@ function _html5Tick(): void {
     }
 
     // Throttle Svelte store updates — avoids 60fps DOM/CSS rerenders.
-    if (now - _html5LastStoreUpdate >= STORE_UPDATE_INTERVAL_MS) {
+    if (now - _html5LastStoreUpdate >= getStoreUpdateIntervalMs()) {
         _html5LastStoreUpdate = now;
         currentTime.set(state.position);
         if (Number.isFinite(state.duration) && state.duration > 0) duration.set(state.duration);

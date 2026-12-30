@@ -676,7 +676,7 @@
                                 class="progress-fill"
                                 style="transform: scaleX({Math.min(1, Math.max(0, displayProgress))})"
                             >
-                                {#if $isPlaying}<div class="progress-shimmer"></div>{/if}
+                                {#if $isPlaying && !$isFullScreen}<div class="progress-shimmer"></div>{/if}
                             </div>
                             {#if $duration > 15 && $appSettings?.crossfadeSeconds > 0}
                                 {@const automixPct = Math.min(30, ($appSettings.crossfadeSeconds / $duration) * 100)}
@@ -688,16 +688,18 @@
                             {/if}
                         </div>
                         <div
-                            class="progress-thumb"
-                            style="left: {displayProgress * 100}%"
-                        ></div>
+                            class="progress-thumb-rail"
+                            style="transform: translate3d({Math.min(1, Math.max(0, displayProgress)) * 100}%, 0, 0)"
+                        >
+                            <div class="progress-thumb"></div>
+                        </div>
                     </div>
                     <span class="time">{formatDuration($duration)}</span>
                 {/if}
             </div>
 
             <!-- Audio visualizer — shown when visualization mode is active -->
-            {#if $theme.animation.playerVisualization !== 'none' && !$theme.animation.reducedMotion}
+            {#if $theme.animation.playerVisualization !== 'none' && !$theme.animation.reducedMotion && !$isFullScreen}
                 <div class="visualizer-container">
                     <AudioVisualizer width={200} height={20} />
                 </div>
@@ -1598,6 +1600,8 @@
             rgba(255, 255, 255, 0.28) 50%,
             transparent 100%
         );
+        will-change: transform;
+        contain: strict;
         animation: playerbar-shimmer-sheen 3.2s infinite linear;
     }
 
@@ -1611,10 +1615,22 @@
     }
 
     .progress-bar:not(.seeking) .progress-fill {
-        transition: background-color var(--transition-fast), transform 100ms linear;
+        transition: background-color var(--transition-fast), transform 240ms linear;
+    }
+
+    .progress-thumb-rail {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        will-change: transform;
+    }
+
+    .progress-bar:not(.seeking) .progress-thumb-rail {
+        transition: transform 240ms linear;
     }
 
     .progress-bar.seeking .progress-fill,
+    .progress-bar.seeking .progress-thumb-rail,
     .progress-bar.seeking .progress-thumb {
         transition: none !important;
     }
@@ -1638,8 +1654,18 @@
         pointer-events: none;
     }
 
+    .progress-thumb {
+        left: 0;
+        top: 50%;
+        transform: translate(-50%, -50%) scale(0);
+    }
+
     .progress-bar:hover .progress-thumb,
-    .progress-bar.seeking .progress-thumb,
+    .progress-bar.seeking .progress-thumb {
+        transform: translate(-50%, -50%) scale(1.25);
+        box-shadow: 0 0 14px rgba(0, 0, 0, 0.6), 0 0 12px var(--accent-primary);
+    }
+
     .volume-bar:hover .volume-thumb {
         transform: translateX(-50%) scale(1.25);
         box-shadow: 0 0 14px rgba(0, 0, 0, 0.6), 0 0 12px var(--accent-primary);

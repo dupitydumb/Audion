@@ -210,9 +210,11 @@
         {/if}
       </div>
       <div
-        class="progress-thumb-dot"
-        style="left: {displayProgress * 100}%"
-      ></div>
+        class="progress-thumb-rail"
+        style="transform: translate3d({Math.min(1, Math.max(0, displayProgress)) * 100}%, 0, 0)"
+      >
+        <div class="progress-thumb-dot"></div>
+      </div>
     </div>
     <div class="time-row">
       <span>{formatDuration(displayCurrentTime)}</span>
@@ -428,6 +430,8 @@
       rgba(255, 255, 255, 0.28) 50%,
       transparent 100%
     );
+    will-change: transform;
+    contain: strict;
     animation: fs-desktop-shimmer-sheen 3.2s infinite linear;
   }
 
@@ -449,12 +453,24 @@
     }
   }
 
+  .progress-thumb-rail {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    will-change: transform;
+  }
+
+  .desktop-progress-bar:not(.active-seeking) .progress-thumb-rail {
+    transition: transform 100ms linear;
+  }
+
   .progress-thumb-dot {
     width: 12px;
     height: 12px;
     border-radius: 50%;
     background: var(--fs-text, #ffffff);
     position: absolute;
+    left: 0;
     top: 50%;
     transform: translate(-50%, -50%) scale(0.92);
     pointer-events: none;

@@ -43,3 +43,6 @@ export { updateSmtcMetadata, updateSmtcPlaybackState, dispatchSmtcEvent } from '
 
 // Visualizer access
 export { getHtml5Analyser } from '../../services/html5-audio';
+
+// Adaptive playback clock cadence
+export { acquireHighFreqClock } from './reckoning';
