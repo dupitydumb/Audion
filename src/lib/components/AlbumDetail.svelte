@@ -1,5 +1,6 @@
 <script lang="ts">
     import { formatBytes } from "$lib/utils/format";
+    import { getTrackYear } from "$lib/utils/metadata";
     import { onMount } from "svelte";
     import { get } from "svelte/store";
     import { appSettings } from "$lib/stores/settings";
@@ -477,6 +478,7 @@
                 <span class="album-type">{$_("album.type")}</span>
                 <h1 class="album-title">{album.name}</h1>
                 <div class="album-meta">
+                    {@const albumYear = tracks.map(getTrackYear).find((y) => y != null) ?? mbRelease?.year ?? null}
                     <ArtistLinks
                         artist={resolveAlbumArtist(album, tracks, $_("common.unknownArtist"))}
                         artists={album.artists}
@@ -485,6 +487,10 @@
                         chipTitle={$_("contextMenu.goToArtist")}
                         on:select={(e) => goToArtistDetail(e.detail)}
                     />
+                    {#if albumYear}
+                        <span class="separator">•</span>
+                        <span>{albumYear}</span>
+                    {/if}
                     <span class="separator">•</span>
                     <span
                         >{$_("album.songs", {

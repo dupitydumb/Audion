@@ -15,6 +15,18 @@
     function getAlbumArtist(album: Album, fallback: string, _trackCount: number): string {
         return resolveAlbumArtist(album, undefined, fallback);
     }
+
+    // Derive release year per album from its library tracks' metadata
+    $: albumYearMap = (() => {
+        const map = new Map<number, number>();
+        for (const t of $libraryTracks) {
+            if (t.album_id != null && !map.has(t.album_id)) {
+                const y = getTrackYear(t);
+                if (y) map.set(t.album_id, y);
+            }
+        }
+        return map;
+    })();
     import { contextMenu } from "$lib/stores/ui";
     import { getTracksByAlbum } from "$lib/api/tauri";
     import {
@@ -39,6 +51,7 @@
     import { failedImageUrls, markImageFailed } from "$lib/utils/imageRetry";
     import { coverFallbackUrls, requestCoverFallback } from "$lib/plugins/cover-fallback";
     import { thumbnailUrlMap, resolveGridThumbnailSrc } from "$lib/stores/thumbnails";
+    import { getTrackYear } from "$lib/utils/metadata";
 
     let currentScrollTop = getScroll("albums");
 
@@ -254,22 +267,29 @@
     >
         <svelte:fragment slot="secondary" let:isActive>
             {@const resolvedArtist = getAlbumArtist(album, $_("common.unknownArtist"), $libraryTracks.length)}
+            {@const albumYear = albumYearMap.get(album.id)}
             {#if $isMobile}
-                <span class="text-inner">{resolvedArtist}</span>
+                <span class="text-inner">{albumYear ? `${resolvedArtist} • ${albumYear}` : resolvedArtist}</span>
             {:else}
-                <ArtistLinks
-                    artist={resolvedArtist}
-                    artists={album.artists}
-                    chipClass="text-inner secondary-link"
-                    marquee
-                    marqueeTrigger="external"
-                    marqueeActive={isActive}
-                    resetKey={album.id}
-                    on:select={(e) => {
-                        if (onArtistClick) onArtistClick(e.detail);
-                        else goToArtistDetail(e.detail);
-                    }}
-                />
+                <span class="album-card-secondary">
+                    <ArtistLinks
+                        artist={resolvedArtist}
+                        artists={album.artists}
+                        chipClass="text-inner secondary-link"
+                        marquee
+                        marqueeTrigger="external"
+                        marqueeActive={isActive}
+                        resetKey={album.id}
+                        on:select={(e) => {
+                            if (onArtistClick) onArtistClick(e.detail);
+                            else goToArtistDetail(e.detail);
+                        }}
+                    />
+                    {#if albumYear}
+                        <span class="album-year-sep" aria-hidden="true">•</span>
+                        <span class="album-year">{albumYear}</span>
+                    {/if}
+                </span>
             {/if}
         </svelte:fragment>
         <svelte:fragment slot="cover">
@@ -351,5 +371,19 @@
     .mobile-grid-sort-btn.active {
         color: var(--accent-primary);
         background: var(--accent-subtle);
+    }
+    .album-card-secondary {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .album-year-sep,
+    .album-year {
+        flex-shrink: 0;
+        color: var(--text-subdued);
+        font-size: inherit;
     }
 </style>
