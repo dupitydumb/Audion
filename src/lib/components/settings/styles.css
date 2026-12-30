@@ -1143,10 +1143,11 @@ html.layout-mobile .accordion-title {
 }
 
 .app-logo-sm {
-  font-size: 1.5rem;
-  font-weight: 800;
-  color: var(--accent-primary);
-  letter-spacing: -0.02em;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  object-fit: contain;
 }
 
 .about-details {
@@ -1552,12 +1553,12 @@ html.layout-mobile .account-options-grid {
   text-decoration: none;
   cursor: pointer;
   transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
-  background: transparent;
+  background: var(--bg-highlight);
 }
 
 .btn-outline-compact:hover {
-  background: var(--surface-subtle, rgba(255, 255, 255, 0.05));
-  border-color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-highlight) 86%, var(--text-primary));
+  border-color: var(--text-subdued);
 }
 
 .btn-full-width {

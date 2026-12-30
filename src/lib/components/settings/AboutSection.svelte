@@ -92,7 +92,7 @@
     <!-- About App Card -->
     <div class="settings-card" id="setting-about-app">
         <div class="about-row">
-          <div class="app-logo-sm">Audion</div>
+          <img src="/logo.png" alt="Audion Logo" class="app-logo-sm" width="48" height="48" />
           <div class="about-details">
             <div class="about-version-line">
               <span class="setting-title" style="font-size: 1.1rem; font-weight: 700;">Audion</span>

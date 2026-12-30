@@ -726,7 +726,7 @@
 >
     <div class="sidebar-header">
         <div class="logo">
-            <img src="/logo.png" alt="Audion Logo" width="32" height="32" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-icon'};" />
+            <img src="/logo.png" alt="Audion Logo" width="28" height="28" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-icon'};" />
             <span class="logo-text" style="view-transition-name: {(getIsLinux() || !$appBootTransitionActive) ? 'none' : 'app-logo-text'};">Audion</span>
             <div class="header-status-indicators">
                 <SyncStatus />
@@ -1430,14 +1430,20 @@
         display: flex;
         align-items: center;
         gap: var(--spacing-sm);
-        color: var(--accent-primary);
+        color: var(--text-primary);
         user-select: none;
         -webkit-user-select: none;
     }
 
+    .logo img {
+        border-radius: 7px;
+        flex-shrink: 0;
+    }
+
     .logo-text {
-        font-size: 1.5rem;
+        font-size: 1.35rem;
         font-weight: var(--font-weight-bold);
+        letter-spacing: -0.02em;
         letter-spacing: -0.5px;
         user-select: none;
         -webkit-user-select: none;

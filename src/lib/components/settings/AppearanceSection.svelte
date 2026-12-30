@@ -570,32 +570,12 @@
         </button>
       </div>
     {:else}
-    <div class="settings-card">
-
         {#if showThemeGroup}
-        <!-- Layout & Screen Size -->
-        <div class="inner-section" id="setting-layout-mode">
-          <div class="section-header-row">
-            <span class="setting-title">{$_('settings.layoutMode')}</span>
-            <span class="screen-tier-badge">
-              {tierLabels[$screenTier]} · {$viewportSize.width}×{$viewportSize.height}{#if $hasCoarsePointer} · Touch{/if}
-            </span>
-          </div>
-          <span class="setting-description">{$_('settings.layoutModeDesc')}</span>
-          <div class="segmented-pill" style="margin-top: 6px;">
-            <button class="segment-btn" class:active={$layoutOverride === 'auto'} on:click={() => handleLayoutOverrideChange('auto')}><Icon name="sliders" size={14} />{$_('settings.layoutAuto')}</button>
-            <button class="segment-btn" class:active={$layoutOverride === 'desktop'} on:click={() => handleLayoutOverrideChange('desktop')}><Icon name="monitor" size={14} />{$_('settings.layoutDesktop')}</button>
-            <button class="segment-btn" class:active={$layoutOverride === 'mobile'} on:click={() => handleLayoutOverrideChange('mobile')}><Icon name="smartphone" size={14} />{$_('settings.layoutMobile')}</button>
-            <button class="segment-btn" class:active={$layoutOverride === 'hybrid'} on:click={() => handleLayoutOverrideChange('hybrid')}>{$_('settings.layoutHybrid')}</button>
-          </div>
-        </div>
-
-        <div class="divider"></div>
-
+        <div class="settings-card">
         <!-- Theme mode -->
         <div class="inner-section" id="setting-theme-mode">
           <span class="setting-title">{$_('settings.themeMode')}</span>
-          <div class="segmented-pill" style="margin-top: 6px;">
+          <div class="segmented-pill">
             <button class="segment-btn" class:active={$theme.mode === 'dark'} on:click={() => handleModeChange('dark')}>{$_('settings.dark')}</button>
             <button class="segment-btn" class:active={$theme.mode === 'light'} on:click={() => handleModeChange('light')}>{$_('settings.light')}</button>
             <button class="segment-btn" class:active={$theme.mode === 'system'} on:click={() => handleModeChange('system')}>{$_('settings.system')}</button>
@@ -607,7 +587,7 @@
         <!-- Accent color -->
         <div class="inner-section" id="setting-accent-color">
           <span class="setting-title">{$_('settings.accentColor')}</span>
-          <div class="color-grid-compact" style="margin-top: 6px;">
+          <div class="color-grid-compact">
             {#each presetAccents as preset}
               <button
                 class="color-swatch-sm"
@@ -627,10 +607,29 @@
               ></button>
             {/each}
           </div>
-          <div class="custom-color-row" style="margin-top: 8px;">
+          <div class="custom-color-row">
             <input type="color" bind:value={customColorInput} class="color-picker-input" title={$_('settings.pickCustomAccent')} />
             <input type="text" bind:value={customColorInput} class="color-hex-input" placeholder="#1DB954" maxlength="7" />
             <button class="btn-add-color" on:click={handleCustomColorAdd}>{$_('settings.add')}</button>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- Layout & Screen Size -->
+        <div class="inner-section" id="setting-layout-mode">
+          <div class="section-header-row">
+            <span class="setting-title">{$_('settings.layoutMode')}</span>
+            <span class="screen-tier-badge">
+              {tierLabels[$screenTier]} · {$viewportSize.width}×{$viewportSize.height}{#if $hasCoarsePointer} · Touch{/if}
+            </span>
+          </div>
+          <span class="setting-description">{$_('settings.layoutModeDesc')}</span>
+          <div class="segmented-pill">
+            <button class="segment-btn" class:active={$layoutOverride === 'auto'} on:click={() => handleLayoutOverrideChange('auto')}><Icon name="sliders" size={14} />{$_('settings.layoutAuto')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'desktop'} on:click={() => handleLayoutOverrideChange('desktop')}><Icon name="monitor" size={14} />{$_('settings.layoutDesktop')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'mobile'} on:click={() => handleLayoutOverrideChange('mobile')}><Icon name="smartphone" size={14} />{$_('settings.layoutMobile')}</button>
+            <button class="segment-btn" class:active={$layoutOverride === 'hybrid'} on:click={() => handleLayoutOverrideChange('hybrid')}>{$_('settings.layoutHybrid')}</button>
           </div>
         </div>
 
@@ -763,11 +762,11 @@
         </div>
 
         </AdvancedGroup>
+        </div>
         {/if}
 
-        {#if showAllSections}<div class="divider"></div>{/if}
-
         {#if showBackgroundGroup}
+        <div class="settings-card">
         <!-- ── Background ── -->
         <div class="inner-section" id="setting-background">
           <div class="section-header-row">
@@ -779,7 +778,7 @@
           <span class="setting-description">{$_('settings.backgroundDesc')}</span>
 
           <!-- Type selector -->
-          <div class="segmented-pill" style="margin-top: 8px;">
+          <div class="segmented-pill">
             <button class="segment-btn" class:active={bgType === 'none'}    on:click={() => setBgType('none')}>{$_('settings.bgNone')}</button>
             <button class="segment-btn" class:active={bgType === 'color'}   on:click={() => setBgType('color')}>{$_('settings.bgColor')}</button>
             <button class="segment-btn" class:active={bgType === 'gradient'} on:click={() => setBgType('gradient')}>{$_('settings.bgGradient')}</button>
@@ -868,11 +867,11 @@
           {/if}
         </div>
 
+        </div>
         {/if}
 
-        {#if showAllSections}<div class="divider"></div>{/if}
-
         {#if showTypographyGroup}
+        <div class="settings-card">
         <!-- ── Typography & Custom Fonts ── -->
         <div class="inner-section" id="setting-typography">
           <div class="section-header-row">
@@ -1052,14 +1051,14 @@
           </div>
         </div>
 
+        </div>
         {/if}
 
-        {#if showAllSections}<div class="divider"></div>{/if}
-
         {#if showLayoutGroup}
+        <div class="settings-card">
         <!-- ── Shape, Density & Glass ── -->
         <AdvancedGroup
-          alwaysOpen={$isMobile}
+          alwaysOpen={$isMobile || Boolean(mobileSubpage)}
           bind:open={surfaceAdvancedOpen}
           title={$_('settings.surfaceStyle', { default: 'Shape, Density & Glass' })}
         >
@@ -1296,11 +1295,11 @@
           </div>
         </div>
 
+        </div>
         {/if}
 
-        {#if showAllSections}<div class="divider"></div>{/if}
-
         {#if showMotionGroup}
+        <div class="settings-card">
         <!-- ── Animations ── -->
         <div class="inner-section" id="setting-animations">
           <span class="setting-title">{$_('settings.animations')}</span>
@@ -1388,7 +1387,7 @@
           </div>
         </div>
 
-        
+        </div>
         {/if}
 
         {#if showAllSections}
@@ -1404,8 +1403,6 @@
           </button>
         </div>
         {/if}
-
-      </div>
     {/if}
     </div>
 </section>
