@@ -190,6 +190,7 @@ pub struct OpusSource {
     pub frame_count: usize,
     pub repeat_one_rx: Receiver<bool>,
     pub repeat_one: bool,
+    pub emit_track_finished: bool,
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub seek_flushed: bool,
@@ -324,6 +325,7 @@ impl OpusSource {
             frame_count: 0,
             repeat_one_rx,
             repeat_one: false,
+            emit_track_finished: true,
             event_tx,
             generation,
             seek_flushed: false,
@@ -338,6 +340,10 @@ impl OpusSource {
 
     pub fn decoded_frames_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
         Arc::clone(&self.decoded_frames_atomic)
+    }
+
+    pub fn set_emit_track_finished(&mut self, emit: bool) {
+        self.emit_track_finished = emit;
     }
 
     pub fn seek(&mut self, pos: Duration) {
@@ -545,9 +551,11 @@ impl Iterator for OpusSource {
                         continue;
                     }
                     self.done = true;
-                    let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
-                        generation: self.generation,
-                    });
+                    if self.emit_track_finished {
+                        let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
+                            generation: self.generation,
+                        });
+                    }
                     return None;
                 }
             }

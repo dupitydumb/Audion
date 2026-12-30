@@ -375,6 +375,13 @@ impl DecodedSource {
         }
     }
 
+    pub fn set_emit_track_finished(&mut self, emit: bool) {
+        match self {
+            Self::Symphonia(s) => s.set_emit_track_finished(emit),
+            Self::Opus(o) => o.set_emit_track_finished(emit),
+        }
+    }
+
     pub fn duration(&self) -> Option<Duration> {
         match self {
             Self::Symphonia(s) => s.duration,

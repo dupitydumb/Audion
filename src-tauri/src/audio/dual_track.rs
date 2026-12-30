@@ -218,6 +218,9 @@ pub fn open_gated_track(
         src.seek(pos);
     }
 
+    // BufferedAudioSource emits TrackFinished once the consumer drains the ring buffer,
+    // preventing early track skips while up to 3s of decoded PCM remain buffered.
+    src.set_emit_track_finished(false);
     let decoded_frames = src.decoded_frames_handle();
     let duration = src.duration();
     let codec = src.codec_name();

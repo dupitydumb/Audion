@@ -547,6 +547,7 @@ pub struct SymphoniaSource {
     pub frame_count: usize,
     pub repeat_one_rx: Receiver<bool>,
     pub repeat_one: bool,
+    pub emit_track_finished: bool,
     pub event_tx: Sender<AudioEvent>,
     pub generation: u64,
     pub use_coarse_seek: bool,
@@ -718,6 +719,7 @@ impl SymphoniaSource {
             frame_count: 0,
             repeat_one_rx,
             repeat_one: false,
+            emit_track_finished: true,
             event_tx,
             generation,
             use_coarse_seek,
@@ -750,6 +752,10 @@ impl SymphoniaSource {
 
     pub fn decoded_frames_handle(&self) -> Arc<std::sync::atomic::AtomicU64> {
         Arc::clone(&self.decoded_frames_atomic)
+    }
+
+    pub fn set_emit_track_finished(&mut self, emit: bool) {
+        self.emit_track_finished = emit;
     }
 
     fn seek_absolute_internal(&mut self, abs_pos: Duration) {
@@ -1044,9 +1050,11 @@ impl Iterator for SymphoniaSource {
                         continue;
                     }
                     self.done = true;
-                    let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
-                        generation: self.generation,
-                    });
+                    if self.emit_track_finished {
+                        let _ = self.event_tx.try_send(AudioEvent::TrackFinished {
+                            generation: self.generation,
+                        });
+                    }
                     return None;
                 }
             }

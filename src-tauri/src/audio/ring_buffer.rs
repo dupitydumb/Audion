@@ -44,6 +44,7 @@ pub struct BufferedAudioSource<S: Source<Item = f32> + Send + 'static> {
     fade_out_remaining: usize,
     fade_in_remaining: usize,
     last_sample: f32,
+    finished_emitted: bool,
     _marker: PhantomData<S>,
 }
 
@@ -206,6 +207,7 @@ impl<S: Source<Item = f32> + Send + 'static> BufferedAudioSource<S> {
             fade_out_remaining: 0,
             fade_in_remaining: 0,
             last_sample: 0.0,
+            finished_emitted: false,
             _marker: PhantomData,
         }
     }
@@ -228,6 +230,17 @@ impl<S: Source<Item = f32> + Send + 'static> BufferedAudioSource<S> {
                 generation: self.generation,
                 buffering,
             });
+        }
+    }
+
+    fn emit_track_finished_once(&mut self) {
+        if !self.finished_emitted {
+            self.finished_emitted = true;
+            if let Some(ref tx) = self.event_tx {
+                let _ = tx.try_send(AudioEvent::TrackFinished {
+                    generation: self.generation,
+                });
+            }
         }
     }
 }
@@ -278,6 +291,7 @@ impl<S: Source<Item = f32> + Send + 'static> Iterator for BufferedAudioSource<S>
             } else if eof && occupied == 0 {
                 self.is_buffering.store(false, Ordering::Release);
                 self.emit_buffering(false);
+                self.emit_track_finished_once();
                 return None;
             } else {
                 // Smooth fade-out tail to silence to avoid clicks on underrun entry
@@ -316,6 +330,7 @@ impl<S: Source<Item = f32> + Send + 'static> Iterator for BufferedAudioSource<S>
             if let Some(sample) = self.cons.try_pop() {
                 return Some(if sample.is_finite() { sample } else { 0.0 });
             }
+            self.emit_track_finished_once();
             return None;
         }
 
