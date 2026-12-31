@@ -510,6 +510,16 @@ pub async fn sync_force_full(
     // Best-effort cleanup of any exact duplicate playlists on the server before pulling full state
     sync::deduplicate_server_playlists(&db, &sync_state).await;
 
+    // Reset any previously exhausted queue entries so Full Resync retries them too
+    {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let reset = crate::db::queries::reset_failed_sync_queue_entries(&conn, sync::MAX_RETRY_COUNT)
+            .map_err(|e| e.to_string())?;
+        if reset > 0 {
+            tracing::info!("Full resync reset {} previously failed sync queue items for retry", reset);
+        }
+    }
+
     let mut status = sync::perform_full_sync(&db, &sync_state).await?;
     if status.pending_changes > 0 {
         status = sync::perform_sync(&db, &sync_state).await?;
