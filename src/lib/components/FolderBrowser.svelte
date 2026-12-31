@@ -1,11 +1,12 @@
 <script lang="ts">
     import { onMount, onDestroy } from 'svelte';
     import { _ } from 'svelte-i18n';
-    import { tracks, trackCount, loadMoreTracks } from '$lib/stores/library';
+    import { tracks, trackCount, loadMoreTracks, getTrackAlbumCover } from '$lib/stores/library';
     import { playTracks, addToQueue } from '$lib/stores/player';
     import { addToast } from '$lib/stores/toast';
     import { contextMenu } from '$lib/stores/ui';
     import { folderBrowserTrail, goToSettings } from '$lib/stores/view';
+    import { failedImageUrls, markImageFailed, clearImageFailed } from '$lib/utils/imageRetry';
     import {
         getMusicFolders,
         getFolderChildren,
@@ -244,6 +245,40 @@
                 subfolderCount: f.subfolders.size,
                 node: f,
             }));
+    })();
+
+    function normalizeDirPath(raw: string): string {
+        return raw.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    }
+
+    // Resolve one representative album cover per visible subfolder from loaded tracks
+    $: folderCovers = ((): Record<string, string> => {
+        const result: Record<string, string> = {};
+        if (childFolders.length === 0 || $tracks.length === 0) return result;
+
+        const pending: Array<{ pathKey: string; prefix: string }> = [];
+        for (const f of childFolders) {
+            const norm = normalizeDirPath(f.fsPath || f.path);
+            if (norm) pending.push({ pathKey: f.path, prefix: `${norm}/` });
+        }
+        if (pending.length === 0) return result;
+
+        for (const tr of $tracks) {
+            if (pending.length === 0) break;
+            const rawPath = tr.local_src || tr.path;
+            if (!rawPath) continue;
+            const normTrack = rawPath.replace(/\\/g, '/').toLowerCase();
+            for (let i = pending.length - 1; i >= 0; i--) {
+                if (normTrack.startsWith(pending[i].prefix)) {
+                    const cover = getTrackAlbumCover(tr.id);
+                    if (cover && !$failedImageUrls.has(cover)) {
+                        result[pending[i].pathKey] = cover;
+                        pending.splice(i, 1);
+                    }
+                }
+            }
+        }
+        return result;
     })();
 
     $: directTracks = ((): Track[] => {
@@ -510,22 +545,45 @@
     {:else}
         <div class="browser-content">
             {#if childFolders.length > 0}
-                <div class="folder-grid">
+                <div class="folder-grid" role="list">
                     {#each childFolders as folder (folder.path)}
-                        <div
+                        {@const coverSrc = folderCovers[folder.path] || null}
+                        <article
                             class="folder-card"
-                            role="button"
-                            tabindex="0"
-                            on:click={() => openFolder(folder.key)}
+                            role="listitem"
                             on:contextmenu={(e) => void openFolderContextMenu(e, folder)}
-                            on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFolder(folder.key); } }}
                         >
-                            <div class="folder-icon">
-                                <Icon name="folder" size={22} />
+                            <div class="folder-thumb" class:has-cover={Boolean(coverSrc)} aria-hidden="true">
+                                {#if coverSrc}
+                                    <img
+                                        src={coverSrc}
+                                        alt=""
+                                        loading="lazy"
+                                        decoding="async"
+                                        on:load={() => clearImageFailed(coverSrc)}
+                                        on:error={() => markImageFailed(coverSrc)}
+                                    />
+                                    <span class="folder-thumb-badge">
+                                        <Icon name="folder" size={11} />
+                                    </span>
+                                {:else}
+                                    <span class="folder-tab-lip"></span>
+                                    <Icon name="folder" size={22} />
+                                {/if}
                             </div>
+
                             <div class="folder-info">
-                                <span class="folder-name" title={folder.name}>{folder.name}</span>
-                                <span class="folder-meta">
+                                <h3 class="folder-title-heading">
+                                    <button
+                                        type="button"
+                                        class="folder-primary-btn"
+                                        title={folder.name}
+                                        on:click={() => openFolder(folder.key)}
+                                    >
+                                        {folder.name}
+                                    </button>
+                                </h3>
+                                <p class="folder-meta">
                                     {$_('folders.trackCount', {
                                         values: { count: folder.totalTracks },
                                         default: `${folder.totalTracks} track${folder.totalTracks === 1 ? '' : 's'}`,
@@ -536,32 +594,43 @@
                                             default: `${folder.subfolderCount} subfolder${folder.subfolderCount === 1 ? '' : 's'}`,
                                         })}
                                     {/if}
-                                </span>
+                                </p>
                             </div>
+
+                            <span class="folder-chevron" aria-hidden="true">
+                                <Icon name="chevron-right" size={16} />
+                            </span>
+
                             <div class="folder-card-actions">
                                 <button
-                                    class="icon-pill"
+                                    type="button"
+                                    class="icon-pill play-pill"
+                                    aria-label={`${$_('folders.playFolder', { default: 'Play folder' })} ${folder.name}`}
                                     title={$_('folders.playFolder', { default: 'Play folder' })}
-                                    on:click|stopPropagation={() => void playTarget([...resolved.validTrail, folder.key], folder.name, false, folder.node)}
+                                    on:click={() => void playTarget([...resolved.validTrail, folder.key], folder.name, false, folder.node)}
                                 >
-                                    <Icon name="play" size={14} />
+                                    <Icon name="play" size={14} fill="currentColor" />
                                 </button>
                                 <button
+                                    type="button"
                                     class="icon-pill"
+                                    aria-label={`${$_('folders.addFolderToQueue', { default: 'Add folder to queue' })} ${folder.name}`}
                                     title={$_('folders.addFolderToQueue', { default: 'Add folder to queue' })}
-                                    on:click|stopPropagation={() => void queueTarget([...resolved.validTrail, folder.key], folder.name, folder.node)}
+                                    on:click={() => void queueTarget([...resolved.validTrail, folder.key], folder.name, folder.node)}
                                 >
                                     <Icon name="queue-add" size={14} />
                                 </button>
                                 <button
+                                    type="button"
                                     class="icon-pill"
+                                    aria-label={`${$_('common.moreOptions', { default: 'More options' })} ${folder.name}`}
                                     title={$_('common.moreOptions', { default: 'More options' })}
-                                    on:click|stopPropagation={(e) => void openFolderContextMenu(e, folder)}
+                                    on:click={(e) => void openFolderContextMenu(e, folder)}
                                 >
                                     <Icon name="more-vertical" size={14} />
                                 </button>
                             </div>
-                        </div>
+                        </article>
                     {/each}
                 </div>
             {/if}
@@ -760,39 +829,85 @@
 
     .folder-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-        gap: 10px;
+        grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+        gap: 12px;
     }
 
     .folder-card {
+        position: relative;
         content-visibility: auto;
-        contain-intrinsic-size: auto 66px;
+        contain-intrinsic-size: auto 74px;
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 14px;
+        min-height: 74px;
         padding: 12px 14px;
-        border-radius: var(--radius-md, 10px);
+        border-radius: var(--radius-lg, 12px);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border-subtle, var(--border-color));
+        overflow: hidden;
+        transition: background-color 0.16s ease, border-color 0.16s ease;
+    }
+
+    .folder-card:hover,
+    .folder-card:focus-within {
         background: var(--bg-surface);
-        border: 1px solid var(--border-color);
-        cursor: pointer;
-        transition: background 0.15s ease, border-color 0.15s ease;
+        border-color: color-mix(in srgb, var(--accent-primary) 50%, var(--border-color));
     }
 
-    .folder-card:hover {
-        background: var(--bg-highlight);
-        border-color: var(--accent-primary);
+    .folder-card:has(.folder-primary-btn:focus-visible) {
+        outline: 2px solid var(--accent-hover, var(--accent-primary));
+        outline-offset: 2px;
     }
 
-    .folder-icon {
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
+    .folder-thumb {
+        position: relative;
+        width: 48px;
+        height: 48px;
+        border-radius: var(--radius-md, 8px);
         background: var(--accent-subtle);
         color: var(--accent-primary);
         display: flex;
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
+        overflow: hidden;
+        border: 1px solid color-mix(in srgb, var(--border-color) 45%, transparent);
+    }
+
+    .folder-thumb.has-cover {
+        background: var(--bg-highlight);
+    }
+
+    .folder-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .folder-tab-lip {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 22px;
+        height: 4px;
+        border-bottom-right-radius: 4px;
+        background: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+    }
+
+    .folder-thumb-badge {
+        position: absolute;
+        right: 3px;
+        bottom: 3px;
+        width: 18px;
+        height: 18px;
+        border-radius: 5px;
+        background: rgba(18, 18, 22, 0.84);
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
 
     .folder-info {
@@ -800,44 +915,128 @@
         min-width: 0;
         display: flex;
         flex-direction: column;
-        gap: 2px;
+        gap: 3px;
     }
 
-    .folder-name {
-        font-size: 0.92rem;
+    .folder-title-heading {
+        margin: 0;
+        font-size: 0.95rem;
         font-weight: 600;
+        line-height: 1.25;
         color: var(--text-primary);
+        min-width: 0;
+    }
+
+    .folder-primary-btn {
+        all: unset;
+        cursor: pointer;
+        display: block;
+        width: 100%;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        color: inherit;
+    }
+
+    .folder-primary-btn::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+    }
+
+    .folder-primary-btn:focus-visible {
+        outline: none;
     }
 
     .folder-meta {
-        font-size: 0.78rem;
+        margin: 0;
+        font-size: 0.8rem;
+        line-height: 1.25;
         color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .folder-chevron {
+        color: var(--text-subdued);
+        display: inline-flex;
+        align-items: center;
+        flex-shrink: 0;
+        transition: opacity 0.14s ease, transform 0.14s ease;
     }
 
     .folder-card-actions {
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        z-index: 1;
         display: flex;
-        gap: 4px;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px 0 28px;
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            var(--bg-surface) 26%,
+            var(--bg-surface) 100%
+        );
+        opacity: 0;
+        pointer-events: none;
+        transform: translateX(6px);
+        transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+
+    .folder-card:hover .folder-card-actions,
+    .folder-card:focus-within .folder-card-actions {
+        opacity: 1;
+        pointer-events: auto;
+        transform: translateX(0);
+    }
+
+    .folder-card:hover .folder-chevron,
+    .folder-card:focus-within .folder-chevron {
+        opacity: 0;
     }
 
     .icon-pill {
-        width: 28px;
-        height: 28px;
+        width: 32px;
+        height: 32px;
         border-radius: 50%;
-        border: none;
+        border: 1px solid var(--border-subtle, var(--border-color));
         background: var(--bg-elevated);
         color: var(--text-primary);
-        display: flex;
+        display: inline-flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
+        transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+    }
+
+    .icon-pill.play-pill {
+        background: var(--accent-primary);
+        border-color: transparent;
+        color: var(--text-on-accent, #ffffff);
     }
 
     .icon-pill:hover {
-        background: var(--accent-primary);
-        color: var(--text-on-accent, #ffffff);
+        background: var(--bg-highlight);
+        border-color: var(--text-subdued);
+    }
+
+    .icon-pill.play-pill:hover {
+        background: var(--accent-hover, var(--accent-primary));
+        border-color: transparent;
+        transform: scale(1.05);
+    }
+
+    .icon-pill:focus-visible,
+    .crumb:focus-visible,
+    .action-btn:focus-visible {
+        outline: 2px solid var(--accent-hover, var(--accent-primary));
+        outline-offset: 2px;
     }
 
     .section-label {
@@ -856,12 +1055,43 @@
         font-size: 0.9rem;
     }
 
-    @media (max-width: 768px) {
+    @media (hover: none), (pointer: coarse), (max-width: 768px) {
         .folder-browser {
             padding: 12px 14px 96px;
         }
         .folder-grid {
             grid-template-columns: 1fr;
+            gap: 10px;
+        }
+        .folder-chevron {
+            display: none;
+        }
+        .folder-card-actions {
+            position: relative;
+            right: auto;
+            top: auto;
+            bottom: auto;
+            padding: 0;
+            background: none;
+            opacity: 1;
+            pointer-events: auto;
+            transform: none;
+            flex-shrink: 0;
+        }
+        .icon-pill {
+            width: 44px;
+            height: 44px;
+            min-width: 44px;
+            min-height: 44px;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .folder-card,
+        .folder-chevron,
+        .folder-card-actions,
+        .icon-pill {
+            transition: none;
         }
     }
 </style>
