@@ -212,20 +212,25 @@ pub(crate) fn format_windows_cover_url(raw: &str) -> String {
         .strip_prefix("file:///")
         .or_else(|| raw.strip_prefix("file://"))
         .unwrap_or(raw);
-    let forward = stripped.replace('\\', "/");
-    let trimmed = forward.trim_start_matches('/');
-    let mut encoded = String::with_capacity(trimmed.len() + 8);
-    encoded.push_str("file:///");
-    for ch in trimmed.chars() {
-        match ch {
-            '%' => encoded.push_str("%25"),
-            ' ' => encoded.push_str("%20"),
-            '#' => encoded.push_str("%23"),
-            '?' => encoded.push_str("%3F"),
-            _ => encoded.push(ch),
-        }
-    }
-    encoded
+    let stripped = stripped
+        .strip_prefix(r"\\?\")
+        .or_else(|| stripped.strip_prefix("//?/"))
+        .unwrap_or(stripped);
+    let backslashed = stripped.replace('/', "\\");
+    // Strip a stray leading backslash before a drive letter (e.g. "\C:\...")
+    // while preserving UNC paths ("\\server\share\...").
+    let normalized = if backslashed.starts_with('\\')
+        && !backslashed.starts_with(r"\\")
+        && backslashed.as_bytes().get(2) == Some(&b':')
+    {
+        &backslashed[1..]
+    } else {
+        backslashed.as_str()
+    };
+    // souvlaki on Windows strips "file://" literally via `trim_start_matches("file://")`
+    // and passes the remainder straight to WinRT `StorageFile::GetFileFromPathAsync`,
+    // which requires a raw Windows backslash path (no leading "/", no percent-encoding).
+    format!("file://{}", normalized)
 }
 
 pub(crate) fn sanitize_smtc_secs(secs: Option<f64>) -> Option<Duration> {
@@ -242,13 +247,50 @@ fn set_metadata_with_cover(
     album: Option<&str>,
     duration: Option<Duration>,
 ) -> Result<(), String> {
-    let cover = raw_cover.map(format_windows_cover_url);
+    let cover = raw_cover
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|raw| {
+            if raw.starts_with("http://") || raw.starts_with("https://") {
+                Some(raw.to_string())
+            } else if raw.starts_with("data:")
+                || raw.starts_with("blob:")
+                || raw.starts_with("asset:")
+                || raw.starts_with("subsonic-cover:")
+            {
+                None
+            } else {
+                Some(format_windows_cover_url(raw))
+            }
+        });
+
+    if let Some(ref cover_url) = cover {
+        match controls.set_metadata(MediaMetadata {
+            title: Some(title),
+            artist,
+            album,
+            cover_url: Some(cover_url.as_str()),
+            duration,
+        }) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                // souvlaki returns before calling display_updater.Update() if thumbnail loading
+                // fails; retry without cover_url so title/artist/album still update in SMTC.
+                tracing::warn!(
+                    "[SMTC] set_metadata with cover {:?} failed ({:?}); retrying without cover",
+                    cover_url,
+                    e
+                );
+            }
+        }
+    }
+
     controls
         .set_metadata(MediaMetadata {
             title: Some(title),
             artist,
             album,
-            cover_url: cover.as_deref(),
+            cover_url: None,
             duration,
         })
         .map_err(|e| format!("{:?}", e))

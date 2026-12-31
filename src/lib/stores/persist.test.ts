@@ -95,6 +95,7 @@ vi.mock('$lib/services/ios-audio', () => ({
 vi.mock('$lib/stores/library', () => ({
     tracks: writable([]),
     getFullTrack: vi.fn().mockResolvedValue(null),
+    getFullAlbum: vi.fn().mockReturnValue(null),
     updateTrackCover: vi.fn(),
     updateTrackAudioInfoInMemory: vi.fn(),
     resolveTrackCover: vi.fn().mockReturnValue(null),

@@ -198,9 +198,30 @@ fn plat_02_and_plat_13_smtc_sanitization_and_windows_cover_url() {
         format_windows_cover_url("https://cdn.example.com/art.jpg"),
         "https://cdn.example.com/art.jpg"
     );
+    // souvlaki strips "file://" via trim_start_matches("file://") and feeds the result
+    // straight to WinRT StorageFile::GetFileFromPathAsync (raw backslash path, no %20).
+    let local = format_windows_cover_url(r"C:\Users\My Music\Album #1\cover.jpg");
+    assert_eq!(local, r"file://C:\Users\My Music\Album #1\cover.jpg");
     assert_eq!(
-        format_windows_cover_url(r"C:\Users\My Music\Album #1\cover.jpg"),
-        "file:///C:/Users/My%20Music/Album%20%231/cover.jpg"
+        local.trim_start_matches("file://"),
+        r"C:\Users\My Music\Album #1\cover.jpg"
+    );
+
+    assert_eq!(
+        format_windows_cover_url("C:/Users/My Music/cover.jpg"),
+        r"file://C:\Users\My Music\cover.jpg"
+    );
+    assert_eq!(
+        format_windows_cover_url("file:///C:/Users/My Music/cover.jpg"),
+        r"file://C:\Users\My Music\cover.jpg"
+    );
+    assert_eq!(
+        format_windows_cover_url(r"\\?\C:\Users\My Music\cover.jpg"),
+        r"file://C:\Users\My Music\cover.jpg"
+    );
+    assert_eq!(
+        format_windows_cover_url(r"\\server\share\Album\cover.jpg"),
+        r"file://\\server\share\Album\cover.jpg"
     );
 }
 

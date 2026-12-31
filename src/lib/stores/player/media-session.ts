@@ -3,8 +3,9 @@ import { get } from 'svelte/store';
 import { currentTrack, currentTime, duration, isPlaying, activeBackend, volume } from './stores';
 import { convertFileSrc, isTauri, listen, initWindowsThumbar, updateWindowsThumbarState } from '$lib/api/tauri';
 import { isIOSSync } from '$lib/services/ios-audio';
-import { getAlbumCoverFromTracks, resolveTrackCover } from '$lib/stores/library';
+import { getAlbumCoverFromTracks, getFullAlbum, resolveTrackCover } from '$lib/stores/library';
 import { customArtworks, getCustomArtworkSync } from '$lib/stores/customArtwork';
+import { resolveSubsonicCoverUri } from '$lib/stores/subsonic';
 import type { Track } from '$lib/api/tauri';
 import { invoke } from '@tauri-apps/api/core';
 import { activeRemoteDevice } from '$lib/stores/websocket';
@@ -361,9 +362,27 @@ async function _smtcApplyVolume(level: number): Promise<void> {
     await _onSmtcSetVolume(clamped);
 }
 
+async function toTempPathIfDataOrBase64(value: string): Promise<string | null> {
+    if (value.startsWith('data:')) {
+        return dataUriToTempPath(value);
+    }
+    if (
+        value.startsWith('http://') ||
+        value.startsWith('https://') ||
+        value.startsWith('blob:') ||
+        value.startsWith('asset:') ||
+        value.startsWith('subsonic-cover:')
+    ) {
+        return null;
+    }
+    // Raw base64 (legacy track_cover without data: prefix)
+    const mime = value.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+    return dataUriToTempPath(`data:${mime};base64,${value}`);
+}
+
 export async function updateSmtcMetadata(track: Track, direction?: 'next' | 'previous'): Promise<void> {
     // raw source only => never a webview asset:// URL here. smtc.rs does the
-    // platform specific file:// / percent-encoding conversion on its side
+    // platform specific file:// / path conversion on its side
     // user-set custom artwork (track, then album) wins; data: URIs are written to a temp file
     let rawCover: string | null = null;
     const customs = get(customArtworks);
@@ -377,7 +396,38 @@ export async function updateSmtcMetadata(track: Track, direction?: 'next' | 'pre
             console.warn('[SMTC] Failed to prepare custom artwork:', e);
         }
     }
-    rawCover = rawCover || track.track_cover_path || track.cover_url || null;
+    if (!rawCover && track.track_cover_path) {
+        rawCover = track.track_cover_path;
+    }
+    if (!rawCover && track.track_cover) {
+        try {
+            rawCover = await toTempPathIfDataOrBase64(track.track_cover);
+        } catch (e) {
+            console.warn('[SMTC] Failed to prepare embedded track artwork:', e);
+        }
+    }
+    if (!rawCover && track.cover_url) {
+        if (track.cover_url.startsWith('subsonic-cover://')) {
+            const resolved = resolveSubsonicCoverUri(track.cover_url, track.album_id);
+            if (resolved) {
+                try {
+                    rawCover = resolved.startsWith('data:')
+                        ? await dataUriToTempPath(resolved)
+                        : resolved;
+                } catch (e) {
+                    console.warn('[SMTC] Failed to prepare Subsonic artwork:', e);
+                }
+            }
+        } else {
+            rawCover = track.cover_url;
+        }
+    }
+    if (!rawCover && track.album_id && typeof getFullAlbum === 'function') {
+        const album = getFullAlbum(track.album_id);
+        if (album?.art_path) {
+            rawCover = album.art_path;
+        }
+    }
     try {
         await invoke('smtc_set_metadata', {
             title: track.title || 'Unknown Title',
