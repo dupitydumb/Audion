@@ -36,6 +36,7 @@ export interface SyncStatus {
     is_syncing: boolean;
     last_sync_at: string | null;
     pending_changes: number;
+    failed_changes: number;
     last_error: string | null;
 }
 
@@ -63,8 +64,51 @@ const defaultSyncStatus: SyncStatus = {
     is_syncing: false,
     last_sync_at: null,
     pending_changes: 0,
+    failed_changes: 0,
     last_error: null,
 };
+
+function normalizeSyncStatus(status: Partial<SyncStatus> | null | undefined): SyncStatus {
+    return {
+        is_syncing: Boolean(status?.is_syncing),
+        last_sync_at: status?.last_sync_at ?? null,
+        pending_changes: typeof status?.pending_changes === 'number' ? status.pending_changes : 0,
+        failed_changes: typeof status?.failed_changes === 'number' ? status.failed_changes : 0,
+        last_error: status?.last_error ?? null,
+    };
+}
+
+export function isLimitSyncError(error: string | null | undefined): boolean {
+    return Boolean(error && /limit exceeded/i.test(error));
+}
+
+export function isNonRetryableSyncError(error: string | null | undefined): boolean {
+    if (!error) return false;
+    return /limit exceeded|not logged in|token refresh failed \(401|unauthorized|request failed: 40[0134]\b|request failed after token refresh: 40[0134]\b/i.test(
+        error,
+    );
+}
+
+export function formatSyncError(error: string | null | undefined): string {
+    if (!error) return '';
+    try {
+        if (error.includes('{') && error.includes('}')) {
+            const jsonStart = error.indexOf('{');
+            const jsonEnd = error.lastIndexOf('}') + 1;
+            const jsonStr = error.substring(jsonStart, jsonEnd);
+            const parsed = JSON.parse(jsonStr);
+            if (parsed.details) return String(parsed.details);
+            if (parsed.message) return String(parsed.message);
+            if (parsed.error) return String(parsed.error);
+        }
+    } catch {
+        // Fallback to string cleanup below
+    }
+    return error
+        .replace(/^Request failed(?: after token refresh)?:\s*\d+[^—-]*[—-]\s*/i, '')
+        .replace(/^Request failed \[[^\]]+\] for https?:\/\/\S+:\s*/i, '')
+        .trim();
+}
 
 const defaultSyncProgress: SyncProgress = {
     phase: '',
@@ -76,6 +120,8 @@ const defaultSyncProgress: SyncProgress = {
 export const authState = writable<AuthState>(defaultAuthState);
 export const syncStatus = writable<SyncStatus>(defaultSyncStatus);
 export const syncProgress = writable<SyncProgress>(defaultSyncProgress);
+/** Epoch timestamp (ms) when the next automatic retry is scheduled, or null if idle. */
+export const nextRetryAt = writable<number | null>(null);
 export type BillingCycle = 'annual' | 'monthly';
 export type UpgradeModalContext = 'general' | 'trial' | 'limit' | 'value';
 
@@ -196,9 +242,71 @@ let unlistenDeepLink: UnlistenFn | null = null;
 let unlistenProgress: UnlistenFn | null = null;
 let unsubSyncStatus: (() => void) | null = null;
 let unsubIsOnline: (() => void) | null = null;
+let unsubAppSettings: (() => void) | null = null;
 let visibilityHandler: (() => void) | null = null;
 let activePollInterval: ReturnType<typeof setInterval> | null = null;
 let activeSyncTimeout: ReturnType<typeof setTimeout> | null = null;
+let activeRetryTimeout: ReturnType<typeof setTimeout> | null = null;
+let retryAttempt = 0;
+let isLocalTriggerInFlight = false;
+let lastVisibleAt = Date.now();
+let isAppVisible = true;
+
+const AUTO_RETRY_BACKOFF_MS = [
+    15_000,
+    30_000,
+    60_000,
+    120_000,
+    300_000,
+    900_000,
+];
+
+function isBackgroundPaused(): boolean {
+    if (isAppVisible) return false;
+    return Date.now() - lastVisibleAt > 5 * 60 * 1000;
+}
+
+function clearScheduledRetry(): void {
+    if (activeRetryTimeout) {
+        clearTimeout(activeRetryTimeout);
+        activeRetryTimeout = null;
+    }
+    nextRetryAt.set(null);
+}
+
+function resetRetryBackoff(): void {
+    retryAttempt = 0;
+    clearScheduledRetry();
+}
+
+function scheduleAutoRetry(errorMessage: string | null): void {
+    clearScheduledRetry();
+    if (!errorMessage || isNonRetryableSyncError(errorMessage)) {
+        return;
+    }
+    if (!get(isLoggedIn) || !get(isOnline) || get(appSettings).offlineMode || isBackgroundPaused()) {
+        return;
+    }
+
+    const baseDelay =
+        AUTO_RETRY_BACKOFF_MS[Math.min(retryAttempt, AUTO_RETRY_BACKOFF_MS.length - 1)];
+    const jitterFactor = 0.85 + Math.random() * 0.3;
+    const delayMs = Math.round(baseDelay * jitterFactor);
+    retryAttempt++;
+
+    const scheduledFor = Date.now() + delayMs;
+    nextRetryAt.set(scheduledFor);
+    console.log(`[Sync] Scheduling auto-retry #${retryAttempt} in ${Math.round(delayMs / 1000)}s`);
+
+    activeRetryTimeout = setTimeout(() => {
+        activeRetryTimeout = null;
+        nextRetryAt.set(null);
+        if (!get(isLoggedIn) || !get(isOnline) || get(appSettings).offlineMode || isBackgroundPaused()) {
+            return;
+        }
+        void triggerRealtimeSync();
+    }, delayMs);
+}
 
 const CONSUMED_DEEP_LINKS_KEY = 'audion_consumed_deep_links';
 const AUTH_LOGGED_OUT_KEY = 'audion_auth_logged_out';
@@ -277,7 +385,7 @@ export async function initSync(): Promise<void> {
         const auth = await invoke<AuthState>('sync_get_auth_state');
         authState.set(auth);
 
-        const status = await invoke<SyncStatus>('sync_get_status');
+        const status = normalizeSyncStatus(await invoke<SyncStatus>('sync_get_status'));
         syncStatus.set(status);
 
         try {
@@ -302,14 +410,28 @@ export async function initSync(): Promise<void> {
 
         unlistenSync = await listen<SyncStatus>('sync://status-changed', (event) => {
             console.log('[Sync] Status changed:', event.payload);
-            syncStatus.set(event.payload);
-            // When sync finishes, reload all data from the now-updated local DB
-            // (Custom server mode uses granular server://event updates below.)
-            if (!event.payload.is_syncing) {
-                syncProgress.set(defaultSyncProgress);
-                if (!get(customServerStatus).connected) {
-                    reloadAfterSync();
+            const prev = get(syncStatus);
+            const next = normalizeSyncStatus(event.payload);
+            syncStatus.set(next);
+
+            const syncJustFinished =
+                (prev.is_syncing && !next.is_syncing) ||
+                Boolean(next.last_sync_at && next.last_sync_at !== prev.last_sync_at && !next.is_syncing);
+
+            if (!next.is_syncing) {
+                if (syncJustFinished) {
+                    syncProgress.set(defaultSyncProgress);
+                    if (next.last_error) {
+                        scheduleAutoRetry(next.last_error);
+                    } else {
+                        resetRetryBackoff();
+                    }
+                    if (!isLocalTriggerInFlight && !get(customServerStatus).connected) {
+                        void reloadAfterSync();
+                    }
                 }
+            } else {
+                clearScheduledRetry();
             }
         });
 
@@ -459,11 +581,12 @@ export async function initSync(): Promise<void> {
 
 
     // ─── Automatic Sync Trigger ──────────────────────────────────────────
-    // Watch for pending changes, online status, and app visibility.
+    // Watch for pending changes, online status, offlineMode, and app visibility.
     // Push local edits after a short 2s debounce without a multi-hour cooldown,
-    // and pause background pushes when the app is hidden for > 5 minutes.
-    let lastVisibleAt = Date.now();
-    let isAppVisible = true;
+    // pause background pushes when hidden for > 5 minutes, and retry transient
+    // failures with capped exponential backoff.
+    lastVisibleAt = Date.now();
+    isAppVisible = typeof document === 'undefined' ? true : document.visibilityState === 'visible';
 
     if (typeof document !== 'undefined') {
         if (visibilityHandler) {
@@ -474,29 +597,26 @@ export async function initSync(): Promise<void> {
             isAppVisible = document.visibilityState === 'visible';
             if (isAppVisible) {
                 lastVisibleAt = Date.now();
-                if (!wasVisible && get(isLoggedIn) && get(isOnline)) {
-                    triggerRealtimeSync();
+                if (!wasVisible && get(isLoggedIn) && get(isOnline) && !get(appSettings).offlineMode) {
+                    resetRetryBackoff();
+                    void triggerRealtimeSync();
                 }
             }
         };
         document.addEventListener('visibilitychange', visibilityHandler);
     }
 
-    const isBackgroundPaused = () => {
-        if (isAppVisible) return false;
-        const backgroundDuration = Date.now() - lastVisibleAt;
-        return backgroundDuration > 5 * 60 * 1000; // 5 minutes
-    };
-
-    // Prevent initial sync on app open
+    // Prevent initial sync on app open, unless a previous retryable error needs backoff
     let isInitialCheck = true;
 
     if (unsubSyncStatus) unsubSyncStatus();
     unsubSyncStatus = syncStatus.subscribe(($status) => {
-        // Skip the very first check to prevent sync on app open
         if (isInitialCheck) {
             isInitialCheck = false;
-            console.log('[Sync] Initial check skipped');
+            if ($status.last_error && !isNonRetryableSyncError($status.last_error)) {
+                scheduleAutoRetry($status.last_error);
+            }
+            console.log('[Sync] Initial check complete');
             return;
         }
 
@@ -505,6 +625,7 @@ export async function initSync(): Promise<void> {
             !$status.is_syncing &&
             !$status.last_error &&
             get(isOnline) &&
+            !get(appSettings).offlineMode &&
             get(isLoggedIn) &&
             !isBackgroundPaused();
 
@@ -512,22 +633,46 @@ export async function initSync(): Promise<void> {
             if (activeSyncTimeout) clearTimeout(activeSyncTimeout);
             activeSyncTimeout = setTimeout(() => {
                 activeSyncTimeout = null;
-                triggerRealtimeSync();
+                void triggerRealtimeSync();
             }, 2000); // 2 second debounce for real-time auto-sync
-        } else if (activeSyncTimeout && ($status.is_syncing || $status.pending_changes === 0)) {
+        } else if (
+            activeSyncTimeout &&
+            ($status.is_syncing || $status.pending_changes === 0 || get(appSettings).offlineMode)
+        ) {
             clearTimeout(activeSyncTimeout);
             activeSyncTimeout = null;
         }
     });
 
-    // Also trigger when coming back online to push pending edits or pull missed updates
+    // Trigger when coming back online to push pending edits or recover from transient errors
     if (unsubIsOnline) unsubIsOnline();
     unsubIsOnline = isOnline.subscribe(($online) => {
-        if ($online && !isInitialCheck) {
-            if (get(isLoggedIn) && !isBackgroundPaused()) {
-                triggerRealtimeSync();
-            }
+        if (!$online) {
+            clearScheduledRetry();
+            return;
         }
+        if (!isInitialCheck && get(isLoggedIn) && !get(appSettings).offlineMode && !isBackgroundPaused()) {
+            resetRetryBackoff();
+            void triggerRealtimeSync();
+        }
+    });
+
+    // Trigger when user disables in-app Offline Mode; cancel timers when enabling it
+    if (unsubAppSettings) unsubAppSettings();
+    let prevOfflineMode = get(appSettings).offlineMode;
+    unsubAppSettings = appSettings.subscribe(($settings) => {
+        const offlineMode = Boolean($settings.offlineMode);
+        if (offlineMode) {
+            clearScheduledRetry();
+            if (activeSyncTimeout) {
+                clearTimeout(activeSyncTimeout);
+                activeSyncTimeout = null;
+            }
+        } else if (prevOfflineMode && get(isLoggedIn) && get(isOnline) && !isBackgroundPaused()) {
+            resetRetryBackoff();
+            void triggerRealtimeSync();
+        }
+        prevOfflineMode = offlineMode;
     });
 }
 
@@ -609,7 +754,7 @@ function pollSyncStatus(intervalMs = 2000, maxAttempts = 60): void {
     activePollInterval = setInterval(async () => {
         attempts++;
         try {
-            const status = await invoke<SyncStatus>('sync_get_status');
+            const status = normalizeSyncStatus(await invoke<SyncStatus>('sync_get_status'));
             syncStatus.set(status);
 
             if (!status.is_syncing || attempts >= maxAttempts) {
@@ -747,6 +892,10 @@ export function destroySync(): void {
         unsubIsOnline();
         unsubIsOnline = null;
     }
+    if (unsubAppSettings) {
+        unsubAppSettings();
+        unsubAppSettings = null;
+    }
     if (visibilityHandler && typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', visibilityHandler);
         visibilityHandler = null;
@@ -759,6 +908,7 @@ export function destroySync(): void {
         clearTimeout(activeSyncTimeout);
         activeSyncTimeout = null;
     }
+    resetRetryBackoff();
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────
@@ -893,6 +1043,7 @@ export async function logout(): Promise<void> {
     }
 
     // Always reset frontend stores, even if the backend call failed
+    resetRetryBackoff();
     authState.set(defaultAuthState);
     syncStatus.set(defaultSyncStatus);
     syncProgress.set(defaultSyncProgress);
@@ -952,15 +1103,18 @@ export async function triggerSync(forced = true): Promise<void> {
 
     try {
         console.log(`[Sync] Starting ${forced ? 'manual' : 'scheduled'} sync...`);
+        clearScheduledRetry();
+        isLocalTriggerInFlight = true;
 
         syncStatus.update((s) => ({ ...s, is_syncing: true, last_error: null }));
         syncProgress.set({ phase: 'sync', message: 'Starting sync...', current: 0, total: 0 });
         
-        const status = await invoke<SyncStatus>('sync_trigger');
+        const status = normalizeSyncStatus(await invoke<SyncStatus>('sync_trigger'));
         console.log('[Sync] Sync completed locally:', status);
 
         // Only update cooldown timestamp after sync actually succeeds
         localStorage.setItem(LAST_SYNC_KEY, Date.now().toString());
+        resetRetryBackoff();
         
         syncStatus.set(status);
         syncProgress.set(defaultSyncProgress);
@@ -968,7 +1122,7 @@ export async function triggerSync(forced = true): Promise<void> {
     } catch (error) {
         console.error('[Sync] Sync failed:', error);
 
-        let errorMessage = String(error);
+        const errorMessage = String(error);
 
         syncStatus.update((s) => ({
             ...s,
@@ -976,11 +1130,99 @@ export async function triggerSync(forced = true): Promise<void> {
             last_error: errorMessage,
         }));
         syncProgress.set(defaultSyncProgress);
+        scheduleAutoRetry(errorMessage);
     } finally {
+        isLocalTriggerInFlight = false;
         if (pendingFollowUpSync) {
             pendingFollowUpSync = false;
             void triggerSync(true);
         }
+    }
+}
+
+/**
+ * Reset failed sync queue items (those that exhausted retries) and run sync immediately.
+ */
+export async function retryFailedChanges(): Promise<void> {
+    if (!isTauri()) return;
+    if (get(appSettings).offlineMode || !get(isOnline)) return;
+    if (!get(authState).is_logged_in) return;
+    if (get(syncStatus).is_syncing) return;
+
+    try {
+        clearScheduledRetry();
+        isLocalTriggerInFlight = true;
+        syncStatus.update((s) => ({ ...s, is_syncing: true, last_error: null }));
+        syncProgress.set({ phase: 'sync', message: 'Retrying failed changes...', current: 0, total: 0 });
+
+        const status = normalizeSyncStatus(await invoke<SyncStatus>('sync_retry_failed'));
+        resetRetryBackoff();
+        syncStatus.set(status);
+        syncProgress.set(defaultSyncProgress);
+        await reloadAfterSync();
+    } catch (error) {
+        const errorMessage = String(error);
+        console.error('[Sync] Retry failed changes error:', error);
+        syncStatus.update((s) => ({
+            ...s,
+            is_syncing: false,
+            last_error: errorMessage,
+        }));
+        syncProgress.set(defaultSyncProgress);
+        scheduleAutoRetry(errorMessage);
+    } finally {
+        isLocalTriggerInFlight = false;
+    }
+}
+
+/**
+ * Permanently discard sync queue items that exhausted all retries.
+ */
+export async function discardFailedChanges(): Promise<void> {
+    if (!isTauri()) return;
+    if (!get(authState).is_logged_in) return;
+
+    try {
+        const status = normalizeSyncStatus(await invoke<SyncStatus>('sync_discard_failed'));
+        syncStatus.set(status);
+    } catch (error) {
+        console.error('[Sync] Failed to discard failed changes:', error);
+        throw error;
+    }
+}
+
+/**
+ * Force a full resync from the server (pull snapshot + push unmapped local data + drain queue).
+ */
+export async function forceFullSync(): Promise<void> {
+    if (!isTauri()) return;
+    if (get(appSettings).offlineMode || !get(isOnline)) return;
+    if (!get(authState).is_logged_in) return;
+    if (get(syncStatus).is_syncing) return;
+
+    try {
+        clearScheduledRetry();
+        isLocalTriggerInFlight = true;
+        syncStatus.update((s) => ({ ...s, is_syncing: true, last_error: null }));
+        syncProgress.set({ phase: 'pull', message: 'Starting full resync...', current: 0, total: 0 });
+
+        const status = normalizeSyncStatus(await invoke<SyncStatus>('sync_force_full'));
+        resetRetryBackoff();
+        syncStatus.set(status);
+        syncProgress.set(defaultSyncProgress);
+        await reloadAfterSync();
+    } catch (error) {
+        const errorMessage = String(error);
+        console.error('[Sync] Force full sync failed:', error);
+        syncStatus.update((s) => ({
+            ...s,
+            is_syncing: false,
+            last_error: errorMessage,
+        }));
+        syncProgress.set(defaultSyncProgress);
+        scheduleAutoRetry(errorMessage);
+    } finally {
+        isLocalTriggerInFlight = false;
     }
 }
 

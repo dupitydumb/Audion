@@ -123,6 +123,7 @@ describe('sync store durability', () => {
             is_syncing: false,
             last_sync_at: null,
             pending_changes: 0,
+            failed_changes: 0,
             last_error: null,
         });
 
@@ -179,6 +180,112 @@ describe('sync store durability', () => {
         await new Promise((r) => setTimeout(r, 0));
 
         expect(mockInvoke).toHaveBeenCalledTimes(2);
+    });
+
+    it('schedules automatic backoff retry on transient errors and skips retry on non-retryable errors', async () => {
+        vi.useFakeTimers();
+        try {
+            const { authState, nextRetryAt, triggerSync } = await import('./sync');
+            authState.set({
+                is_logged_in: true,
+                user_id: 'u1',
+                email: 'u@example.com',
+                name: 'User',
+                avatar_url: null,
+                is_supporter: false,
+                supporter_until: null,
+                trial_started_at: null,
+            });
+
+            // Non-retryable limit error must not schedule a retry
+            mockInvoke.mockRejectedValueOnce(new Error('Request failed: 403 Forbidden — {"error":"Limit Exceeded"}'));
+            await triggerSync(true);
+            expect(get(nextRetryAt)).toBeNull();
+
+            // Transient 503 error schedules a retry and clears nextRetryAt once retry succeeds
+            mockInvoke
+                .mockRejectedValueOnce(new Error('Request failed: 503 Service Unavailable — upstream down'))
+                .mockResolvedValueOnce({
+                    is_syncing: false,
+                    last_sync_at: '2026-12-08T10:40:00Z',
+                    pending_changes: 0,
+                    failed_changes: 0,
+                    last_error: null,
+                });
+
+            await triggerSync(true);
+            const scheduled = get(nextRetryAt);
+            expect(scheduled).not.toBeNull();
+
+            await vi.advanceTimersByTimeAsync(25_000);
+            expect(mockInvoke).toHaveBeenCalledTimes(3);
+            expect(get(nextRetryAt)).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('formats sync errors cleanly and wires retryFailedChanges, discardFailedChanges, and forceFullSync', async () => {
+        const {
+            authState,
+            syncStatus,
+            formatSyncError,
+            isLimitSyncError,
+            isNonRetryableSyncError,
+            retryFailedChanges,
+            discardFailedChanges,
+            forceFullSync,
+        } = await import('./sync');
+
+        expect(formatSyncError('Request failed: 403 Forbidden — {"error":"Limit Exceeded","details":"Playlist limit exceeded (3)"}')).toBe(
+            'Playlist limit exceeded (3)',
+        );
+        expect(formatSyncError('Request failed: 503 Service Unavailable — gateway timeout')).toBe('gateway timeout');
+        expect(isLimitSyncError('Request failed: 403 — Limit Exceeded')).toBe(true);
+        expect(isNonRetryableSyncError('Request failed: 503 Service Unavailable')).toBe(false);
+        expect(isNonRetryableSyncError('Token refresh failed (401): expired')).toBe(true);
+
+        authState.set({
+            is_logged_in: true,
+            user_id: 'u1',
+            email: 'u@example.com',
+            name: 'User',
+            avatar_url: null,
+            is_supporter: true,
+            supporter_until: null,
+            trial_started_at: null,
+        });
+
+        mockInvoke.mockResolvedValueOnce({
+            is_syncing: false,
+            last_sync_at: '2026-12-08T11:00:00Z',
+            pending_changes: 0,
+            failed_changes: 0,
+            last_error: null,
+        });
+        await retryFailedChanges();
+        expect(mockInvoke).toHaveBeenCalledWith('sync_retry_failed');
+        expect(get(syncStatus).failed_changes).toBe(0);
+
+        mockInvoke.mockResolvedValueOnce({
+            is_syncing: false,
+            last_sync_at: '2026-12-08T11:00:00Z',
+            pending_changes: 0,
+            failed_changes: 0,
+            last_error: null,
+        });
+        await discardFailedChanges();
+        expect(mockInvoke).toHaveBeenCalledWith('sync_discard_failed');
+
+        mockInvoke.mockResolvedValueOnce({
+            is_syncing: false,
+            last_sync_at: '2026-12-08T11:05:00Z',
+            pending_changes: 0,
+            failed_changes: 0,
+            last_error: null,
+        });
+        await forceFullSync();
+        expect(mockInvoke).toHaveBeenCalledWith('sync_force_full');
     });
 });
 

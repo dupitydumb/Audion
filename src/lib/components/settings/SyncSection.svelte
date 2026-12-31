@@ -1,70 +1,110 @@
 <script lang="ts">
-  import { formatDurationMs as formatTime } from "$lib/utils/format";
   import { _ } from "svelte-i18n";
-  import { IS_PLAYSTORE, syncStatus, isSyncing, triggerSync, isLoggedIn, isSupporter, isOnTrial, openUpgradeModal } from "$lib/stores/sync";
-  import { addToast } from "$lib/stores/toast";
+  import { readable } from "svelte/store";
+  import {
+    IS_PLAYSTORE,
+    syncStatus,
+    syncProgress,
+    nextRetryAt,
+    isSyncing,
+    triggerSync,
+    retryFailedChanges,
+    discardFailedChanges,
+    forceFullSync,
+    isLoggedIn,
+    isSupporter,
+    isOnTrial,
+    openUpgradeModal,
+    formatSyncError,
+    isLimitSyncError,
+  } from "$lib/stores/sync";
+  import { isOnline } from "$lib/stores/network";
+  import { appSettings } from "$lib/stores/settings";
   import { trackCount, playlists } from "$lib/stores/library";
-  import { slide } from "svelte/transition";
-  import { createEventDispatcher } from "svelte";
   import Icon from "$lib/components/Icon.svelte";
 
   export let open: boolean = false;
   $: void open;
-  const dispatch = createEventDispatcher();
 
-  let openingPortal = false;
+  // Keep relative timestamps and retry countdowns live while Settings is open.
+  const clock = readable(Date.now(), (set) => {
+    const id = setInterval(() => set(Date.now()), 5_000);
+    return () => clearInterval(id);
+  });
+
+  let discardingFailed = false;
 
   function handleUpgradeClick() {
     openUpgradeModal(isLimitError ? "limit" : $isOnTrial ? "trial" : "general");
   }
 
+  async function handleDiscardFailed() {
+    if (discardingFailed) return;
+    discardingFailed = true;
+    try {
+      await discardFailedChanges();
+    } finally {
+      discardingFailed = false;
+    }
+  }
+
   $: isUnlimitedTier = $isSupporter || $isOnTrial;
-  $: isLimitError = Boolean($syncStatus.last_error && /limit exceeded/i.test($syncStatus.last_error));
+  $: isLimitError = isLimitSyncError($syncStatus.last_error);
+  $: offlineMode = Boolean($appSettings.offlineMode);
+  $: isOffline = !$isOnline || offlineMode;
+  $: hasFailed = $syncStatus.failed_changes > 0;
   $: libraryProgress = isUnlimitedTier ? 100 : Math.min(($trackCount / 100) * 100, 100);
   $: playlistProgress = isUnlimitedTier ? 100 : Math.min(($playlists.length / 3) * 100, 100);
 
+  $: syncProgressDeterminate = $syncProgress.total > 0;
+  $: syncProgressPercent = syncProgressDeterminate
+    ? Math.min(100, Math.round(($syncProgress.current / $syncProgress.total) * 100))
+    : 0;
 
+  function formatCountdown(targetMs: number | null, nowMs: number): string {
+    if (!targetMs) return "";
+    const secs = Math.max(1, Math.ceil((targetMs - nowMs) / 1000));
+    if (secs < 60) return `${secs}s`;
+    const mins = Math.ceil(secs / 60);
+    return `${mins}m`;
+  }
 
-  function formatLastSynced(isoString: string | null): string {
-    if (!isoString) return $_('syncSection.notSyncedYet');
+  $: retryCountdown = formatCountdown($nextRetryAt, $clock);
+
+  $: cadenceLabel = (() => {
+    if (offlineMode) return $_("settings.syncOfflineMode", { default: "Offline mode" });
+    if (!$isOnline) return $_("syncStatus.offline", { default: "Offline" });
+    if (retryCountdown) {
+      return $_("settings.syncRetryingIn", {
+        values: { time: retryCountdown },
+        default: `Retrying in ${retryCountdown}`,
+      });
+    }
+    return $_("settings.syncRealtime", { default: "Real-time" });
+  })();
+
+  function formatLastSynced(isoString: string | null, nowMs: number): string {
+    if (!isoString) return $_("syncSection.notSyncedYet");
     try {
       const date = new Date(isoString);
-      const now = new Date();
-      const diffMs = now.getTime() - date.getTime();
+      const diffMs = nowMs - date.getTime();
+      if (isNaN(diffMs)) return $_("syncSection.notSyncedYet");
       const diffSec = Math.floor(diffMs / 1000);
       const diffMin = Math.floor(diffSec / 60);
       const diffHour = Math.floor(diffMin / 60);
-      if (diffSec < 60) return $_('syncStatus.justNow');
-      if (diffMin < 60) return $_('syncStatus.minutesAgo', { values: { minutes: diffMin } });
-      if (diffHour < 24) return $_('syncStatus.hoursAgo', { values: { hours: diffHour } });
+      if (diffSec < 60) return $_("syncStatus.justNow");
+      if (diffMin < 60) return $_("syncStatus.minutesAgo", { values: { minutes: diffMin } });
+      if (diffHour < 24) return $_("syncStatus.hoursAgo", { values: { hours: diffHour } });
       const day = String(date.getDate()).padStart(2, "0");
       const month = String(date.getMonth() + 1).padStart(2, "0");
       const year = date.getFullYear();
       return `${day}/${month}/${year}`;
-    } catch (e) {
-      console.error("Failed to format last sync date:", e);
+    } catch {
       return isoString;
     }
   }
 
-  const formatLastSyncedRelative = formatLastSynced;
-
-  function formatSyncError(error: string | null): string {
-    if (!error) return "";
-    try {
-      if (error.includes("{") && error.includes("}")) {
-        const jsonStart = error.indexOf("{");
-        const jsonEnd = error.lastIndexOf("}") + 1;
-        const jsonStr = error.substring(jsonStart, jsonEnd);
-        const parsed = JSON.parse(jsonStr);
-        if (parsed.details) return parsed.details;
-        if (parsed.error) return parsed.error;
-      }
-    } catch (e) {
-      console.warn("Failed to parse sync error JSON:", e);
-    }
-    return error.replace(/Request failed: \d+ [^—]+ — /, "");
-  }
+  $: lastSyncedLabel = formatLastSynced($syncStatus.last_sync_at, $clock);
 </script>
 
 <section class="settings-section" aria-labelledby="sync-heading">
@@ -80,18 +120,23 @@
             <span
               class="sync-status-dot"
               class:is-syncing={$isSyncing}
-              class:is-error={Boolean($syncStatus.last_error)}
-              class:is-pending={!$isSyncing && !$syncStatus.last_error && $syncStatus.pending_changes > 0}
+              class:is-offline={!$isSyncing && isOffline}
+              class:is-error={!$isSyncing && !isOffline && (Boolean($syncStatus.last_error) || hasFailed)}
+              class:is-pending={!$isSyncing && !isOffline && !$syncStatus.last_error && !hasFailed && $syncStatus.pending_changes > 0}
               aria-hidden="true"
             ></span>
             <h3 class="setting-title">{$_('settings.libraryStatus')}</h3>
-            <span class="sync-cadence-note">{$_('settings.autoEvery12h')}</span>
+            <span class="sync-cadence-note">{cadenceLabel}</span>
           </div>
-          <span class="setting-description sync-status-meta" aria-live="polite">
+          <span class="setting-description sync-status-meta" role="status">
             {#if $isSyncing}
-              {$_('settings.syncingTracks')}
+              {$syncProgress.message || $_('settings.syncingTracks')}
+            {:else if offlineMode}
+              {$_('syncStatus.offlineModeHint', { default: 'Offline mode is enabled. Turn it off in Settings to sync.' })}
+            {:else if !$isOnline}
+              {$_('syncStatus.offlineHint', { default: "You're offline. Changes will sync when you're back online." })}
             {:else}
-              {$_('settings.synced')} {formatLastSyncedRelative($syncStatus.last_sync_at)}
+              {$_('settings.synced')} {lastSyncedLabel}
               {#if $syncStatus.pending_changes > 0}
                 &middot; {$syncStatus.pending_changes} {$_('settings.pending')}
               {/if}
@@ -99,17 +144,48 @@
           </span>
         </div>
 
-        <button
-          type="button"
-          class="btn-outline-compact sync-trigger-btn"
-          on:click={() => triggerSync()}
-          disabled={$isSyncing}
-          aria-label={$_('settings.syncNow')}
-        >
-          <Icon name="refresh-cw" size={14} className={$isSyncing ? 'spin' : ''} />
-          <span>{$isSyncing ? $_('settings.syncing') : $_('settings.syncNow')}</span>
-        </button>
+        <div class="sync-actions-group">
+          <button
+            type="button"
+            class="btn-outline-compact sync-trigger-btn"
+            on:click={() => triggerSync()}
+            disabled={$isSyncing || isOffline}
+            aria-label={$_('settings.syncNow')}
+          >
+            <Icon name="refresh-cw" size={14} className={$isSyncing ? 'spin' : ''} />
+            <span>{$isSyncing ? $_('settings.syncing') : $_('settings.syncNow')}</span>
+          </button>
+
+          <button
+            type="button"
+            class="btn-outline-compact sync-resync-btn"
+            on:click={() => forceFullSync()}
+            disabled={$isSyncing || isOffline}
+            title={$_('settings.syncFullResync', { default: 'Full resync' })}
+          >
+            <span>{$_('settings.syncFullResync', { default: 'Full resync' })}</span>
+          </button>
+        </div>
       </div>
+
+      {#if $isSyncing}
+        <div class="sync-inline-progress">
+          {#if syncProgressDeterminate}
+            <progress
+              class="sync-inline-bar"
+              value={syncProgressPercent}
+              max="100"
+              aria-label={$syncProgress.message || $_('settings.syncingTracks')}
+            ></progress>
+            <span class="sync-inline-percent">{syncProgressPercent}%</span>
+          {:else}
+            <progress
+              class="sync-inline-bar"
+              aria-label={$syncProgress.message || $_('settings.syncingTracks')}
+            ></progress>
+          {/if}
+        </div>
+      {/if}
 
       <div class="divider"></div>
 
@@ -168,8 +244,43 @@
         </div>
       {/if}
 
+      {#if hasFailed}
+        <div class="sync-error-banner sync-failed-banner" role="alert">
+          <div class="error-content">
+            <Icon name="alert-circle" size="lg" className="error-icon" />
+            <div class="error-text">
+              <span class="error-message">
+                {$_('settings.syncFailedCount', {
+                  values: { count: $syncStatus.failed_changes },
+                  default: `${$syncStatus.failed_changes} changes could not be synced after multiple retries.`,
+                })}
+              </span>
+              <div class="error-actions failed-actions">
+                <button
+                  type="button"
+                  class="btn-outline-compact"
+                  disabled={$isSyncing || isOffline}
+                  on:click={() => retryFailedChanges()}
+                >
+                  <Icon name="refresh-cw" size={14} />
+                  <span>{$_('settings.syncRetryFailed', { default: 'Retry failed' })}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn-outline-compact danger-btn"
+                  disabled={$isSyncing || discardingFailed}
+                  on:click={handleDiscardFailed}
+                >
+                  <span>{$_('settings.syncDiscardFailed', { default: 'Discard' })}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      {/if}
+
       {#if $syncStatus.last_error}
-        <div class="sync-error-banner">
+        <div class="sync-error-banner" role="alert">
           <div class="error-content">
             <Icon name="alert-circle" size="lg" className="error-icon" />
             <div class="error-text">
@@ -189,7 +300,6 @@
                     <button
                       type="button"
                       class="btn-primary-compact sync-upgrade-btn"
-                      disabled={openingPortal}
                       on:click={handleUpgradeClick}
                     >
                       <Icon name="external-link" size={14} />
@@ -242,6 +352,10 @@
     animation: sync-dot-pulse 1.2s ease-in-out infinite;
   }
 
+  .sync-status-dot.is-offline {
+    background: var(--text-subdued);
+  }
+
   .sync-status-dot.is-pending {
     background: var(--accent-warning, #ffae42);
   }
@@ -265,11 +379,90 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .sync-trigger-btn {
+  .sync-actions-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .sync-trigger-btn,
+  .sync-resync-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
+  }
+
+  .sync-inline-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 10px;
+    width: 100%;
+  }
+
+  .sync-inline-bar {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0 solid;
+    overflow: clip;
+    container-type: inline-size;
+    flex: 1;
+    inline-size: 100%;
+    block-size: 4px;
+    --progress-bar-radius: 999px;
+    --progress-bar-indeterminate-size: 32%;
+    --progress-bar-indeterminate-animation-duration: 1.5s;
+    border-radius: var(--progress-bar-radius);
+    background: var(--surface-subtle-hover);
+  }
+
+  .sync-inline-bar:indeterminate {
+    --progress-bar-animation: var(
+      --progress-bar-indeterminate-animation,
+      sync-section-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+    );
+  }
+
+  .sync-inline-bar:dir(rtl) {
+    --progress-bar-indeterminate-animation: sync-section-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+  }
+
+  .sync-inline-bar::-webkit-progress-bar {
+    background: transparent;
+  }
+
+  .sync-inline-bar::-webkit-progress-value {
+    background: var(--accent-primary);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s ease;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  .sync-inline-bar::-moz-progress-bar {
+    background: var(--accent-primary);
+    border-radius: var(--progress-bar-radius);
+    transition: inline-size 0.3s ease;
+    animation: var(--progress-bar-animation, revert-rule);
+  }
+
+  @keyframes sync-section-indeterminate {
+    from, to {
+      inline-size: var(--progress-bar-indeterminate-size);
+      margin-right: auto;
+    }
+    from { translate: -100%; }
+    to { translate: 100cqi; }
+  }
+
+  .sync-inline-percent {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    min-width: 32px;
+    text-align: right;
   }
 
   .sync-stats-grid {
@@ -340,6 +533,23 @@
     margin-top: 10px;
   }
 
+  .failed-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .failed-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .danger-btn {
+    color: var(--accent-error, #f15e6c);
+  }
+
   .sync-upgrade-btn {
     display: inline-flex;
     align-items: center;
@@ -348,11 +558,6 @@
     cursor: pointer;
     padding: 8px 14px;
     font-size: 0.8125rem;
-  }
-
-  .sync-upgrade-btn:disabled {
-    opacity: 0.65;
-    cursor: wait;
   }
 
   :global(html.layout-mobile) .sync-upgrade-btn {
@@ -366,7 +571,14 @@
     align-items: stretch;
   }
 
-  :global(html.layout-mobile) .sync-trigger-btn {
+  :global(html.layout-mobile) .sync-actions-group {
+    width: 100%;
+    flex-direction: column;
+  }
+
+  :global(html.layout-mobile) .sync-trigger-btn,
+  :global(html.layout-mobile) .sync-resync-btn,
+  :global(html.layout-mobile) .failed-actions button {
     width: 100%;
     min-height: 44px;
     justify-content: center;
@@ -375,6 +587,16 @@
   @media (max-width: 340px) {
     .sync-stats-grid {
       grid-template-columns: 1fr;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sync-status-dot.is-syncing {
+      animation: none;
+    }
+
+    .sync-inline-bar {
+      --progress-bar-indeterminate-animation-duration: 10s;
     }
   }
 </style>

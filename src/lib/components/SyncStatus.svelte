@@ -2,21 +2,26 @@
     import {
         syncStatus,
         syncProgress,
+        nextRetryAt,
         isLoggedIn,
         isSupporter,
         isSyncing,
         triggerSync,
+        retryFailedChanges,
         showLoginModal,
         openUpgradeModal,
         customServerStatus,
+        formatSyncError,
+        isLimitSyncError,
     } from "$lib/stores/sync";
-        import { isOnline } from "$lib/stores/network";
+    import { isOnline } from "$lib/stores/network";
+    import { appSettings } from "$lib/stores/settings";
     import { addToast } from "$lib/stores/toast";
     import Icon from "$lib/components/Icon.svelte";
     import { _, locale } from "svelte-i18n";
-    import { readable } from "svelte/store";
+    import { readable, get } from "svelte/store";
 
-    /** Icon pixel size. Sidebar uses 16, mobile top bars pass 20–22. */
+    /** Icon pixel size. Sidebar uses 16, mobile top bars pass 20-22. */
     export let size = 16;
     /**
      * "sidebar" is the compact header chip; "mobile" matches the 40px touch
@@ -24,41 +29,72 @@
      */
     export let variant: "sidebar" | "mobile" = "sidebar";
 
-    // Relative labels ("2m ago") must age even when no status event arrives.
+    // Relative labels ("2m ago") and retry countdowns age even when no status event arrives.
     const clock = readable(Date.now(), (set) => {
-        const id = setInterval(() => set(Date.now()), 30_000);
+        const id = setInterval(() => set(Date.now()), 5_000);
         return () => clearInterval(id);
     });
 
-    $: offline = $isLoggedIn && !$isOnline;
+    $: offlineMode = $isLoggedIn && Boolean($appSettings.offlineMode);
+    $: offline = $isLoggedIn && (!$isOnline || offlineMode);
+    $: hasFailed = $syncStatus.failed_changes > 0;
+    $: hasError = Boolean($syncStatus.last_error) || hasFailed;
+
+    function formatCountdown(targetMs: number | null, nowMs: number): string {
+        if (!targetMs) return "";
+        const secs = Math.max(1, Math.ceil((targetMs - nowMs) / 1000));
+        if (secs < 60) return `${secs}s`;
+        const mins = Math.ceil(secs / 60);
+        return `${mins}m`;
+    }
 
     async function handleClick() {
         if (!$isLoggedIn) {
             showLoginModal.set(true);
             return;
         }
-        if (!$isOnline) {
+        if (offlineMode) {
             addToast(
-                $_("syncStatus.offlineHint", {
-                    default: "You're offline — changes will sync when you're back online.",
+                $_("syncStatus.offlineModeHint", {
+                    default: "Offline mode is enabled. Turn it off in Settings to sync.",
                 }),
                 "info",
             );
             return;
         }
-        if ($syncStatus.last_error) {
-            const isLimitError = /limit exceeded/i.test($syncStatus.last_error);
-            if (isLimitError && !$isSupporter && !$customServerStatus.connected) {
+        if (!$isOnline) {
+            addToast(
+                $_("syncStatus.offlineHint", {
+                    default: "You're offline. Changes will sync when you're back online.",
+                }),
+                "info",
+            );
+            return;
+        }
+        if ($isSyncing) {
+            return;
+        }
+        if ($syncStatus.last_error && isLimitSyncError($syncStatus.last_error)) {
+            if (!$isSupporter && !$customServerStatus.connected) {
                 openUpgradeModal("limit");
                 return;
             }
+        }
+
+        if (hasFailed) {
+            await retryFailedChanges();
+        } else {
+            await triggerSync();
+        }
+
+        const latestError = get(syncStatus).last_error;
+        if (latestError) {
             addToast(
-                formatSyncError($syncStatus.last_error) ||
+                formatSyncError(latestError) ||
                     $_("syncStatus.syncError", { default: "Sync failed" }),
                 "error",
             );
         }
-        triggerSync();
     }
 
     // Format the last sync time as relative (e.g., "2m ago")
@@ -88,24 +124,9 @@
         }).format(date);
     }
 
-    function formatSyncError(error: string | null): string {
-        if (!error) return "";
-        try {
-            if (error.includes("{") && error.includes("}")) {
-                const jsonStart = error.indexOf("{");
-                const jsonEnd = error.lastIndexOf("}") + 1;
-                const jsonStr = error.substring(jsonStart, jsonEnd);
-                const parsed = JSON.parse(jsonStr);
-                if (parsed.details) return parsed.details;
-                if (parsed.error) return parsed.error;
-            }
-        } catch (e) { /* ignore */ }
-        return error.replace(/Request failed: \d+ [^—]+ — /, "");
-    }
-
     $: progressPercent =
         $syncProgress.total > 0
-            ? Math.round(($syncProgress.current / $syncProgress.total) * 100)
+            ? Math.min(100, Math.round(($syncProgress.current / $syncProgress.total) * 100))
             : 0;
 
     $: lastSyncLabel = formatLastSync($syncStatus.last_sync_at, $locale, $_, $clock);
@@ -117,11 +138,32 @@
               })
             : "";
 
-    $: pendingLabel = $syncStatus.pending_changes > 99 ? "99+" : String($syncStatus.pending_changes);
+    $: failedText =
+        $syncStatus.failed_changes > 0
+            ? $_("syncStatus.failedCount", {
+                  values: { count: $syncStatus.failed_changes },
+                  default: `${$syncStatus.failed_changes} failed`,
+              })
+            : "";
+
+    $: retryCountdown = formatCountdown($nextRetryAt, $clock);
+
+    $: badgeCount = hasFailed ? $syncStatus.failed_changes : $syncStatus.pending_changes;
+    $: badgeLabel = badgeCount > 99 ? "99+" : String(badgeCount);
 
     $: statusTitle = (() => {
         if (!$isLoggedIn) {
             return $_("syncStatus.signInToSync");
+        }
+        if (offlineMode) {
+            const parts = [
+                $_("syncStatus.offlineMode", { default: "Offline mode" }),
+                $_("syncStatus.offlineModeHint", {
+                    default: "Offline mode is enabled. Turn it off in Settings to sync.",
+                }),
+            ];
+            if (pendingText) parts.push(pendingText);
+            return parts.join(" • ");
         }
         if (offline) {
             const parts = [
@@ -140,7 +182,16 @@
             $_("syncStatus.lastSynced", { values: { time: lastSyncLabel } }),
         ];
         if (pendingText) parts.push(pendingText);
+        if (failedText) parts.push(failedText);
         if ($syncStatus.last_error) parts.push(formatSyncError($syncStatus.last_error));
+        if (retryCountdown) {
+            parts.push(
+                $_("syncStatus.retryingIn", {
+                    values: { time: retryCountdown },
+                    default: `Retrying in ${retryCountdown}`,
+                }),
+            );
+        }
         return parts.join(" • ");
     })();
 </script>
@@ -152,19 +203,20 @@
     class:logged-in={$isLoggedIn}
     class:syncing={$isSyncing}
     class:offline
-    class:has-error={!!$syncStatus.last_error}
+    class:has-error={hasError}
     on:click={handleClick}
     title={statusTitle}
     aria-label={statusTitle}
+    aria-busy={$isSyncing}
 >
     {#if !$isLoggedIn}
         <!-- Cloud off icon (not logged in) -->
         <Icon name="cloud-off" size={size} className="icon cloud-off" />
     {:else if offline}
-        <!-- Logged in but the device has no connection -->
+        <!-- Logged in but offline or in offline mode -->
         <Icon name="cloud-off" size={size} className="icon offline" />
         {#if $syncStatus.pending_changes > 0}
-            <span class="badge">{pendingLabel}</span>
+            <span class="badge">{badgeLabel}</span>
         {/if}
     {:else if $isSyncing}
         <!-- Spinning sync icon + progress text -->
@@ -178,16 +230,16 @@
                 {/if}
             </span>
         {/if}
-    {:else if $syncStatus.last_error}
-        <!-- Error icon, with pending count when changes are queued behind it -->
+    {:else if hasError}
+        <!-- Error icon, with failed/pending count badge when changes are queued -->
         <Icon name="alert-circle" size={size} className="icon error" />
-        {#if $syncStatus.pending_changes > 0}
-            <span class="badge error-badge">{pendingLabel}</span>
+        {#if badgeCount > 0}
+            <span class="badge error-badge">{badgeLabel}</span>
         {/if}
     {:else if $syncStatus.pending_changes > 0}
-        <!-- Pending changes dot -->
+        <!-- Pending changes indicator -->
         <Icon name="sync" size={size} className="icon pending" />
-        <span class="badge">{pendingLabel}</span>
+        <span class="badge">{badgeLabel}</span>
     {:else}
         <!-- Synced (check) icon -->
         <Icon name="check-circle" size={size} className="icon synced" />
@@ -221,14 +273,14 @@
     }
 
     .sync-status.mobile {
-        width: 40px;
-        height: 40px;
+        min-width: 44px;
+        min-height: 44px;
         padding: 8px;
         border-radius: var(--radius-full, 9999px);
     }
 
     .sync-status :global(.icon) {
-        width: 15px; /* Slightly smaller for elegance */
+        width: 15px;
         height: 15px;
         color: var(--text-subdued);
         transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
@@ -265,18 +317,13 @@
     }
 
     .sync-status :global(.spinning) {
-        animation: spin 1s linear infinite, glow-pulse 2s ease-in-out infinite;
+        animation: spin 1s linear infinite;
         color: var(--accent-primary) !important;
     }
 
     @keyframes spin {
         from { transform: rotate(0deg); }
         to { transform: rotate(360deg); }
-    }
-
-    @keyframes glow-pulse {
-        0%, 100% { filter: drop-shadow(0 0 1px var(--accent-primary)); opacity: 0.8; }
-        50% { filter: drop-shadow(0 0 4px var(--accent-primary)); opacity: 1; }
     }
 
     .badge {
@@ -299,8 +346,8 @@
     }
 
     .sync-status.mobile .badge {
-        top: 1px;
-        right: 1px;
+        top: 2px;
+        right: 2px;
     }
 
     .badge.error-badge {

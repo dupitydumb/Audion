@@ -402,6 +402,7 @@ pub async fn sync_trigger(
             is_syncing: false,
             last_sync_at: Some(chrono::Utc::now().to_rfc3339()),
             pending_changes: 0,
+            failed_changes: 0,
             last_error: None,
         });
     }
@@ -435,10 +436,85 @@ pub async fn sync_get_status(
             is_syncing: false,
             last_sync_at: Some(chrono::Utc::now().to_rfc3339()),
             pending_changes: 0,
+            failed_changes: 0,
             last_error: None,
         });
     }
     sync::get_sync_status(&db, &sync_state)
+}
+
+/// Reset failed sync queue items (`retry_count >= MAX_RETRY_COUNT`) and immediately run sync.
+#[tauri::command]
+pub async fn sync_retry_failed(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<sync::SyncStatus, String> {
+    let auth_state = auth::get_auth_state(&db)?;
+    if !auth_state.is_logged_in {
+        return Err("Not logged in".to_string());
+    }
+
+    {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let reset_count =
+            crate::db::queries::reset_failed_sync_queue_entries(&conn, sync::MAX_RETRY_COUNT)
+                .map_err(|e| e.to_string())?;
+        tracing::info!("Reset {} failed sync queue items for retry", reset_count);
+    }
+
+    sync_trigger(db, sync_state).await
+}
+
+/// Permanently discard sync queue items that exhausted all retries.
+#[tauri::command]
+pub async fn sync_discard_failed(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<sync::SyncStatus, String> {
+    {
+        let conn = db.conn.lock().map_err(|e| e.to_string())?;
+        let discarded =
+            crate::db::queries::discard_failed_sync_queue_entries(&conn, sync::MAX_RETRY_COUNT)
+                .map_err(|e| e.to_string())?;
+        tracing::info!("Discarded {} permanently failed sync queue items", discarded);
+    }
+
+    let status = sync::get_sync_status(&db, &sync_state)?;
+    sync::emit_sync_status(&sync_state, &status);
+    Ok(status)
+}
+
+/// Force a full resync from the server (pulling full snapshot + pushing any unmapped local items
+/// and draining pending delta queue changes).
+#[tauri::command]
+pub async fn sync_force_full(
+    db: State<'_, Database>,
+    sync_state: State<'_, SyncState>,
+) -> Result<sync::SyncStatus, String> {
+    let auth_state = auth::get_auth_state(&db)?;
+    if !auth_state.is_logged_in {
+        return Err("Not logged in".to_string());
+    }
+
+    let mode = *sync_state.provider_mode.lock().unwrap();
+    if mode == crate::sync::provider::ProviderMode::Server {
+        return Ok(sync::SyncStatus {
+            is_syncing: false,
+            last_sync_at: Some(chrono::Utc::now().to_rfc3339()),
+            pending_changes: 0,
+            failed_changes: 0,
+            last_error: None,
+        });
+    }
+
+    // Best-effort cleanup of any exact duplicate playlists on the server before pulling full state
+    sync::deduplicate_server_playlists(&db, &sync_state).await;
+
+    let mut status = sync::perform_full_sync(&db, &sync_state).await?;
+    if status.pending_changes > 0 {
+        status = sync::perform_sync(&db, &sync_state).await?;
+    }
+    Ok(status)
 }
 
 /// Get the server URL for OAuth login (so frontend knows where to open browser).

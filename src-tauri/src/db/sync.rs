@@ -20,7 +20,9 @@ pub fn enqueue_sync_change(
          VALUES (?1, ?2, ?3, ?4)",
         params![entity_type, entity_id, operation, payload],
     )?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    crate::sync::schedule_status_emit();
+    Ok(id)
 }
 
 /// Get all pending sync queue entries, ordered by id.
@@ -59,6 +61,31 @@ pub fn get_pending_sync_queue_count(conn: &Connection, max_retry_count: i32) -> 
         "SELECT COUNT(*) FROM sync_queue WHERE retry_count < ?1",
         params![max_retry_count],
         |row| row.get(0),
+    )
+}
+
+/// Get the count of exhausted sync queue entries that hit or exceeded the max retry limit.
+pub fn get_failed_sync_queue_count(conn: &Connection, max_retry_count: i32) -> Result<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sync_queue WHERE retry_count >= ?1",
+        params![max_retry_count],
+        |row| row.get(0),
+    )
+}
+
+/// Reset retry_count to 0 for exhausted sync queue entries so they can be retried.
+pub fn reset_failed_sync_queue_entries(conn: &Connection, max_retry_count: i32) -> Result<usize> {
+    conn.execute(
+        "UPDATE sync_queue SET retry_count = 0 WHERE retry_count >= ?1",
+        params![max_retry_count],
+    )
+}
+
+/// Permanently discard exhausted sync queue entries that hit or exceeded the max retry limit.
+pub fn discard_failed_sync_queue_entries(conn: &Connection, max_retry_count: i32) -> Result<usize> {
+    conn.execute(
+        "DELETE FROM sync_queue WHERE retry_count >= ?1",
+        params![max_retry_count],
     )
 }
 
@@ -174,6 +201,29 @@ pub fn find_playlist_by_server_id(conn: &Connection, server_id: &str) -> Result<
     conn.query_row(
         "SELECT id FROM playlists WHERE server_id = ?1",
         params![server_id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+/// Find an active, non-Subsonic local playlist that has no `server_id` yet and matches by name
+/// (trimmed, case-insensitive). Used during sync to adopt an existing local playlist instead of
+/// creating a duplicate.
+pub fn find_unmapped_playlist_by_name(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    conn.query_row(
+        "SELECT p.id
+         FROM playlists p
+         WHERE p.server_id IS NULL
+           AND COALESCE(p.deleted, 0) = 0
+           AND LOWER(TRIM(p.name)) = LOWER(TRIM(?1))
+           AND NOT EXISTS (
+               SELECT 1 FROM sync_id_map m
+               WHERE m.entity_type = 'subsonic_playlist'
+                 AND m.local_id = CAST(p.id AS TEXT)
+           )
+         ORDER BY p.id ASC
+         LIMIT 1",
+        params![name],
         |row| row.get(0),
     )
     .optional()

@@ -397,6 +397,9 @@ impl LibraryProvider for LocalProvider {
             let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
             let deleted = queries::delete_track(&conn, track_id).map_err(|e| e.to_string())?;
             let _ = queries::cleanup_empty_albums(&conn);
+            if deleted {
+                let _ = queries::enqueue_track_sync_change(&conn, &track, "delete");
+            }
             deleted
         };
 

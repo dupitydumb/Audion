@@ -1,55 +1,106 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { syncProgress, isSyncing } from "$lib/stores/sync";
     import { fade, fly } from "svelte/transition";
     import { isMobile } from "$lib/stores/mobile";
     import { _ } from "svelte-i18n";
     import Icon from "$lib/components/Icon.svelte";
 
-    $: visible = $isSyncing && $syncProgress.phase !== "";
-    $: progressPercent =
-        $syncProgress.total > 0
-            ? Math.round(($syncProgress.current / $syncProgress.total) * 100)
-            : 0;
+    // Delay showing the floating card slightly so quick (<250ms) delta syncs don't flicker.
+    const SHOW_DELAY_MS = 250;
+    let delayedVisible = false;
+    let showTimer: ReturnType<typeof setTimeout> | null = null;
 
-    function getPhaseLabel(phase: string) {
-        switch (phase) {
-            case "push":
-                return $_('syncOverlay.pushing');
-            case "pull":
-                return $_('syncOverlay.pulling');
-            case "sync":
-                return $_('syncOverlay.synchronizing');
-            case "auth":
-                return $_('syncOverlay.authenticating');
-            default:
-                return $_('syncOverlay.cloudSyncing');
+    $: shouldShow = $isSyncing && $syncProgress.phase !== "";
+    $: {
+        if (shouldShow) {
+            if (!delayedVisible && !showTimer) {
+                showTimer = setTimeout(() => {
+                    showTimer = null;
+                    delayedVisible = true;
+                }, SHOW_DELAY_MS);
+            }
+        } else {
+            if (showTimer) {
+                clearTimeout(showTimer);
+                showTimer = null;
+            }
+            delayedVisible = false;
         }
     }
+
+    onDestroy(() => {
+        if (showTimer) {
+            clearTimeout(showTimer);
+            showTimer = null;
+        }
+    });
+
+    $: isDeterminate = $syncProgress.total > 0;
+    $: progressPercent = isDeterminate
+        ? Math.min(100, Math.round(($syncProgress.current / $syncProgress.total) * 100))
+        : 0;
+
+    function getPhaseLabel(phase: string): string {
+        switch (phase) {
+            case "push":
+                return $_("syncOverlay.pushing");
+            case "pull":
+                return $_("syncOverlay.pulling");
+            case "sync":
+                return $_("syncOverlay.synchronizing");
+            case "history":
+                return $_("syncOverlay.history", { default: "Syncing listening history..." });
+            case "auth":
+                return $_("syncOverlay.authenticating");
+            case "done":
+                return $_("syncOverlay.complete", { default: "Sync complete" });
+            default:
+                return $_("syncOverlay.cloudSyncing");
+        }
+    }
+
+    $: phaseLabel = getPhaseLabel($syncProgress.phase);
+    $: detailMessage = $syncProgress.message && $syncProgress.message !== phaseLabel
+        ? $syncProgress.message
+        : "";
 </script>
 
-{#if visible}
+{#if delayedVisible && shouldShow}
     <div
         class="sync-toast"
         class:mobile={$isMobile}
-        in:fly={{ y: 20, duration: 400 }}
-        out:fade={{ duration: 200 }}
+        role="status"
+        in:fly={{ y: 20, duration: 250 }}
+        out:fade={{ duration: 180 }}
     >
         <div class="sync-card">
             <div class="sync-main">
-                <div class="loader">
-                    <Icon name="loader" size={24} />
+                <div class="loader" aria-hidden="true">
+                    <Icon name="loader" size={22} />
                 </div>
-                
+
                 <div class="content">
-                    <span class="label">{getPhaseLabel($syncProgress.phase)}</span>
-                    {#if $syncProgress.total > 0}
-                        <div class="progress-wrapper">
-                            <div class="progress-bar">
-                                <div class="fill" style="width: {progressPercent}%"></div>
-                            </div>
-                            <span class="percent">{progressPercent}%</span>
-                        </div>
+                    <span class="label">{phaseLabel}</span>
+                    {#if detailMessage}
+                        <span class="detail">{detailMessage}</span>
                     {/if}
+                    <div class="progress-wrapper">
+                        {#if isDeterminate}
+                            <progress
+                                class="sync-progress-bar"
+                                value={progressPercent}
+                                max="100"
+                                aria-label={phaseLabel}
+                            ></progress>
+                            <span class="percent">{progressPercent}%</span>
+                        {:else}
+                            <progress
+                                class="sync-progress-bar"
+                                aria-label={phaseLabel}
+                            ></progress>
+                        {/if}
+                    </div>
                 </div>
             </div>
         </div>
@@ -72,15 +123,15 @@
     }
 
     .sync-card {
-        background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-        backdrop-filter: blur(16px);
-        -webkit-backdrop-filter: blur(16px);
+        background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
         border: 1px solid var(--border-subtle);
         border-radius: var(--radius-lg, 12px);
         padding: 12px 16px;
         box-shadow: var(--shadow-lg);
-        min-width: 240px;
-        max-width: 320px;
+        min-width: 248px;
+        max-width: 340px;
         pointer-events: auto;
     }
 
@@ -91,15 +142,18 @@
     .sync-main {
         display: flex;
         align-items: center;
-        gap: 16px;
+        gap: 14px;
     }
 
     .loader {
-        width: 24px;
-        height: 24px;
+        width: 22px;
+        height: 22px;
         color: var(--accent-primary);
         animation: spin 1s linear infinite;
         flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
     }
 
     @keyframes spin {
@@ -109,6 +163,7 @@
 
     .content {
         flex: 1;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         gap: 4px;
@@ -121,26 +176,74 @@
         letter-spacing: -0.01em;
     }
 
+    .detail {
+        font-size: 0.75rem;
+        color: var(--text-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
     .progress-wrapper {
         display: flex;
         align-items: center;
         gap: 10px;
+        margin-top: 2px;
     }
 
-    .progress-bar {
+    /* Native <progress> with custom determinate + indeterminate track/fill styling */
+    .sync-progress-bar {
+        appearance: none;
+        -webkit-appearance: none;
+        border: 0 solid;
+        overflow: clip;
+        container-type: inline-size;
         flex: 1;
-        height: 4px;
+        inline-size: 100%;
+        block-size: 4px;
+        --progress-bar-radius: 999px;
+        --progress-bar-indeterminate-size: 32%;
+        --progress-bar-indeterminate-animation-duration: 1.5s;
+        border-radius: var(--progress-bar-radius);
         background: var(--surface-subtle-hover);
-        border-radius: 2px;
-        overflow: hidden;
     }
 
-    .fill {
-        height: 100%;
+    .sync-progress-bar:indeterminate {
+        --progress-bar-animation: var(
+            --progress-bar-indeterminate-animation,
+            sync-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+        );
+    }
+
+    .sync-progress-bar:dir(rtl) {
+        --progress-bar-indeterminate-animation: sync-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+    }
+
+    .sync-progress-bar::-webkit-progress-bar {
+        background: transparent;
+    }
+
+    .sync-progress-bar::-webkit-progress-value {
         background: var(--accent-primary);
-        border-radius: 2px;
-        transition: width 0.4s var(--ease-apple-sheet, cubic-bezier(0.32, 0.72, 0, 1));
-        box-shadow: 0 0 8px var(--accent-subtle);
+        border-radius: var(--progress-bar-radius);
+        transition: inline-size 0.3s ease;
+        animation: var(--progress-bar-animation, revert-rule);
+    }
+
+    .sync-progress-bar::-moz-progress-bar {
+        background: var(--accent-primary);
+        border-radius: var(--progress-bar-radius);
+        transition: inline-size 0.3s ease;
+        animation: var(--progress-bar-animation, revert-rule);
+    }
+
+    @keyframes sync-progress-indeterminate {
+        from, to {
+            inline-size: var(--progress-bar-indeterminate-size);
+            margin-right: auto;
+        }
+        from { translate: -100%; }
+        to { translate: 100cqi; }
     }
 
     .percent {
@@ -150,5 +253,15 @@
         font-variant-numeric: tabular-nums;
         min-width: 32px;
         text-align: right;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .loader {
+            animation: none;
+        }
+
+        .sync-progress-bar {
+            --progress-bar-indeterminate-animation-duration: 10s;
+        }
     }
 </style>

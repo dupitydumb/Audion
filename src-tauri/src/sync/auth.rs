@@ -13,7 +13,10 @@ use std::sync::OnceLock;
 use tokio::time::sleep;
 
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
+static SSE_HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 static REFRESH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+const TRANSIENT_MAX_ATTEMPTS: u32 = 3;
 
 fn refresh_lock() -> &'static tokio::sync::Mutex<()> {
     REFRESH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
@@ -36,12 +39,68 @@ pub(crate) fn http_client() -> Result<Client, String> {
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-    // Try to set the global client. If another thread already set it, 
+    // Try to set the global client. If another thread already set it,
     // set() returns an error and we just use the existing one.
     match HTTP_CLIENT.set(client.clone()) {
         Ok(_) => Ok(client),
         Err(_) => Ok(HTTP_CLIENT.get().unwrap().clone()),
     }
+}
+
+/// Dedicated HTTP client for long-lived Server-Sent Events streams.
+/// Intentionally omits `.timeout(...)` because reqwest's request timeout bounds
+/// the entire streaming body lifetime and would kill idle SSE streams every 30s.
+pub(crate) fn sse_http_client() -> Result<Client, String> {
+    if let Some(client) = SSE_HTTP_CLIENT.get() {
+        return Ok(client.clone());
+    }
+
+    let client = Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .tcp_keepalive(Duration::from_secs(30))
+        .pool_max_idle_per_host(2)
+        .build()
+        .map_err(|e| format!("Failed to build SSE HTTP client: {}", e))?;
+
+    match SSE_HTTP_CLIENT.set(client.clone()) {
+        Ok(_) => Ok(client),
+        Err(_) => Ok(SSE_HTTP_CLIENT.get().unwrap().clone()),
+    }
+}
+
+fn is_retryable_status(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status.as_u16(),
+        429 | 500 | 502 | 503 | 504 | 520..=524
+    )
+}
+
+fn parse_retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    let raw = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let secs = raw.parse::<u64>().ok()?;
+    Some(secs.clamp(1, 30))
+}
+
+pub(crate) fn jitter_ms(max_jitter_ms: u64) -> u64 {
+    if max_jitter_ms == 0 {
+        return 0;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    nanos % (max_jitter_ms + 1)
+}
+
+fn transient_backoff_duration(attempt: u32, retry_after_secs: Option<u64>) -> Duration {
+    if let Some(secs) = retry_after_secs {
+        return Duration::from_secs(secs) + Duration::from_millis(jitter_ms(250));
+    }
+    let shift = attempt.saturating_sub(1).min(4);
+    let base_ms = 500u64.saturating_mul(1u64 << shift);
+    let spread = (base_ms / 5).max(1);
+    let offset = jitter_ms(spread * 2);
+    Duration::from_millis(base_ms.saturating_sub(spread).saturating_add(offset))
 }
 
 fn format_reqwest_error(context: &str, url: &str, e: &reqwest::Error) -> String {
@@ -788,32 +847,22 @@ async fn read_json_response_body(
     Ok(text)
 }
 
-/// Make an authenticated request, auto-refreshing the token on 401.
-/// Returns the response body as a string.
-pub async fn authenticated_request(
-    db: &Database,
-    server_url: &str,
+fn build_authed_request(
+    client: &Client,
     method: &str,
-    path: &str,
+    url: &str,
+    token: &str,
     body: Option<&str>,
-) -> Result<String, String> {
-    let client = http_client()?;
-
-    // First attempt with current access token
-    let access_token = get_access_token(db)?.ok_or_else(|| "Not logged in".to_string())?;
-
-    let trimmed_server_url = server_url.trim_end_matches('/');
-    let url = format!("{}{}", trimmed_server_url, path);
-
+) -> Result<reqwest::RequestBuilder, String> {
     let mut request = match method {
-        "GET" => client.get(&url),
-        "POST" => client.post(&url),
-        "DELETE" => client.delete(&url),
-        "PUT" => client.put(&url),
+        "GET" => client.get(url),
+        "POST" => client.post(url),
+        "DELETE" => client.delete(url),
+        "PUT" => client.put(url),
         _ => return Err(format!("Unsupported HTTP method: {}", method)),
     };
 
-    request = request.header("Authorization", format!("Bearer {}", access_token));
+    request = request.header("Authorization", format!("Bearer {}", token));
 
     if let Some(body) = body {
         request = request
@@ -821,71 +870,168 @@ pub async fn authenticated_request(
             .body(body.to_string());
     }
 
-    tracing::debug!("[Sync] Request {} {}", method, url);
-    let resp = request
-        .send()
-        .await
-        .map_err(|e| format_reqwest_error("Request failed", &url, &e))?;
+    Ok(request)
+}
 
-    let status = resp.status();
-    tracing::debug!("[Sync] Response status: {}", status);
+/// Make an authenticated request, auto-refreshing the token on 401.
+/// GET requests automatically retry transient network/429/5xx failures; use
+/// `authenticated_request_idempotent` for idempotent POST/PUT requests (e.g. `/sync/push`
+/// with an `idempotencyKey`).
+pub async fn authenticated_request(
+    db: &Database,
+    server_url: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<String, String> {
+    let retry_transient = matches!(method, "GET");
+    authenticated_request_inner(db, server_url, method, path, body, retry_transient).await
+}
 
-    // If 401, try refreshing the token and retry once
-    if resp.status().as_u16() == 401 {
-        tracing::info!("Access token expired, attempting refresh");
-        let new_token =
-            refresh_access_token_with_hint(db, trimmed_server_url, Some(&access_token)).await?;
+/// Make an authenticated request that is safe to retry on transient network, 429, or 5xx errors
+/// (for example `POST /sync/push` carrying an idempotency key or an empty pull-only batch).
+pub async fn authenticated_request_idempotent(
+    db: &Database,
+    server_url: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+) -> Result<String, String> {
+    authenticated_request_inner(db, server_url, method, path, body, true).await
+}
 
-        let mut retry_request = match method {
-            "GET" => client.get(&url),
-            "POST" => client.post(&url),
-            "DELETE" => client.delete(&url),
-            "PUT" => client.put(&url),
-            _ => return Err(format!("Unsupported HTTP method: {}", method)),
+async fn authenticated_request_inner(
+    db: &Database,
+    server_url: &str,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    retry_transient: bool,
+) -> Result<String, String> {
+    let client = http_client()?;
+    let trimmed_server_url = server_url.trim_end_matches('/');
+    let url = format!("{}{}", trimmed_server_url, path);
+
+    let max_attempts = if retry_transient { TRANSIENT_MAX_ATTEMPTS } else { 1 };
+    let mut refreshed_token_once = false;
+
+    for attempt in 1..=max_attempts {
+        let access_token = get_access_token(db)?.ok_or_else(|| "Not logged in".to_string())?;
+        let request = build_authed_request(&client, method, &url, &access_token, body)?;
+
+        tracing::debug!("[Sync] Request {} {} (attempt {}/{})", method, url, attempt, max_attempts);
+        let resp = match request.send().await {
+            Ok(resp) => resp,
+            Err(e) => {
+                let err_msg = format_reqwest_error("Request failed", &url, &e);
+                if retry_transient && attempt < max_attempts {
+                    let delay = transient_backoff_duration(attempt, None);
+                    tracing::warn!(
+                        "{} (attempt {}/{}) — retrying in {:?}",
+                        err_msg,
+                        attempt,
+                        max_attempts,
+                        delay
+                    );
+                    sleep(delay).await;
+                    continue;
+                }
+                return Err(err_msg);
+            }
         };
 
-        retry_request = retry_request.header("Authorization", format!("Bearer {}", new_token));
+        let status = resp.status();
+        tracing::debug!("[Sync] Response status: {}", status);
 
-        if let Some(body) = body {
-            retry_request = retry_request
-                .header("Content-Type", "application/json")
-                .body(body.to_string());
-        }
+        // If 401, refresh the token once and retry
+        if status.as_u16() == 401 && !refreshed_token_once {
+            refreshed_token_once = true;
+            tracing::info!("Access token expired, attempting refresh");
+            let new_token =
+                refresh_access_token_with_hint(db, trimmed_server_url, Some(&access_token)).await?;
 
-        let retry_resp = retry_request
-            .send()
-            .await
-            .map_err(|e| format_reqwest_error("Retry request failed", &url, &e))?;
+            let retry_request = build_authed_request(&client, method, &url, &new_token, body)?;
+            let retry_resp = match retry_request.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    let err_msg = format_reqwest_error("Retry request failed", &url, &e);
+                    if retry_transient && attempt < max_attempts {
+                        let delay = transient_backoff_duration(attempt, None);
+                        tracing::warn!(
+                            "{} after token refresh (attempt {}/{}) — retrying in {:?}",
+                            err_msg,
+                            attempt,
+                            max_attempts,
+                            delay
+                        );
+                        sleep(delay).await;
+                        continue;
+                    }
+                    return Err(err_msg);
+                }
+            };
 
-        if !retry_resp.status().is_success() {
-            let status = retry_resp.status();
-            let body = retry_resp.text().await.unwrap_or_default();
+            let retry_status = retry_resp.status();
+            if retry_status.is_success() {
+                return read_json_response_body(retry_resp, method, &url).await;
+            }
+
+            if retry_transient && attempt < max_attempts && is_retryable_status(retry_status) {
+                let retry_after = parse_retry_after_secs(retry_resp.headers());
+                let delay = transient_backoff_duration(attempt, retry_after);
+                tracing::warn!(
+                    "Sync request returned {} after token refresh (attempt {}/{}) — retrying in {:?}",
+                    retry_status,
+                    attempt,
+                    max_attempts,
+                    delay
+                );
+                sleep(delay).await;
+                continue;
+            }
+
+            let resp_body = retry_resp.text().await.unwrap_or_default();
             tracing::error!(
                 "Sync request failed even after token refresh! Status: {} — Body: {}",
-                status,
-                preview_body(&body)
+                retry_status,
+                preview_body(&resp_body)
             );
             return Err(format!(
                 "Request failed after token refresh: {} — {}",
-                status,
-                preview_body(&body)
+                retry_status,
+                preview_body(&resp_body)
             ));
         }
 
-        return read_json_response_body(retry_resp, method, &url).await;
-    }
+        if status.is_success() {
+            return read_json_response_body(resp, method, &url).await;
+        }
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
+        if retry_transient && attempt < max_attempts && is_retryable_status(status) {
+            let retry_after = parse_retry_after_secs(resp.headers());
+            let delay = transient_backoff_duration(attempt, retry_after);
+            tracing::warn!(
+                "Transient sync HTTP {} for {} {} (attempt {}/{}) — retrying in {:?}",
+                status,
+                method,
+                url,
+                attempt,
+                max_attempts,
+                delay
+            );
+            sleep(delay).await;
+            continue;
+        }
+
+        let resp_body = resp.text().await.unwrap_or_default();
         return Err(format!(
             "Request failed: {} — {}",
             status,
-            preview_body(&body)
+            preview_body(&resp_body)
         ));
     }
 
-    read_json_response_body(resp, method, &url).await
+    Err(format!("Request failed after {} attempts for {}", max_attempts, url))
 }
 
 #[cfg(test)]
@@ -910,6 +1056,29 @@ mod tests {
                 .expect("parse camelCase refreshToken");
         assert_eq!(r3.rotated_access_token(), Some("t3"));
         assert_eq!(r3.rotated_refresh_token(), Some("rt3"));
+    }
+
+    #[test]
+    fn retry_status_and_retry_after_header_classification() {
+        assert!(is_retryable_status(reqwest::StatusCode::TOO_MANY_REQUESTS));
+        assert!(is_retryable_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR));
+        assert!(is_retryable_status(reqwest::StatusCode::BAD_GATEWAY));
+        assert!(is_retryable_status(reqwest::StatusCode::SERVICE_UNAVAILABLE));
+        assert!(is_retryable_status(reqwest::StatusCode::GATEWAY_TIMEOUT));
+        assert!(!is_retryable_status(reqwest::StatusCode::BAD_REQUEST));
+        assert!(!is_retryable_status(reqwest::StatusCode::UNAUTHORIZED));
+        assert!(!is_retryable_status(reqwest::StatusCode::FORBIDDEN));
+        assert!(!is_retryable_status(reqwest::StatusCode::NOT_FOUND));
+
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(reqwest::header::RETRY_AFTER, "7".parse().unwrap());
+        assert_eq!(parse_retry_after_secs(&headers), Some(7));
+
+        headers.insert(reqwest::header::RETRY_AFTER, "120".parse().unwrap());
+        assert_eq!(parse_retry_after_secs(&headers), Some(30));
+
+        headers.insert(reqwest::header::RETRY_AFTER, "0".parse().unwrap());
+        assert_eq!(parse_retry_after_secs(&headers), Some(1));
     }
 
     #[test]

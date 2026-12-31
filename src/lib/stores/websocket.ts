@@ -66,12 +66,12 @@ function createWebsocketStore() {
                 return;
             }
 
-            // Convert http/https to ws/wss
-            const wsUrl = serverUrl.replace(/^http/, 'ws') + `?token=${token}`;
-            console.log(`[WS] Connecting to ${wsUrl.substring(0, 50)}...`);
+            // Convert http/https to ws/wss and pass auth via subprotocol (avoiding JWT in URLs/logs)
+            const wsUrl = serverUrl.replace(/^http/, 'ws');
+            console.log(`[WS] Connecting to ${wsUrl}...`);
             update(s => ({ ...s, statusText: 'Establishing real-time connection...' }));
-            
-            socket = new WebSocket(wsUrl);
+
+            socket = new WebSocket(wsUrl, ['audion-auth', `bearer.${token}`]);
 
             socket.onopen = () => {
                 console.log('[WS] Connected successfully');
@@ -207,12 +207,13 @@ function createWebsocketStore() {
             return;
         }
 
+        const jitteredDelay = Math.round(reconnectDelay * (0.8 + Math.random() * 0.4));
         reconnectTimeout = setTimeout(() => {
-            console.log(`[WS] Attempting reconnect in ${reconnectDelay}ms...`);
+            console.log(`[WS] Attempting reconnect in ${jitteredDelay}ms...`);
             connect();
             reconnectDelay = Math.min(reconnectDelay * 2, MAX_RECONNECT_DELAY);
-        }, reconnectDelay);
-        update(s => ({ ...s, statusText: `Reconnecting in ${Math.ceil(reconnectDelay/1000)}s...` }));
+        }, jitteredDelay);
+        update(s => ({ ...s, statusText: `Reconnecting in ${Math.ceil(jitteredDelay / 1000)}s...` }));
     }
 
     function send(type: string, payload: any) {
@@ -237,7 +238,8 @@ function createWebsocketStore() {
         if (!authState || !customServerStatus || !appSettings) return;
 
         authState.subscribe($auth => {
-            if ($auth.is_logged_in && !get(customServerStatus).connected && get(appSettings).remoteControlEnabled) {
+            const settings = get(appSettings);
+            if ($auth.is_logged_in && !get(customServerStatus).connected && settings.remoteControlEnabled && !settings.offlineMode) {
                 connect();
             } else {
                 disconnect();
@@ -245,17 +247,18 @@ function createWebsocketStore() {
         });
 
         customServerStatus.subscribe($server => {
+            const settings = get(appSettings);
             if ($server.connected) {
                 disconnect();
-            } else if (get(authState).is_logged_in && get(appSettings).remoteControlEnabled) {
+            } else if (get(authState).is_logged_in && settings.remoteControlEnabled && !settings.offlineMode) {
                 connect();
             }
         });
 
         appSettings.subscribe($settings => {
-            if ($settings.remoteControlEnabled && get(authState).is_logged_in && !get(customServerStatus).connected) {
+            if ($settings.remoteControlEnabled && !$settings.offlineMode && get(authState).is_logged_in && !get(customServerStatus).connected) {
                 connect();
-            } else if (!$settings.remoteControlEnabled) {
+            } else if (!$settings.remoteControlEnabled || $settings.offlineMode) {
                 disconnect();
             }
         });
