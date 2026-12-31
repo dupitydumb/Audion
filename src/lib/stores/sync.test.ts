@@ -287,6 +287,32 @@ describe('sync store durability', () => {
         await forceFullSync();
         expect(mockInvoke).toHaveBeenCalledWith('sync_force_full');
     });
+
+    it('preserves authState when deleteAccount fails (e.g. 409 active subscription) and clears it on success', async () => {
+        const { authState, deleteAccount } = await import('./sync');
+        authState.set({
+            is_logged_in: true,
+            user_id: 'u-del',
+            email: 'del@example.com',
+            name: 'Del User',
+            avatar_url: null,
+            is_supporter: true,
+            supporter_until: null,
+            trial_started_at: null,
+        });
+
+        mockInvoke.mockRejectedValueOnce(
+            new Error('Request failed: 409 Conflict — {"code":"ACTIVE_SUBSCRIPTION_EXISTS"}'),
+        );
+        await expect(deleteAccount()).rejects.toThrow('ACTIVE_SUBSCRIPTION_EXISTS');
+        expect(get(authState).is_logged_in).toBe(true);
+        expect(get(authState).user_id).toBe('u-del');
+
+        mockInvoke.mockResolvedValueOnce(undefined);
+        await deleteAccount();
+        expect(get(authState).is_logged_in).toBe(false);
+        expect(get(authState).user_id).toBeNull();
+    });
 });
 
 describe('conversion funnel & 14-day trial window', () => {

@@ -26,8 +26,17 @@ pub const DEFAULT_SERVER_URL: &str = "https://api.audionplayer.com";
 /// Max retry count before skipping a sync queue entry.
 pub const MAX_RETRY_COUNT: i32 = 10;
 
-/// Max changes per push request to avoid Cloudflare Worker timeouts.
+/// Max changes per push request to avoid server timeouts.
 const PUSH_CHUNK_SIZE: usize = 500;
+
+/// Soft byte ceiling per push batch (well under server's 2 MiB bodyLimit).
+const PUSH_MAX_BATCH_BYTES: usize = 1_200_000;
+
+/// Keyset page size for paginated `GET /sync/full` requests.
+const FULL_SYNC_PAGE_LIMIT: usize = 2000;
+
+/// Safety cap on paginated `GET /sync/full` follow-up pages (2000 * 100 = 200k tracks).
+const MAX_FULL_SYNC_PAGES: usize = 100;
 
 /// Play history pull page size (matches the server's max of 1000).
 const HISTORY_PAGE_LIMIT: usize = 500;
@@ -145,18 +154,39 @@ struct SyncHistoryItem {
 }
 
 #[derive(Debug, Deserialize)]
+struct SyncFullPagination {
+    #[serde(rename = "libraryNextAfter", default)]
+    library_next_after: Option<String>,
+    #[serde(rename = "libraryHasMore", default)]
+    library_has_more: bool,
+    #[serde(rename = "likedNextAfter", default)]
+    liked_next_after: Option<String>,
+    #[serde(rename = "likedHasMore", default)]
+    liked_has_more: bool,
+    #[serde(rename = "hasMore", default)]
+    has_more: bool,
+}
+
+#[derive(Debug, Deserialize)]
 struct SyncFullResponse {
     cursor: i64,
+    #[serde(default)]
     playlists: Vec<serde_json::Value>,
     #[serde(rename = "deletedPlaylistIds", default)]
     deleted_playlist_ids: Vec<String>,
-    #[serde(rename = "likedTracks")]
+    #[serde(rename = "deletedLikedTrackHashes", default)]
+    deleted_liked_track_hashes: Vec<String>,
+    #[serde(rename = "deletedLibraryTrackHashes", default)]
+    deleted_library_track_hashes: Vec<String>,
+    #[serde(rename = "likedTracks", default)]
     liked_tracks: Vec<serde_json::Value>,
-    #[serde(rename = "libraryTracks")]
+    #[serde(rename = "libraryTracks", default)]
     library_tracks: Vec<serde_json::Value>,
     settings: Option<serde_json::Value>,
     usage: Option<serde_json::Value>,
     limits: Option<serde_json::Value>,
+    #[serde(default)]
+    pagination: Option<SyncFullPagination>,
 }
 
 // ─── SyncState (shared, managed by Tauri) ───────────────────────────────────
@@ -555,6 +585,47 @@ fn partition_batch_errors(
     (confirmed_ids, failed_ids)
 }
 
+/// Partition a slice into batches bounded by BOTH item count (`max_items`) and estimated
+/// serialized JSON byte size (`max_bytes`). Always puts at least 1 item per batch so an
+/// oversized single item never loops infinitely.
+fn chunk_by_count_and_bytes<'a, T, F>(
+    items: &'a [T],
+    max_items: usize,
+    max_bytes: usize,
+    estimate_bytes: F,
+) -> Vec<&'a [T]>
+where
+    F: Fn(&T) -> usize,
+{
+    if items.is_empty() {
+        return Vec::new();
+    }
+    let max_items = max_items.max(1);
+    let mut batches = Vec::new();
+    let mut start = 0usize;
+    let mut batch_bytes = 0usize;
+
+    for (i, item) in items.iter().enumerate() {
+        let item_bytes = estimate_bytes(item);
+        let count_in_batch = i - start;
+        if count_in_batch > 0 && (count_in_batch >= max_items || batch_bytes + item_bytes > max_bytes) {
+            batches.push(&items[start..i]);
+            start = i;
+            batch_bytes = item_bytes;
+        } else {
+            batch_bytes += item_bytes;
+        }
+    }
+    if start < items.len() {
+        batches.push(&items[start..]);
+    }
+    batches
+}
+
+fn estimate_client_change_bytes(change: &ClientChange) -> usize {
+    serde_json::to_vec(change).map(|v| v.len() + 2).unwrap_or(512)
+}
+
 async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<SyncStatus, String> {
     let server_url = sync_state.server_url.lock().unwrap().clone();
 
@@ -618,12 +689,17 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
             .collect()
     };
 
-    // 3. Push in chunks (or send a single pull-only push if there are no local changes)
+    // 3. Push in count- and byte-bounded chunks (or send a single pull-only push if no local changes)
     let total_changes = prepared_items.len();
     let batches: Vec<&[(CoalescedQueueItem, ClientChange)]> = if prepared_items.is_empty() {
         vec![&[]]
     } else {
-        prepared_items.chunks(PUSH_CHUNK_SIZE).collect()
+        chunk_by_count_and_bytes(
+            &prepared_items,
+            PUSH_CHUNK_SIZE,
+            PUSH_MAX_BATCH_BYTES,
+            |(_, c)| estimate_client_change_bytes(c),
+        )
     };
     let total_batches = batches.len();
 
@@ -640,6 +716,7 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
     );
 
     let mut sent_changes = 0usize;
+    let mut server_has_more = false;
     for (batch_idx, batch) in batches.into_iter().enumerate() {
         let cursor = auth::get_sync_cursor(db)?;
         let changes: Vec<ClientChange> = batch.iter().map(|(_, c)| c.clone()).collect();
@@ -741,6 +818,7 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
             );
         }
 
+        server_has_more = response.has_more;
         sent_changes += batch.len();
         if total_changes > 0 {
             emit_progress(
@@ -753,60 +831,62 @@ async fn perform_sync_inner(db: &Database, sync_state: &SyncState) -> Result<Syn
         }
     }
 
-    // A push/pull response contains at most one page of server changes. Keep
-    // pulling until hasMore is false so one manual sync always catches up.
-    for page in 0..MAX_PULL_PAGES {
-        let cursor = auth::get_sync_cursor(db)?;
-        let push_body = SyncPushRequest {
-            cursor,
-            device_id: device_id.clone(),
-            idempotency_key: None,
-            changes: Vec::new(),
-        };
-        let body_json = serde_json::to_string(&push_body)
-            .map_err(|e| format!("Failed to serialize pull page: {}", e))?;
-        let resp_body = auth::authenticated_request_idempotent(
-            db,
-            &server_url,
-            "POST",
-            "/sync/push",
-            Some(&body_json),
-        )
-        .await?;
-        let response: SyncPushResponse = serde_json::from_str(&resp_body).map_err(|e| {
-            format!(
-                "Failed to parse pull page response: {} — Raw body: {}",
-                e, resp_body
+    // Only drain additional server change pages when the last push actually reported hasMore=true
+    // (avoids an unnecessary second round-trip on every normal delta sync).
+    if server_has_more {
+        for page in 0..MAX_PULL_PAGES {
+            let cursor = auth::get_sync_cursor(db)?;
+            let push_body = SyncPushRequest {
+                cursor,
+                device_id: device_id.clone(),
+                idempotency_key: None,
+                changes: Vec::new(),
+            };
+            let body_json = serde_json::to_string(&push_body)
+                .map_err(|e| format!("Failed to serialize pull page: {}", e))?;
+            let resp_body = auth::authenticated_request_idempotent(
+                db,
+                &server_url,
+                "POST",
+                "/sync/push",
+                Some(&body_json),
             )
-        })?;
+            .await?;
+            let response: SyncPushResponse = serde_json::from_str(&resp_body).map_err(|e| {
+                format!(
+                    "Failed to parse pull page response: {} — Raw body: {}",
+                    e, resp_body
+                )
+            })?;
 
-        if response.cursor_expired == Some(true) {
-            tracing::warn!("Server reported cursor_expired=true during pull — triggering full sync");
-            let full_status = Box::pin(perform_full_sync_inner(db, sync_state)).await?;
-            if full_status.pending_changes > 0 {
-                schedule_status_emit();
+            if response.cursor_expired == Some(true) {
+                tracing::warn!("Server reported cursor_expired=true during pull — triggering full sync");
+                let full_status = Box::pin(perform_full_sync_inner(db, sync_state)).await?;
+                if full_status.pending_changes > 0 {
+                    schedule_status_emit();
+                }
+                return Ok(full_status);
             }
-            return Ok(full_status);
-        }
 
-        let advanced = response.new_cursor != cursor || !response.server_changes.is_empty();
-        {
-            let conn = db.conn.lock().map_err(|e| e.to_string())?;
-            let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-            queries::set_sync_meta(&tx, "sync_cursor", &response.new_cursor.to_string())
-                .map_err(|e| e.to_string())?;
-            apply_server_changes_with_conn(&tx, &response.server_changes)?;
-            tx.commit().map_err(|e| e.to_string())?;
-        }
+            let advanced = response.new_cursor != cursor || !response.server_changes.is_empty();
+            {
+                let conn = db.conn.lock().map_err(|e| e.to_string())?;
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+                queries::set_sync_meta(&tx, "sync_cursor", &response.new_cursor.to_string())
+                    .map_err(|e| e.to_string())?;
+                apply_server_changes_with_conn(&tx, &response.server_changes)?;
+                tx.commit().map_err(|e| e.to_string())?;
+            }
 
-        if !response.has_more || !advanced {
-            break;
-        }
-        if page + 1 == MAX_PULL_PAGES {
-            tracing::warn!(
-                "Stopped draining server changes after {} pages",
-                MAX_PULL_PAGES
-            );
+            if !response.has_more || !advanced {
+                break;
+            }
+            if page + 1 == MAX_PULL_PAGES {
+                tracing::warn!(
+                    "Stopped draining server changes after {} pages",
+                    MAX_PULL_PAGES
+                );
+            }
         }
     }
 
@@ -895,6 +975,107 @@ pub async fn perform_full_sync(
     Ok(status)
 }
 
+/// Fetch `/sync/full` using keyset pagination (`limit=2000`) so large libraries never hit the
+/// 30s single-request timeout, while remaining 100% compatible with servers that ignore `limit`.
+async fn fetch_paginated_full_sync(
+    db: &Database,
+    sync_state: &SyncState,
+    server_url: &str,
+    section: Option<&str>,
+) -> Result<SyncFullResponse, String> {
+    let first_path = match section {
+        Some(sec) => format!("/sync/full?section={}&limit={}", sec, FULL_SYNC_PAGE_LIMIT),
+        None => format!("/sync/full?limit={}", FULL_SYNC_PAGE_LIMIT),
+    };
+    let resp_body = auth::authenticated_request(db, server_url, "GET", &first_path, None).await?;
+    let mut combined: SyncFullResponse = serde_json::from_str(&resp_body).map_err(|e| {
+        format!(
+            "Failed to parse full sync response: {} — Raw body: {}",
+            e, resp_body
+        )
+    })?;
+
+    let mut next_library_after = combined
+        .pagination
+        .as_ref()
+        .filter(|p| p.library_has_more)
+        .and_then(|p| p.library_next_after.clone());
+    let mut next_liked_after = combined
+        .pagination
+        .as_ref()
+        .filter(|p| p.liked_has_more)
+        .and_then(|p| p.liked_next_after.clone());
+
+    let mut page_num = 1usize;
+    while (next_library_after.is_some() || next_liked_after.is_some())
+        && page_num < MAX_FULL_SYNC_PAGES
+    {
+        page_num += 1;
+        if let Some(after) = next_library_after.take() {
+            emit_progress(
+                sync_state,
+                "pull",
+                &format!(
+                    "Downloading library tracks (page {}, {} loaded)...",
+                    page_num,
+                    combined.library_tracks.len()
+                ),
+                0,
+                0,
+            );
+            let path = format!(
+                "/sync/full?section=library&limit={}&libraryAfter={}",
+                FULL_SYNC_PAGE_LIMIT,
+                urlencoding::encode(&after)
+            );
+            let page_body = auth::authenticated_request(db, server_url, "GET", &path, None).await?;
+            let page: SyncFullResponse = serde_json::from_str(&page_body).map_err(|e| {
+                format!(
+                    "Failed to parse full sync library page {}: {}",
+                    page_num, e
+                )
+            })?;
+            combined.cursor = combined.cursor.max(page.cursor);
+            combined.library_tracks.extend(page.library_tracks);
+            next_library_after = page
+                .pagination
+                .as_ref()
+                .filter(|p| p.library_has_more)
+                .and_then(|p| p.library_next_after.clone());
+        } else if let Some(after) = next_liked_after.take() {
+            emit_progress(
+                sync_state,
+                "pull",
+                &format!(
+                    "Downloading liked tracks (page {}, {} loaded)...",
+                    page_num,
+                    combined.liked_tracks.len()
+                ),
+                0,
+                0,
+            );
+            let path = format!(
+                "/sync/full?section=liked&limit={}&likedAfter={}",
+                FULL_SYNC_PAGE_LIMIT,
+                urlencoding::encode(&after)
+            );
+            let page_body = auth::authenticated_request(db, server_url, "GET", &path, None).await?;
+            let page: SyncFullResponse = serde_json::from_str(&page_body).map_err(|e| {
+                format!("Failed to parse full sync liked page {}: {}", page_num, e)
+            })?;
+            combined.cursor = combined.cursor.max(page.cursor);
+            combined.liked_tracks.extend(page.liked_tracks);
+            next_liked_after = page
+                .pagination
+                .as_ref()
+                .filter(|p| p.liked_has_more)
+                .and_then(|p| p.liked_next_after.clone());
+        }
+    }
+
+    Ok(combined)
+}
+
 async fn perform_full_sync_inner(
     db: &Database,
     sync_state: &SyncState,
@@ -903,9 +1084,7 @@ async fn perform_full_sync_inner(
     emit_progress(sync_state, "pull", "Downloading data from server...", 0, 0);
 
     let server_url = sync_state.server_url.lock().unwrap().clone();
-    let resp_body = auth::authenticated_request(db, &server_url, "GET", "/sync/full", None).await?;
-    let response: SyncFullResponse = serde_json::from_str(&resp_body)
-        .map_err(|e| format!("Failed to parse full sync response: {} — Raw body: {}", e, resp_body))?;
+    let response = fetch_paginated_full_sync(db, sync_state, &server_url, None).await?;
 
     tracing::info!(
         "Full sync pull: {} playlists, {} liked tracks, {} library tracks, cursor={}",
@@ -926,8 +1105,13 @@ async fn perform_full_sync_inner(
     // Apply liked tracks from server
     apply_full_sync_liked_tracks(db, &response.liked_tracks, sync_state)?;
 
-    // Apply library tracks from server
-    apply_full_sync_library_tracks(db, &response.library_tracks, sync_state)?;
+    // Apply library tracks (and reconcile deleted library placeholders) from server
+    apply_full_sync_library_tracks(
+        db,
+        &response.library_tracks,
+        &response.deleted_library_track_hashes,
+        sync_state,
+    )?;
 
     // Set cursor to server's current value
     auth::set_sync_cursor(db, response.cursor)?;
@@ -1106,7 +1290,7 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
                     operation: "create".to_string(),
                     payload: serde_json::json!({
                         "name": playlist.name,
-                        "coverUrl": playlist.cover_url,
+                        "coverUrl": queries::sanitize_sync_cover_url(playlist.cover_url.as_deref()),
                         "createdAt": playlist.created_at,
                     }),
                 },
@@ -1149,7 +1333,7 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
                         "duration": track.duration,
                         "externalId": track.external_id,
                         "sourceType": track.source_type,
-                        "coverUrl": track.cover_url,
+                        "coverUrl": queries::sanitize_sync_cover_url(track.cover_url.as_deref()),
                     }),
                 },
                 id_map_local_id: pt_local_id,
@@ -1193,7 +1377,7 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
                         "duration": track.duration,
                         "externalId": track.external_id,
                         "sourceType": track.source_type,
-                        "coverUrl": track.cover_url,
+                        "coverUrl": queries::sanitize_sync_cover_url(track.cover_url.as_deref()),
                     }),
                 },
                 id_map_local_id: liked_local_id,
@@ -1242,7 +1426,7 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
                         "sourceType": track.source_type,
                         "externalId": track.external_id,
                         "contentHash": track.path,
-                        "coverUrl": track.cover_url,
+                        "coverUrl": queries::sanitize_sync_cover_url(track.cover_url.as_deref()),
                     }),
                 },
                 id_map_local_id: lib_local_id,
@@ -1260,7 +1444,13 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
     }
 
     let total_changes = pending_items.len();
-    let total_chunks = (total_changes + PUSH_CHUNK_SIZE - 1) / PUSH_CHUNK_SIZE;
+    let chunks = chunk_by_count_and_bytes(
+        &pending_items,
+        PUSH_CHUNK_SIZE,
+        PUSH_MAX_BATCH_BYTES,
+        |item| estimate_client_change_bytes(&item.change),
+    );
+    let total_chunks = chunks.len();
 
     tracing::info!(
         "Pushing local data to server: {} total changes in {} chunks",
@@ -1276,11 +1466,11 @@ async fn push_local_data_to_server(db: &Database, sync_state: &SyncState) -> Res
         total_changes,
     );
 
-    // 3. Push to server in chunks and commit sync_id_map rows only after each chunk succeeds
+    // 3. Push to server in count- and byte-bounded chunks and commit sync_id_map only after each chunk succeeds
     let device_id = auth::get_or_create_device_id(db)?;
     let mut sent: usize = 0;
 
-    for (chunk_idx, chunk) in pending_items.chunks(PUSH_CHUNK_SIZE).enumerate() {
+    for (chunk_idx, chunk) in chunks.into_iter().enumerate() {
         let cursor = auth::get_sync_cursor(db)?;
         let chunk_changes: Vec<ClientChange> = chunk.iter().map(|i| i.change.clone()).collect();
 
@@ -1823,27 +2013,48 @@ fn import_library_track_from_payload(
 
 /// Remove a synced placeholder that left the account library. Real local files
 /// and placeholders still referenced by playlists/likes are kept.
+/// Matches by `sync_id_map` (`server_id`) first, falling back to `sync://{track_hash}`
+/// if `sync_id_map` was cleared or the server_id differs.
 fn remove_synced_library_track(
     conn: &rusqlite::Connection,
     server_id: &str,
+    track_hash: Option<&str>,
 ) -> Result<(), String> {
-    let local_id: Option<String> = conn
-        .query_row(
+    let mut local_id_opt: Option<String> = if !server_id.is_empty() {
+        conn.query_row(
             "SELECT local_id FROM sync_id_map
              WHERE server_id = ?1 AND entity_type = 'library_track' LIMIT 1",
             rusqlite::params![server_id],
             |row| row.get(0),
         )
-        .ok();
-    let Some(local_id) = local_id else {
+        .ok()
+    } else {
+        None
+    };
+
+    let track_id_opt: Option<i64> = if let Some(ref local_id) = local_id_opt {
+        local_id
+            .strip_prefix("lib_")
+            .and_then(|raw| raw.parse::<i64>().ok())
+    } else if let Some(hash) = track_hash.filter(|h| !h.is_empty()) {
+        let sync_path = format!("sync://{}", hash);
+        conn.query_row(
+            "SELECT id FROM tracks WHERE path = ?1 LIMIT 1",
+            rusqlite::params![sync_path],
+            |row| row.get(0),
+        )
+        .ok()
+    } else {
+        None
+    };
+
+    let Some(track_id) = track_id_opt else {
         return Ok(());
     };
-    let Some(track_id) = local_id
-        .strip_prefix("lib_")
-        .and_then(|raw| raw.parse::<i64>().ok())
-    else {
-        return Ok(());
-    };
+    if local_id_opt.is_none() {
+        local_id_opt = Some(format!("lib_{}", track_id));
+    }
+    let local_id = local_id_opt.unwrap();
 
     let path: Option<String> = conn
         .query_row(
@@ -1897,25 +2108,24 @@ fn remove_synced_library_track(
 
 /// Apply library tracks from the full sync response to the local DB.
 /// These are metadata-only references — actual audio files must be present locally to play.
-/// Creates placeholder tracks so the library view shows what's synced across devices.
+/// Creates placeholder tracks so the library view shows what's synced across devices, and
+/// removes unreferenced `sync://` placeholders listed in `deleted_library_track_hashes`.
 fn apply_full_sync_library_tracks(
     db: &Database,
     library_tracks: &[serde_json::Value],
+    deleted_library_track_hashes: &[String],
     sync_state: &SyncState,
 ) -> Result<(), String> {
     let total = library_tracks.len();
-    if total == 0 {
-        tracing::info!("No library tracks to import from server");
-        return Ok(());
+    if total > 0 {
+        emit_progress(
+            sync_state,
+            "pull",
+            &format!("Importing {} library tracks...", total),
+            0,
+            total,
+        );
     }
-
-    emit_progress(
-        sync_state,
-        "pull",
-        &format!("Importing {} library tracks...", total),
-        0,
-        total,
-    );
 
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
 
@@ -1939,11 +2149,22 @@ fn apply_full_sync_library_tracks(
         }
     }
 
+    for deleted_hash in deleted_library_track_hashes {
+        if let Err(e) = remove_synced_library_track(&conn, "", Some(deleted_hash.as_str())) {
+            tracing::warn!(
+                "Failed to reconcile deleted library track {}: {}",
+                deleted_hash,
+                e
+            );
+        }
+    }
+
     tracing::info!(
-        "Imported {}/{} library tracks from server ({} already existed)",
+        "Imported {}/{} library tracks from server ({} already existed, {} tombstones checked)",
         imported,
         total,
-        total - imported,
+        total.saturating_sub(imported),
+        deleted_library_track_hashes.len(),
     );
     Ok(())
 }
@@ -1973,15 +2194,15 @@ async fn backfill_library_tracks_once(
         0,
         0,
     );
-    let resp_body = auth::authenticated_request(db, &server_url, "GET", "/sync/full", None).await?;
-    let response: SyncFullResponse = serde_json::from_str(&resp_body).map_err(|e| {
-        format!(
-            "Failed to parse full sync response during library backfill: {} — Raw body: {}",
-            e, resp_body
-        )
-    })?;
+    let response =
+        fetch_paginated_full_sync(db, sync_state, &server_url, Some("library")).await?;
 
-    apply_full_sync_library_tracks(db, &response.library_tracks, sync_state)?;
+    apply_full_sync_library_tracks(
+        db,
+        &response.library_tracks,
+        &response.deleted_library_track_hashes,
+        sync_state,
+    )?;
 
     let conn = db.conn.lock().map_err(|e| e.to_string())?;
     queries::set_sync_meta(&conn, LIBRARY_BACKFILL_META, LIBRARY_BACKFILL_VERSION)
@@ -2237,10 +2458,14 @@ fn apply_single_server_change_with_conn(
                             queries::rename_playlist(&conn, local_id, name)
                                 .map_err(|e| e.to_string())?;
                         }
-                        if let Some(cover) = change.payload.get("coverUrl").and_then(|v| v.as_str())
-                        {
-                            queries::update_playlist_cover(&conn, local_id, Some(cover))
-                                .map_err(|e| e.to_string())?;
+                        if let Some(cover_val) = change.payload.get("coverUrl") {
+                            if cover_val.is_null() {
+                                queries::update_playlist_cover(&conn, local_id, None)
+                                    .map_err(|e| e.to_string())?;
+                            } else if let Some(cover) = cover_val.as_str() {
+                                queries::update_playlist_cover(&conn, local_id, Some(cover))
+                                    .map_err(|e| e.to_string())?;
+                            }
                         }
                         tracing::info!("Updated local playlist {} from server", local_id);
                     }
@@ -2394,21 +2619,23 @@ fn apply_single_server_change_with_conn(
                             }
                         }
                         "delete" => {
-                            if let (Some(t), Some(a)) = (title, artist) {
-                                if let Ok(local_track_id) =
-                                    find_local_track_by_metadata_with_album(conn, t, a, album)
-                                {
-                                    let _ = queries::remove_track_from_playlist(
-                                        conn,
-                                        local_playlist_id,
-                                        local_track_id,
-                                    );
-                                    tracing::info!(
-                                        "Removed track {} from playlist {} via sync",
-                                        local_track_id,
-                                        local_playlist_id
-                                    );
-                                }
+                            if let Some(local_track_id) = find_local_track_for_sync(
+                                conn,
+                                track_hash,
+                                title,
+                                artist,
+                                album,
+                            ) {
+                                let _ = queries::remove_track_from_playlist(
+                                    conn,
+                                    local_playlist_id,
+                                    local_track_id,
+                                );
+                                tracing::info!(
+                                    "Removed track {} from playlist {} via sync",
+                                    local_track_id,
+                                    local_playlist_id
+                                );
                             }
                         }
                         _ => {}
@@ -2470,13 +2697,11 @@ fn apply_single_server_change_with_conn(
                         }
                     }
                     "delete" => {
-                        if let (Some(t), Some(a)) = (title, artist) {
-                            if let Ok(track_id) =
-                                find_local_track_by_metadata_with_album(conn, t, a, album)
-                            {
-                                let _ = queries::unlike_track(conn, track_id);
-                                tracing::info!("Unliked local track {} from server sync", track_id);
-                            }
+                        if let Some(track_id) =
+                            find_local_track_for_sync(conn, track_hash, title, artist, album)
+                        {
+                            let _ = queries::unlike_track(conn, track_id);
+                            tracing::info!("Unliked local track {} from server sync", track_id);
                         }
                     }
                     _ => {}
@@ -2504,7 +2729,9 @@ fn apply_single_server_change_with_conn(
                     }
                 }
                 "delete" => {
-                    if let Err(e) = remove_synced_library_track(conn, &change.entity_id) {
+                    let track_hash = change.payload.get("trackHash").and_then(|v| v.as_str());
+                    if let Err(e) = remove_synced_library_track(conn, &change.entity_id, track_hash)
+                    {
                         tracing::warn!(
                             "Failed to apply library_track delete {}: {}",
                             change.entity_id,
@@ -2574,6 +2801,41 @@ fn find_local_track_by_metadata_with_album(
     .map_err(|e| format!("Track not found: {}", e))
 }
 
+/// Find a local track for sync delete operations: tries title+artist(+album) first,
+/// then falls back to `sync://{track_hash}` placeholder path and `content_hash`, so untagged
+/// tracks (missing artist/title) and synced placeholders still resolve reliably.
+fn find_local_track_for_sync(
+    conn: &rusqlite::Connection,
+    track_hash: &str,
+    title: Option<&str>,
+    artist: Option<&str>,
+    album: Option<&str>,
+) -> Option<i64> {
+    if let (Some(t), Some(a)) = (title, artist) {
+        if let Ok(id) = find_local_track_by_metadata_with_album(conn, t, a, album) {
+            return Some(id);
+        }
+    }
+    if !track_hash.is_empty() {
+        let sync_path = format!("sync://{}", track_hash);
+        if let Ok(id) = conn.query_row(
+            "SELECT id FROM tracks WHERE path = ?1 LIMIT 1",
+            rusqlite::params![sync_path],
+            |row| row.get(0),
+        ) {
+            return Some(id);
+        }
+        if let Ok(id) = conn.query_row(
+            "SELECT id FROM tracks WHERE content_hash = ?1 LIMIT 1",
+            rusqlite::params![track_hash],
+            |row| row.get(0),
+        ) {
+            return Some(id);
+        }
+    }
+    None
+}
+
 /// Find a local track by title and artist metadata (case-insensitive).
 #[cfg(test)]
 fn find_local_track_by_metadata(
@@ -2595,13 +2857,27 @@ fn apply_settings_from_server(db: &Database, _settings: &serde_json::Value) -> R
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /// Translate a local entity_id (like "local_12" or "local_12_1147") to a server UUID.
-/// Also updates payload fields that contain local IDs (e.g., playlistId).
+/// Also updates payload fields that contain local IDs (e.g., playlistId) and sanitizes
+/// coverUrl so non-HTTP URIs (data:, blob:, asset:, subsonic-cover:) are never pushed.
 fn translate_entity_id(
     conn: &rusqlite::Connection,
     entity_type: &str,
     local_entity_id: &str,
     payload: &mut serde_json::Value,
 ) -> String {
+    if let Some(obj) = payload.as_object_mut() {
+        if let Some(raw_cover) = obj.get("coverUrl").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+            match queries::sanitize_sync_cover_url(Some(&raw_cover)) {
+                Some(clean) => {
+                    obj.insert("coverUrl".to_string(), serde_json::json!(clean));
+                }
+                None => {
+                    obj.insert("coverUrl".to_string(), serde_json::Value::Null);
+                }
+            }
+        }
+    }
+
     match entity_type {
         "playlist" => {
             let raw_id = local_entity_id
@@ -3552,5 +3828,182 @@ mod tests {
             .as_deref(),
             Some("srv-pt-1")
         );
+    }
+
+    #[test]
+    fn sanitize_sync_cover_url_strips_non_http_and_oversized_urls() {
+        assert_eq!(
+            queries::sanitize_sync_cover_url(Some("https://cdn.example.com/art.jpg")),
+            Some("https://cdn.example.com/art.jpg")
+        );
+        assert_eq!(
+            queries::sanitize_sync_cover_url(Some("http://local.lan/art.png")),
+            Some("http://local.lan/art.png")
+        );
+        assert_eq!(queries::sanitize_sync_cover_url(Some("data:image/png;base64,AAAA")), None);
+        assert_eq!(queries::sanitize_sync_cover_url(Some("blob:http://localhost/123")), None);
+        assert_eq!(queries::sanitize_sync_cover_url(Some("asset://localhost/c.jpg")), None);
+        assert_eq!(queries::sanitize_sync_cover_url(Some("subsonic-cover://123")), None);
+        assert_eq!(queries::sanitize_sync_cover_url(Some("C:\\Users\\cover.jpg")), None);
+        let huge = format!("https://example.com/{}", "a".repeat(3000));
+        assert_eq!(queries::sanitize_sync_cover_url(Some(&huge)), None);
+    }
+
+    #[test]
+    fn chunk_by_count_and_bytes_splits_large_batches_under_byte_cap() {
+        let items = vec!["a".repeat(600), "b".repeat(600), "c".repeat(600), "d".repeat(200)];
+        let chunks = chunk_by_count_and_bytes(&items, 500, 1000, |s| s.len());
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks[0].len(), 1);
+        assert_eq!(chunks[1].len(), 1);
+        assert_eq!(chunks[2].len(), 2);
+    }
+
+    #[test]
+    fn playlist_update_clears_cover_when_null_and_preserves_on_rename() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        let pl_id = queries::create_playlist(&conn, "Focus", Some("https://cdn.example.com/old.jpg")).unwrap();
+        queries::set_playlist_server_id(&conn, pl_id, "srv-pl-focus").unwrap();
+
+        // Rename without coverUrl preserves existing cover
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "playlist".to_string(),
+                entity_id: "srv-pl-focus".to_string(),
+                operation: "update".to_string(),
+                payload: serde_json::json!({ "name": "Deep Focus" }),
+            },
+        )
+        .unwrap();
+        let pl = queries::get_all_playlists(&conn).unwrap().into_iter().find(|p| p.id == pl_id).unwrap();
+        assert_eq!(pl.name, "Deep Focus");
+        assert_eq!(pl.cover_url.as_deref(), Some("https://cdn.example.com/old.jpg"));
+
+        // Explicit coverUrl: null clears the cover
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "playlist".to_string(),
+                entity_id: "srv-pl-focus".to_string(),
+                operation: "update".to_string(),
+                payload: serde_json::json!({ "coverUrl": null }),
+            },
+        )
+        .unwrap();
+        let pl2 = queries::get_all_playlists(&conn).unwrap().into_iter().find(|p| p.id == pl_id).unwrap();
+        assert_eq!(pl2.name, "Deep Focus");
+        assert_eq!(pl2.cover_url, None);
+    }
+
+    #[test]
+    fn delta_delete_works_for_untagged_placeholder_tracks_and_library_hash_fallback() {
+        let db = Database::new_in_memory();
+        let conn = db.conn.lock().unwrap();
+        let pl_id = queries::create_playlist(&conn, "Untagged", None).unwrap();
+        queries::set_playlist_server_id(&conn, pl_id, "srv-pl-untagged").unwrap();
+
+        // Track with no artist (e.g. voice memo / demo)
+        let track_hash = "Demo Take 1||";
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "playlist_track".to_string(),
+                entity_id: "srv-pt-demo".to_string(),
+                operation: "create".to_string(),
+                payload: serde_json::json!({
+                    "playlistId": "srv-pl-untagged",
+                    "trackHash": track_hash,
+                    "title": "Demo Take 1"
+                }),
+            },
+        )
+        .unwrap();
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "liked_track".to_string(),
+                entity_id: "srv-like-demo".to_string(),
+                operation: "create".to_string(),
+                payload: serde_json::json!({
+                    "trackHash": track_hash,
+                    "title": "Demo Take 1"
+                }),
+            },
+        )
+        .unwrap();
+        assert_eq!(queries::get_playlist_tracks(&conn, pl_id).unwrap().len(), 1);
+        assert_eq!(queries::get_liked_track_ids(&conn).unwrap().len(), 1);
+
+        // Delta delete with empty artist must still remove from playlist & likes
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "playlist_track".to_string(),
+                entity_id: "srv-pt-demo".to_string(),
+                operation: "delete".to_string(),
+                payload: serde_json::json!({
+                    "playlistId": "srv-pl-untagged",
+                    "trackHash": track_hash
+                }),
+            },
+        )
+        .unwrap();
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "liked_track".to_string(),
+                entity_id: "srv-like-demo".to_string(),
+                operation: "delete".to_string(),
+                payload: serde_json::json!({ "trackHash": track_hash }),
+            },
+        )
+        .unwrap();
+        assert_eq!(queries::get_playlist_tracks(&conn, pl_id).unwrap().len(), 0);
+        assert_eq!(queries::get_liked_track_ids(&conn).unwrap().len(), 0);
+
+        // Library delete by trackHash fallback (even with unknown server_id) removes unreferenced placeholder
+        apply_single_server_change_with_conn(
+            &conn,
+            &ServerChange {
+                entity_type: "library_track".to_string(),
+                entity_id: "unknown-server-id".to_string(),
+                operation: "delete".to_string(),
+                payload: serde_json::json!({ "trackHash": track_hash }),
+            },
+        )
+        .unwrap();
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks WHERE path = ?1", rusqlite::params![format!("sync://{}", track_hash)], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn full_sync_deleted_library_hashes_removes_unreferenced_placeholders_only() {
+        let db = Database::new_in_memory();
+        let sync_state = SyncState::new(db.clone());
+        let active_item = library_payload("Keep Me");
+        let stale_item = library_payload("Remove Me");
+
+        apply_full_sync_library_tracks(&db, &[active_item, stale_item], &[], &sync_state).unwrap();
+        {
+            let conn = db.conn.lock().unwrap();
+            let count: i64 = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap();
+            assert_eq!(count, 2);
+        }
+
+        apply_full_sync_library_tracks(
+            &db,
+            &[],
+            &["Remove Me|Artist|Album".to_string()],
+            &sync_state,
+        )
+        .unwrap();
+
+        let conn = db.conn.lock().unwrap();
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 1);
     }
 }

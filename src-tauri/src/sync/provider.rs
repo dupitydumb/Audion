@@ -455,9 +455,10 @@ impl LibraryProvider for LocalProvider {
 
         // Enqueue sync change
         if queries::is_logged_in(&conn) {
+            let safe_cover = queries::sanitize_sync_cover_url(cover_url);
             let payload = serde_json::json!({
                 "name": name,
-                "coverUrl": cover_url
+                "coverUrl": safe_cover
             })
             .to_string();
             let _ = queries::enqueue_sync_change(
@@ -531,7 +532,7 @@ impl LibraryProvider for LocalProvider {
                 payload["duration"] = serde_json::json!(track.duration);
                 payload["externalId"] = serde_json::json!(track.external_id);
                 payload["sourceType"] = serde_json::json!(track.source_type);
-                payload["coverUrl"] = serde_json::json!(track.cover_url);
+                payload["coverUrl"] = serde_json::json!(queries::sanitize_sync_cover_url(track.cover_url.as_deref()));
             }
             let _ = queries::enqueue_sync_change(
                 &conn,
@@ -546,20 +547,34 @@ impl LibraryProvider for LocalProvider {
 
     async fn remove_track_from_playlist(&self, playlist_id: i64, track_id: i64) -> Result<(), String> {
         let conn = self.db.conn.lock().map_err(|e| e.to_string())?;
+        let logged_in = queries::is_logged_in(&conn);
+        let mut payload = serde_json::json!({
+            "playlistId": format!("local_{}", playlist_id),
+        });
+        if logged_in {
+            if let Ok(Some(track)) = queries::get_track_by_id(&conn, track_id) {
+                let track_hash = queries::build_track_hash_str(
+                    track.title.as_deref(),
+                    track.artist.as_deref(),
+                    track.album.as_deref(),
+                );
+                payload["trackHash"] = serde_json::Value::String(track_hash);
+                payload["title"] = serde_json::json!(track.title);
+                payload["artist"] = serde_json::json!(track.artist);
+                payload["album"] = serde_json::json!(track.album);
+            }
+        }
+
         queries::remove_track_from_playlist(&conn, playlist_id, track_id).map_err(|e| e.to_string())?;
 
-        // Enqueue sync change
-        if queries::is_logged_in(&conn) {
-            let payload = serde_json::json!({
-                "playlistId": format!("local_{}", playlist_id),
-            })
-            .to_string();
+        // Enqueue sync change with trackHash so both server lookup and other devices' delta pull succeed
+        if logged_in {
             let _ = queries::enqueue_sync_change(
                 &conn,
                 "playlist_track",
                 &format!("local_{}_{}", playlist_id, track_id),
                 "delete",
-                Some(&payload),
+                Some(&payload.to_string()),
             );
         }
         Ok(())
@@ -606,7 +621,8 @@ impl LibraryProvider for LocalProvider {
 
         // Enqueue sync change
         if queries::is_logged_in(&conn) {
-            let payload = serde_json::json!({ "coverUrl": cover_url }).to_string();
+            let safe_cover = queries::sanitize_sync_cover_url(cover_url);
+            let payload = serde_json::json!({ "coverUrl": safe_cover }).to_string();
             let _ = queries::enqueue_sync_change(
                 &conn,
                 "playlist",
@@ -724,7 +740,7 @@ impl LibraryProvider for LocalProvider {
                 payload["duration"] = serde_json::json!(track.duration);
                 payload["externalId"] = serde_json::json!(track.external_id);
                 payload["sourceType"] = serde_json::json!(track.source_type);
-                payload["coverUrl"] = serde_json::json!(track.cover_url);
+                payload["coverUrl"] = serde_json::json!(queries::sanitize_sync_cover_url(track.cover_url.as_deref()));
             }
             let _ = queries::enqueue_sync_change(
                 &conn,

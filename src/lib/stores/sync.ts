@@ -1264,18 +1264,10 @@ export async function enqueueChange(
 export async function deleteAccount(): Promise<void> {
     if (!isTauri()) return;
 
-    try {
-        await invoke('sync_delete_account');
-    } catch (error) {
-        console.error('[Sync] Failed to delete account:', error);
-        // Always reset frontend state even on failure
-        authState.set(defaultAuthState);
-        syncStatus.set(defaultSyncStatus);
-        syncProgress.set(defaultSyncProgress);
-        throw error;
-    }
+    await invoke('sync_delete_account');
 
-    // Reset frontend stores on success
+    // Reset frontend stores only after backend confirms deletion and clears local auth
+    resetRetryBackoff();
     authState.set(defaultAuthState);
     syncStatus.set(defaultSyncStatus);
     syncProgress.set(defaultSyncProgress);

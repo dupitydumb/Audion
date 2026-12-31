@@ -426,6 +426,22 @@ pub fn build_track_hash_str(
     )
 }
 
+/// Sanitize a cover URL before syncing to the cloud server.
+/// Only `http://` and `https://` URLs up to 2048 characters are meaningful across devices;
+/// local file paths, `data:` base64 blobs, `blob:`, `asset:`, and `subsonic-cover:` URIs are dropped
+/// so they never bloat Postgres or trigger 413 Payload Too Large errors.
+pub fn sanitize_sync_cover_url(url: Option<&str>) -> Option<&str> {
+    let trimmed = url?.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return None;
+    }
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
 /// Enqueue a library track sync change.
 pub fn enqueue_track_sync_change(conn: &Connection, track: &Track, operation: &str) -> Result<()> {
     if !is_logged_in(conn) || track.source_type.as_deref() == Some("subsonic") {
@@ -438,6 +454,8 @@ pub fn enqueue_track_sync_change(conn: &Connection, track: &Track, operation: &s
         track.album.as_deref(),
     );
 
+    let safe_cover_url = sanitize_sync_cover_url(track.cover_url.as_deref());
+
     let payload = serde_json::json!({
         "trackHash": track_hash,
         "title": track.title,
@@ -446,7 +464,7 @@ pub fn enqueue_track_sync_change(conn: &Connection, track: &Track, operation: &s
         "duration": track.duration,
         "externalId": track.external_id,
         "sourceType": track.source_type,
-        "coverUrl": track.cover_url,
+        "coverUrl": safe_cover_url,
         "trackNumber": track.track_number,
         "discNumber": track.disc_number,
         "format": track.format,

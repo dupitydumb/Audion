@@ -104,7 +104,7 @@ pub async fn record_play(
                 "sourceType": track.source_type,
                 "externalId": track.external_id,
                 "playedAt": played_at.to_rfc3339(),
-                "coverUrl": track.cover_url,
+                "coverUrl": queries::sanitize_sync_cover_url(track.cover_url.as_deref()),
             });
 
             let _ = queries::enqueue_sync_change(
