@@ -23,7 +23,7 @@ use crate::audio::symphonia::SymphoniaSource;
 use super::enricher::{EnrichedField, MultiProviderEnrichment};
 
 const ACOUSTID_API_URL: &str = "https://api.acoustid.org/v2/lookup";
-const ACOUSTID_USER_AGENT: &str = "Audion/1.6.5 (https://audionplayer.com)";
+const ACOUSTID_USER_AGENT: &str = "Audion/1.6.7 (https://audionplayer.com)";
 /// Standard Chromaprint / `fpcalc` analysis window (120 seconds).
 const MAX_FINGERPRINT_SECONDS: usize = 120;
 /// AcoustID policy allows up to 3 requests/second (~350ms spacing with margin).
