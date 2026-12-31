@@ -1685,6 +1685,111 @@ export async function cancelReplayGainScan(): Promise<void> {
 }
 
 // =============================================================================
+// OFFLINE AUDIO ANALYSIS, TRACK RADIO & DAILY MIXES (bliss-audio)
+// =============================================================================
+
+export interface AudioAnalysisStats {
+    available: boolean;
+    total_local: number;
+    analyzed_count: number;
+    unanalyzed_count: number;
+    is_scanning: boolean;
+}
+
+export interface TrackAudioFeatureSummary {
+    track_id: number;
+    tempo_bpm: number | null;
+    energy: number;
+    brightness: number;
+    noisiness: number;
+    valence: number;
+}
+
+export interface RadioTrackEntry {
+    track_id: number;
+    similarity: number;
+    source?: 'acoustic' | 'metadata';
+    tempo_bpm: number | null;
+    energy: number;
+    brightness: number;
+    valence: number;
+}
+
+export interface TrackRadioResult {
+    seed_track_ids: number[];
+    mode: string;
+    acoustic_count?: number;
+    fallback_count?: number;
+    tracks: RadioTrackEntry[];
+    resolved_tracks?: Track[];
+}
+
+export interface OfflineDailyMix {
+    id: string;
+    title: string;
+    subtitle: string;
+    mood_tags: string[];
+    track_ids: number[];
+    resolved_tracks?: Track[];
+    seed_count: number;
+    avg_bpm: number | null;
+    avg_energy: number;
+    avg_brightness: number;
+    avg_valence: number;
+}
+
+export interface OfflineDailyMixesResponse {
+    available: boolean;
+    total_local: number;
+    analyzed_count: number;
+    unanalyzed_count?: number;
+    mixes: OfflineDailyMix[];
+}
+
+export async function getAudioAnalysisStats(): Promise<AudioAnalysisStats> {
+    return await invoke('get_audio_analysis_stats');
+}
+
+export async function scanAudioAnalysis(rescan = false): Promise<number> {
+    return await invoke('scan_audio_analysis', { rescan });
+}
+
+export async function cancelAudioAnalysisScan(): Promise<void> {
+    return await invoke('cancel_audio_analysis_scan');
+}
+
+export async function analyzeSingleTrack(trackId: number): Promise<TrackAudioFeatureSummary> {
+    return await invoke('analyze_single_track', { trackId });
+}
+
+export async function generateTrackRadio(
+    seedTrackIds: number[],
+    options: { limit?: number; mode?: 'flow' | 'closest' } = {}
+): Promise<TrackRadioResult> {
+    return await invoke('generate_track_radio', {
+        seedTrackIds,
+        limit: options.limit ?? 30,
+        mode: options.mode ?? 'flow',
+    });
+}
+
+export async function getSonicSimilarityScores(
+    seedTrackIds: number[]
+): Promise<Record<number, number>> {
+    return await invoke('get_sonic_similarity_scores', { seedTrackIds });
+}
+
+export async function getOfflineDailyMixes(
+    options: { maxMixes?: number; tracksPerMix?: number; seedDay?: number } = {}
+): Promise<OfflineDailyMixesResponse> {
+    return await invoke('get_offline_daily_mixes', {
+        maxMixes: options.maxMixes ?? 4,
+        tracksPerMix: options.tracksPerMix ?? 20,
+        seedDay: options.seedDay ?? null,
+    });
+}
+
+// =============================================================================
 // MUSICBRAINZ
 // =============================================================================
 

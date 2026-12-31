@@ -82,6 +82,7 @@
     import StatsPulseStrip from "$lib/components/desktophome/StatsPulseStrip.svelte";
     import StatsWidget from "$lib/components/desktophome/StatsWidget.svelte";
     import CustomizeMenu from "$lib/components/desktophome/CustomizeMenu.svelte";
+    import DailyMixesSection from "$lib/components/desktophome/DailyMixesSection.svelte";
     import EmptyState from "./EmptyState.svelte";
     import SyncStatus from "./SyncStatus.svelte";
     import Icon from "$lib/components/Icon.svelte";
@@ -616,9 +617,9 @@
             {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
                 <button type="button" class="quick-chip" on:click={goToListenBrainz}>
                     <span class="chip-icon">
-                        <Icon name="compass" size={16} />
+                        <Icon name="sparkles" size={16} />
                     </span>
-                    <span>{$_("sidebar.recommendations")}</span>
+                    <span>{$_("discover.tabListenBrainz", { default: "ListenBrainz" })}</span>
                 </button>
             {/if}
         </div>
@@ -810,6 +811,8 @@
                             {/each}
                         </div>
                     {/if}
+                {:else if section.id === "dailyMixes"}
+                    <DailyMixesSection variant="mobile" />
                 {:else if section.id === "recent"}
                     {#if $recentlyPlayed.length > 0}
                         <section class="carousel-section wide-cards">

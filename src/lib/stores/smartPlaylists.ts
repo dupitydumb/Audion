@@ -43,6 +43,13 @@ export type SmartRuleField =
     | 'has_mbid'
     | 'is_cue_track'
     | 'cache_pinned'
+    // Acoustic analysis fields (bliss-audio)
+    | 'has_audio_analysis'
+    | 'analyzed_bpm'
+    | 'acoustic_energy'
+    | 'acoustic_brightness'
+    | 'acoustic_noisiness'
+    | 'acoustic_valence'
     // Cross-playlist
     | 'in_playlist'
     | 'not_in_playlist';
@@ -104,6 +111,9 @@ export type SmartSortBy =
     | 'source_type'
     | 'play_count'
     | 'last_played_secs_ago'
+    | 'analyzed_bpm'
+    | 'acoustic_energy'
+    | 'sonic_similarity'
     | 'random';
 
 export interface SmartPlaylist {
@@ -125,6 +135,8 @@ export interface SmartPlaylist {
     limitUnit?: SmartLimitUnit;
     shuffleMode?: SmartShuffleMode;
     shuffleSeed?: number;
+    /** Optional seed track ID used when sortBy === 'sonic_similarity'. */
+    sonicSeedTrackId?: number | null;
     builtin?: boolean;
     createdAt: number;
     updatedAt: number;
@@ -143,10 +155,17 @@ export interface SmartPlaylistSignal {
     has_mbid: boolean;
     is_cue_track: boolean;
     cache_pinned: boolean;
+    has_audio_analysis?: boolean;
+    analyzed_bpm?: number | null;
+    acoustic_energy?: number | null;
+    acoustic_brightness?: number | null;
+    acoustic_noisiness?: number | null;
+    acoustic_valence?: number | null;
 }
 
 export interface SmartEvaluateOptions {
     signals?: Record<number, SmartPlaylistSignal>;
+    sonicSimilarityScores?: Record<number, number>;
     playlistTrackSets?: Record<number, Set<number>>;
     nowMs?: number;
 }
@@ -170,6 +189,13 @@ const SIGNAL_FIELDS = new Set<SmartRuleField>([
     'has_mbid',
     'is_cue_track',
     'cache_pinned',
+    'has_audio_analysis',
+    'analyzed_bpm',
+    'acoustic_energy',
+    'acoustic_brightness',
+    'acoustic_noisiness',
+    'acoustic_valence',
+    'bpm',
 ]);
 
 const VALID_OPS = new Set<string>([
@@ -206,6 +232,9 @@ const VALID_SORTS = new Set<string>([
     'source_type',
     'play_count',
     'last_played_secs_ago',
+    'analyzed_bpm',
+    'acoustic_energy',
+    'sonic_similarity',
     'random',
 ]);
 
@@ -451,6 +480,42 @@ export const BUILTIN_SMART_PLAYLISTS: SmartPlaylist[] = [
         createdAt: 0,
         updatedAt: 0,
     },
+    {
+        id: 'builtin-high-energy-workout',
+        name: 'High-Energy Mix',
+        description: 'Fast, punchy local tracks detected by offline audio analysis',
+        icon: 'zap',
+        matchMode: 'all',
+        rules: [
+            { id: 'r1', field: 'acoustic_energy', operator: 'gte', value: '62' },
+            { id: 'r2', field: 'analyzed_bpm', operator: 'gte', value: '115' },
+        ],
+        sortBy: 'acoustic_energy',
+        sortDir: 'desc',
+        limit: 40,
+        builtin: true,
+        createdAt: 0,
+        updatedAt: 0,
+    },
+    {
+        id: 'builtin-chill-mellow',
+        name: 'Chill & Mellow',
+        description: 'Warm, relaxed local tracks with lower energy and softer timbre',
+        icon: 'moon',
+        matchMode: 'all',
+        rules: [
+            { id: 'r1', field: 'has_audio_analysis', operator: 'is_true', value: '' },
+            { id: 'r2', field: 'acoustic_energy', operator: 'lte', value: '50' },
+            { id: 'r3', field: 'acoustic_brightness', operator: 'lte', value: '55' },
+        ],
+        sortBy: 'random',
+        sortDir: 'asc',
+        limit: 40,
+        shuffleMode: 'favor_unplayed',
+        builtin: true,
+        createdAt: 0,
+        updatedAt: 0,
+    },
 ];
 
 const _trackYearCache = new WeakMap<Track, number | null>();
@@ -676,7 +741,12 @@ function getTrackNumericField(
         case 'year': return extractTrackYear(track);
         case 'track_number': return track.track_number ?? null;
         case 'disc_number': return track.disc_number ?? null;
-        case 'bpm': return getMetadataNumber(track, ['bpm', 'TBPM', 'tempo']);
+        case 'bpm': return getMetadataNumber(track, ['bpm', 'TBPM', 'tempo']) ?? sig?.analyzed_bpm ?? null;
+        case 'analyzed_bpm': return sig?.analyzed_bpm ?? null;
+        case 'acoustic_energy': return sig?.acoustic_energy ?? null;
+        case 'acoustic_brightness': return sig?.acoustic_brightness ?? null;
+        case 'acoustic_noisiness': return sig?.acoustic_noisiness ?? null;
+        case 'acoustic_valence': return sig?.acoustic_valence ?? null;
         case 'rating': return getMetadataNumber(track, ['rating', 'POPM', 'stars']);
         case 'play_count': return sig ? sig.play_count : 0;
         case 'avg_completion': return sig?.avg_completion ?? null;
@@ -781,6 +851,13 @@ function compileRule(
                 return wantFalse ? !pinned : pinned;
             };
         }
+        case 'has_audio_analysis': {
+            const wantFalse = op === 'is_false';
+            return (track) => {
+                const analyzed = Boolean(signals[track.id]?.has_audio_analysis);
+                return wantFalse ? !analyzed : analyzed;
+            };
+        }
         case 'in_playlist':
         case 'not_in_playlist': {
             const playlistId = Number(rule.value);
@@ -883,13 +960,25 @@ function compileRule(
         case 'track_number':
         case 'disc_number':
         case 'bpm':
+        case 'analyzed_bpm':
+        case 'acoustic_energy':
+        case 'acoustic_brightness':
+        case 'acoustic_noisiness':
+        case 'acoustic_valence':
         case 'rating':
         case 'play_count':
         case 'avg_completion':
         case 'file_size':
         case 'replay_gain_track_db': {
             const field = rule.field;
-            const allowZero = field === 'play_count' || field === 'replay_gain_track_db' || field === 'avg_completion';
+            const allowZero =
+                field === 'play_count' ||
+                field === 'replay_gain_track_db' ||
+                field === 'avg_completion' ||
+                field === 'acoustic_energy' ||
+                field === 'acoustic_brightness' ||
+                field === 'acoustic_noisiness' ||
+                field === 'acoustic_valence';
             if (op === 'is_empty') {
                 return (track) => {
                     const actual = getTrackNumericField(track, field, signals);
@@ -1119,6 +1208,28 @@ export function evaluateSmartPlaylist(
             const lb = signals[b.id]?.last_played_secs_ago ?? Number.POSITIVE_INFINITY;
             return (la - lb) * dir;
         });
+    } else if (playlist.sortBy === 'analyzed_bpm') {
+        const dir = playlist.sortDir === 'desc' ? -1 : 1;
+        ordered = [...filtered].sort((a, b) => {
+            const ba = signals[a.id]?.analyzed_bpm ?? (dir > 0 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
+            const bb = signals[b.id]?.analyzed_bpm ?? (dir > 0 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
+            return (ba - bb) * dir;
+        });
+    } else if (playlist.sortBy === 'acoustic_energy') {
+        const dir = playlist.sortDir === 'desc' ? -1 : 1;
+        ordered = [...filtered].sort((a, b) => {
+            const ea = signals[a.id]?.acoustic_energy ?? (dir > 0 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
+            const eb = signals[b.id]?.acoustic_energy ?? (dir > 0 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY);
+            return (ea - eb) * dir;
+        });
+    } else if (playlist.sortBy === 'sonic_similarity') {
+        const scores = options?.sonicSimilarityScores ?? {};
+        const dir = playlist.sortDir === 'asc' ? 1 : -1;
+        ordered = [...filtered].sort((a, b) => {
+            const sa = scores[a.id] ?? -1;
+            const sb = scores[b.id] ?? -1;
+            return (sa - sb) * dir;
+        });
     } else {
         const field = playlist.sortBy ?? 'title';
         const dir = playlist.sortDir === 'desc' ? 'desc' : 'asc';
@@ -1168,6 +1279,9 @@ export function playlistUsesSignals(playlist: SmartPlaylist): boolean {
     if (
         playlist.sortBy === 'play_count' ||
         playlist.sortBy === 'last_played_secs_ago' ||
+        playlist.sortBy === 'analyzed_bpm' ||
+        playlist.sortBy === 'acoustic_energy' ||
+        playlist.sortBy === 'sonic_similarity' ||
         playlist.limitUnit === 'mb' ||
         playlist.shuffleMode === 'favor_unplayed'
     ) {
@@ -1468,6 +1582,10 @@ function createSmartPlaylistsStore() {
                             typeof p.shuffleSeed === 'number' && Number.isFinite(p.shuffleSeed)
                                 ? Math.floor(p.shuffleSeed)
                                 : undefined,
+                        sonicSeedTrackId:
+                            typeof p.sonicSeedTrackId === 'number' && Number.isFinite(p.sonicSeedTrackId)
+                                ? Math.floor(p.sonicSeedTrackId)
+                                : null,
                         builtin: false,
                         createdAt: typeof p.createdAt === 'number' ? p.createdAt : Date.now(),
                         updatedAt: Date.now(),
@@ -1530,6 +1648,13 @@ export const SMART_RULE_FIELDS: { id: SmartRuleField; label: string; kind: 'text
     { id: 'has_mbid', label: 'Has MusicBrainz ID', kind: 'boolean' },
     { id: 'is_cue_track', label: 'CUE Sheet Track', kind: 'boolean' },
     { id: 'cache_pinned', label: 'Cache Pinned', kind: 'boolean' },
+    // Acoustic analysis fields
+    { id: 'has_audio_analysis', label: 'Has Audio Analysis', kind: 'boolean' },
+    { id: 'analyzed_bpm', label: 'Analyzed BPM', kind: 'number' },
+    { id: 'acoustic_energy', label: 'Acoustic Energy (0-100)', kind: 'number' },
+    { id: 'acoustic_brightness', label: 'Acoustic Brightness (0-100)', kind: 'number' },
+    { id: 'acoustic_noisiness', label: 'Acoustic Texture / Noisiness (0-100)', kind: 'number' },
+    { id: 'acoustic_valence', label: 'Harmonic Mood / Valence (0-100)', kind: 'number' },
     // Cross-playlist
     { id: 'in_playlist', label: 'In Playlist', kind: 'playlist' },
     { id: 'not_in_playlist', label: 'Not In Playlist', kind: 'playlist' },

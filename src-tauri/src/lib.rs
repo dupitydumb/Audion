@@ -1740,6 +1740,14 @@ pub fn run() {
                     commands::list_smart_playlists,
                     commands::upsert_smart_playlist,
                     commands::delete_smart_playlist,
+                    // Audio Analysis, Track Radio & Offline Mixes
+                    commands::get_audio_analysis_stats,
+                    commands::scan_audio_analysis,
+                    commands::cancel_audio_analysis_scan,
+                    commands::analyze_single_track,
+                    commands::generate_track_radio,
+                    commands::get_sonic_similarity_scores,
+                    commands::get_offline_daily_mixes,
                     // Lyrics commands
                     commands::save_source_lyrics_file,
                     commands::load_source_lyrics_file,
@@ -2081,6 +2089,14 @@ pub fn run() {
                     commands::list_smart_playlists,
                     commands::upsert_smart_playlist,
                     commands::delete_smart_playlist,
+                    // Audio Analysis, Track Radio & Offline Mixes
+                    commands::get_audio_analysis_stats,
+                    commands::scan_audio_analysis,
+                    commands::cancel_audio_analysis_scan,
+                    commands::analyze_single_track,
+                    commands::generate_track_radio,
+                    commands::get_sonic_similarity_scores,
+                    commands::get_offline_daily_mixes,
                     // Lyrics commands
                     commands::save_user_lyrics_file,
                     commands::save_source_lyrics_file,

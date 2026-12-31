@@ -28,7 +28,6 @@
         goToPlugins,
         goToSettings,
         goToLikedSongs,
-        goToListenBrainz,
         goToDiscover,
         goToSubsonic,
     } from "$lib/stores/view";
@@ -822,7 +821,7 @@
                 <li>
                     <button
                         class="nav-item"
-                        class:active={isActive("discover")}
+                        class:active={isActive("discover") || isActive("listenbrainz")}
                         title={$_('sidebar.discover')}
                         on:click={() => navigateAndClose(goToDiscover)}
                     >
@@ -830,19 +829,6 @@
                         <span>{$_('sidebar.discover')}</span>
                     </button>
                 </li>
-                {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
-                    <li>
-                        <button
-                            class="nav-item"
-                            class:active={isActive("listenbrainz")}
-                            title={$_('sidebar.recommendations')}
-                            on:click={() => navigateAndClose(goToListenBrainz)}
-                        >
-                            <Icon name="sparkles" size={24} />
-                            <span>{$_('sidebar.recommendations')}</span>
-                        </button>
-                    </li>
-                {/if}
                 {#if $subsonicConnected}
                     <li>
                         <button

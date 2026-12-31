@@ -30,6 +30,7 @@
         renamePlaylist,
         beginFolderImport,
         pickFolder,
+        getSonicSimilarityScores,
     } from "$lib/api/tauri";
     import { playlistCovers } from "$lib/stores/playlistCovers";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
@@ -270,8 +271,23 @@
         }
     }
 
-    function handlePlaySmartPlaylist(sp: SmartPlaylist) {
-        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds, { signals: $smartPlaylistSignals });
+    async function evaluateForAction(sp: SmartPlaylist) {
+        let sonicSimilarityScores: Record<number, number> | undefined;
+        if (sp.sortBy === "sonic_similarity" && sp.sonicSeedTrackId) {
+            try {
+                sonicSimilarityScores = await getSonicSimilarityScores([sp.sonicSeedTrackId]);
+            } catch {
+                // Non-fatal fallback
+            }
+        }
+        return evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds, {
+            signals: $smartPlaylistSignals,
+            sonicSimilarityScores,
+        });
+    }
+
+    async function handlePlaySmartPlaylist(sp: SmartPlaylist) {
+        const matched = await evaluateForAction(sp);
         if (matched.length === 0) return;
         playTracks(matched, 0, {
             type: "library",
@@ -279,8 +295,8 @@
         });
     }
 
-    function handleAddSmartPlaylistToQueue(sp: SmartPlaylist) {
-        const matched = evaluateSmartPlaylist(sp, $libraryTracks, $likedTrackIds, { signals: $smartPlaylistSignals });
+    async function handleAddSmartPlaylistToQueue(sp: SmartPlaylist) {
+        const matched = await evaluateForAction(sp);
         if (matched.length > 0) addToQueue(matched);
     }
 

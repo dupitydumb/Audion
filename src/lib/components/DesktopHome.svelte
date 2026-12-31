@@ -69,6 +69,7 @@
     import TopTracks from "./desktophome/TopTracks.svelte";
     import TopAlbums from "./desktophome/TopAlbums.svelte";
     import ChartsSection from "./desktophome/ChartsSection.svelte";
+    import DailyMixesSection from "./desktophome/DailyMixesSection.svelte";
     import Icon from "$lib/components/Icon.svelte";
     import { failedImageUrls, markImageFailed, clearImageFailed } from "$lib/utils/imageRetry";
 
@@ -413,8 +414,8 @@
                 {/if}
                 {#if $appSettings.listenBrainzEnabled && $appSettings.listenBrainzTokenSet}
                     <button type="button" class="quick-chip" on:click={goToListenBrainz}>
-                        <Icon name="compass" size={16} />
-                        <span>{$_('sidebar.recommendations')}</span>
+                        <Icon name="sparkles" size={16} />
+                        <span>{$_('discover.tabListenBrainz', { default: 'ListenBrainz' })}</span>
                     </button>
                 {/if}
             </div>
@@ -551,6 +552,8 @@
                         {albumContextMenu}
                     />
                 {/if}
+            {:else if section.id === 'dailyMixes'}
+                <DailyMixesSection variant="desktop" />
             {:else if section.id === 'recent'}
                 <!-- Recently Played -->
                 {#if $recentlyPlayed.length > 0}

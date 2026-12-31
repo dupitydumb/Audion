@@ -14,6 +14,7 @@ const defaultLayout: HomeSection[] = [
     { id: 'stats', visible: false },
     { id: 'pinned', visible: true },
     { id: 'quickplay', visible: true },
+    { id: 'dailyMixes', visible: true },
     { id: 'recent', visible: true },
     { id: 'continue', visible: true },
     { id: 'added', visible: true },
@@ -54,11 +55,18 @@ function loadFromStorage(): HomeSection[] {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (!raw) return defaultLayout;
         const parsed = JSON.parse(raw);
-        // Ensure any newly added sections are appended if not present in stored layout
-        const merged = [...parsed];
-        defaultLayout.forEach(defSec => {
-            if (!merged.some(s => s.id === defSec.id)) {
-                merged.push(defSec);
+        // Ensure any newly added sections are inserted near their default position if missing
+        const merged: HomeSection[] = [...parsed];
+        defaultLayout.forEach((defSec, defIdx) => {
+            if (merged.some((s) => s.id === defSec.id)) return;
+            const prevDefault = defIdx > 0 ? defaultLayout[defIdx - 1] : null;
+            const anchorIdx = prevDefault
+                ? merged.findIndex((s) => s.id === prevDefault.id)
+                : -1;
+            if (anchorIdx >= 0) {
+                merged.splice(anchorIdx + 1, 0, { ...defSec });
+            } else {
+                merged.push({ ...defSec });
             }
         });
         return merged;

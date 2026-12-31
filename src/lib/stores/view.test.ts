@@ -1,56 +1,52 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { get } from 'svelte/store';
 
-function makeLocalStorage() {
-    const data = new Map<string, string>();
+vi.mock('./settings', async () => {
+    const { writable } = await import('svelte/store');
     return {
-        get length() { return data.size; },
-        key(i: number) { return Array.from(data.keys())[i] ?? null; },
-        getItem(k: string) { return data.has(k) ? data.get(k)! : null; },
-        setItem(k: string, v: string) { data.set(k, String(v)); },
-        removeItem(k: string) { data.delete(k); },
-        clear() { data.clear(); },
+        appSettings: writable({ startupPage: 'home' }),
     };
-}
+});
 
-describe('view navigation for Wave 1 & Wave 4 views', () => {
+describe('view store Discover routing', () => {
     beforeEach(() => {
         vi.resetModules();
-        const ls = makeLocalStorage();
-        vi.stubGlobal('window', { localStorage: ls });
-        vi.stubGlobal('localStorage', ls);
     });
 
-    it('navigates to folders, genres, smart-playlist-detail, and radio views with back/forward history', async () => {
+    it('routes Discover tabs (search, mixes, listenbrainz) and preserves history', async () => {
         const {
             currentView,
-            goToFolders,
-            goToGenres,
-            goToSmartPlaylistDetail,
-            goToRadio,
+            goToDiscover,
+            goToDailyMixes,
+            goToListenBrainz,
+            goToDailyMixDetail,
             goBack,
-            goForward,
         } = await import('./view');
 
-        goToFolders();
-        expect(get(currentView)).toEqual({ type: 'folders' });
+        goToDiscover();
+        expect(get(currentView)).toEqual({ type: 'discover', query: undefined, discoverTab: undefined });
 
-        goToGenres();
-        expect(get(currentView)).toEqual({ type: 'genres' });
+        goToDailyMixes();
+        expect(get(currentView)).toEqual({ type: 'discover', discoverTab: 'mixes' });
 
-        goToSmartPlaylistDetail('builtin-lossless');
-        expect(get(currentView)).toEqual({ type: 'smart-playlist-detail', smartPlaylistId: 'builtin-lossless' });
+        goToListenBrainz();
+        expect(get(currentView)).toEqual({ type: 'discover', discoverTab: 'listenbrainz' });
 
-        goToRadio();
-        expect(get(currentView)).toEqual({ type: 'radio' });
+        // Passing a search query forces the search tab
+        goToDiscover('Daft Punk', 'mixes');
+        expect(get(currentView)).toEqual({ type: 'discover', query: 'Daft Punk', discoverTab: 'search' });
+
+        goToDailyMixDetail('daily-mix-1', 'High-Energy Pulse');
+        expect(get(currentView)).toEqual({
+            type: 'daily-mix-detail',
+            dailyMixId: 'daily-mix-1',
+            name: 'High-Energy Pulse',
+        });
 
         goBack();
-        expect(get(currentView)).toEqual({ type: 'smart-playlist-detail', smartPlaylistId: 'builtin-lossless' });
+        expect(get(currentView)).toEqual({ type: 'discover', query: 'Daft Punk', discoverTab: 'search' });
 
         goBack();
-        expect(get(currentView)).toEqual({ type: 'genres' });
-
-        goForward();
-        expect(get(currentView)).toEqual({ type: 'smart-playlist-detail', smartPlaylistId: 'builtin-lossless' });
+        expect(get(currentView)).toEqual({ type: 'discover', discoverTab: 'listenbrainz' });
     });
 });

@@ -56,14 +56,14 @@
     import LazyComponent from "./common/LazyComponent.svelte";
     const loadPluginManager = () => import("./PluginManager.svelte");
     const loadSettings = () => import("./Settings.svelte");
-    const loadRecommendations = () => import("./Recommendations.svelte");
-    const loadMbDiscover = () => import("./MbDiscover.svelte");
+    const loadDiscoverHub = () => import("./DiscoverHub.svelte");
     const loadSubsonicHome = () => import("./SubsonicHome.svelte");
     const loadSubsonicAlbumDetail = () => import("./SubsonicAlbumDetail.svelte");
     const loadSubsonicArtistDetail = () => import("./SubsonicArtistDetail.svelte");
     const loadFolderBrowser = () => import("./FolderBrowser.svelte");
     const loadGenreBrowser = () => import("./GenreBrowser.svelte");
     const loadSmartPlaylistDetail = () => import("./SmartPlaylistDetail.svelte");
+    const loadDailyMixDetail = () => import("./DailyMixDetail.svelte");
     const loadRadioBrowser = () => import("./RadioBrowser.svelte");
     import { appSettings } from "$lib/stores/settings";
     $: if ($currentView.type === "radio" && !$appSettings.radioEnabled) {
@@ -284,7 +284,7 @@
             case "liked-songs":
                 return $_("sidebar.likedSongs");
             case "listenbrainz":
-                return $_("sidebar.recommendations");
+                return $_("sidebar.discover");
             case "subsonic":
             case "subsonic-album":
             case "subsonic-artist":
@@ -295,6 +295,8 @@
                 return $currentView.name || $_("artist.type");
             case "playlist-detail":
                 return $currentView.name || $_("common.playlist");
+            case "daily-mix-detail":
+                return $currentView.name || $_("home.dailyMixesTitle", { default: "Daily Mixes" });
             case "tracks-multiselect":
                 return $_("trackList.selectTracks");
             default:
@@ -1285,13 +1287,9 @@
                     <div class="view-container no-padding">
                         <LikedSongs />
                     </div>
-                {:else if $currentView.type === "listenbrainz"}
+                {:else if $currentView.type === "discover" || $currentView.type === "listenbrainz"}
                     <div class="view-container no-padding">
-                        <LazyComponent cacheKey="Recommendations" loader={loadRecommendations} />
-                    </div>
-                {:else if $currentView.type === "discover"}
-                    <div class="view-container no-padding">
-                        <LazyComponent cacheKey="MbDiscover" loader={loadMbDiscover} />
+                        <LazyComponent cacheKey="DiscoverHub" loader={loadDiscoverHub} />
                     </div>
                 {:else if $currentView.type === "subsonic"}
                     <div class="view-container no-padding">
@@ -1316,6 +1314,10 @@
                 {:else if $currentView.type === "smart-playlist-detail" && $currentView.smartPlaylistId}
                     <div class="view-container no-padding">
                         <LazyComponent cacheKey="SmartPlaylistDetail" loader={loadSmartPlaylistDetail} props={{ smartPlaylistId: $currentView.smartPlaylistId }} />
+                    </div>
+                {:else if $currentView.type === "daily-mix-detail" && $currentView.dailyMixId}
+                    <div class="view-container no-padding">
+                        <LazyComponent cacheKey="DailyMixDetail" loader={loadDailyMixDetail} props={{ dailyMixId: $currentView.dailyMixId }} />
                     </div>
                 {:else if $currentView.type === "radio" && $appSettings.radioEnabled}
                     <div class="view-container no-padding">

@@ -49,9 +49,9 @@ function createToastStore() {
 
     return {
         subscribe,
-        add: (message: string, type: ToastType = 'info', duration: number = 3000) => {
+        add: (message: string, type: ToastType = 'info', duration: number = 3000): number | null => {
             const safeMessage = normalizeToastMessage(message);
-            if (!safeMessage) return;
+            if (!safeMessage) return null;
             let targetId: number | null = null;
 
             update(toasts => {
@@ -79,6 +79,7 @@ function createToastStore() {
             if (targetId !== null) {
                 scheduleDismiss(targetId, duration);
             }
+            return targetId;
         },
         remove: (id: number) => {
             clearTimer(id);
@@ -89,6 +90,12 @@ function createToastStore() {
 
 export const toasts = createToastStore();
 
-export function addToast(message: string, type: ToastType = 'info', duration: number = 3000) {
-    toasts.add(message, type, duration);
+export function addToast(message: string, type: ToastType = 'info', duration: number = 3000): number | null {
+    return toasts.add(message, type, duration);
+}
+
+export function removeToast(id: number | null | undefined): void {
+    if (typeof id === 'number') {
+        toasts.remove(id);
+    }
 }

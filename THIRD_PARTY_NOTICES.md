@@ -72,3 +72,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 The model word-selection counts in the upstream `kirimoji` project were also derived from Tatoeba (CC BY 2.0 FR), the Japanese Wikipedia dump of 1 December 2026 (CC BY-SA 4.0 and GFDL), and `@johnmorrisdotca/nanori` / Wikidata (CC0 1.0). No sentences from Tatoeba or Wikipedia are embedded in the model.
+
+## bliss-audio
+
+Audion optionally builds with `bliss-audio` (version `0.14.0`, enabled by default via the `audio-analysis` Cargo feature) for offline acoustic feature extraction and playlist similarity metrics.
+
+- Source: https://github.com/Polochon-street/bliss-rs
+- License: GPL-3.0-only (see `LICENSE` in this repository)
+

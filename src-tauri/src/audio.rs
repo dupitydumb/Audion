@@ -1,3 +1,4 @@
+pub mod analysis;
 pub mod chain;
 pub mod decision;
 pub mod directive;

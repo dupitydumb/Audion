@@ -108,30 +108,33 @@
                 <p class="shelf-subtitle">{subtitle}</p>
             {/if}
         </div>
-        {#if showControls && (canScrollPrev || canScrollNext)}
-            <div class="shelf-controls">
-                <button
-                    type="button"
-                    class="shelf-nav-btn"
-                    bind:this={prevBtnEl}
-                    disabled={!canScrollPrev}
-                    on:click={() => scrollShelf(-1)}
-                    aria-label={`Scroll ${title} left`}
-                >
-                    <Icon name="chevron-left" size={16} />
-                </button>
-                <button
-                    type="button"
-                    class="shelf-nav-btn"
-                    bind:this={nextBtnEl}
-                    disabled={!canScrollNext}
-                    on:click={() => scrollShelf(1)}
-                    aria-label={`Scroll ${title} right`}
-                >
-                    <Icon name="chevron-right" size={16} />
-                </button>
-            </div>
-        {/if}
+        <div class="shelf-header-right">
+            <slot name="header-action" />
+            {#if showControls && (canScrollPrev || canScrollNext)}
+                <div class="shelf-controls">
+                    <button
+                        type="button"
+                        class="shelf-nav-btn"
+                        bind:this={prevBtnEl}
+                        disabled={!canScrollPrev}
+                        on:click={() => scrollShelf(-1)}
+                        aria-label={`Scroll ${title} left`}
+                    >
+                        <Icon name="chevron-left" size={16} />
+                    </button>
+                    <button
+                        type="button"
+                        class="shelf-nav-btn"
+                        bind:this={nextBtnEl}
+                        disabled={!canScrollNext}
+                        on:click={() => scrollShelf(1)}
+                        aria-label={`Scroll ${title} right`}
+                    >
+                        <Icon name="chevron-right" size={16} />
+                    </button>
+                </div>
+            {/if}
+        </div>
     </div>
 
     <div
@@ -193,6 +196,13 @@
         font-size: var(--font-size-xs);
         color: var(--text-subdued);
         text-wrap: pretty;
+    }
+
+    .shelf-header-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
     }
 
     .shelf-controls {
@@ -268,7 +278,14 @@
     }
 
     @media (pointer: coarse) {
-        .shelf-controls {
+        .shelf-header-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        flex-shrink: 0;
+    }
+
+    .shelf-controls {
             display: none;
         }
     }

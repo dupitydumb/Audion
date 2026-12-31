@@ -1,6 +1,6 @@
 [package]
 name = "audion"
-version = "1.6.5-6"
+version = "1.6.7"
 description = "A local Spotify-style music player"
 authors = ["AvKov"]
 edition = "2024"
@@ -22,8 +22,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # Example: cargo build --features native-audio
 # =============================================================================
 [features]
-default = []
+default = ["audio-analysis"]
 native-audio = []
+audio-analysis = ["dep:bliss-audio", "dep:ndarray"]
 
 [build-dependencies]
 tauri-build = { version = "~2.6.0", features = [] }
@@ -173,6 +174,8 @@ tauri-plugin-autostart = "2.5.1"
 md5 = "0.7"
 urlencoding = "2"
 kirimoji = { version = "0.1.1", default-features = false, features = ["model"] }
+bliss-audio = { version = "0.14.0", default-features = false, features = ["analysis", "serde"], optional = true }
+ndarray = { version = "0.17.2", optional = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
 # Discord RPC (desktop only - uses local IPC sockets)
@@ -238,3 +241,29 @@ lto = "thin"
 strip = true
 panic = "abort"
 codegen-units = 16
+
+# Optimize audio decoding and FFT/DSP crates in dev builds so `tauri dev` analysis stays responsive.
+[profile.dev.package.bliss-audio]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
+[profile.dev.package.rubato]
+opt-level = 3
+[profile.dev.package.ndarray]
+opt-level = 3
+[profile.dev.package.symphonia-core]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-flac]
+opt-level = 3
+[profile.dev.package.symphonia-bundle-mp3]
+opt-level = 3
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-alac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-vorbis]
+opt-level = 3
+[profile.dev.package.symphonia-codec-pcm]
+opt-level = 3

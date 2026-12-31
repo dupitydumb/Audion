@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { get } from 'svelte/store';
 import type { Track } from '$lib/api/tauri';
+import type { SmartPlaylistSignal } from './smartPlaylists';
 
 function makeLocalStorage() {
     const data = new Map<string, string>();
@@ -687,5 +688,188 @@ describe('smartPlaylists engine expansion (v2)', () => {
         const newSeed = smartPlaylists.reshuffleSmartPlaylist(dup!.id);
         expect(typeof newSeed).toBe('number');
         expect(smartPlaylists.getById(dup!.id)?.shuffleSeed).toBe(newSeed);
+    });
+
+    it('evaluates acoustic analysis rules, bpm fallback, acoustic sorts, presets, and sonic similarity ordering', async () => {
+        const {
+            evaluateSmartPlaylist,
+            playlistUsesSignals,
+            smartPlaylists,
+            BUILTIN_SMART_PLAYLISTS,
+        } = await import('./smartPlaylists');
+
+        const library: Track[] = [
+            makeTrack({
+                id: 1,
+                path: '/Music/workout.flac',
+                title: 'Sprint Pulse',
+                metadata_json: JSON.stringify({ year: 2024 }),
+            }),
+            makeTrack({
+                id: 2,
+                path: '/Music/chill.flac',
+                title: 'Midnight Drift',
+                metadata_json: JSON.stringify({ year: 2023 }),
+            }),
+            makeTrack({
+                id: 3,
+                path: '/Music/mid.flac',
+                title: 'Mid Groove',
+                metadata_json: JSON.stringify({ year: 2022, bpm: 110 }),
+            }),
+            makeTrack({
+                id: 4,
+                path: '/Music/unanalyzed.mp3',
+                title: 'Unanalyzed Song',
+                metadata_json: JSON.stringify({ year: 2021 }),
+            }),
+        ];
+
+        const signals: Record<number, SmartPlaylistSignal> = {
+            1: {
+                track_id: 1,
+                play_count: 5,
+                avg_completion: 0.9,
+                last_played_secs_ago: null,
+                liked_at: null,
+                mtime: null,
+                file_size: 10_000_000,
+                replay_gain_track_db: null,
+                has_mbid: false,
+                is_cue_track: false,
+                cache_pinned: false,
+                has_audio_analysis: true,
+                analyzed_bpm: 138,
+                acoustic_energy: 88,
+                acoustic_brightness: 72,
+                acoustic_noisiness: 25,
+                acoustic_valence: 78,
+            },
+            2: {
+                track_id: 2,
+                play_count: 3,
+                avg_completion: 0.8,
+                last_played_secs_ago: null,
+                liked_at: null,
+                mtime: null,
+                file_size: 8_000_000,
+                replay_gain_track_db: null,
+                has_mbid: false,
+                is_cue_track: false,
+                cache_pinned: false,
+                has_audio_analysis: true,
+                analyzed_bpm: 84,
+                acoustic_energy: 28,
+                acoustic_brightness: 34,
+                acoustic_noisiness: 14,
+                acoustic_valence: 55,
+            },
+            3: {
+                track_id: 3,
+                play_count: 1,
+                avg_completion: 0.5,
+                last_played_secs_ago: null,
+                liked_at: null,
+                mtime: null,
+                file_size: 9_000_000,
+                replay_gain_track_db: null,
+                has_mbid: false,
+                is_cue_track: false,
+                cache_pinned: false,
+                has_audio_analysis: true,
+                analyzed_bpm: 126,
+                acoustic_energy: 62,
+                acoustic_brightness: 60,
+                acoustic_noisiness: 20,
+                acoustic_valence: 64,
+            },
+            4: {
+                track_id: 4,
+                play_count: 0,
+                avg_completion: null,
+                last_played_secs_ago: null,
+                liked_at: null,
+                mtime: null,
+                file_size: 4_000_000,
+                replay_gain_track_db: null,
+                has_mbid: false,
+                is_cue_track: false,
+                cache_pinned: false,
+                has_audio_analysis: false,
+                analyzed_bpm: null,
+                acoustic_energy: null,
+                acoustic_brightness: null,
+                acoustic_noisiness: null,
+                acoustic_valence: null,
+            },
+        };
+
+        // Built-in acoustic presets match expected tracks
+        const workout = BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-high-energy-workout')!;
+        expect(workout).toBeDefined();
+        expect(playlistUsesSignals(workout)).toBe(true);
+        expect(evaluateSmartPlaylist(workout, library, new Set(), { signals }).map((t) => t.id)).toEqual([1, 3]);
+
+        const chill = BUILTIN_SMART_PLAYLISTS.find((p) => p.id === 'builtin-chill-mellow')!;
+        expect(chill).toBeDefined();
+        expect(evaluateSmartPlaylist(chill, library, new Set(), { signals }).map((t) => t.id)).toEqual([2]);
+
+        // Metadata bpm rule falls back to analyzed_bpm when tag is absent (track 1 = 138, track 3 uses tag 110)
+        const bpmFallbackPl = {
+            id: 'sp_bpm_fallback',
+            name: 'BPM >= 120',
+            matchMode: 'all' as const,
+            rules: [{ id: 'r1', field: 'bpm' as const, operator: 'gte' as const, value: '120' }],
+            sortBy: 'analyzed_bpm' as const,
+            sortDir: 'desc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        expect(evaluateSmartPlaylist(bpmFallbackPl, library, new Set(), { signals }).map((t) => t.id)).toEqual([1]);
+
+        // Acoustic rules + acoustic_energy sort
+        const analyzedOnly = {
+            id: 'sp_analyzed',
+            name: 'Analyzed Bright Tracks',
+            matchMode: 'all' as const,
+            rules: [
+                { id: 'r1', field: 'has_audio_analysis' as const, operator: 'is_true' as const, value: '' },
+                { id: 'r2', field: 'acoustic_brightness' as const, operator: 'gte' as const, value: '50' },
+                { id: 'r3', field: 'acoustic_noisiness' as const, operator: 'lte' as const, value: '30' },
+                { id: 'r4', field: 'acoustic_valence' as const, operator: 'gte' as const, value: '60' },
+            ],
+            sortBy: 'acoustic_energy' as const,
+            sortDir: 'desc' as const,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        expect(evaluateSmartPlaylist(analyzedOnly, library, new Set(), { signals }).map((t) => t.id)).toEqual([1, 3]);
+
+        // Sonic similarity sort orders by precomputed similarity score (0..100)
+        const sonicSort = {
+            id: 'sp_sonic',
+            name: 'Similar to Midnight Drift',
+            matchMode: 'all' as const,
+            rules: [{ id: 'r1', field: 'has_audio_analysis' as const, operator: 'is_true' as const, value: '' }],
+            sortBy: 'sonic_similarity' as const,
+            sortDir: 'desc' as const,
+            sonicSeedTrackId: 2,
+            createdAt: 0,
+            updatedAt: 0,
+        };
+        const sonicScores = { 1: 42.0, 2: 100.0, 3: 87.5 };
+        expect(
+            evaluateSmartPlaylist(sonicSort, library, new Set(), {
+                signals,
+                sonicSimilarityScores: sonicScores,
+            }).map((t) => t.id),
+        ).toEqual([2, 3, 1]);
+
+        // Export / import preserves sonicSeedTrackId and sonic_similarity sort
+        const imported = smartPlaylists.importCustom([sonicSort], false);
+        expect(imported).toBe(1);
+        const stored = get(smartPlaylists).find((p) => p.name === 'Similar to Midnight Drift');
+        expect(stored?.sortBy).toBe('sonic_similarity');
+        expect(stored?.sonicSeedTrackId).toBe(2);
     });
 });

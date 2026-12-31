@@ -1,6 +1,7 @@
 // Tauri IPC commands
 pub mod activity;
 pub mod app_settings;
+pub mod audio_analysis;
 pub mod covers;
 pub mod library;
 pub mod listenbrainz;
@@ -28,6 +29,7 @@ pub mod transfer;
 
 pub use activity::*;
 pub use app_settings::*;
+pub use audio_analysis::*;
 pub use library::*;
 pub use listenbrainz::*;
 pub use lastfm::*;

@@ -24,16 +24,21 @@ export type ViewType =
     | 'folders'
     | 'genres'
     | 'smart-playlist-detail'
+    | 'daily-mix-detail'
     | 'radio';
+
+export type DiscoverTab = 'search' | 'mixes' | 'listenbrainz';
 
 export interface ViewState {
     type: ViewType;
     id?: number;       // For local album/playlist detail views
     name?: string;     // For artist detail views
     query?: string;    // For discovery search
+    discoverTab?: DiscoverTab; // Active tab inside unified Discover hub
     subsonicId?: string;   // For subsonic album/artist detail views
     subsonicName?: string; // Display name for subsonic detail views
     smartPlaylistId?: string; // For rule-based smart playlist detail views
+    dailyMixId?: string; // For offline acoustic daily mix detail views
 }
 
 export const navDirection = writable<'forward' | 'back'>('forward');
@@ -72,6 +77,7 @@ const KNOWN_VIEW_TYPES: ReadonlySet<ViewType> = new Set<ViewType>([
     'folders',
     'genres',
     'smart-playlist-detail',
+    'daily-mix-detail',
     'radio',
 ]);
 
@@ -159,8 +165,11 @@ currentView.subscribe(view => {
         current.type === view.type &&
         current.id === view.id &&
         current.name === view.name &&
+        current.query === view.query &&
+        current.discoverTab === view.discoverTab &&
         current.subsonicId === view.subsonicId &&
-        current.smartPlaylistId === view.smartPlaylistId) {
+        current.smartPlaylistId === view.smartPlaylistId &&
+        current.dailyMixId === view.dailyMixId) {
         return;
     }
 
@@ -255,11 +264,16 @@ export function goToLikedSongs(): void {
 }
 
 export function goToListenBrainz(): void {
-    currentView.set({ type: 'listenbrainz' });
+    currentView.set({ type: 'discover', discoverTab: 'listenbrainz' });
 }
 
-export function goToDiscover(query?: string): void {
-    currentView.set({ type: 'discover', query });
+export function goToDailyMixes(): void {
+    currentView.set({ type: 'discover', discoverTab: 'mixes' });
+}
+
+export function goToDiscover(query?: string, discoverTab?: DiscoverTab): void {
+    const resolvedTab: DiscoverTab | undefined = query ? 'search' : discoverTab;
+    currentView.set({ type: 'discover', query, discoverTab: resolvedTab });
 }
 
 export function goToSubsonic(): void {
@@ -283,6 +297,11 @@ export function goToGenres(): void {
 
 export function goToSmartPlaylistDetail(smartPlaylistId: string): void {
     currentView.set({ type: 'smart-playlist-detail', smartPlaylistId });
+}
+
+export function goToDailyMixDetail(dailyMixId: string, name?: string): void {
+    activeHeroKey.set(`daily-mix:${dailyMixId}`);
+    currentView.set({ type: 'daily-mix-detail', dailyMixId, name });
 }
 
 export function goToRadio(): void {

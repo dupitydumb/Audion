@@ -48,9 +48,15 @@
 
     function deriveActiveTab(viewType: string): MobileTab | null {
         if (viewType === "home") return "home";
-        if (viewType === "discover") return "discover";
+        if (
+            viewType === "discover" ||
+            viewType === "listenbrainz" ||
+            viewType === "daily-mix-detail"
+        ) {
+            return "discover";
+        }
         if (viewType === "plugins") return "plugins";
-        if (viewType === "settings" || viewType === "listenbrainz") return null;
+        if (viewType === "settings") return null;
         if (
             viewType === "library-all" ||
             viewType === "tracks" ||
@@ -74,7 +80,7 @@
     function scrollActiveViewToTop() {
         if (typeof document === "undefined") return;
         const candidates = document.querySelectorAll<HTMLElement>(
-            ".mobile-home, .library-all, .view-content, .track-list-container, .app-content.mobile"
+            ".mobile-home, .library-all, .view-content, .track-list-container, .app-content.mobile, .discover-panel-scroll, .daily-mix-detail"
         );
         for (const el of candidates) {
             if (el.scrollTop > 0) {

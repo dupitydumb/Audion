@@ -3,7 +3,8 @@
     import { _ } from 'svelte-i18n';
     import { tracks, playlists } from '$lib/stores/library';
     import { likedTrackIds } from '$lib/stores/liked';
-    import { formatDuration } from '$lib/api/tauri';
+    import { formatDuration, isTauri, getSonicSimilarityScores } from '$lib/api/tauri';
+    import { invoke } from '@tauri-apps/api/core';
     import {
         smartPlaylists,
         smartPlaylistSignals,
@@ -11,6 +12,7 @@
         SMART_RULE_FIELDS,
         type SmartPlaylist,
         type SmartPlaylistRule,
+        type SmartPlaylistSignal,
         type SmartRuleField,
         type SmartRuleOperator,
         type SmartSortBy,
@@ -35,9 +37,62 @@
     let limitStr = '';
     let limitUnit: SmartLimitUnit = 'tracks';
     let shuffleMode: SmartShuffleMode = 'uniform';
+    let sonicSeedTrackId: number | null = null;
+    let sonicSeedSearch = '';
+    let previewSonicScores: Record<number, number> = {};
+    let lastLoadedSeedId: number | null = null;
     let rules: SmartPlaylistRule[] = [];
     let wasOpen = false;
     let lastEditingId: string | null = null;
+
+    $: localSeedTracks = $tracks.filter((t) => !t.source_type || t.source_type === 'local');
+    $: filteredSeedTracks = (() => {
+        const list = sonicSeedSearch.trim()
+            ? localSeedTracks
+                  .filter((t) => {
+                      const q = sonicSeedSearch.trim().toLowerCase();
+                      return (
+                          (t.title || '').toLowerCase().includes(q) ||
+                          (t.artist || '').toLowerCase().includes(q)
+                      );
+                  })
+                  .slice(0, 60)
+            : localSeedTracks.slice(0, 60);
+        if (sonicSeedTrackId && !list.some((t) => t.id === sonicSeedTrackId)) {
+            const selected = localSeedTracks.find((t) => t.id === sonicSeedTrackId);
+            if (selected) return [selected, ...list];
+        }
+        return list;
+    })();
+
+    async function ensureSignalsLoaded() {
+        if (!isTauri() || $tracks.length === 0) return;
+        try {
+            const rows = await invoke<SmartPlaylistSignal[]>('get_smart_playlist_signals', {
+                trackIds: $tracks.map((t) => t.id),
+            });
+            if (Array.isArray(rows) && rows.length > 0) {
+                smartPlaylistSignals.update((prev) => {
+                    const next = { ...prev };
+                    for (const row of rows) next[row.track_id] = row;
+                    return next;
+                });
+            }
+        } catch {
+            // Non-fatal in preview
+        }
+    }
+
+    $: if (open && sortBy === 'sonic_similarity' && sonicSeedTrackId && sonicSeedTrackId !== lastLoadedSeedId && isTauri()) {
+        lastLoadedSeedId = sonicSeedTrackId;
+        getSonicSimilarityScores([sonicSeedTrackId])
+            .then((scores) => {
+                previewSonicScores = scores;
+            })
+            .catch(() => {
+                previewSonicScores = {};
+            });
+    }
 
     $: availableSourceTypes = (() => {
         const set = new Set<string>(['local', 'subsonic', 'server', 'youtube-music', 'tidal', 'soundcloud', 'spotify']);
@@ -50,6 +105,9 @@
     $: if (open && (!wasOpen || (editing?.id ?? null) !== lastEditingId)) {
         wasOpen = true;
         lastEditingId = editing?.id ?? null;
+        lastLoadedSeedId = null;
+        previewSonicScores = {};
+        void ensureSignalsLoaded();
         if (editing) {
             name = editing.name;
             description = editing.description || '';
@@ -59,6 +117,7 @@
             limitStr = editing.limit ? String(editing.limit) : '';
             limitUnit = editing.limitUnit ?? 'tracks';
             shuffleMode = editing.shuffleMode ?? 'uniform';
+            sonicSeedTrackId = editing.sonicSeedTrackId ?? null;
             rules = editing.rules.map((r) => ({ ...r }));
         } else {
             name = '';
@@ -69,6 +128,7 @@
             limitStr = '';
             limitUnit = 'tracks';
             shuffleMode = 'uniform';
+            sonicSeedTrackId = null;
             rules = [
                 { id: `r_${Date.now()}`, field: 'genre', operator: 'contains', value: '' },
             ];
@@ -186,6 +246,7 @@
         limitUnit,
         shuffleMode: sortBy === 'random' ? shuffleMode : undefined,
         shuffleSeed: editing?.shuffleSeed,
+        sonicSeedTrackId: sortBy === 'sonic_similarity' ? sonicSeedTrackId : null,
         createdAt: 0,
         updatedAt: 0,
     } satisfies SmartPlaylist;
@@ -193,6 +254,7 @@
     $: previewTracks = open
         ? evaluateSmartPlaylist(previewDraft, $tracks, $likedTrackIds, {
               signals: $smartPlaylistSignals,
+              sonicSimilarityScores: previewSonicScores,
           })
         : [];
     $: previewCount = previewTracks.length;
@@ -213,6 +275,7 @@
             limit,
             limitUnit,
             shuffleMode: sortBy === 'random' ? shuffleMode : undefined,
+            sonicSeedTrackId: sortBy === 'sonic_similarity' ? sonicSeedTrackId : null,
         };
         if (editing && !editing.builtin) {
             smartPlaylists.update(editing.id, payload);
@@ -384,6 +447,9 @@
                             <option value="date_added">{$_('smartPlaylists.sortDateAdded', { default: 'Date Added' })}</option>
                             <option value="play_count">{$_('smartPlaylists.sortPlayCount', { default: 'Play Count' })}</option>
                             <option value="last_played_secs_ago">{$_('smartPlaylists.sortLastPlayed', { default: 'Last Played' })}</option>
+                            <option value="analyzed_bpm">{$_('smartPlaylists.sortAnalyzedBpm', { default: 'Analyzed BPM' })}</option>
+                            <option value="acoustic_energy">{$_('smartPlaylists.sortAcousticEnergy', { default: 'Acoustic Energy' })}</option>
+                            <option value="sonic_similarity">{$_('smartPlaylists.sortSonicSimilarity', { default: 'Sonic Similarity to Seed' })}</option>
                             <option value="random">{$_('smartPlaylists.sortRandom', { default: 'Random (Shuffle)' })}</option>
                         </select>
                     </div>
@@ -415,6 +481,32 @@
                             <option value="favor_unplayed">{$_('smartPlaylists.shuffleFavorUnplayed', { default: 'Favor unplayed' })}</option>
                             <option value="favor_liked">{$_('smartPlaylists.shuffleFavorLiked', { default: 'Favor liked' })}</option>
                             <option value="favor_recent">{$_('smartPlaylists.shuffleFavorRecent', { default: 'Favor recent' })}</option>
+                        </select>
+                    </div>
+                {/if}
+
+                {#if sortBy === 'sonic_similarity'}
+                    <div class="field-col shuffle-row">
+                        <label for="sp-sonic-seed">{$_('smartPlaylists.sonicSeedTrack', { default: 'Seed Track (Sonic Similarity)' })}</label>
+                        <input
+                            type="text"
+                            placeholder={$_('smartPlaylists.sonicSeedFilterPlaceholder', { default: 'Filter local tracks...' })}
+                            bind:value={sonicSeedSearch}
+                        />
+                        <select
+                            id="sp-sonic-seed"
+                            value={sonicSeedTrackId ? String(sonicSeedTrackId) : ''}
+                            on:change={(e) => {
+                                const raw = e.currentTarget.value;
+                                sonicSeedTrackId = raw ? Number(raw) : null;
+                            }}
+                        >
+                            <option value="">{$_('smartPlaylists.selectSeedTrack', { default: 'Select a seed track...' })}</option>
+                            {#each filteredSeedTracks as tr (tr.id)}
+                                <option value={String(tr.id)}>
+                                    {tr.title || 'Unknown'} - {tr.artist || 'Unknown'}
+                                </option>
+                            {/each}
                         </select>
                     </div>
                 {/if}

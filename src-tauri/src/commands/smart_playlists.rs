@@ -31,6 +31,12 @@ pub struct SmartPlaylistSignal {
     pub has_mbid: bool,
     pub is_cue_track: bool,
     pub cache_pinned: bool,
+    pub has_audio_analysis: bool,
+    pub analyzed_bpm: Option<f64>,
+    pub acoustic_energy: Option<f64>,
+    pub acoustic_brightness: Option<f64>,
+    pub acoustic_noisiness: Option<f64>,
+    pub acoustic_valence: Option<f64>,
 }
 
 /// Query smart-playlist signals for the requested track IDs using existing columns only.
@@ -60,10 +66,17 @@ pub fn query_smart_playlist_signals(
                     t.replay_gain_track_db,
                     (t.musicbrainz_recording_id IS NOT NULL AND TRIM(t.musicbrainz_recording_id) != ''),
                     (t.cue_start_ms IS NOT NULL),
-                    COALESCE(ace.pinned, 0)
+                    COALESCE(ace.pinned, 0),
+                    (taf.track_id IS NOT NULL),
+                    taf.tempo_bpm,
+                    taf.energy,
+                    taf.brightness,
+                    taf.noisiness,
+                    taf.valence
              FROM tracks t
              LEFT JOIN liked_tracks lt ON lt.track_id = t.id
              LEFT JOIN audio_cache_entries ace ON ace.track_id = t.id
+             LEFT JOIN track_audio_features taf ON taf.track_id = t.id AND taf.features_version > 0
              WHERE t.id IN ({})",
             placeholders
         );
@@ -84,6 +97,12 @@ pub fn query_smart_playlist_signals(
                 has_mbid: row.get::<_, i64>(5)? != 0,
                 is_cue_track: row.get::<_, i64>(6)? != 0,
                 cache_pinned: row.get::<_, i64>(7)? != 0,
+                has_audio_analysis: row.get::<_, i64>(8)? != 0,
+                analyzed_bpm: row.get(9)?,
+                acoustic_energy: row.get(10)?,
+                acoustic_brightness: row.get(11)?,
+                acoustic_noisiness: row.get(12)?,
+                acoustic_valence: row.get(13)?,
             })
         })?;
 
@@ -272,6 +291,13 @@ mod tests {
         )
         .expect("insert cache entry");
 
+        conn.execute(
+            "INSERT INTO track_audio_features (track_id, features_version, vector, tempo_bpm, energy, brightness, noisiness, valence, analyzed_at)
+             VALUES (1, 2, zeroblob(92), 128.5, 74.2, 61.0, 32.5, 68.0, 1700000000000)",
+            [],
+        )
+        .expect("insert audio features");
+
         let mut signals = query_smart_playlist_signals(&conn, &[1, 2]).expect("query succeeds");
         signals.sort_by_key(|s| s.track_id);
         assert_eq!(signals.len(), 2);
@@ -291,6 +317,12 @@ mod tests {
         assert!(s1.has_mbid);
         assert!(s1.is_cue_track);
         assert!(s1.cache_pinned);
+        assert!(s1.has_audio_analysis);
+        assert_eq!(s1.analyzed_bpm, Some(128.5));
+        assert_eq!(s1.acoustic_energy, Some(74.2));
+        assert_eq!(s1.acoustic_brightness, Some(61.0));
+        assert_eq!(s1.acoustic_noisiness, Some(32.5));
+        assert_eq!(s1.acoustic_valence, Some(68.0));
 
         let s2 = &signals[1];
         assert_eq!(s2.track_id, 2);
@@ -304,6 +336,9 @@ mod tests {
         assert!(!s2.has_mbid, "whitespace-only mbid should be false");
         assert!(!s2.is_cue_track);
         assert!(!s2.cache_pinned);
+        assert!(!s2.has_audio_analysis);
+        assert_eq!(s2.analyzed_bpm, None);
+        assert_eq!(s2.acoustic_energy, None);
     }
 
     #[test]

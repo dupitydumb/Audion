@@ -54,6 +54,9 @@
     import ArtistGrid from "./ArtistGrid.svelte";
     import Icon from "$lib/components/Icon.svelte";
 
+    export let embedded = false;
+    export let isActive = true;
+
     type Tab = "all" | "tracks" | "albums" | "artists";
     type SearchState = "idle" | "loading" | "done" | "error";
 
@@ -1214,6 +1217,7 @@
             executeSearch();
         }
         const unregisterBack = registerBackHandler(() => {
+            if (!isActive) return false;
             if (navStack.length > 1) {
                 popNav();
                 return true;
@@ -1224,18 +1228,24 @@
     });
 </script>
 
-<div class="discover-root">
+<div class="discover-root" class:embedded>
     <!-- Header -->
-    <header class="discover-header">
-        <div class="header-row">
-            <div class="header-title-group">
-                <div>
-                    <h1>{$_("sidebar.discover")}</h1>
-                    <p class="header-subtitle">
-                        {$_("discover.subtitle")}
-                    </p>
+    <header class="discover-header" class:embedded>
+        <div class="header-row" class:embedded-row={embedded}>
+            {#if !embedded}
+                <div class="header-title-group">
+                    <div>
+                        <h1>{$_("sidebar.discover")}</h1>
+                        <p class="header-subtitle">
+                            {$_("discover.subtitle")}
+                        </p>
+                    </div>
                 </div>
-            </div>
+            {:else}
+                <p class="header-subtitle embedded-subtitle">
+                    {$_("discover.subtitle")}
+                </p>
+            {/if}
 
             <!-- Provider Connection Status Bar -->
             {#if !$isMobile || currentNav.type === "search"}
@@ -2012,6 +2022,18 @@
         flex-shrink: 0;
         padding: var(--spacing-lg) var(--spacing-xl) var(--spacing-sm);
         background: transparent;
+    }
+
+    .discover-header.embedded {
+        padding-top: var(--spacing-sm);
+    }
+
+    .header-row.embedded-row {
+        margin-bottom: var(--spacing-sm);
+    }
+
+    .embedded-subtitle {
+        margin: 0;
     }
 
     .header-row {

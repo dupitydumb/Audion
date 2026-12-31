@@ -43,6 +43,7 @@ import {
     isTauri,
 } from '$lib/api/tauri';
 import { playTracks, playNext, addToQueue, currentTrack, queue, removeFromQueue, dismissPlayer } from '$lib/stores/player';
+import { startTrackRadio } from '$lib/stores/audioAnalysis';
 import { isUnsyncedSubsonicId } from '$lib/services/subsonic-track-mapper';
 import { playlists, tracks as libraryTracks, loadLibrary, loadPlaylists, adjustPlaylistTrackCount, addExternalTrackToLibrary } from '$lib/stores/library';
 import { get } from 'svelte/store';
@@ -909,6 +910,12 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     addToast(t('contextMenu.addedToQueue'), 'success');
                 },
             },
+            ...((!track.source_type || track.source_type === 'local') && track.id > 0 ? [{
+                label: t('contextMenu.startTrackRadio', { default: 'Start Track Radio' }),
+                icon: 'radio' as const,
+                disabled: isUnavailable,
+                action: () => { void startTrackRadio([track], 'flow'); },
+            }] : []),
             likeItem,
             ...(canDownload(track) ? [{
                 label: t('contextMenu.download'),
@@ -969,6 +976,11 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                     addToast(t('contextMenu.addedToQueue'), 'success');
                 },
             },
+            ...((!track.source_type || track.source_type === 'local') && track.id > 0 ? [{
+                label: t('contextMenu.startTrackRadio', { default: 'Start Track Radio' }),
+                icon: 'radio' as const,
+                action: () => { void startTrackRadio([track], 'flow'); },
+            }] : []),
             likeItem,
             addToPlaylistItem,
             ...(canDownload(track) ? [{
@@ -1083,6 +1095,15 @@ export function buildTrackContextMenu(opts: TrackMenuOptions): ContextMenuItem[]
                 addToast(t('contextMenu.addedToQueue'), 'success');
             },
         },
+        ...(targetTracks.some((tr) => (!tr.source_type || tr.source_type === 'local') && tr.id > 0) ? [{
+            label: withCount(t('contextMenu.startTrackRadio', { default: 'Start Track Radio' })),
+            icon: 'radio' as const,
+            disabled: isUnavailable,
+            action: () => {
+                const localSeeds = targetTracks.filter((tr) => (!tr.source_type || tr.source_type === 'local') && tr.id > 0 && !isTrackUnavailable(tr));
+                void startTrackRadio(localSeeds, 'flow');
+            },
+        }] : []),
         likeItem,
         ...(isCatalogTrack
             ? [

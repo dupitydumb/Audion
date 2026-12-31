@@ -319,6 +319,22 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             updated_at INTEGER NOT NULL,
             deleted_at INTEGER
         );
+
+        -- Offline acoustic analysis vectors (bliss-audio 23-dim f32 vector + projected scalars)
+        CREATE TABLE IF NOT EXISTS track_audio_features (
+            track_id INTEGER PRIMARY KEY,
+            features_version INTEGER NOT NULL,
+            vector BLOB NOT NULL,
+            tempo_bpm REAL,
+            energy REAL,
+            brightness REAL,
+            noisiness REAL,
+            valence REAL,
+            analyzed_at INTEGER NOT NULL,
+            FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_track_audio_features_version
+            ON track_audio_features(features_version);
         ",
     )?;
 

@@ -9,6 +9,14 @@
     startReplayGainScan,
     stopReplayGainScan,
   } from "$lib/stores/replayGain";
+  import {
+    audioAnalysisStats,
+    audioAnalysisProgress,
+    initAudioAnalysisListeners,
+    refreshAudioAnalysisStats,
+    startAudioAnalysisScan,
+    stopAudioAnalysisScan,
+  } from "$lib/stores/audioAnalysis";
   import { addToast } from "$lib/stores/toast";
   import {
     nativeAudioStop,
@@ -221,6 +229,8 @@
       console.warn('[AudioSection] Failed to read exclusive capability:', e);
     }
     refreshReplayGainData().catch(() => {});
+    initAudioAnalysisListeners().catch(() => {});
+    refreshAudioAnalysisStats().catch(() => {});
   });
 </script>
 
@@ -456,6 +466,37 @@
               </button>
             {/if}
           </div>
+        </div>
+      </SettingRow>
+    {/if}
+
+    <!-- 4b. Offline Audio Analysis (bliss-audio) -->
+    {#if $audioAnalysisStats.available}
+      <SettingRow
+        id="setting-audio-analysis"
+        label={$_('settings.audioAnalysis', { default: 'Acoustic Audio Analysis' })}
+        description={$_('settings.audioAnalysisDesc', { default: 'Analyzes tempo, energy, brightness, and harmony offline for Track Radio, Daily Mixes, and acoustic Smart Playlists.' })}
+        controlLayout="stack"
+      >
+        <div class="rg-scan-row">
+          <span class="rg-stats-text">
+            {$audioAnalysisStats.analyzed_count}/{$audioAnalysisStats.total_local} {$_('settings.audioAnalysisAnalyzed', { default: 'analyzed' })}
+            {#if $audioAnalysisProgress?.current_title}
+              · {$audioAnalysisProgress.current_title}
+            {/if}
+          </span>
+          {#if $audioAnalysisStats.is_scanning || $audioAnalysisProgress}
+            <button type="button" class="btn-customize-eq" on:click={() => stopAudioAnalysisScan()}>
+              {$_('common.cancel', { default: 'Cancel' })} ({$audioAnalysisProgress ? `${$audioAnalysisProgress.done}/${$audioAnalysisProgress.total}` : '...'})
+            </button>
+          {:else}
+            <button type="button" class="btn-customize-eq" on:click={() => startAudioAnalysisScan(false)}>
+              {$_('settings.audioAnalysisScanNew', { default: 'Analyze Library' })}
+            </button>
+            <button type="button" class="btn-customize-eq" on:click={() => startAudioAnalysisScan(true)}>
+              {$_('settings.audioAnalysisRescanAll', { default: 'Re-analyze All' })}
+            </button>
+          {/if}
         </div>
       </SettingRow>
     {/if}

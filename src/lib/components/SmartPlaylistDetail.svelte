@@ -19,7 +19,7 @@
     import { isMobile } from '$lib/stores/mobile';
     import { confirm, prompt } from '$lib/stores/dialogs';
     import { addToast } from '$lib/stores/toast';
-    import { createPlaylist, formatDuration } from '$lib/api/tauri';
+    import { createPlaylist, formatDuration, getSonicSimilarityScores } from '$lib/api/tauri';
     import { addTracksListToPlaylist } from '$lib/menus/contextMenus';
     import { canDownload, downloadTracks } from '$lib/services/downloadService';
     import { shuffleArray } from '$lib/utils/folderTree';
@@ -37,10 +37,36 @@
     let isScrolledPastHero = false;
     let loadingSignals = false;
     let lastSignalTrackCount = -1;
+    let sonicSimilarityScores: Record<number, number> = {};
+    let lastSonicSeedId: number | null = null;
 
     $: playlist = $smartPlaylists.find((p) => p.id === smartPlaylistId) ?? null;
+    $: if (
+        playlist?.sortBy === 'sonic_similarity' &&
+        playlist.sonicSeedTrackId &&
+        playlist.sonicSeedTrackId !== lastSonicSeedId &&
+        typeof window !== 'undefined' &&
+        '__TAURI_INTERNALS__' in window
+    ) {
+        lastSonicSeedId = playlist.sonicSeedTrackId;
+        getSonicSimilarityScores([playlist.sonicSeedTrackId])
+            .then((scores) => {
+                sonicSimilarityScores = scores;
+            })
+            .catch(() => {
+                sonicSimilarityScores = {};
+            });
+    } else if (!playlist || playlist.sortBy !== 'sonic_similarity' || !playlist.sonicSeedTrackId) {
+        if (lastSonicSeedId !== null) {
+            lastSonicSeedId = null;
+            sonicSimilarityScores = {};
+        }
+    }
     $: matchedTracks = playlist
-        ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds, { signals: $smartPlaylistSignals })
+        ? evaluateSmartPlaylist(playlist, $tracks, $likedTrackIds, {
+              signals: $smartPlaylistSignals,
+              sonicSimilarityScores,
+          })
         : [];
     $: totalDuration = matchedTracks.reduce((sum, t) => sum + (t.duration || 0), 0);
     $: downloadableTracks = matchedTracks.filter((t) => canDownload(t));
